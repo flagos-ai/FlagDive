@@ -4,11 +4,11 @@ const assert=require('node:assert/strict');
 const {declarations,lowLevel}=require('../FlagDive/plugins/computer/pixels.cjs');
 const {Realtime}=require('../FlagDive/solo/realtime.cjs');
 
-test('the camera-only arm has no semantic controls, document references, speech transcript or planner',()=>{
+test('both arms expose the same low-level controls without targets, transcript or planner',()=>{
   const c=declarations(false),b=declarations(true);
   assert.deepEqual(c.map(t=>t.name),['click','double_click','scroll','switch_app','next_window','key','type','finish']);
-  assert.deepEqual(b.slice(0,-1),c);
-  assert.equal(b.at(-1).name,'observe');
+  assert.deepEqual(b,c);
+  assert.ok(!b.some(t=>t.name==='observe'));
   for(const t of c){
     assert.equal(t.parameters.additionalProperties,false);
     assert.ok(t.parameters.required.every(k=>['x','y','text','key','lines','steps'].includes(k)));

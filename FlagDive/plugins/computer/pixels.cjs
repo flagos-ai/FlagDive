@@ -9,7 +9,7 @@ const {RTCTransport,streamRTC}=require('../../rtc/transport.cjs');
 const {wavPCM}=require('../../solo/presentation.cjs');
 const binary=resolve(__dirname,'../../../.build/SurfaceRTC');
 
-function declarations(hybrid){
+function declarations(){
   const control='按语音直接动手。所有目标窗口已授权，仅可编辑已打开的空白文稿，不能新建。每次只调用一个工具，观察最新画面后继续，不要口述步骤和内容。';
   const tool=(name,description,fields={})=>({name,description:description+control,
     parameters:{type:'object',additionalProperties:false,properties:fields,required:Object.keys(fields)}});
@@ -22,8 +22,7 @@ function declarations(hybrid){
     tool('next_window','切换到已打开的另一份文稿或窗口，同一应用内使用 Command+反引号。'),
     tool('key','仅在可写目标文稿使用快捷键，cmd+a 全选，backspace 删除，cmd+z 撤销。',{key:{type:'string'}}),
     tool('type','只在已打开的空白目标文稿输入文本。',{text:{type:'string'}}),
-    tool('finish','确认任务已经完成。'),
-    ...(hybrid?[tool('observe','读取当前获准窗口的无障碍元素。')]:[])
+    tool('finish','确认任务已经完成。')
   ];
 }
 // Do not clamp coordinates or substitute a target. Return a bound only,
@@ -91,11 +90,14 @@ class WindowGuard {
 }
 async function runPixels({manifest,wav,observe,signal,note}){
   const {createRuntime}=await import('../../pi/runtime.mjs');
-  const tools=declarations(!!observe);
+  // Holding the advertised tool set fixed makes the scoped receipt the
+  // only source of AX information in the hybrid arm.
+  const tools=declarations();
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>tools}],note});
   const pcm=wavPCM(wav);
   const lifetime=new AbortController(),active=AbortSignal.any([lifetime.signal,signal]);
   const group=observe?'B':'C';
+  const turns=new Map();
   let frame,lastSpeech=-1,units=0,busy=false,done=false,stop,errors=0,count=0;
   let last=Math.ceil(1+pcm.length/32000);
   const current=()=>frame?.stamp&&performance.now()-frame.captured<500;
@@ -111,6 +113,11 @@ async function runPixels({manifest,wav,observe,signal,note}){
       tools:tools.map(t=>({...t,parameters:{type:'object',properties:t.parameters.properties,required:t.parameters.required}})),
       transport:()=>new RTCTransport({binary,doc:manifest,image:'--pixels',note:media,shown}),
       emit(type,data){
+        if(type==='wire'&&data.response_id){
+          if(data.kind==='response.function_call_arguments.done')turns.set(data.call_id,data.response_id);
+          if(data.kind==='response.done')
+            for(const [call,turn] of turns)if(turn===data.response_id)turns.delete(call);
+        }
         if(type==='unit.done')units++;
         if(type==='text')lastSpeech=units;
         if(type==='tool.applied')last=Math.max(last,units);
@@ -133,11 +140,6 @@ async function runPixels({manifest,wav,observe,signal,note}){
             if(!current()||!prior||prior.stamp!==frame.stamp)throw Error('Stale observation');
             if(voice.samples<16000+pcm.length/2)throw Error('Speaking');
             if(name==='finish'){done=true;return {ok:true}}
-            if(name==='observe'){
-              const elements=await observe(frame.app);
-              if(!current()||frame.stamp!==prior.stamp)throw Error('Stale observation');
-              return {ok:true,elements};
-            }
             const command=lowLevel(name,data);
             guard.check(name,prior.stamp);
             note('input.submit',{id,name,frame_id:frame.id,serial:frame.serial,scope:frame.app});
@@ -154,13 +156,18 @@ async function runPixels({manifest,wav,observe,signal,note}){
             if(!observed())throw Error('No post-action video');
             note('input.observed',{id,name,frame_id:frame.id,scope:frame.app,serial:frame.serial,
               window_changed:prior.stamp!==frame.stamp});
-            // The duplex model can keep narrating through the result slot.
-            // Hold only the reply for a quiet unit. Never pause audio/video.
+            // For the initial pointer action a reply may land in the middle
+            // of the model's spoken acknowledgment. Keep streaming while
+            // waiting for this response only. Never hold a text input.
             const started=performance.now(),stamp=frame.stamp;
-            while(stamp!==prior.stamp&&units-lastSpeech<=1&&performance.now()-started<1500)
+            const limit=name==='click'&&count===1?3400:stamp!==prior.stamp?1500:0;
+            while(turns.has(id)&&performance.now()-started<limit){
+              if(!current()||frame.stamp!==stamp)throw Error('No post-action video');
               await wait(20,null,{signal:active});
+            }
             if(!current()||frame.stamp!==stamp)throw Error('No post-action video');
-            note('receipt.ready',{id,wait_ms:Math.round(performance.now()-started),quiet:units-lastSpeech>1});
+            note('receipt.ready',{id,wait_ms:Math.round(performance.now()-started),quiet:units-lastSpeech>1,
+              response_open:turns.has(id),limit_ms:limit});
             let elements;
             if(observe){
               const snapshot=frame;

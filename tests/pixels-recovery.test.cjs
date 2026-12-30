@@ -7,7 +7,7 @@ const {Realtime}=require('../FlagDive/solo/realtime.cjs');
 const rtc=require('../FlagDive/rtc/transport.cjs');
 const audio=require('../FlagDive/solo/presentation.cjs');
 
-async function setup(t,err,output){
+async function setup(t,err,output,observe){
   const replies=[],commands=[],log=[],start=Promise.withResolvers();
   let frame;
   t.mock.method(rtc,'RTCTransport',function(options){frame=options.shown});
@@ -31,13 +31,13 @@ async function setup(t,err,output){
   const {runPixels}=require(path);
   const abort=new AbortController();
   t.after(()=>{delete require.cache[path];abort.abort()});
-  const result=runPixels({manifest:'mock',signal:abort.signal,note:type=>log.push(type)});
+  const result=runPixels({manifest:'mock',signal:abort.signal,observe,note:type=>log.push(type)});
   const voice=await Promise.race([start.promise,result]);
   const call=(id,name,args={})=>{
     frame({id,app:'example',stamp:'scope',captured:performance.now()});
     return voice.onCall(id,name,args);
   };
-  return {commands,replies,log,voice,call,result};
+  return {commands,replies,log,voice,call,result,frame,abort};
 }
 
 test('a pre-event policy denial allows a different model call but never replays the input',async t=>{
@@ -95,4 +95,48 @@ test('changing the requested text does not bypass a previous write refusal',asyn
   assert.equal(f.commands.length,1);
   assert.equal(f.replies[1].r.posted,false);
   assert.equal(f.voice.state,'ready');
+});
+
+// Advance the media clock without timers, files, sockets or UI input.
+async function duringResponse(t,step,observe){
+  let now=0,fixture;
+  t.mock.method(performance,'now',()=>now);
+  t.mock.method(require('node:timers/promises'),'setTimeout',async ms=>{
+    now+=ms;
+    fixture.frame({stamp:'scope',app:'example',captured:now});
+    step(fixture,now);
+  });
+  fixture=await setup(t,null,'{}',observe);
+  fixture.voice.emit('wire',{kind:'response.function_call_arguments.done',call_id:'a',response_id:'first'});
+  await fixture.call('a','click',{x:500,y:500});
+  return {...fixture,now};
+}
+
+test('a first click waits only for its own response and then observes the hybrid window',async t=>{
+  let reads=0;
+  const f=await duringResponse(t,({voice},ms)=>{
+    if(ms===300||ms===460)voice.emit('wire',{kind:'response.done',response_id:ms===300?'other':'first'});
+  },async()=>{reads++;return [{role:'example'}]});
+  assert.equal(f.now,460);
+  assert.equal(reads,1);
+  assert.equal(f.replies.length,1);
+  assert.equal(f.replies[0].r.elements[0].role,'example');
+  assert.equal(f.commands.length,1);
+});
+
+test('a missing response end cannot block the receipt indefinitely',async t=>{
+  const f=await duringResponse(t,()=>{});
+  assert.equal(f.now,220+3400);
+  assert.equal(f.replies.length,1);
+  assert.equal(f.replies[0].r.elements,undefined);
+  assert.equal(f.commands.length,1);
+});
+
+test('a switch during the reply wait closes without a stale AX answer or another action',async t=>{
+  const f=await duringResponse(t,({frame},ms)=>{
+    if(ms===320)frame({stamp:'changed',app:'other',captured:ms});
+  },async()=>assert.fail('read after switch'));
+  assert.equal(f.voice.state,'closed');
+  assert.equal(f.commands.length,1);
+  assert.equal(f.replies.length,0);
 });
