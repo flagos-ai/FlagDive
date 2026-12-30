@@ -172,3 +172,7 @@ C 三次切换了应用，均回到访达。一次读对了数字并申请输入
 - 正式试次外单独做了 5 次三应用诊断。旧工具 B 再现一次服务端拒绝。仅去掉独立观察工具的 B 两次都只单击。初步尝试延迟回执，B、C 各一次到达 Safari，均未正确写入。不能把诊断样本并入正式成绩。
 
 **证据边界**。可以定位到服务器在交付结构化调用之前报错，或响应正常结束但没有交付工具动作。客户端事件不包含解析前的调用块。当前管理入口只能到转发节点，未取得实际推理服务的生成和解析日志。需要按会话和处理单元匹配生成的工具片段、终止标记、解析及校验结果、回执注入单元。尚未对服务端修复作出结论。[追踪 #6](https://github.com/flagos-ai/FlagDive/issues/6)
+
+### #6 · Recorded FC unit scheduling
+
+[The next 20 real-window attempts and per-trial evidence](fc-comparison.md) show 10/17 later inputs, 7/17 pairs with frame and receipt evidence, and 0/20 verified drafts. M4 request delta stayed at zero. Keep this issue in validation. Full-unit waiting is restricted to recorded tests.
