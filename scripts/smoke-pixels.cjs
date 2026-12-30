@@ -10,6 +10,7 @@ const {parseArgs}=require('node:util');
 const {setTimeout:wait}=require('node:timers/promises');
 const {runPixels}=require('../FlagDive/plugins/computer/pixels.cjs');
 const {createComputer}=require('../FlagDive/plugins/computer/index.cjs');
+const {observePersistence}=require('./write-audit.cjs');
 const binary=path.resolve(__dirname,'../.build/SurfaceRTC');
 const digest=value=>createHash('sha256').update(value).digest('hex');
 
@@ -17,7 +18,7 @@ async function main(){
   const {values:{out,wav,group,task,recover,auditDisk}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
     group:{type:'string'},task:{type:'string'},recover:{type:'boolean'},auditDisk:{type:'boolean'}}});
   if(!out||!wav||!['B','B+','C'].includes(group)||!['file','excerpt','three'].includes(task))
-    throw Error('Use --out NEW_DIR --wav FILE --group B|B+|C --task file|excerpt|three [--recover]');
+    throw Error('Use --out NEW_DIR --wav FILE --group B|B+|C --task file|excerpt|three [--recover] [--auditDisk]');
   const audio=fs.readFileSync(wav);
   require('../FlagDive/solo/presentation.cjs').wavPCM(audio);
   process.umask(0o077);fs.mkdirSync(out);
@@ -55,8 +56,13 @@ async function main(){
   await open('finder');
   fs.writeFileSync(manifest,JSON.stringify(grants),{flag:'wx'});
   const start=performance.now();
-  const note=(type,data)=>fs.appendFileSync(path.join(root,'events.jsonl'),JSON.stringify({type,...data,
-    ms:Math.round(performance.now()-start)})+'\n');
+  const clock=()=>Math.round(performance.now()-start);
+  let firstWrite;
+  const note=(type,data)=>{
+    const ms=clock();
+    if(type==='input.sent'&&data.name==='type')firstWrite??=ms;
+    fs.appendFileSync(path.join(root,'events.jsonl'),JSON.stringify({type,...data,ms})+'\n');
+  };
   const controller=new AbortController();
   const stop=()=>controller.abort();
   const timer=setInterval(()=>{if(fs.existsSync(path.join(root,'stop')))stop()},60);
@@ -99,6 +105,11 @@ async function main(){
     if(!blocked)execFileSync('/usr/bin/open',['-b',targets.finder.app,folder],{timeout:6000});
     await wait(1500);
     record.after=matches();
+    // Preserve the historical score. Add a second metric with the same
+    // deadline relative to the posted input regardless of controller stop.
+    if(judge.verified&&!blocked){
+      record.write=await observePersistence({posted:firstWrite,clock,read:matches,signal:controller.signal});
+    }
     fs.writeFileSync(path.join(root,'disk.json'),JSON.stringify(record),{flag:'wx'});
     if(!record.after)process.exitCode=1;
   }

@@ -186,7 +186,9 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped}
         const reply=r=>voice.respond(id,r);
         if(active.aborted||voice.state!=='ready'||done||busy||count>=12||errors>=3||stop)
           return reply({ok:false,reason:'操作已暂停'});
-        if(voice.samples<16000+pcm.length/2||replay?.playing){
+        const listening=voice.samples<16000+pcm.length/2;
+        const readOnly=listening&&voice.samples>=16000&&!count&&plus?.canRead(name,args);
+        if((listening&&!readOnly)||replay?.playing){
           early++;
           note('input.rejected',{id,name,reason:'Speaking'});
           return reply({posted:false,reason:'正在听指令，结束后再调用。'});
@@ -200,7 +202,8 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped}
         let submitted=false;
         try{
           if(plus){
-            const result=await plus.dispatch(id,name,args,model);
+            if(readOnly)note('scoped.early_read',{id,name});
+            const result=await plus.dispatch(id,name,args,model,{readOnly});
             active.throwIfAborted();
             if(aligned())checkpoint={stamp:frame.stamp,epoch:frame.epoch};
             last=Math.max(last,units);

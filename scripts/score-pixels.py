@@ -307,10 +307,20 @@ def score(path):
         answer = expected(path, trial["task"])
         (draft,) = path.glob("Draft-*.txt")
         row["disk_match"] = draft.read_bytes()==answer.encode()
+        row["disk_at_rescore"] = row["disk_match"]
+        row["write_window_match"] = None
         audit = path/"disk.json"
         if audit.is_file():
             disk = json.loads(audit.read_text())
             row.update(disk_at_judge=disk["before"], disk_after_blur=disk["after"])
+            if "write" in disk:
+                stamp = disk["write"]
+                matched = stamp.get("exactAt")
+                posted = stamp.get("posted")
+                row["write_window_match"] = bool(
+                    changes and type(posted) is int and posted == changes[0]["ms"]
+                    and type(matched) is int and judge["ms"] <= matched
+                    and 0 <= matched-posted <= 20000 and row["disk_match"])
             row["disk_match"] = row["disk_match"] and disk["after"] is True
         scoped_ok = scoped_evidence(types,actions,confirmed,shown_before) if group=="B+" and aligned else False
         row.update(scoped_valid=scoped_ok if group=="B+" else None,
@@ -361,6 +371,8 @@ def score(path):
         else:
             row["status"]="unverified_write"
         row["completed"] = row["verified"] and row["disk_match"]
+        if row["write_window_match"] is not None:
+            row["write_window_match"] &= row["verified"]
     except (OSError,KeyError,TypeError,ValueError,IndexError,AttributeError) as exc:
         row["problem"]=type(exc).__name__
     return row
@@ -374,6 +386,9 @@ def summarize(rows):
                  verified=sum(r["verified"] for r in samples), statuses=Counter(r["status"] for r in samples),
                  verified_without_finish=sum(bool(r["verified"] and not r.get("finish_requested")) for r in samples),
                  verified_on_disk=sum(bool(r["verified"] and r.get("disk_match")) for r in samples),
+                 exact_at_rescore=sum(bool(r["verified"] and r.get("disk_at_rescore")) for r in samples),
+                 observed_by_20s=sum(r.get("write_window_match") is True for r in samples),
+                 write_windows=sum(r.get("write_window_match") is not None for r in samples),
                  first_pass=sum(bool(r.get("completed") and not r.get("replayed")) for r in samples),
                  replayed=sum(bool(r.get("replayed")) for r in samples),
                  recovered=sum(bool(r.get("completed") and r.get("replayed")) for r in samples),

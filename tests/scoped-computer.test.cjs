@@ -102,3 +102,32 @@ test('failed native readback blocks subsequent dispatch',async t=>{
   await assert.rejects(state.call('type',{target:'editor',text:'again'}));
   assert.equal(state.log.filter(x=>x==='type').length,1);
 });
+
+test('B+ receipts suggest unused grants and drop them after observation',()=>{
+  const {progress}=require('../FlagDive/plugins/computer/scoped.cjs');
+  const targets={left:{openText:['private.txt']},right:{},editor:{write:true}};
+  const visited=new Map([['left','untrusted content']]);
+  const before=progress(targets,visited,'left');
+  assert.match(before,/open_text/);
+  assert.match(before,/right/);
+  assert.doesNotMatch(before,/private|untrusted|editor/);
+  visited.set('source','visible');
+  visited.set('right','visible');
+  const after=progress(targets,visited,'left');
+  assert.doesNotMatch(after,/open_text|focus|visible/);
+  assert.match(after,/type/);
+});
+
+test('speech-time scope can only read an already active grant',async t=>{
+  const {state,plus}=await fixture(t);
+  const call=(id,name,args)=>plus.dispatch(id,name,args,'test',{readOnly:true});
+  assert.equal(plus.canRead('focus',{target:'web'}),true);
+  assert.equal(plus.canRead('focus',{target:'editor'}),false);
+  assert.equal(plus.canRead('type',{target:'web'}),false);
+  assert.equal(plus.canRead('open_text',{id:'only'}),false);
+  const view=await call('a','focus',{target:'web'});
+  assert.equal(view.status,'read');
+  await assert.rejects(call('b','focus',{target:'editor'}));
+  await assert.rejects(call('c','type',{target:'editor',text:'blocked'}));
+  assert.deepEqual(state.log,['readback']);
+});

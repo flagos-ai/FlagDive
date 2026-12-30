@@ -167,6 +167,25 @@ class PixelScoreTests(unittest.TestCase):
         self.assertEqual(result["verified_without_finish"],2)
         self.assertEqual(result["verified_on_disk"],2)
 
+    def test_fixed_write_deadline_does_not_change_legacy_result(self):
+        draft = self.root/"Draft-new.txt"
+        draft.write_text("472031")
+        posted = [e["ms"] for e in self.events if e["type"]=="input.sent"][-1]
+        self.assertIsNone(self.score()["write_window_match"])
+        def audit(start, end):
+            data = dict(before=False, after=False, write=dict(posted=start, exactAt=end))
+            (self.root/"disk.json").write_text(json.dumps(data))
+            return self.score()
+        row = audit(posted, posted+20000)
+        self.assertTrue(row["write_window_match"])
+        self.assertTrue(row["disk_at_rescore"])
+        self.assertFalse(row["completed"])
+        self.assertFalse(audit(posted, posted+20001)["write_window_match"])
+        self.assertFalse(audit(posted+50, posted+6000)["write_window_match"])
+        self.assertFalse(audit(posted, None)["write_window_match"])
+        draft.write_text("changed")
+        self.assertFalse(audit(posted, posted+6000)["write_window_match"])
+
     def test_wire_ids_are_checked_but_not_exported(self):
         def wire(kind, **fields):
             return dict(type="wire",kind=kind,ms=1,session_id="private-id",**fields)
