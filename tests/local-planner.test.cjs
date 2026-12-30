@@ -111,7 +111,8 @@ test('real-time call waits for the final unit and can only consult the opt-in pl
   w.unit(1);
   for(let i=0;i<30&&!outputs.length;i++)await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(outputs[0].result.target,'src');
-  assert.deepEqual(log,['observe','observe','focus']);
+  // Initial observation, scheduler wakeup, foreground preflight, activation.
+  assert.deepEqual(log,['observe','observe','observe','focus']);
   w.call('p2','request_plan',{reason:'complex'});
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(outputs[1].result.ok,false);

@@ -7,7 +7,8 @@ flags=(-parse-as-library -swift-version 5 -target arm64-apple-macosx15.0 -O)
 swiftc "${flags[@]}" -D RTC FlagDive/solo/{Surface,WindowStream,H264}.swift -o .build/SurfaceRTC
 swiftc "${flags[@]}" FlagDive/Transcribe.swift -o .build/LocalSpeech
 swiftc "${flags[@]}" FlagDive/solo/ApplicationCommand.swift -o .build/ApplicationCommand
-swiftc "${flags[@]}" -module-name FlagDiveAX FlagDive/solo/Accessibility.swift -o .build/Accessibility
+swiftc "${flags[@]}" -module-name FlagDiveAX FlagDive/solo/Accessibility.swift \
+  third_party/deepseek-harness/cua-macos/*.swift -o .build/Accessibility
 swiftc "${flags[@]}" FlagDive/Activity.swift -o .build/Activity
 swiftc "${flags[@]}" FlagDive/VoiceBar.swift -o .build/VoiceBar
 swiftc "${flags[@]}" FlagDive/{AudioIO,VoiceIO}.swift -o .build/VoiceIO

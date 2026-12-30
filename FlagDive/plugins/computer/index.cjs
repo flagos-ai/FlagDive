@@ -31,11 +31,13 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner}
        !path.resolve(target.path).startsWith(path.resolve(root)+path.sep))throw Error('Invalid target');
   }
   const names=[...grants.keys()];
-  const args={target:{type:'string',enum:names},id:{type:'string'},text:{type:'string'}};
+  const args={target:{type:'string',enum:names},id:{type:'string'},text:{type:'string'},find:{type:'string'},
+    prefix:{type:'string',description:'仅重名时可选，原文紧邻的前文'},
+    suffix:{type:'string',description:'仅重名时可选，原文紧邻的后文'}};
   const tools=[];
-  function add(name,description,keys){
+  function add(name,description,keys,optional=[]){
     tools.push({name,description,parameters:{type:'object',additionalProperties:false,
-      properties:Object.fromEntries(keys.map(k=>[k,args[k]])),required:keys}});
+      properties:Object.fromEntries([...keys,...optional].map(k=>[k,args[k]])),required:keys}});
   }
   add('focus','切换到获准的目标窗口并观察控件。',['target']);
   add('observe','读取指定窗口可见的控件和文本。',['target']);
@@ -44,6 +46,7 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner}
   add('readback','再次读取目标，核验操作结果。',['target']);
   if([...grants.values()].some(g=>g.click))add('click','点击上次观察中可操作的控件。',['target','id']);
   if([...grants.values()].some(g=>g.write))add('type','将指定可编辑文本框的内容替换为新文字。',['target','id','text']);
+  if([...grants.values()].some(g=>g.replace))add('replace','仅替换目标文本框里唯一的一处文字。find 是原文片段，text 是替换后的新片段。不要重写全文。',['target','id','find','text'],['prefix','suffix']);
   if(planner)tools.push(structuredClone(planner.declaration));
   const runtime=createRuntime({plugins:[{id:'computer',label:'Computer',tools:()=>tools}],note});
   const turns=new Generations(),seen=new Map(),ids=new Set();
@@ -89,13 +92,17 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner}
         !['complex','blocked'].includes(data.reason))throw Error('Planning unavailable');
       return {reason:data.reason};
     }
-    const {target,id,text}=data,grant=grants.get(target);
+    const {target,id,text,find,prefix,suffix}=data,grant=grants.get(target);
     if(!grant)throw Error('Target unavailable');
     if(name==='focus'||name==='observe'||name==='readback'){
-      if(name==='focus')seen.clear();
+      if(name==='focus'){
+        // Detect external foreground changes before moving focus ourselves.
+        if(front)await checkFront(turns.id);
+        seen.clear();
+      }
       const row=await call(name,target,{},signal);
       if(name==='focus'&&!row.front)throw Error('Focus failed');
-      if(grant.write&&typeof grant.initial==='string'&&row.text!==grant.initial){
+      if((grant.write||grant.replace)&&typeof grant.initial==='string'&&row.text!==grant.initial){
         seen.clear();front=undefined;
         throw Error('Destination changed');
       }
@@ -115,7 +122,19 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner}
       seen.clear();front={target:'source'};
       return view;
     }
-    if(!node||!(name==='type'?grant.write&&node.editable&&text.length<=4096:grant.click&&node.pressable))
+    let expected;
+    if(name==='replace'){
+      if(!grant.replace||!node?.replaceable||!node.editable||!find||find===text||find===node.text||
+        [find,text,prefix,suffix].some(v=>v!==undefined&&(!v.isWellFormed()||v.length>256||v.includes('\0'))))
+        throw Error('Replacement unavailable');
+      const needle=(prefix??'')+find+(suffix??'');
+      const at=node.text.indexOf(needle);
+      if(at<0||at!==node.text.lastIndexOf(needle))throw Error('Expected a unique text match');
+      const start=at+(prefix?.length??0);
+      expected=node.text.slice(0,start)+text+node.text.slice(start+find.length);
+      if(expected.length>4096)throw Error('Replacement exceeds document limit');
+    }else if(name==='type'&&grant.write&&node?.editable&&text.length<=4096)expected=text;
+    else if(name!=='click'||!grant.click||!node?.pressable)
       throw Error('Element unavailable or not permitted');
     if(sourcePin&&await checkFront(turns.id)!==target)throw Error('Foreground changed');
     const {pid,window}=prior;
@@ -135,15 +154,15 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner}
     try{
       await task.run({generation,index:0,queue,execute:async()=>{
         uncertain=true;
-        await call(name,target,{pid,window,id,text},signal);
+        await call(name,target,{pid,window,id,text,find,prefix,suffix},signal);
       },verify:async()=>{
         confirmed=await call('readback',target,{pid,window},signal);
         if(!confirmed.front)return false;
-        return name==='type'?confirmed.text===text:
+        return expected!==undefined?confirmed.text===expected:
           confirmed.elements.some(e=>e.id===id&&(e.focused||e.selected));
       }});
       uncertain=false;
-      if(name==='type'&&typeof grant.initial==='string')grant.initial=confirmed.text;
+      if(expected!==undefined&&typeof grant.initial==='string')grant.initial=confirmed.text;
       return remember(target,confirmed);
     }finally{active=null}
   }

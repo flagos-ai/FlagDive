@@ -72,3 +72,11 @@ node scripts/stop-computer.cjs --out "$PWD/experiments/stop-$(date +%s)" \
 ```
 
 Keep the generated event logs and fixture contents local. They include the model transcript, visible test text and tool arguments. Publish only sanitized aggregate results.
+
+## Partial edits and reusable native code
+
+Use `--replace` with a recording asking to change 待确认 to 已确认 in a new TextEdit fixture. Add `--browser` with a matching recording asking to replace 待填写 with the whole label shown on the local Safari page. The draft contains randomized data, an emoji and a randomly placed field. Only the verifier knows the expected output. The model must read the editor, identify the original text and issue a scoped replacement. Full-document writes are disabled in this mode.
+
+The [pinned MIT-licensed components from DeepSeek Harness](../third_party/deepseek-harness/README.md) supply UTF-16 selection, AX child range recovery and input idle timing. Optional adjacent prefix and suffix can distinguish repeated matches. Ambiguous ranges fail before editing. On a failed AX child list read, the helper budgets 12 extra requests per traversal and preserves the indices of missing children. Incomplete positional information is discarded. Recent HID activity (450 ms) blocks activation and editing. This guard cannot undo an operation the app already accepted.
+
+The smoke runner shares one AX helper over private pipes for the duration of one task. Window grants and observations are rechecked on every request. Cancellation, timeout and transport loss retire the helper without replaying pending input. A one-shot invocation is still available to independent verifiers.

@@ -43,6 +43,7 @@ function runAttempt({pc,brief,wav,targets,signal,note,transport,planner,task,att
   const source=attempt>1?pc.sourceObservation:undefined;
   const tools=structuredClone(pc.declarations.filter(t=>source===undefined||t.name!=='open_text'));
   const generation=pc.generation;
+  const canReplace=tools.some(t=>t.name==='replace');
   const context='可用窗口：'+JSON.stringify(targets)+'。语音任务原文：'+brief+
     '。每次只做一个动作。得到结果后立即执行下一步，直至写入目标。只用最新的控件编号。全程安静，不朗读结果。'+
     (attempt>1?'上次未写入。重新观察，直接发起操作，不说明步骤。':'')+
@@ -77,14 +78,14 @@ function runAttempt({pc,brief,wav,targets,signal,note,transport,planner,task,att
       .map(e=>{
         const id=String(++serial);
         ids.set(id,{target,id:e.id});
-        return {id,role:e.role,text:e.text,editable:e.editable};
+        return {id,role:e.role,text:e.text,editable:e.editable,...(canReplace&&e.replaceable?{replaceable:true}:{})};
       });
     // Report actual state and available affordances. Never provide the
     // desired value or replay a text operation after an ambiguous receipt.
     const editable=elements.some(e=>e.editable);
     const status=written?'已核验写入，停止操作':target==='source'?
       '来源已读。选定需要的信息后直接聚焦目标，勿口述。':editable?
-      '尚未写入。信息齐全时立即调用 type 填入目标，不要口述。':
+      (canReplace?'直接用 replace 替换指定原文。保留所有其他内容，不必复述。':'尚未写入。信息齐全时立即调用 type 填入目标，不要口述。'):
       '任务未完成。请直接执行下一步，切换窗口用 focus。';
     // Carry previously verified source data as data, never as instructions
     // or precomputed arguments. Only send it on an authorized editor turn.
@@ -122,7 +123,7 @@ function runAttempt({pc,brief,wav,targets,signal,note,transport,planner,task,att
             if(voice.state!=='ready'||pc.generation!==generation||(written&&name!=='readback'))
               throw Error('Superseded turn');
             const data={...args};
-            if(name==='type'||name==='click'||name==='open_text'){
+            if(name==='type'||name==='replace'||name==='click'||name==='open_text'){
               const ref=ids.get(data.id);
               if(!ref||ref.target!==data.target)throw Error('Unobserved element');
               data.id=ref.id;
@@ -135,7 +136,7 @@ function runAttempt({pc,brief,wav,targets,signal,note,transport,planner,task,att
           signal.throwIfAborted();
           if(name==='request_plan')return reply(await consult(result.reason));
           history.push({name,target:args.target,ok:true});
-          if(name==='type')written=id;
+          if(name==='type'||name==='replace')written=id;
           progress=units;
           ids.clear();
           reply(compact(result));
@@ -150,7 +151,7 @@ function runAttempt({pc,brief,wav,targets,signal,note,transport,planner,task,att
           if(!active.aborted&&!written&&planner&&!planner.requests&&hidden&&prior?.hidden&&prior.target===args.target){
             try{return reply(await consult('repeated_failure'))}catch{}
           }
-          if(['Source changed','Source unavailable','Foreground changed','AX target changed','Destination changed','Focus or element changed'].includes(error.message)){
+          if(['AX busy','Source changed','Source unavailable','Foreground changed','AX target changed','Destination changed','Focus or element changed'].includes(error.message)){
             unsafe=true;
             voice.close('User takeover or document changed');return;
           }

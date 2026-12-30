@@ -31,14 +31,16 @@ def counter_delta(path):
     return values[1] - values[0] if values[1] >= values[0] else UNKNOWN
 
 
-def fixture(path, browser):
-    folder = path / "Inbox"
-    if folder.is_symlink() or not folder.is_dir():
-        return {}
-    files = [p for p in folder.iterdir() if not p.name.startswith(".")]
-    if len(files) != 1 or files[0].is_symlink() or not files[0].is_file():
-        return {}
-    expected = {"inbox": files[0].name}
+def fixture(path, browser, replace=False):
+    expected = {}
+    if not replace:
+        folder = path / "Inbox"
+        if folder.is_symlink() or not folder.is_dir():
+            return {}
+        files = [p for p in folder.iterdir() if not p.name.startswith(".")]
+        if len(files) != 1 or files[0].is_symlink() or not files[0].is_file():
+            return {}
+        expected["inbox"] = files[0].name
     if browser:
         page = path / "Source.html"
         if page.is_symlink() or not page.is_file():
@@ -62,12 +64,14 @@ def outcome(events, row, path):
     replay = not is_model and result.get("model", UNKNOWN) is None
     browser = (path / "Source.html").is_file() or result.get("browser") is True
     excerpt = result.get("excerpt") is True or bool(by_type["fixture.excerpt"])
+    replace = result.get("replace") is True or bool(by_type["fixture.replace"])
     group = result.get("group", done.get("group", start.get("group", "solo" if start.get("m4") is False else UNKNOWN)))
     if not isinstance(group, str):
         raise ValueError("invalid experiment group")
     row.update(mode="model" if is_model else "scripted" if replay else UNKNOWN,
                group=group if is_model else "offline" if replay else UNKNOWN,
-               task="finder-excerpt" if excerpt else "finder-safari-textedit" if browser else "finder-textedit",
+               task="safari-textedit-replace" if replace and browser else "textedit-replace" if replace else
+                    "finder-excerpt" if excerpt else "finder-safari-textedit" if browser else "finder-textedit",
                model=start.get("model", result.get("model")), elapsed_ms=events[-1]["ms"])
     attempts = by_type["attempt.start"]
     row.update(attempts=len(attempts) or 1, retries=len(by_type["recovery"]),
@@ -97,8 +101,18 @@ def outcome(events, row, path):
     row.update(plugins=sorted(plugins), app_plugin_used=bool(plugins - {"computer"}) if plugins else UNKNOWN,
                app_plugin_installed=UNKNOWN, rejected_actions=len(by_type["computer.rejected"]))
 
-    expected = fixture(path, browser)
+    expected = fixture(path, browser, replace)
     text = " ".join(expected.values())
+    if replace:
+        before = path / "Before.txt"
+        if (browser and not expected.get("page")) or excerpt or before.is_symlink() or not before.is_file():
+            raise ValueError("invalid replacement fixture")
+        original = before.read_text()
+        find, replacement = ("待填写", expected["page"]) if browser else ("待确认", "已确认")
+        if original.count(find) != 1:
+            raise ValueError("ambiguous replacement fixture")
+        expected["draft"] = original
+        text = original.replace(find, replacement)
     if excerpt and expected:
         source = path / "Inbox" / expected["inbox"]
         content = source.read_text()
@@ -116,6 +130,7 @@ def outcome(events, row, path):
                                         and draft.read_bytes() == text.encode("utf-8"))
     observed, calls, replies = set(), {}, {}
     write_ok = False
+    edit_id = None
     recovered = False
     failed = False
     dispatched = {e["id"]: e["name"] for e in by_type["pi.dispatch"] if e["plugin"] == "computer"}
@@ -138,7 +153,16 @@ def outcome(events, row, path):
             values = [v.get("text") for v in reply.get("elements", [])]
             if target in expected and expected[target] in values and dispatched.get(e["id"]) == call["name"]:
                 observed.add(target)
-            if call["name"] == "type" and target == "draft":
+                if replace and target == "draft" and reply.get("front") and call["name"] in ("focus", "observe", "readback"):
+                    edit_id = next((v["id"] for v in reply["elements"]
+                                    if v.get("text") == original and v.get("replaceable")), None)
+            if replace and call["name"] == "replace" and target == "draft":
+                args = call["args"]
+                write_ok = (observed == set(expected) and edit_id is not None and args.get("id") == edit_id
+                            and args.get("target") == "draft" and args.get("find") == find
+                            and args.get("text") == replacement and text in values
+                            and dispatched.get(e["id"]) == "replace" and reply.get("front") is True)
+            if not replace and call["name"] == "type" and target == "draft":
                 write_ok = (bool(expected) and observed == set(expected)
                             and dispatched.get(e["id"]) == "type" and call["args"].get("target") == target
                             and call["args"].get("text") == text and text in values
@@ -159,7 +183,12 @@ def outcome(events, row, path):
                 row["speech_to_"+label+"_ms"] = elapsed-1000
                 row["end_to_"+label+"_ms"] = round(elapsed-1000-start["duration_ms"], 2)
 
-    writes = [e for e in by_type["action"] if e.get("kind") == "type" and e["state"] == "verified"]
+    writes = [e for e in by_type["action"] if e.get("kind") in ("type", "replace") and e["state"] == "verified"]
+    if replace:
+        changes = [e for e in by_type["action"] if e["state"] == "submitted"]
+        write_ok = write_ok and len(changes) == 1 and changes[0]["kind"] == "replace"
+    if start and len(writes) == 1:
+        row["end_to_write_ms"] = round(writes[0]["ms"] - start["ms"] - 1000 - start["duration_ms"], 2)
     read = last("receipt")
     row["ax_readback"] = bool(len(writes) == 1 and read.get("name") == "readback"
                               and read.get("target") == "draft" and read.get("front") is True
@@ -236,9 +265,9 @@ def summary(rows):
         timings = {}
         for field in ("input_to_first_call_ms", "input_to_first_receipt_ms", "speech_to_first_call_ms",
                       "speech_to_first_receipt_ms", "end_to_first_call_ms", "end_to_first_receipt_ms",
-                      "end_to_result_ms"):
+                      "end_to_write_ms", "end_to_result_ms"):
             values = [r[field] for r in items if field in r
-                      and (field != "end_to_result_ms" or r["status"] == "verified")]
+                      and (field not in ("end_to_result_ms", "end_to_write_ms") or r["status"] == "verified")]
             timings[field] = dict(samples=len(values), mean=round(mean(values), 2) if values else None)
         counts = [r["m4_requests"] for r in items if r["m4_requests"] != UNKNOWN]
         totals = {field: sum(r.get(field, 0) for r in items)

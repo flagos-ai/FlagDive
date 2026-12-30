@@ -76,3 +76,37 @@ test('phase one CLI refuses delegation before opening fixtures',()=>{
   assert.equal(result.status,1);
   assert.match(result.stderr,/Unknown option.*planner/);
 });
+test('scoped selection uses adjacent context and never grants type or whole-document writes',async()=>{
+  let value='📂 甲：待定，乙：待定。',writes=0;
+  const pc=await createComputer({root:'/lab',targets:{doc:{app:'editor',path:'/lab/file',replace:true,initial:value}},
+    async invoke(_,r){
+      if(r.action==='replace'){
+        assert.equal(r.prefix,'乙：');assert.equal(r.suffix,'。');
+        value='📂 甲：待定，乙：好。';writes++;
+      }
+      return {...r,pid:2,window:'w',front:true,ok:true,text:value,elements:[
+        {id:'e',role:'editor',text:value,editable:true,replaceable:true}]};
+    }});
+  let id=0;
+  const call=(name,extra={})=>pc.dispatch({model:'test',id:String(++id),generation:pc.generation,name,args:{target:'doc',...extra}});
+  assert.ok(!pc.declarations.some(t=>t.name==='type'));
+  await call('focus');
+  const change={id:'e',find:'待定',text:'好'};
+  for(const fields of [{},{prefix:'不存在'},{find:value},{text:'\ud800'}])
+    await assert.rejects(call('replace',{...change,...fields}));
+  assert.equal(writes,0);
+  assert.equal((await call('replace',{...change,prefix:'乙：',suffix:'。'})).text,'📂 甲：待定，乙：好。');
+  assert.equal(writes,1);
+});
+test('focus never reactivates a target after an external foreground switch',async()=>{
+  let front=true,activated=0;
+  const pc=await createComputer({root:'/lab',targets:{doc:{app:'editor',path:'/lab/file'}},
+    async invoke(_,r){
+      if(r.action==='focus')activated++;
+      return {...r,pid:2,window:'w',front,ok:true,elements:[]};
+    }});
+  const call=(id,name)=>pc.dispatch({id,name,model:'test',generation:pc.generation,args:{target:'doc'}});
+  await call('1','observe');front=false;
+  await assert.rejects(call('2','focus'),/Foreground changed/);
+  assert.equal(activated,0);
+});

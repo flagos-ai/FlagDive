@@ -43,6 +43,32 @@ class ComputerScoreTests(unittest.TestCase):
         (self.path / "events.jsonl").write_text("\n".join(map(json.dumps, self.events)))
         return score(self.path)
 
+    def test_replace_requires_source_read_original_and_one_verified_change(self):
+        self.events = self.events[:1]
+        original, mark = "📂 单号 123\n标记：待填写", "Note-8572"
+        after = original.replace("待填写", mark)
+        (self.path / "Source.html").write_text(f"<p>{mark}</p>")
+        (self.path / "Before.txt").write_text(original)
+        for name, target, value in [("observe", "page", mark), ("focus", "draft", original),
+                                    ("replace", "draft", after)]:
+            self.add("tool_call", name=name, id=name,
+                     args=dict(target=target, id="e", find="待填写", text=mark))
+            self.add("pi.dispatch", plugin="computer", name=name, id=name)
+            if name == "replace":
+                self.add("action", kind=name, state="submitted")
+                self.add("action", kind=name, state="verified")
+            self.add("tool_result", id=name, result=dict(ok=True, target=target, front=True,
+                     elements=[dict(text=value, id="e", replaceable=target == "draft")]))
+        self.add("computer.done", completed=True, stats={"errors": 0})
+        self.add("receipt", name="readback", target="draft", front=True)
+        self.add("result", verified=True, model=MODEL, harness="pi", browser=True, replace=True, source="AX")
+        self.assertEqual(self.run_score()["status"], "verified")
+        self.add("action", kind="replace", state="submitted")
+        self.assertEqual(self.run_score()["status"], "failed")
+        self.events.pop()
+        self.events[3]["result"]["elements"][0]["text"] = "Different"
+        self.assertEqual(self.run_score()["status"], "failed")
+
     def test_recovered_and_timing(self):
         row = self.run_score()
         self.assertEqual(row["status"], "verified")

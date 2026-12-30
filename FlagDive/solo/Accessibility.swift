@@ -1,4 +1,4 @@
-// One request per process. The host, never the model, supplies the fixture root.
+// One request at a time. The host, never the model, supplies the fixture root.
 // AX handles remain local. Actions target the same visible window and control
 // observed earlier; no global input, clipboard, scripts or permission prompts.
 import AppKit
@@ -6,15 +6,18 @@ import ApplicationServices
 import Carbon
 
 private enum Failure: String, Error {
-    case request, path, permission, locked, app, document, hidden, ambiguous, stale, focus, denied, readback
+    case request, path, permission, locked, app, document, hidden, ambiguous, stale, focus, denied, readback, busy
 }
-private enum Action: String, Decodable { case observe, focus, click, type, readback }
+private enum Action: String, Decodable { case observe, focus, click, type, readback, replace }
 private struct Request: Decodable {
     let action: Action, app: String, path: String
     let pid: Int32?
     let window: String?
     let id: String?
     let text: String?
+    let find: String?
+    let prefix: String?
+    let suffix: String?
 }
 private typealias AX = AXUIElement
 private typealias JSON = [String:Any]
@@ -91,6 +94,10 @@ private func matchesDocument(_ window: AX, _ req: Request, _ url: URL) -> Bool {
         return children(e,limit:limit).contains { contents($0,depth+1) }
     }
     return contents(window,0)
+}
+// DSH uses the HID clock. No event tap, keystrokes or pointer positions.
+private func requireQuiet() throws {
+    guard let age=SystemInputEvents().idleTime(.all), age>=0.45 else { throw Failure.busy }
 }
 private func unlocked() throws {
     guard let session = CGSessionCopyCurrentDictionary() as? JSON,
@@ -195,6 +202,7 @@ private func identity(_ path: String, _ values: [String]) -> String {
     }
     func focus() throws {
         if !front {
+            try requireQuiet()
             _ = app.activate(options:[])
             _ = AXUIElementPerformAction(window,kAXRaiseAction as CFString)
             if writable(window,"AXMain") { _ = AXUIElementSetAttributeValue(window,"AXMain" as CFString,kCFBooleanTrue) }
@@ -207,6 +215,30 @@ private func identity(_ path: String, _ values: [String]) -> String {
     }
     func nodes() -> [Node] {
         var result=[Node](), budget=220
+        // Keep range recovery out of document authorization. Only the already
+        // authorized tree can use it. Missing children retain their indices.
+        var probes=12
+        func observedChildren(_ e: AX) -> [AX?] {
+            let key="AXChildren" as CFString
+            var items: CFArray?
+            let status=AXUIElementCopyAttributeValues(e,key,0,52,&items)
+            if status == .success { return (items as? [AX]) ?? [] }
+            guard status == .failure, probes>=3 else { return [] }
+            probes-=2
+            var count=0, finalCount=0
+            guard AXUIElementGetAttributeValueCount(e,key,&count) == .success else { return [] }
+            let recovered=AXObservedChildren.readRanges(count:count,limit:52,requests:&probes) { range in
+                var slice: CFArray?
+                let read=AXUIElementCopyAttributeValues(e,key,range.lowerBound,range.count,&slice)
+                if read == .failure { return .unreadable }
+                guard read == .success, let values=slice as? [AX], values.count==range.count
+                    else { return .positionsUnknown }
+                return .values(values)
+            }
+            guard !recovered.parentIncomplete,
+                  AXUIElementGetAttributeValueCount(e,key,&finalCount) == .success, count==finalCount else { return [] }
+            return recovered.entries
+        }
         let finder = req.app=="com.apple.finder"
         let safari = req.app=="com.apple.Safari"
         let views:Set<String>=["图标","列表","分栏","画廊","显示为图标","显示为列表","显示为分栏","显示为画廊",
@@ -255,16 +287,21 @@ private func identity(_ path: String, _ values: [String]) -> String {
                 if !viewButton || isView {
                     let name=depth==0 ? url.lastPathComponent : isView ? label : item?.lastPathComponent ?? (editor ? "Document" : "")
                     let id=identity(path,[role,name,text,NSStringFromRect(rect)])
-                    let data:JSON=["id":id,"role":role,"label":name,"text":text,"editable":edit,
+                    var data:JSON=["id":id,"role":role,"label":name,"text":text,"editable":edit,
                                    "focused":attr(e,"AXFocused") as? Bool == true,
                                    "selected":attr(e,"AXSelected") as? Bool == true || (isView && attr(e,"AXValue") as? Int==1),
                                    "pressable":click != nil,"x":rect.minX,"y":rect.minY,"width":rect.width,"height":rect.height]
+                    if edit && writable(e,"AXSelectedTextRange") && writable(e,"AXSelectedText") {
+                        data["replaceable"]=true
+                    }
                     result.append(Node(e:e,id:id,text:text,edit:edit,click:click,data:data))
                 }
             }
             if editor || role=="AXTextField" { return }
             if finder && role=="AXRow" { return }
-            for (i,child) in children(e).enumerated() where budget>0 { visit(child,path+"."+String(i),depth+1,tools,item,localWeb) }
+            for (i,child) in observedChildren(e).enumerated() where budget>0 {
+                if let child { visit(child,path+"."+String(i),depth+1,tools,item,localWeb) }
+            }
         }
         visit(window,"0",0,false,nil,false)
         return result
@@ -274,6 +311,7 @@ private func identity(_ path: String, _ values: [String]) -> String {
         guard req.pid != nil, req.window != nil, let win=element(e,"AXWindow"), CFEqual(win,window),
               visible(e), attr(e,"AXEnabled") as? Bool != false else { throw Failure.denied }
         try checkFront()
+        try requireQuiet()
         func set(_ key:String, _ value:CFTypeRef) throws {
             guard AXUIElementSetAttributeValue(e,key as CFString,value) == .success else { throw Failure.denied }
         }
@@ -288,6 +326,33 @@ private func identity(_ path: String, _ values: [String]) -> String {
         } else {
             guard node.edit,let text=req.text,text.utf16.count<=4096,!text.contains("\0"),
                   attr(e,"AXValue") as? String==node.text else { throw Failure.denied }
+            if req.action == .replace {
+                guard let find=req.find, !find.isEmpty, find != text,
+                      node.data["replaceable"] as? Bool==true else { throw Failure.denied }
+                var range: CFRange
+                do {
+                    range=try TextSelection.range(in:node.text,text:find,prefix:req.prefix,suffix:req.suffix,mode:"text")
+                } catch TextSelection.Failure.ambiguous { throw Failure.ambiguous }
+                catch { throw Failure.stale }
+                let hit=NSRange(location:range.location,length:range.length)
+                let expected=(node.text as NSString).replacingCharacters(in:hit,with:text)
+                guard expected.utf16.count<=4096 else { throw Failure.denied }
+                guard let selection=AXValueCreate(.cfRange,&range) else { throw Failure.denied }
+                try set("AXSelectedTextRange",selection)
+                try checkFront()
+                try requireQuiet()
+                var current=CFRange()
+                guard let selected=attr(e,"AXSelectedTextRange"),
+                      CFGetTypeID(selected)==AXValueGetTypeID(),
+                      AXValueGetValue(selected as! AXValue,.cfRange,&current),
+                      current.location==range.location, current.length==range.length,
+                      attr(e,"AXSelectedText") as? String==find,
+                      attr(e,"AXValue") as? String==node.text else { throw Failure.stale }
+                try set("AXSelectedText",text as CFString)
+                try checkFront()
+                guard attr(e,"AXValue") as? String==expected else { throw Failure.readback }
+                return
+            }
             if writable(e,"AXValue") {
                 try set("AXValue",text as CFString)
             } else {
@@ -295,6 +360,7 @@ private func identity(_ path: String, _ values: [String]) -> String {
                 guard let selection=AXValueCreate(.cfRange,&range) else { throw Failure.denied }
                 try set("AXSelectedTextRange",selection)
                 try checkFront()
+                try requireQuiet()
                 guard attr(e,"AXValue") as? String==node.text,attr(e,"AXSelectedText") as? String==node.text else { throw Failure.stale }
                 try set("AXSelectedText",text as CFString)
             }
@@ -305,15 +371,13 @@ private func identity(_ path: String, _ values: [String]) -> String {
 }
 
 @main private struct Accessibility {
-    @MainActor static func run() throws -> JSON {
-        guard CommandLine.arguments.count==2 else { throw Failure.request }
+    @MainActor static func run(_ input:Data) throws -> JSON {
         let root=CommandLine.arguments[1]
-        let input=FileHandle.standardInput.readDataToEndOfFile()
         guard input.count<=65536 else { throw Failure.request }
         let req=try JSONDecoder().decode(Request.self,from:input)
         let target=try Target(req,root,beforeFocus:req.action == .focus)
         if req.action == .focus { try target.focus() }
-        if req.action == .click || req.action == .type {
+        if req.action == .click || req.action == .type || req.action == .replace {
             guard let id=req.id, let node=target.nodes().first(where:{$0.id==id}) else { throw Failure.stale }
             try target.act(node)
         }
@@ -334,10 +398,23 @@ private func identity(_ path: String, _ values: [String]) -> String {
         return info
     }
     @MainActor static func main(){
-        do { FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:run())) }
-        catch {
-            print("{\"ok\":false,\"error\":\""+((error as? Failure)?.rawValue ?? "request")+"\"}")
-            exit(1)
-        }
+        let argv=CommandLine.arguments
+        let stream=argv.count==3 && argv[2]=="--session"
+        guard stream || argv.count==2 else { exit(2) }
+        repeat {
+            let input: Data
+            if stream {
+                guard let line=readLine() else { return }
+                input=Data(line.utf8)
+                RunLoop.main.run(until:Date().addingTimeInterval(0.005))
+            } else { input=FileHandle.standardInput.readDataToEndOfFile() }
+            let response: JSON
+            do { response=try autoreleasepool { try run(input) } }
+            catch { response=["ok":false,"error":(error as? Failure)?.rawValue ?? "request"] }
+            guard var data=try? JSONSerialization.data(withJSONObject:response) else { exit(1) }
+            data.append(10)
+            FileHandle.standardOutput.write(data)
+            if !stream && response["ok"] as? Bool != true { exit(1) }
+        } while stream
     }
 }
