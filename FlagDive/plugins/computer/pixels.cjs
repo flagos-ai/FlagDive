@@ -7,19 +7,20 @@ const {setTimeout:wait}=require('node:timers/promises');
 const {Realtime,model}=require('../../solo/realtime.cjs');
 const {RTCTransport,streamRTC}=require('../../rtc/transport.cjs');
 const {wavPCM}=require('../../solo/presentation.cjs');
+const {ActionMemory,RecordedRecovery}=require('./action-memory.cjs');
 const binary=resolve(__dirname,'../../../.build/SurfaceRTC');
 
 function declarations(){
-  const control='每次一步，收到结果后看新画面继续调用，直到完成。静默操作。';
+  const control='听完语音再动手。文稿已打开，不能新建。每步必须发工具调用，连续操作到完成，不要口述。';
   const tool=(name,description,fields={})=>({name,description:description+control,
     parameters:{type:'object',additionalProperties:false,properties:fields,required:Object.keys(fields)}});
   const point={x:{type:'integer',description:'归一化横坐标 0 到 1000'},y:{type:'integer',description:'归一化纵坐标 0 到 1000'}};
   return [
-    tool('click','单击选择，双击打开。左上角为原点。',point),
+    tool('click','单击选择，左上角为原点。读取屏幕可见文字无需点击。',point),
     tool('double_click','双击打开坐标处的对象。',point),
     tool('scroll','在指定位置滚动，正数向上，负数向下。',{...point,lines:{type:'integer'}}),
-    tool('switch_app','切换到其他应用查看或操作，使用 Command+Tab。steps 取 1 或 2，对应按一次或两次 Tab。',{steps:{type:'integer'}}),
-    tool('next_window','切换到已打开的另一份文稿或窗口，同一应用内使用 Command+反引号。'),
+    tool('switch_app','只切换不同软件。steps=1 回上个应用，2 去再前一个。切换文稿必须用 next_window。',{steps:{type:'integer'}}),
+    tool('next_window','在当前应用切换到另一份已打开的文稿，例如从一份文本到另一份文本。无需参数。'),
     tool('key','仅在可写目标文稿使用快捷键，cmd+a 全选，backspace 删除，cmd+z 撤销。',{key:{type:'string'}}),
     tool('type','只在已打开的空白目标文稿输入文本。',{text:{type:'string'}}),
     tool('finish','确认任务已经完成。')
@@ -54,10 +55,11 @@ function lowLevel(name,data){
 function deniedBeforeInput(err,out){
   return err?.code===77&&!err.signal&&!err.killed&&out.trim()==='not-posted';
 }
-function feedback(name,changed,elements,reason){
+function feedback(name,changed,elements,reason,memory,hint){
   const status=reason?{posted:false,reason}:{posted:true,window_changed:changed};
   const result={action:name,...status,task:'in_progress',
-    request:reason?'请换一种操作。':'根据新画面继续调用工具，完成才用 finish。'};
+    memory,hint,
+    request:'继续调用工具。切换同一应用的文稿用 next_window()，跨应用用 switch_app(steps=1或2)，输入用 type(text)。完成才用 finish。'};
   // Fit the upstream FC limit without serializing half of an AX entry.
   if(Array.isArray(elements)){
     result.elements=[];
@@ -97,7 +99,7 @@ class WindowGuard {
     if(name==='type'&&this.denied.has(stamp))throw Error('Previously denied window');
   }
 }
-async function runPixels({manifest,wav,observe,signal,note}){
+async function runPixels({manifest,wav,observe,signal,note,recover=false}){
   const {createRuntime}=await import('../../pi/runtime.mjs');
   // Holding the advertised tool set fixed makes the scoped receipt the
   // only source of AX information in the hybrid arm.
@@ -106,13 +108,16 @@ async function runPixels({manifest,wav,observe,signal,note}){
   const pcm=wavPCM(wav);
   const lifetime=new AbortController(),active=AbortSignal.any([lifetime.signal,signal]);
   const group=observe?'B':'C';
-  let shownFrame,previousClick;
+  const memory=new ActionMemory(),replay=recover?new RecordedRecovery(pcm):null;
+  let shownFrame,checkpoint,lastSpeech=-1,early=0;
   let frame,units=0,busy=false,done=false,stop,errors=0,count=0;
   let last=Math.ceil(1+pcm.length/32000);
   const current=()=>frame?.stamp&&performance.now()-frame.captured<500;
   const guard=new WindowGuard();
-  // RTP continues across FC barriers. Use the last delivered frame for
-  // model scope, and a fresh local capture for the independent safety check.
+  const aligned=()=>current()&&shownFrame?.stamp===frame.stamp&&
+    shownFrame.epoch===frame.epoch&&performance.now()-shownFrame.captured<500;
+  // The sample clock never waits for Pi, window transitions, or AX.
+  // Only independently delivered slots can authorize subsequent actions.
   function shown(f){shownFrame=f}
   function media(type,data){
     if(type==='capture'){
@@ -129,39 +134,65 @@ async function runPixels({manifest,wav,observe,signal,note}){
       transport:()=>new RTCTransport({binary,doc:manifest,image:'--pixels',note:media,shown}),
       emit(type,data){
         if(type==='unit.done')units++;
+        if(type==='text')lastSpeech=units;
         if(type==='tool.applied')last=Math.max(last,units);
         if(type!=='image.accepted')note(type,data);
-        if(type==='ready')streamRTC({voice,pcm,lockstep:true,
-          onSpeech(_,end){if(end)note('speech.end',{})},
-          start(){note('input',{group,model,lockstep:true,m4:false,transcript:false,
-          video:'SCStream',duration_ms:pcm.length/32})},finish(n){
-          stop=done?'finished':count>=12?'limit':errors>=3?'rejections':units-last>12?'stalled':n>=55?'deadline':null;
-          // Leave one input unit for the server to consume even a final
-          // finish/refusal receipt. Never dispatch again while draining.
-          if(stop&&[...voice.calls.values()].some(v=>v!=='applied')&&n<56)return false;
-          return !!stop&&!busy;
+        if(type==='ready')streamRTC({voice,pcm,
+          onSpeech(_,end){
+            if(end){
+              if(aligned())checkpoint={stamp:frame.stamp,epoch:frame.epoch};
+              note('speech.end',{});
+            }
+          },
+          onSilence(buf){
+            if(!replay?.playing)return;
+            if(!current()||frame.stamp!==checkpoint.stamp||frame.epoch!==checkpoint.epoch)
+              throw Error('Scope changed during recovery');
+            if(replay.fill(buf)){
+              last=units;
+              note('recovery.end',{samples:replay.offset/2});
+            }
+          },
+          start(){note('input',{group,model,continuous:true,recover,m4:false,transcript:false,
+            video:'SCStream',duration_ms:pcm.length/32})},finish(n){
+          const pending=[...voice.calls.values()].some(v=>v!=='applied');
+          const idle=units-last;
+          stop=done?'finished':count>=12||early>=20?'limit':errors>=3?'rejections':n>=55?'deadline':null;
+          if(!stop&&!busy&&!pending&&!replay?.playing&&idle>12){
+            const stable=aligned()&&frame.stamp===checkpoint?.stamp&&frame.epoch===checkpoint.epoch;
+            if(replay?.begin({idle,pending,stable,edited:memory.edited,remaining:55-n})){
+              note('recovery.start',{unit:units,idle,speech:lastSpeech>=last,steps:count});
+              return false;
+            }
+            stop='stalled';
+          }
+          return !!stop&&!busy&&(!pending||n>=57);
         }}).catch(e=>voice.close(e.message));
       },
       async onCall(id,name,args){
         const reply=r=>voice.respond(id,r);
         if(active.aborted||voice.state!=='ready'||done||busy||count>=12||errors>=3||stop)
           return reply({ok:false,reason:'操作已暂停'});
+        if(voice.samples<16000+pcm.length/2||replay?.playing){
+          early++;
+          note('input.rejected',{id,name,reason:'Speaking'});
+          return reply({posted:false,reason:'正在听指令，结束后再调用。'});
+        }
+        if([...voice.calls].some(([other,state])=>other!==id&&state!=='applied')){
+          note('input.rejected',{id,name,reason:'Prior receipt pending'});
+          return reply({posted:false,reason:'上次操作尚未确认，请等待回执。'});
+        }
         count++;busy=true;
         const prior=frame;
         let submitted=false;
         try{
           const result=await runtime.dispatch({id,name,args,model,signal:active,execute:async data=>{
-            if(!current()||!prior||prior.stamp!==frame.stamp||!shownFrame||
-                shownFrame.stamp!==frame.stamp||shownFrame.epoch!==frame.epoch||
-                performance.now()-shownFrame.captured>1000)throw Error('Stale observation');
-            if(voice.samples<16000+pcm.length/2)throw Error('Speaking');
+            if(!prior||!aligned()||prior.stamp!==frame.stamp||prior.epoch!==frame.epoch)
+              throw Error('Stale observation');
             if(name==='finish'){done=true;return {ok:true}}
             const command=lowLevel(name,data);
             guard.check(name,prior.stamp);
-            // Repeating an identical selection cannot open the object.
-            // Reject a replay, never promote a click to a double-click.
-            const click=name==='click'?[frame.stamp,data.x,data.y].join(':'):null;
-            if(click&&previousClick===click)throw Error('Repeated selection');
+            memory.check(command,prior.stamp);
             note('input.submit',{id,name,frame_id:frame.id,serial:frame.serial,scope:frame.app,
               shown_id:shownFrame.id,shown_age_ms:Math.round(performance.now()-shownFrame.captured)});
             submitted=true;
@@ -169,17 +200,16 @@ async function runPixels({manifest,wav,observe,signal,note}){
             active.throwIfAborted();
             const after=performance.now();
             note('input.sent',{id,name});
-            // Waiting for another model slot here would deadlock FC.
-            // Observe SCStream now, then resample live RTP in the next unit.
+            // Wait here for a settled post-action slot, never in the media loop.
             const switching=command.action==='key'&&['cmd+tab','cmd+tab+tab','cmd+backtick'].includes(command.key);
-            const observed=()=>current()&&guard.observed(frame,after,prior.stamp,switching,name==='double_click');
+            const observed=()=>aligned()&&guard.observed(shownFrame,after,prior.stamp,switching,name==='double_click');
             while(performance.now()-after<3000&&!observed())
               await wait(20,null,{signal:active});
             if(!observed())throw Error('No post-action video');
-            note('input.observed',{id,name,frame_id:frame.id,scope:frame.app,serial:frame.serial,
+            note('input.observed',{id,name,frame_id:shownFrame.id,scope:frame.app,serial:shownFrame.serial,
               window_changed:prior.stamp!==frame.stamp});
             const stamp=frame.stamp;
-            previousClick=stamp===prior.stamp?click:null;
+            const epoch=frame.epoch;
             let elements;
             if(observe){
               const snapshot=frame;
@@ -188,13 +218,16 @@ async function runPixels({manifest,wav,observe,signal,note}){
                 if(current()&&snapshot.stamp===frame.stamp)elements=visible;
               }catch{note('ax.unavailable',{id})}
             }
-            if(!current()||frame.stamp!==stamp)throw Error('No post-action video');
+            if(!aligned()||frame.stamp!==stamp||frame.epoch!==epoch)throw Error('No post-action video');
             note('receipt.ready',{id,observed_ms:Math.round(performance.now()-after)});
-            return feedback(name,prior.stamp!==frame.stamp,elements);
+            checkpoint={stamp,epoch};
+            const hint=memory.record(name,command,prior.stamp,stamp,elements);
+            note('memory.update',{changed:prior.stamp!==stamp,warning:!!hint,edited:memory.edited});
+            return feedback(name,prior.stamp!==stamp,elements,undefined,memory.snapshot(stamp),hint);
           }});
           last=Math.max(last,units);errors=0;reply(result);
         }catch(e){
-          if(e.message!=='Speaking')errors++;
+          errors++;
           note('input.rejected',{id,name,reason:e.message});
           if(active.aborted)return;
           if(submitted){
@@ -202,12 +235,12 @@ async function runPixels({manifest,wav,observe,signal,note}){
             if(name==='type')guard.denied.add(prior.stamp);
           }
           last=Math.max(last,units);
-          if(e.message==='Speaking')return reply({posted:false,reason:'语音还未结束，听完再操作。'});
-          const reason=e.message==='Repeated selection'?'刚才已发送相同单击，未重复。请重新看图。':
+          const reason=['Repeated selection','Repeated route'].includes(e.message)?
+            '重复操作被拦截，请重新观察，换用不同操作或位置。':
             refusal(name,args)||(name==='type'
             ? '未写入。请核对当前画面和编辑权限，不要对同一窗口重复输入。'
             : '本次操作未执行。请查看最新画面，更换操作。');
-          reply(feedback(name,undefined,undefined,reason));
+          reply(feedback(name,undefined,undefined,reason,memory.snapshot(frame?.stamp)));
         }finally{busy=false}
       },
       onClose(stats){

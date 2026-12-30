@@ -108,7 +108,7 @@ async function duringResponse(t,step,observe){
   t.mock.method(performance,'now',()=>now);
   t.mock.method(require('node:timers/promises'),'setTimeout',async ms=>{
     now+=ms;
-    fixture.frame({stamp:'scope',app:'example',captured:now},false);
+    fixture.frame({stamp:'scope',app:'example',captured:now});
     step(fixture,now);
   });
   fixture=await setup(t,null,'{}',observe);
@@ -129,7 +129,7 @@ test('a first click observes the hybrid window before the spoken response ends',
   assert.equal(f.commands.length,1);
 });
 
-test('post-action capture does not need another model slot or a spoken response end',async t=>{
+test('a fresh delivered slot allows the receipt before the spoken response ends',async t=>{
   const f=await duringResponse(t,()=>{});
   assert.equal(f.now,220);
   assert.equal(f.replies.length,1);

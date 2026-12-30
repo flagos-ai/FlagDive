@@ -14,10 +14,10 @@ const binary=path.resolve(__dirname,'../.build/SurfaceRTC');
 const digest=value=>createHash('sha256').update(value).digest('hex');
 
 async function main(){
-  const {values:{out,wav,group,task}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
-    group:{type:'string'},task:{type:'string'}}});
+  const {values:{out,wav,group,task,recover}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
+    group:{type:'string'},task:{type:'string'},recover:{type:'boolean'}}});
   if(!out||!wav||!['B','C'].includes(group)||!['file','excerpt','three'].includes(task))
-    throw Error('Use --out NEW_DIR --wav FILE --group B|C --task file|excerpt|three');
+    throw Error('Use --out NEW_DIR --wav FILE --group B|C --task file|excerpt|three [--recover]');
   const audio=fs.readFileSync(wav);
   require('../FlagDive/solo/presentation.cjs').wavPCM(audio);
   process.umask(0o077);fs.mkdirSync(out);
@@ -76,7 +76,7 @@ async function main(){
       note('ax.observe',{kind});
       return row.elements.filter(e=>e.text||e.editable).map(e=>({role:e.role,text:e.text,editable:e.editable}));
     }:undefined;
-    result=await runPixels({manifest,observe,wav:audio,note,signal:controller.signal});
+    result=await runPixels({manifest,observe,recover,wav:audio,note,signal:controller.signal});
   }finally{clearInterval(timer);process.off('SIGINT',stop)}
   // No judge values are returned to any model, even on failure.
   const expected=task==='file'?file:task==='three'?file+' '+label:code;
