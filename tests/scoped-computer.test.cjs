@@ -28,7 +28,7 @@ test('feedback retirement requires a matching call ID',()=>{
   assert.equal(f.seen,3);
 });
 
-async function fixture(t){
+async function fixture(t,rank){
   let now=0,serial=0;
   const state={value:'',app:'web',events:[],log:[]};
   t.mock.method(performance,'now',()=>now);
@@ -42,7 +42,7 @@ async function fixture(t){
     web:{scope:'web',app:'browser',path:'/lab/page',pin:{pid:2,number:12}},
     editor:{scope:'editor',app:'edit',path:'/lab/new',pin:{pid:3,number:13},initial:'',write:true}
   };
-  const plus=await createScoped({root:'/lab',targets,signal:ac.signal,note:(k,e)=>state.events.push({k,...e}),
+  const plus=await createScoped({root:'/lab',targets,signal:ac.signal,rank,note:(k,e)=>state.events.push({k,...e}),
     sample(){
       const app=state.drift?'wrong':state.app;
       const frame={id:now,app,stamp:app,epoch:1,captured:now};
@@ -60,6 +60,27 @@ async function fixture(t){
   state.call=(n,a)=>plus.dispatch(String(++serial),n,a,'test');
   return {state,plus,ac};
 }
+
+test('a private decision can suggest a route but cannot write or decide again after verification',async t=>{
+  let queries=0;
+  const {state}=await fixture(t,async input=>{
+    queries++;
+    assert.doesNotMatch(JSON.stringify(input),/visible|\/lab|draft text/);
+    return 'hint';
+  });
+  const receipt=await state.call('focus',{target:'web'});
+  assert.match(receipt.request,/hint/);
+  assert.equal(state.value,'');
+  await state.call('type',{target:'editor',text:'draft text'});
+  assert.equal(queries,1);
+  assert.equal(state.value,'draft text');
+});
+
+test('window drift invalidates a pending route suggestion',async t=>{
+  const {state}=await fixture(t,async()=>{state.drift=true;return 'unsafe'});
+  await assert.rejects(state.call('focus',{target:'web'}),/Foreground changed/);
+  assert.equal(state.value,'');
+});
 
 test('the scoped wire has no privileged paths or enums, Pi still enforces grants',async t=>{
   const {state,plus}=await fixture(t);

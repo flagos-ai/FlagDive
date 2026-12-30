@@ -168,6 +168,18 @@ def score(path):
             hashes = [ln.split()[0] for ln in sources.read_text().splitlines() if ln.strip()]
             row["build"] = hashlib.sha256("\n".join(hashes).encode()).hexdigest()
         group = trial["group"]
+        ranker = trial.get("ranker")
+        requests, results, misses = (types["decision."+k] for k in ("start", "result", "unavailable"))
+        responses = sorted(results+misses, key=lambda e: e["_order"])
+        row.update(ranker=ranker, decision_requests=len(requests), decisions=len(results), decision_errors=len(misses),
+                   decision_ms=[e["elapsed_ms"] for e in results],
+                   inference_ms=[e["inference_ms"] for e in results])
+        decisions_ok = (not (requests or responses) if ranker is None else
+                        group=="B+" and ranker in ("glide", "bison") and
+                        len(requests)==len(responses)==len({e["id"] for e in requests}) and
+                        all(a["id"]==b["id"] and a["model"]==b["model"]==ranker and
+                            a["_order"]<b["_order"] and (b["type"]=="decision.unavailable" or
+                            b["choice"] in a["options"]) for a,b in zip(requests,responses)))
         row.update(group=group, task=trial["task"], wav=trial["wav_sha256"], bridge_delta=bridge(path))
         (start,), (done,), (judge,) = types["input"], types["computer.done"], types["judge"]
         (rtc,) = types["rtc.negotiated"]
@@ -329,7 +341,7 @@ def score(path):
                     and start["m4"] is False and done["plannerRequests"]==0 and row["bridge_delta"] in (0,None)
                     and trial["group"]==start["group"]==done["group"]==judge["group"]
                     and group in ("B","B+","C") and trial["task"]==judge["task"]
-                    and (group!="B+" or (continuous and scoped_ok))
+                    and decisions_ok and (group!="B+" or (continuous and scoped_ok))
                     and (group!="C" or (not types["ax.observe"] and not ax_returns and not recalled and
                                         all(c["name"]!="observe" for c in calls)))
                     and notes_ok and valid_recovery and (not continuous or (not lockstep and aligned and
@@ -371,6 +383,10 @@ def score(path):
         else:
             row["status"]="unverified_write"
         row["completed"] = row["verified"] and row["disk_match"]
+        # Keep no-call and transport failures in the assigned-arm denominator.
+        # Only attribute an outcome to a ranker if decisions actually arrived.
+        row["ranker_exercised"] = bool(ranker and results and decisions_ok and not misses)
+        row["ranked_file_verified"] = bool(row["ranker_exercised"] and row["verified"] and row["disk_at_rescore"])
         if row["write_window_match"] is not None:
             row["write_window_match"] &= row["verified"]
     except (OSError,KeyError,TypeError,ValueError,IndexError,AttributeError) as exc:
@@ -381,8 +397,12 @@ def score(path):
 def summarize(rows):
     groups=defaultdict(list)
     for row in rows:
-        groups[(row["group"],row["task"],row.get("wav"),row.get("build"))].append(row)
-    return [dict(group=group, task=task, wav=wav, build=build, n=len(samples),
+        groups[(row["group"],row.get("ranker"),row["task"],row.get("wav"),row.get("build"))].append(row)
+    return [dict(group=group, ranker=ranker, task=task, wav=wav, build=build, n=len(samples),
+                 decisions=sum(r.get("decisions",0) for r in samples),
+                 decision_errors=sum(r.get("decision_errors",0) for r in samples),
+                 trials_with_decision=sum(bool(r.get("decisions")) for r in samples),
+                 ranked_file_verified=sum(bool(r.get("ranked_file_verified")) for r in samples),
                  verified=sum(r["verified"] for r in samples), statuses=Counter(r["status"] for r in samples),
                  verified_without_finish=sum(bool(r["verified"] and not r.get("finish_requested")) for r in samples),
                  verified_on_disk=sum(bool(r["verified"] and r.get("disk_match")) for r in samples),
@@ -405,7 +425,7 @@ def summarize(rows):
                  ax_returns=sum(r.get("ax_returns",0) for r in samples),
                  bridge_delta=sum(r["bridge_delta"] for r in samples)
                  if all(r.get("bridge_delta") is not None for r in samples) else None)
-            for (group,task,wav,build), samples in groups.items()]
+            for (group,ranker,task,wav,build), samples in groups.items()]
 
 
 if __name__=="__main__":

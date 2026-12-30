@@ -282,3 +282,16 @@ class PixelScoreTests(unittest.TestCase):
         r = next(e for e in self.events if e["type"]=="tool_result")
         r["result"]["memory"]={"notes":["host supplied"]}
         self.assertFalse(self.score()["verified"])
+
+
+class DecisionGroups(unittest.TestCase):
+    def test_rankers_never_pool_or_claim_unexercised_trials(self):
+        base = dict(group="B+", task="three", verified=False, status="no_call")
+        rows = [base, dict(base, ranker="glide", decision_errors=1),
+                dict(base, ranker="bison", decisions=1, ranked_file_verified=True, verified=True)]
+        by_arm = {r["ranker"]: r for r in module["summarize"](rows)}
+        self.assertEqual(set(by_arm), {None, "glide", "bison"})
+        self.assertEqual(by_arm["glide"]["trials_with_decision"], 0)
+        self.assertEqual(by_arm["glide"]["decision_errors"], 1)
+        self.assertEqual(by_arm["glide"]["ranked_file_verified"], 0)
+        self.assertEqual(by_arm["bison"]["ranked_file_verified"], 1)

@@ -32,7 +32,7 @@ function progress(targets,visited,current){
 
 // Targets are host-granted window aliases, never task steps. No access
 // to the judge, instruction transcript, file contents or an extra planner.
-async function createScoped({root,targets,note,signal,sample,session=nativeSession(root)}){
+async function createScoped({root,targets,note,signal,sample,rank,session=nativeSession(root)}){
   const recovery=new Recovery(),feedback=new ActionFeedback(),views=new Map();
   const names=Object.keys(targets);
   const alias=scope=>names.find(k=>targets[k].scope===scope);
@@ -144,7 +144,13 @@ async function createScoped({root,targets,note,signal,sample,session=nativeSessi
     const view=remember(dest,row);
     const repeated=recovery.record(before,key,JSON.stringify([previous.stamp,views.get(dest)]));
     note('memory.update',{changed:first.stamp!==previous.stamp,warning:repeated,edited:!!written});
-    return receipt(id,name,view,name!=='focus'||origin!==dest,repeated?'刚才的操作已重复，请核对进度并改用其他操作。':undefined);
+    const result=receipt(id,name,view,name!=='focus'||origin!==dest,repeated?'刚才的操作已重复，请核对进度并改用其他操作。':undefined);
+    if(rank&&!written&&!repeated){
+      const hint=await rank(require('./ranker.cjs').routes(targets,views,dest),signal);
+      check(previous);
+      if(hint)result.request='下一步建议：'+hint+'以用户指令为准。'+result.request;
+    }
+    return result;
   }};
   const pc=await createComputer({root,targets,note,profile,async invoke(base,request,abort){
     const pin=Object.values(targets).find(t=>t.path===request.path)?.pin;

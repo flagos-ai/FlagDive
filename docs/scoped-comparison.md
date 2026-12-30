@@ -142,3 +142,27 @@ The Mac mini ran native Finder, Safari and TextEdit. MiniCPM-o 5.5 received live
 For each fresh output directory run `node scripts/smoke-pixels.cjs --recover --auditDisk --task TASK --group ARM --wav WAV --out NEW_DIR`. Use `three` or `excerpt` for TASK. Archive the counters, playback hash, binary and source hashes before the next attempt. Run `python3 -B scripts/score-pixels.py` with the attempt directories and inspect `completed`, `disk_at_judge`, `disk_after_blur` and `verified`. Keep original paths, fixture contents, wire identifiers and recordings private.
 
 This batch excludes six development probes, earlier two-arm runs and all synthetic parameter tests. No published Skydive comparison or live microphone measurement is implied.
+
+## Optional private decision experiment
+
+The B+ baseline has no decision service. For an experimental arm, pass
+`--ranker bison` or `--ranker glide` together with `--decisionSocket /absolute/private/decision.sock`
+to the B+ runner. The socket must be supplied by a trusted local worker or
+a private relay. There is no public API fallback or model dependency in Pi.
+
+After a successful non-writing observation, the controller offers a choice
+among permitted routes. The worker receives one newline-delimited JSON object
+with a random `id`, the requested `model`, a `state` containing foreground and
+seen aliases and a text-presence flag, and a `criteria` map. Use non-sensitive
+aliases. The response must echo `id` and `model`, choose one key in `choice`
+and provide a nonnegative `inference_ms`. The deadline is two seconds.
+Only a locally constructed hint can enter the current receipt. MiniCPM-o
+still has to issue the action and supply its arguments. These hints cannot
+help before the first successful observation. Pi retains all write checks.
+
+Keep no-call trials and decision service misses in each assigned arm.
+Report service coverage, observed inference and round-trip times, and
+verified files on runs with decisions separately. A timeout leaves the
+original B+ response in place. A change of foreground invalidates the
+pending suggestion. This interface alone provides no evidence of model
+quality or desktop completion.

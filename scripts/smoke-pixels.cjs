@@ -15,11 +15,16 @@ const binary=path.resolve(__dirname,'../.build/SurfaceRTC');
 const digest=value=>createHash('sha256').update(value).digest('hex');
 
 async function main(){
-  const {values:{out,wav,group,task,recover,auditDisk}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
+  const {values:{out,wav,group,task,recover,auditDisk,ranker,decisionSocket}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
+    ranker:{type:'string'},decisionSocket:{type:'string'},
     group:{type:'string'},task:{type:'string'},recover:{type:'boolean'},auditDisk:{type:'boolean'}}});
   if(!out||!wav||!['B','B+','C'].includes(group)||!['file','excerpt','three'].includes(task))
     throw Error('Use --out NEW_DIR --wav FILE --group B|B+|C --task file|excerpt|three [--recover] [--auditDisk]');
   const audio=fs.readFileSync(wav);
+  if(ranker!==undefined||decisionSocket!==undefined){
+    if(group!=='B+'||!['bison','glide'].includes(ranker)||!decisionSocket||!path.isAbsolute(decisionSocket)
+       ||!fs.lstatSync(decisionSocket).isSocket())throw Error('Use B+ with --ranker bison|glide --decisionSocket /path/to/socket');
+  }
   require('../FlagDive/solo/presentation.cjs').wavPCM(audio);
   process.umask(0o077);fs.mkdirSync(out);
   const root=fs.realpathSync(out),tag=randomBytes(5).toString('hex');
@@ -76,14 +81,14 @@ async function main(){
     return r;
   }
   try{
-    note('trial',{task,group,wav_sha256:digest(audio)});
+    note('trial',{task,group,ranker,wav_sha256:digest(audio)});
     const observe=group==='B'?async kind=>{
       const row=await read(kind);
       note('ax.observe',{kind});
       return row.elements.filter(e=>e.text||e.editable).map(e=>({role:e.role,text:e.text,editable:e.editable}));
     }:undefined;
     const granted=scope=>({...targets[scope],scope,pin:grants.find(g=>g.kind===scope)});
-    const scoped=group==='B+'?{root,targets:{
+    const scoped=group==='B+'?{root,rank:ranker&&require('../FlagDive/plugins/computer/ranker.cjs').createRanker(ranker,decisionSocket,note),targets:{
       finder:{...granted('finder'),...(grants.some(g=>g.kind==='source')?{openText:[file]}:{})},
       ...(grants.some(g=>g.kind==='page')?{safari:granted('page')}:{}),
       textedit:{...granted('draft'),write:true,initial:''}
