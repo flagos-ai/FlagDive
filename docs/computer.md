@@ -4,6 +4,8 @@ The [computer plugin](../FlagDive/plugins/computer/index.cjs) is an experimental
 
 Build the helpers with `scripts/build-media.sh` after installing dependencies as described in [setup](setup.md). The helper requires macOS Accessibility access. Use an isolated test account and a new output directory. The smoke check launches apps, changes focus, selects a test item in offline mode and edits a new document. It leaves the windows open. The verifier checks the editor value in memory. Saving and reopening the draft are outside this check.
 
+For the separate real-window B/C comparison, see [pixel-only and hybrid input](pixels.md).
+
 ## Check the native implementation without a model
 
 ```sh

@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build
 flags=(-parse-as-library -swift-version 5 -target arm64-apple-macosx15.0 -O)
-swiftc "${flags[@]}" -D RTC FlagDive/solo/{Surface,WindowStream,H264}.swift -o .build/SurfaceRTC
+swiftc "${flags[@]}" -D RTC FlagDive/solo/{Surface,WindowStream,PixelWindow,H264}.swift third_party/deepseek-harness/cua-macos/{DesktopInputActivity,SystemPointerInput}.swift -o .build/SurfaceRTC
 swiftc "${flags[@]}" FlagDive/Transcribe.swift -o .build/LocalSpeech
 swiftc "${flags[@]}" FlagDive/solo/ApplicationCommand.swift -o .build/ApplicationCommand
 swiftc "${flags[@]}" -module-name FlagDiveAX FlagDive/solo/Accessibility.swift \

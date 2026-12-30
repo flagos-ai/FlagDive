@@ -190,6 +190,18 @@ struct Check {
         _ = CGMainDisplayID()
         _ = NSApplication.shared
         #if RTC
+        if paths.count==2 && paths[0]=="--pixel-input" {
+            do {try PixelWindow.perform(paths[1]);print("{}")}
+            catch {print(error);exit(1)}
+            return
+        }
+        if paths.count==3 && paths[0]=="--bind-pixels" {
+            do {
+                let grant=try PixelWindow.bind(paths[1],paths[2])
+                FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:grant))
+            } catch {print(error);exit(1)}
+            return
+        }
         if presentation && ["--inspect","--fullscreen","--snapshot"].contains(paths[2]) {
             do {
                 guard AXIsProcessTrusted() && CGPreflightScreenCaptureAccess() else {throw GuardError.permission}

@@ -1,0 +1,89 @@
+#!/usr/bin/env node
+'use strict';
+// The fixture creator and post-session judge are the sole holders of the
+// random values. The C controller receives only a video grant and audio.
+const fs=require('node:fs');
+const path=require('node:path');
+const {randomInt,randomBytes,createHash}=require('node:crypto');
+const {execFileSync}=require('node:child_process');
+const {parseArgs}=require('node:util');
+const {setTimeout:wait}=require('node:timers/promises');
+const {runPixels}=require('../FlagDive/plugins/computer/pixels.cjs');
+const {createComputer}=require('../FlagDive/plugins/computer/index.cjs');
+const binary=path.resolve(__dirname,'../.build/SurfaceRTC');
+const digest=value=>createHash('sha256').update(value).digest('hex');
+
+async function main(){
+  const {values:{out,wav,group,task}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
+    group:{type:'string'},task:{type:'string'}}});
+  if(!out||!wav||!['B','C'].includes(group)||!['file','excerpt','three'].includes(task))
+    throw Error('Use --out NEW_DIR --wav FILE --group B|C --task file|excerpt|three');
+  const audio=fs.readFileSync(wav);
+  process.umask(0o077);fs.mkdirSync(out);
+  const root=fs.realpathSync(out),tag=randomBytes(5).toString('hex');
+  const draft=path.join(root,'Draft-'+tag+'.txt'),folder=path.join(root,'Inputs-'+tag);
+  const file='Sample-'+randomInt(1000,10000)+'.txt',source=path.join(folder,file);
+  const code=String(randomInt(100000,1000000)),label='Note-'+randomInt(1000,10000);
+  const page=path.join(root,'Web-'+tag+'.html'),title='Web-'+tag;
+  const manifest=path.join(root,'grants.json');
+  const targets={draft:{app:'com.apple.TextEdit',path:draft},finder:{app:'com.apple.finder',path:folder},
+    source:{app:'com.apple.TextEdit',path:source},page:{app:'com.apple.Safari',path:page}};
+  fs.mkdirSync(folder);fs.writeFileSync(draft,'');
+  const lines=['订单号：'+randomInt(1000000,10000000),'有效期：'+randomInt(10,90)+'天'];
+  lines.splice(randomInt(3),0,'领取码：'+code);
+  fs.writeFileSync(source,task==='excerpt'?lines.join('\n'):'Test fixture\n');
+  if(task==='three')fs.writeFileSync(page,'<!doctype html><meta charset=utf-8><title>'+title+
+    '</title><p style="margin:180px 60px;font-size:28px">'+label+'</p>');
+  const grants=[];
+  async function open(kind){
+    const t=targets[kind];
+    execFileSync('/usr/bin/open',['-b',t.app,t.path],{timeout:6000});
+    for(let i=0;i<10;i++){
+      await wait(270);
+      try{
+        const g=JSON.parse(execFileSync(binary,['--bind-pixels',kind,kind==='page'?title:path.basename(t.path)],
+          {timeout:2500,stdio:['ignore','pipe','ignore']}));
+        grants.push(g);return g;
+      }catch{}
+    }
+    throw Error('Cannot bind isolated '+kind+' window');
+  }
+  const draftGrant=await open('draft');
+  if(task==='excerpt')grants.push({kind:'source',pid:draftGrant.pid,titleHash:digest(file)});
+  if(task==='three')await open('page');
+  await open('finder');
+  fs.writeFileSync(manifest,JSON.stringify(grants),{flag:'wx'});
+  const start=performance.now();
+  const note=(type,data)=>fs.appendFileSync(path.join(root,'events.jsonl'),JSON.stringify({type,...data,
+    ms:Math.round(performance.now()-start)})+'\n');
+  const controller=new AbortController();
+  const stop=()=>controller.abort();
+  const timer=setInterval(()=>{if(fs.existsSync(path.join(root,'stop')))stop()},60);
+  process.once('SIGINT',stop);
+  let result,serial=0;
+  async function read(kind){
+    const observer=await createComputer({root,targets:{[kind]:targets[kind]}});
+    const r=await observer.dispatch({id:'audit-'+(++serial),model:'read-only',generation:observer.generation,
+      name:'readback',args:{target:kind}});
+    if(!r.front)throw Error('Background');
+    return r;
+  }
+  try{
+    note('trial',{task,group,wav_sha256:digest(audio)});
+    const observe=group==='B'?async kind=>{
+      const row=await read(kind);
+      note('ax.observe',{kind});
+      return row.elements.filter(e=>e.text||e.editable).map(e=>({role:e.role,text:e.text,editable:e.editable}));
+    }:undefined;
+    result=await runPixels({manifest,observe,wav:audio,note,signal:controller.signal});
+  }finally{clearInterval(timer);process.off('SIGINT',stop)}
+  // No judge values are returned to any model, even on failure.
+  const expected=task==='file'?file:task==='three'?file+' '+label:code;
+  let value,blocked=false;
+  try{value=(await read('draft')).text}catch{blocked=true}
+  const judge={group,task,matched:value===expected,blocked,empty:value==='',expected,actual:value,
+    verified:value===expected&&result.stats.errors===0&&!controller.signal.aborted};
+  note('judge',judge);console.log(JSON.stringify({...result,...judge}));
+  if(!judge.verified)process.exitCode=1;
+}
+main().catch(e=>{console.error(e.message);process.exitCode=1});

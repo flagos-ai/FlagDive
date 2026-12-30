@@ -1,0 +1,38 @@
+# Real-window computer benchmark
+
+This macOS experiment measures the difference between a model that can only see window pixels (C) and one also offered a scoped AX observation (B). Both use the same MiniCPM-o 5.5 Realtime session, Pi tool dispatcher, local keyboard and pointer backend, and prerecorded 16 kHz PCM16 mono instruction. There is no transcript, M4 planner, OCR, DOM, scripted solution or model retry. B can request visible text through `observe`. Count actual AX reads separately. Opening a fixture and the post-session judge do not count as model actions.
+
+## Isolation and prerequisites
+
+Build the helpers and configure the private gateway as in [setup](setup.md). The tests change foreground windows and may move the pointer. Use a dedicated macOS test account on a single display with Screen Recording and Accessibility authorized. Close unrelated windows and dismiss notifications. Use Finder list view with filename extensions visible. Check the privacy margins on this machine before sending frames to a model. Do not use a desktop with sensitive windows. Stop the test with Ctrl+C or create a `stop` file in the run directory. The benchmark leaves test files and windows in place for inspection.
+
+The fixture creator opens new documents, pins WindowServer IDs and owners, and stores exact title digests in a private manifest. The source document may be opened later by the model. Its title must match the host's grant. ScreenCaptureKit includes a single permitted foreground window on the main display and clips it to fixed margins. Those margins are specific to the tested layout. The model never receives the manifest or an annotated screenshot. A transition to an unrecognized window is masked. Continued masking closes the session. Only a new isolated draft accepts text. Pointer actions check the actual hit window with AppKit and use a [DSH-derived event factory](../third_party/deepseek-harness/README.md). Global shortcuts may switch foreground apps. Subsequent input still requires an authorized window. This is a test harness, not an unrestricted desktop agent.
+
+## Reproduction
+
+Record the same instruction once for both conditions. The two original Mandarin tasks are
+
+- `excerpt` — 帮我打开访达文件夹里唯一的文本文件，把里面的领取码摘录到空白文稿里，只写六位数字。
+- `three` — 请把访达文件夹里唯一的文件名和 Safari 网页上的标记一起写进文本编辑。文件名要保留扩展名，放在前面，中间用一个空格隔开。只写这两项。
+
+```sh
+mkdir -p experiments
+run="$PWD/experiments/vision-$(date +%s)"
+mkdir "$run"
+for n in 1 2 3 4 5; do
+  for group in C B; do
+    node scripts/smoke-pixels.cjs --group "$group" --task excerpt \
+      --wav "$HOME/excerpt.wav" --out "$run/$group$n"
+  done
+done
+python3 -B scripts/score-pixels.py "$run"/[BC][1-5]
+```
+
+Keep all failed runs. Change the task and WAV together for the second comparison. The scripts retain synthetic labels, tool calls, speech replies and timing data locally. Do not commit raw logs. The scorer uses the generated fixtures to check the independent judge. If measuring a separate local bridge, record its before/after counters using the [AX scoring convention](computer.md). Missing counters are reported as unknown.
+
+## Interpreting evidence
+
+- VideoToolbox encodes real window frames as H.264. The WebRTC gateway acknowledges a decoded frame per scheduled slot. The Realtime endpoint separately acknowledges image inputs. Count masked, repeated and accepted slots separately. A changing capture serial is insufficient evidence of a visible action.
+- First window change is the first received unmasked slot from a different authorized window after a submitted input. It includes capture, transport and sampling. Frame age measures local capture report to returned slot, excluding time in ScreenCaptureKit and model processing. Timings use the scheduled end of the WAV after a one-second lead-in.
+- The controller only reports dispatch. After the model connection closes, the judge reads the foreground draft through AX. A later disk comparison is reported separately. A spoken number, a successful event post or a model finish request cannot establish completion.
+- A/B comparisons also change the task transcript and tool set. Report separately from the older [neutral-video AX checks](computer.md). Microphone trials require a person present and are a separate condition.

@@ -307,7 +307,7 @@ class Desktop(VideoStreamTrack):
             packet.pts = packet.dts = self.count*TICKS
             packet.time_base = Fraction(1, 90000)
             emit(dict(type="rtc.capture", id=self.count, app=data.get("app", "Mask"),
-                      mask_reason=data.get("reason"),
+                      mask_reason=data.get("reason"), stamp=data.get("stamp"),
                       epoch=data.get("epoch", 0), serial=data.get("serial", 0), h264_bytes=size,
                       capture_ms=round(1000*(time.monotonic()-begin))))
             if "vision" in data:

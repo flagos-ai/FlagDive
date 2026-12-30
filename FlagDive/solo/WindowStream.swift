@@ -6,7 +6,7 @@ import ScreenCaptureKit
 import CoreMedia
 import CoreVideo
 
-private final class LatestFrame: NSObject, SCStreamOutput, SCStreamDelegate {
+final class LatestFrame: NSObject, SCStreamOutput, SCStreamDelegate {
     private let lock=NSLock()
     private var serial=0, stopped=false
     private var latest:CVPixelBuffer?
@@ -32,6 +32,7 @@ private final class LatestFrame: NSObject, SCStreamOutput, SCStreamDelegate {
 }
 
 @MainActor final class WindowStream {
+    private let pixels:PixelStream? = Surface.paths[1]=="--pixels" ? PixelStream(Surface.paths[0]) : nil
     private var stream:SCStream?, filter:Surface.Source?, sink:LatestFrame?
     private var epoch=0
     private var pinned:Check?
@@ -41,6 +42,7 @@ private final class LatestFrame: NSObject, SCStreamOutput, SCStreamDelegate {
     private let background=CGColor(gray:0.15,alpha:1)
     private let queue=DispatchQueue(label:"FlagDive.WindowStream",qos:.userInteractive)
     private func clear() async {
+        await pixels?.clear()
         let old=stream
         stream=nil;filter=nil;sink=nil;pinned=nil
         emptyFrames=0
@@ -68,6 +70,7 @@ private final class LatestFrame: NSObject, SCStreamOutput, SCStreamDelegate {
         epoch+=1;stream=next;sink=output;filter=src;pinned=c
     }
     private func read() async throws -> ([String:Any],CVPixelBuffer?) {
+        if let pixels {return try await pixels.read()}
         guard AXIsProcessTrusted(),CGPreflightScreenCaptureAccess() else {throw GuardError.permission}
         let c:Check
         if Surface.presentation,let pinned,let filter {
