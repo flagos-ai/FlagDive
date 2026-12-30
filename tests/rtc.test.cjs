@@ -64,3 +64,29 @@ test('a neutral transition frame cannot unlock a tool',()=>{
   t.handle(slot);
   assert.throws(()=>t.handle(slot),/late RTC frame/);
 });
+
+test('pixel traces correlate server failures, receipts and outputs without replaying summaries',()=>{
+  const log=[],calls=[];
+  const s=new Realtime({scope:'pixels',tools:[{name:'click'}],
+    emit:(type,data)=>log.push({type,...data}),onCall:(...a)=>calls.push(a)});
+  s.state='ready';s.sessionId='local-test-id';
+  s.event({type:'response.done',event_id:'summary',response:{id:'turn',status:'completed',
+    output:[{type:'function_call',name:'click',arguments:'private text'}]}});
+  assert.deepEqual(log[0].output_types,['function_call']);
+  assert.equal(log[0].session_id,'local-test-id');
+  assert.ok(log[0].unix_ms>0);
+  assert.equal(calls.length,0);
+  assert.throws(()=>s.event({type:'error',event_id:'bad',error:{code:'invalid_function_call',
+    message:'private text'}}),/invalid_function_call/);
+  assert.equal(log[1].event_id,'bad');
+  assert.equal(log[1].error_code,'invalid_function_call');
+  assert.equal(JSON.stringify(log).includes('private text'),false);
+  s.respond=()=>true;
+  s.event({type:'response.function_call_arguments.done',event_id:'malformed',name:'click',
+    arguments:'private text',call_id:'one'});
+  assert.equal(log.at(-1).type,'argument.rejected');
+  assert.equal(calls.length,0);
+  s.event({type:'response.function_call_arguments.done',event_id:'parsed',name:'click',
+    arguments:'{"x":50,"y":10}',call_id:'two'});
+  assert.equal(calls.length,1);
+});

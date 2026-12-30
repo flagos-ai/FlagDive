@@ -14,6 +14,7 @@ class Realtime {
      scope==='computer'?['observe','focus','readback','click','type','replace','open_text','request_plan']:
      scope==='live-presentation'?[...presentation,'edit_keynote','add_slide','replace_text']:null;
    ensure(allowed&&(transport?[1,5,10]:[1,5]).includes(hz)&&Array.isArray(tools)&&tools.every(t=>allowed.includes(t.name)),'invalid policy');
+   this.audit=scope==='pixels';
    this.argumentLimit=scope==='desktop'?512:scope==='computer'?5000:12000;
    Object.assign(this,{tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz,transport});
    this.state='idle';
@@ -41,6 +42,20 @@ class Realtime {
  event(e){
    if(this.state==='closed')return;
    const s=e.session,t=e.type;
+   // Local correlation only. Never execute a transcript, a partial argument
+   // or response.done output. Do not store raw audio, images or error bodies.
+   if(this.audit){
+     if(t==='session.created')this.sessionId=s?.id;
+     if(['session.created','session.updated','session.closed','error','session.error',
+         'response.created','response.done','response.function_call_arguments.done',
+         'conversation.item.added','conversation.item.done'].includes(t)){
+       const output=e.response?.output;
+       this.emit('wire',{kind:t,unix_ms:Date.now(),session_id:this.sessionId,event_id:e.event_id,
+         response_id:e.response_id??e.response?.id,unit:this.units,accepted:this.accepted,
+         call_id:e.call_id??e.item?.call_id,error_code:e.error?.code,status:e.response?.status,
+         output_types:Array.isArray(output)?output.map(x=>x?.type):undefined});
+     }
+   }
    if(t==='error'||t==='session.error')
      throw Error([e.error?.code,e.error?.param,e.error?.message].filter(Boolean).join(' ').slice(0,210)||'server error');
    if(this.state==='connecting'){
@@ -71,7 +86,7 @@ class Realtime {
    }else if(t==='sglang.unit.done'){
      const m=e.sglang.media_time;
      ensure(m.t_start_ms===this.units*1000&&m.duration_ms===1000,'audio clock mismatch');
-     this.emit('unit.done',{index:this.units++,start_ms:m.t_start_ms,images_accepted:this.accepted});
+     this.emit('unit.done',{unit_id:e.unit_id,index:this.units++,start_ms:m.t_start_ms,images_accepted:this.accepted});
      if(this.state!=='closed')this.arm();
    }else if(t==='response.output_audio_transcript.delta'){
      this.onSpeech?.(e);
@@ -89,7 +104,10 @@ class Realtime {
      this.calls.set(id,'waiting');
      let args;
      try{if(typeof e.arguments==='string'&&e.arguments.length<=this.argumentLimit)args=JSON.parse(e.arguments)}catch{}
-     if(!args||typeof args!=='object'||Array.isArray(args)){this.respond(id,{ok:false,reason:'invalid arguments'});return}
+     if(!args||typeof args!=='object'||Array.isArray(args)){
+       if(this.audit)this.emit('argument.rejected',{id,reason:'invalid arguments'});
+       this.respond(id,{ok:false,reason:'invalid arguments'});return
+     }
      this.emit('tool_call',{id,name:e.name,args});
      this.onCall(id,e.name,args);
    }else if((t==='conversation.item.added'||t==='conversation.item.done')&&e.item?.type==='function_call_output'){

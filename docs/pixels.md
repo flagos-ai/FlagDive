@@ -68,3 +68,12 @@ The helper uses balanced Command down/up events for both application and documen
 Use `verified_without_finish` to find correct writes that the model did not explicitly close. A stalled control loop can leave a correct document. Check `verified_on_disk` separately after the application has had time to save. `first_type_ms` measures the first posted text input relative to the end of the recording. It does not clock application persistence.
 
 When the foreground window changes, a new capture stamp must persist across at least 200 ms of capture time. A masked slot resets that interval. A repeated frame does not advance it. A policy denial of text input is remembered for that window stamp for this session, without storing the attempted text in the guard. Repeated writes against it do not reach the native helper. A click or text input that stays in the same window no longer waits for narration to pause.
+
+### Correlating a failed turn with the inference server
+
+Pixel runs emit local `wire` records with a wall clock in milliseconds, session, event, response and call IDs when present, the completed unit count and acknowledged frame count. Search the authorized inference log by session ID and the event time. Keep IDs, original arguments, trial data and logs private. The correlation record only stores response output types. Neither an audio transcript nor a response summary can execute an action.
+
+- A wire `error` with no earlier `response.function_call_arguments.done` places the rejection upstream of Pi. It cannot identify what the model generated.
+- A delivered call followed by `argument.rejected` failed local argument decoding. A Pi or native refusal has its own separate evidence.
+- After `conversation.item.done`, check later unit, frame, response and tool events. An acknowledged result and further speech do not establish another requested action.
+- To distinguish generation from parsing, compare only the matching tool block and parser outcome, including incomplete or aborted blocks across units. A missing raw record is inconclusive. Never convert unstructured text into input or execute a recovered malformed call.
