@@ -4,11 +4,16 @@ const {createComputer}=require('./index.cjs');
 const {nativeSession}=require('./native-session.cjs');
 const {Recovery,ActionFeedback}=require('../../../third_party/desktop-feedback/history.cjs');
 
-function declarations(targets){
+function declarations(targets,direct=false){
   const names=Object.keys(targets);
   const writable=names.filter(k=>targets[k].write);
+  const brief={
+    focus:'直接切到还需要查看的窗口。切换会自动读回并保留当前窗口内容，不必先聚焦当前窗口。',
+    open_text:'要读取文件正文时直接打开。仅一个文件时 id 填 only。',
+    type:'信息已齐时直接填入完整文字。自动切到目标、输入并核验。'
+  };
   const context='窗口已打开：'+names.join('、')+'。指令清楚后直接调用，别口述计划。每次调用一个工具，写入前每个回执都需要你继续决策。';
-  const tool=(name,desc,properties)=>({name,description:desc+context,
+  const tool=(name,desc,properties)=>({name,description:direct?brief[name]+'按语音要求调用工具，不要先说话。':desc+context,
     parameters:{type:'object',properties,required:Object.keys(properties),additionalProperties:false}});
   return [
     tool('focus','切换到指定窗口并观察内容，同时保留当前画面信息。',{target:{type:'string',enum:names}}),
@@ -32,14 +37,15 @@ function progress(targets,visited,current){
 
 // Targets are host-granted window aliases, never task steps. No access
 // to the judge, instruction transcript, file contents or an extra planner.
-async function createScoped({root,targets,note,signal,sample,rank,session=nativeSession(root)}){
+async function createScoped({root,targets,note,signal,sample,rank,direct=false,session=nativeSession(root)}){
+  if(direct&&rank)throw Error('Direct profile cannot use a ranker');
   const recovery=new Recovery(),feedback=new ActionFeedback(),views=new Map();
   const names=Object.keys(targets);
   const alias=scope=>names.find(k=>targets[k].scope===scope);
   const reads=new Map();
   const canRead=(name,args)=>name==='focus'&&Object.hasOwn(targets,args?.target)&&
     targets[args.target].scope===sample()?.frame.app;
-  const tools=declarations(targets);
+  const tools=declarations(targets,direct);
   let unsafe=false,written,previous,lastRows=[];
   function current(){
     signal.throwIfAborted();

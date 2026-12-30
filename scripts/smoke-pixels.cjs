@@ -12,15 +12,19 @@ const {runPixels}=require('../FlagDive/plugins/computer/pixels.cjs');
 const {createComputer}=require('../FlagDive/plugins/computer/index.cjs');
 const {observePersistence}=require('./write-audit.cjs');
 const binary=path.resolve(__dirname,'../.build/SurfaceRTC');
+const teardown=path.join(path.dirname(binary),'CloseTrial');
 const digest=value=>createHash('sha256').update(value).digest('hex');
 
 async function main(){
-  const {values:{out,wav,group,task,recover,auditDisk,ranker,decisionSocket}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
+  const {values:{out,wav,group,task,recover,auditDisk,ranker,decisionSocket,direct}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
+    direct:{type:'boolean'},
     ranker:{type:'string'},decisionSocket:{type:'string'},
     group:{type:'string'},task:{type:'string'},recover:{type:'boolean'},auditDisk:{type:'boolean'}}});
   if(!out||!wav||!['B','B+','C'].includes(group)||!['file','excerpt','three'].includes(task))
     throw Error('Use --out NEW_DIR --wav FILE --group B|B+|C --task file|excerpt|three [--recover] [--auditDisk]');
   const audio=fs.readFileSync(wav);
+  fs.accessSync(teardown,fs.constants.X_OK);
+  if(direct&&(group!=='B+'||ranker!==undefined))throw Error('Use --direct only with unranked B+');
   if(ranker!==undefined||decisionSocket!==undefined){
     if(group!=='B+'||!['bison','glide'].includes(ranker)||!decisionSocket||!path.isAbsolute(decisionSocket)
        ||!fs.lstatSync(decisionSocket).isSocket())throw Error('Use B+ with --ranker bison|glide --decisionSocket /path/to/socket');
@@ -55,6 +59,16 @@ async function main(){
     }
     throw Error('Cannot bind isolated '+kind+' window');
   }
+  try{
+    await runTrial();
+  }finally{
+    // Only these newly created paths. Never save or close the application.
+    const {status,stdout}=require('node:child_process').spawnSync(teardown,[root,tag,file],
+      {encoding:'utf8',timeout:15000});
+    fs.writeFileSync(path.join(root,'cleanup.json'),JSON.stringify({ok:status===0,summary:stdout?.trim()}));
+    if(status!==0)throw Error('Could not verify window cleanup. Stop before opening the next fixture.');
+  }
+  async function runTrial(){
   const draftGrant=await open('draft');
   if(task==='excerpt')grants.push({kind:'source',pid:draftGrant.pid,titleHash:digest(file)});
   if(task==='three')await open('page');
@@ -81,14 +95,14 @@ async function main(){
     return r;
   }
   try{
-    note('trial',{task,group,ranker,wav_sha256:digest(audio)});
+    note('trial',{task,group,ranker,direct,wav_sha256:digest(audio)});
     const observe=group==='B'?async kind=>{
       const row=await read(kind);
       note('ax.observe',{kind});
       return row.elements.filter(e=>e.text||e.editable).map(e=>({role:e.role,text:e.text,editable:e.editable}));
     }:undefined;
     const granted=scope=>({...targets[scope],scope,pin:grants.find(g=>g.kind===scope)});
-    const scoped=group==='B+'?{root,rank:ranker&&require('../FlagDive/plugins/computer/ranker.cjs').createRanker(ranker,decisionSocket,note),targets:{
+    const scoped=group==='B+'?{root,direct,rank:ranker&&require('../FlagDive/plugins/computer/ranker.cjs').createRanker(ranker,decisionSocket,note),targets:{
       finder:{...granted('finder'),...(grants.some(g=>g.kind==='source')?{openText:[file]}:{})},
       ...(grants.some(g=>g.kind==='page')?{safari:granted('page')}:{}),
       textedit:{...granted('draft'),write:true,initial:''}
@@ -115,9 +129,14 @@ async function main(){
     if(judge.verified&&!blocked){
       record.write=await observePersistence({posted:firstWrite,clock,read:matches,signal:controller.signal});
     }
+    // Freeze the disk outcome before any close can cause an autosave.
+    while(firstWrite!=null&&!controller.signal.aborted&&clock()-firstWrite<60000&&
+        fs.readFileSync(draft).length===0)await wait(250);
+    record.beforeClose={exact:matches(),ms:clock()};
     fs.writeFileSync(path.join(root,'disk.json'),JSON.stringify(record),{flag:'wx'});
     if(!record.after)process.exitCode=1;
   }
   if(!judge.verified)process.exitCode=1;
+  }
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1});

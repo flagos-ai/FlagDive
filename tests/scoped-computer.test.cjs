@@ -152,3 +152,14 @@ test('speech-time scope can only read an already active grant',async t=>{
   await assert.rejects(call('c','type',{target:'editor',text:'blocked'}));
   assert.deepEqual(state.log,['readback']);
 });
+
+test('direct prompting changes descriptions only and cannot combine with a ranker',async()=>{
+  const {declarations,createScoped}=require('../FlagDive/plugins/computer/scoped.cjs');
+  const targets={documents:{openText:['private.md']},blank:{write:true}};
+  const plain=declarations(targets),direct=declarations(targets,true);
+  const schema=({name,parameters})=>({name,parameters});
+  assert.deepEqual(plain.map(schema),direct.map(schema));
+  assert.ok(direct.every((d,i)=>d.description.length<plain[i].description.length));
+  assert.doesNotMatch(JSON.stringify(direct),/private\.md/);
+  await assert.rejects(createScoped({targets,direct:true,rank:async()=>{},session:{}}),/cannot use a ranker/);
+});

@@ -13,3 +13,4 @@ swiftc "${flags[@]}" FlagDive/Activity.swift -o .build/Activity
 swiftc "${flags[@]}" FlagDive/VoiceBar.swift -o .build/VoiceBar
 swiftc "${flags[@]}" FlagDive/{AudioIO,VoiceIO}.swift -o .build/VoiceIO
 swiftc -O FlagDive/solo/ReadRows.swift -o .build/read-rows
+swiftc -O scripts/CloseTrial.swift -o .build/CloseTrial

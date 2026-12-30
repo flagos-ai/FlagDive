@@ -166,3 +166,30 @@ verified files on runs with decisions separately. A timeout leaves the
 original B+ response in place. A change of foreground invalidates the
 pending suggestion. This interface alone provides no evidence of model
 quality or desktop completion.
+
+### Window ownership and the final score
+
+Run `bash scripts/build-media.sh` after updating. The real-window runner now
+requires the macOS CloseTrial helper. Each attempt owns a new directory, a
+randomly named input folder, the files it just created and, if needed, a
+local Safari page. Use an unlocked test desktop. Leave other work outside
+the test directories. Do not close apps, save on the agent's behalf or send
+a global close shortcut between attempts.
+
+The judge reads the editor after disconnection and records the existing
+1.5-second and 20-second checks. For a posted input that has not yet
+persisted, it can observe the empty file up to 60 seconds from the first
+write. It records a final byte comparison in `disk.json` before closing anything.
+A late file must still match on rescore. Teardown cannot upgrade a miss.
+Controller latency excludes this post-run observation.
+
+The helper checks document URLs and saved text, the exact Finder child
+path, and the current Safari page URL and tab. It does not issue a save.
+It leaves ambiguous or changed targets alone. Before starting another
+attempt, require `cleanup.json` with `ok` true. An interrupted run or a
+missing record requires inspection. Keep the files as evidence.
+
+An extra unranked `--group B+ --direct` arm tests shorter tool descriptions
+explaining that switching preserves the current view. It uses the same
+grants and action checks, and cannot be combined with a decision service.
+Compare it separately from regular B+ and either ranked arm.

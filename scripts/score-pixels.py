@@ -169,6 +169,7 @@ def score(path):
             row["build"] = hashlib.sha256("\n".join(hashes).encode()).hexdigest()
         group = trial["group"]
         ranker = trial.get("ranker")
+        row["direct"] = trial.get("direct", False)
         requests, results, misses = (types["decision."+k] for k in ("start", "result", "unavailable"))
         responses = sorted(results+misses, key=lambda e: e["_order"])
         def valid_time(value):
@@ -329,6 +330,9 @@ def score(path):
         if audit.is_file():
             disk = json.loads(audit.read_text())
             row.update(disk_at_judge=disk["before"], disk_after_blur=disk["after"])
+            if "beforeClose" in disk:
+                row["before_close"] = disk["beforeClose"]["exact"] is True
+                row["disk_match"] &= row["before_close"]
             if "write" in disk:
                 stamp = disk["write"]
                 matched = stamp.get("exactAt")
@@ -345,6 +349,7 @@ def score(path):
                     and start["m4"] is False and done["plannerRequests"]==0 and row["bridge_delta"] in (0,None)
                     and trial["group"]==start["group"]==done["group"]==judge["group"]
                     and group in ("B","B+","C") and trial["task"]==judge["task"]
+                    and (not row["direct"] or (group=="B+" and ranker is None))
                     and decisions_ok and (group!="B+" or (continuous and scoped_ok))
                     and (group!="C" or (not types["ax.observe"] and not ax_returns and not recalled and
                                         all(c["name"]!="observe" for c in calls)))
@@ -390,7 +395,8 @@ def score(path):
         # Keep no-call and transport failures in the assigned-arm denominator.
         # Only attribute an outcome to a ranker if decisions actually arrived.
         row["ranker_exercised"] = bool(ranker and results and decisions_ok and not misses)
-        row["ranked_file_verified"] = bool(row["ranker_exercised"] and row["verified"] and row["disk_at_rescore"])
+        row["final_file_verified"] = bool(row["verified"] and row["disk_at_rescore"] and row.get("before_close", True))
+        row["ranked_file_verified"] = row["ranker_exercised"] and row["final_file_verified"]
         if row["write_window_match"] is not None:
             row["write_window_match"] &= row["verified"]
     except (OSError,KeyError,TypeError,ValueError,IndexError,AttributeError) as exc:
@@ -401,8 +407,8 @@ def score(path):
 def summarize(rows):
     groups=defaultdict(list)
     for row in rows:
-        groups[(row["group"],row.get("ranker"),row["task"],row.get("wav"),row.get("build"))].append(row)
-    return [dict(group=group, ranker=ranker, task=task, wav=wav, build=build, n=len(samples),
+        groups[(row["group"],row.get("ranker"),row.get("direct",False),row["task"],row.get("wav"),row.get("build"))].append(row)
+    return [dict(group=group, ranker=ranker, direct=direct, task=task, wav=wav, build=build, n=len(samples),
                  decisions=sum(r.get("decisions",0) for r in samples),
                  decision_errors=sum(r.get("decision_errors",0) for r in samples),
                  trials_with_decision=sum(bool(r.get("decisions")) for r in samples),
@@ -410,7 +416,7 @@ def summarize(rows):
                  verified=sum(r["verified"] for r in samples), statuses=Counter(r["status"] for r in samples),
                  verified_without_finish=sum(bool(r["verified"] and not r.get("finish_requested")) for r in samples),
                  verified_on_disk=sum(bool(r["verified"] and r.get("disk_match")) for r in samples),
-                 exact_at_rescore=sum(bool(r["verified"] and r.get("disk_at_rescore")) for r in samples),
+                 exact_at_rescore=sum(bool(r.get("final_file_verified")) for r in samples),
                  observed_by_20s=sum(r.get("write_window_match") is True for r in samples),
                  write_windows=sum(r.get("write_window_match") is not None for r in samples),
                  first_pass=sum(bool(r.get("completed") and not r.get("replayed")) for r in samples),
@@ -429,7 +435,7 @@ def summarize(rows):
                  ax_returns=sum(r.get("ax_returns",0) for r in samples),
                  bridge_delta=sum(r["bridge_delta"] for r in samples)
                  if all(r.get("bridge_delta") is not None for r in samples) else None)
-            for (group,ranker,task,wav,build), samples in groups.items()]
+            for (group,ranker,direct,task,wav,build), samples in groups.items()]
 
 
 if __name__=="__main__":

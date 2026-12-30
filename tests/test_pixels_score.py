@@ -71,6 +71,16 @@ class PixelScoreTests(unittest.TestCase):
         self.events[-1]["actual"]="000000"
         self.assertFalse(self.score()["verified"])
 
+    def test_close_cannot_upgrade_a_missing_preclose_file(self):
+        (self.root/"Draft-new.txt").write_text("472031")
+        audit = self.root/"disk.json"
+        for exact in (False, True):
+            audit.write_text(json.dumps(dict(before=False,after=False,beforeClose=dict(exact=exact))))
+            result = self.score()
+            self.assertTrue(result["disk_at_rescore"])
+            self.assertFalse(result["completed"])
+            self.assertEqual(result["final_file_verified"],exact)
+
     def test_neutral_video_wrong_group_and_hidden_assistance_are_ineligible(self):
         for index, key, value in [(1,"capture","test"), (2,"transcript",True), (-1,"group","B"),
                                   (-2,"plannerRequests",1), (3,"stamp",None)]:
