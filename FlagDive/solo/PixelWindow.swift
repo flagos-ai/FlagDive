@@ -194,6 +194,41 @@ extension PixelWindow {
                 Thread.sleep(forTimeInterval:0.035)
             }
         }
+        // Flags on a synthesized key alone can leave Command latched.
+        // Balance every chord, including intra-app window switching.
+        func chord(_ code:CGKeyCode,count:Int=1) throws {
+            guard let command=CGEvent(keyboardEventSource:source,virtualKey:55,keyDown:true),
+                  let release=CGEvent(keyboardEventSource:source,virtualKey:55,keyDown:false)
+                else {throw GuardError.changed}
+            command.flags = .maskCommand
+            release.flags=[]
+            guard !CGEventSource.keyState(.combinedSessionState,key:55),
+                  !CGEventSource.keyState(.combinedSessionState,key:code) else {throw GuardError.notFocused}
+            try checkInput()
+            func held() -> Bool {
+                CGEventSource.keyState(.combinedSessionState,key:55) ||
+                CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand)
+            }
+            func lift() {
+                // A prebuilt key-up predates the intervening key events.
+                // Give it a fresh Quartz timestamp at the point of posting.
+                release.timestamp=DispatchTime.now().uptimeNanoseconds
+                release.flags=[]
+                release.post(tap:.cghidEventTap)
+                Thread.sleep(forTimeInterval:0.08)
+            }
+            do {
+                command.timestamp=DispatchTime.now().uptimeNanoseconds
+                command.post(tap:.cghidEventTap)
+                defer {
+                    lift()
+                    if held() {lift()}
+                }
+                Thread.sleep(forTimeInterval:0.035)
+                for _ in 0..<count {try key(code,.maskCommand)}
+            }
+            guard !held() else {throw GuardError.notFocused}
+        }
         switch cmd.action {
         case "preflight": return
         case "type":
@@ -209,42 +244,12 @@ extension PixelWindow {
                 // enumerate or choose an application on behalf of the model.
                 let count=cmd.key=="cmd+tab" ? 1 : 2
                 guard Set(grants.map(\.pid)).count>count else {throw DeniedBeforeInput()}
-                guard let command=CGEvent(keyboardEventSource:source,virtualKey:55,keyDown:true),
-                      let release=CGEvent(keyboardEventSource:source,virtualKey:55,keyDown:false)
-                    else {throw GuardError.changed}
-                command.flags = .maskCommand
-                release.flags=[]
-                guard !CGEventSource.keyState(.combinedSessionState,key:55),
-                      !CGEventSource.keyState(.combinedSessionState,key:48) else {throw GuardError.notFocused}
-                try checkInput()
-                func held() -> Bool {
-                    CGEventSource.keyState(.combinedSessionState,key:55) ||
-                    CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand)
-                }
-                func lift() {
-                    // A prebuilt key-up predates the intervening Tab events.
-                    // Give it a fresh Quartz timestamp at the point of posting.
-                    release.timestamp=DispatchTime.now().uptimeNanoseconds
-                    release.flags=[]
-                    release.post(tap:.cghidEventTap)
-                    Thread.sleep(forTimeInterval:0.08)
-                }
-                do {
-                    command.timestamp=DispatchTime.now().uptimeNanoseconds
-                    command.post(tap:.cghidEventTap)
-                    defer {
-                        lift()
-                        if held() {lift()}
-                    }
-                    Thread.sleep(forTimeInterval:0.035)
-                    for _ in 0..<count {try key(48,.maskCommand)}
-                }
-                guard !held() else {throw GuardError.notFocused}
+                try chord(48,count:count)
             case "cmd+backtick" where ["source","draft"].contains(win.kind):
-                try key(50,.maskCommand)
-            case "cmd+a" where win.kind=="draft":try key(0,.maskCommand)
+                try chord(50)
+            case "cmd+a" where win.kind=="draft":try chord(0)
             case "backspace" where win.kind=="draft":try key(51)
-            case "cmd+z" where win.kind=="draft":try key(6,.maskCommand)
+            case "cmd+z" where win.kind=="draft":try chord(6)
             default:throw DeniedBeforeInput()
             }
         case "click","double_click","scroll":

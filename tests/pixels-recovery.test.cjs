@@ -74,3 +74,16 @@ test('speaking, repeated refusals and a late call never cross the dispatch limit
   assert.equal(f.commands.length,3);
   assert.equal(f.replies.at(-1).r.ok,false);
 });
+
+test('out-of-range coordinates return bounds without a suggested point or a native post',async t=>{
+  const f=await setup(t,{code:77},'not-posted');
+  await f.call('bad','double_click',{x:10000,y:10000});
+  assert.equal(f.commands.length,0);
+  assert.equal(f.replies[0].r.posted,false);
+  assert.match(f.replies[0].r.reason,/0 到 1000/);
+  assert.equal(f.replies[0].r.elements,undefined);
+  await f.call('retry','double_click',{x:0,y:1000});
+  assert.equal(f.commands.length,1);
+  assert.equal(f.commands[0].x,0);
+  assert.equal(f.commands[0].y,1000);
+});
