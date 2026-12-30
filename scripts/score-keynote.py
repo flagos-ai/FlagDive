@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import sys
+import unicodedata
 import zipfile
 import zlib
 from collections import Counter, defaultdict
@@ -49,7 +50,25 @@ def process_usage(path):
 
 def pages_from_call(call):
     """Use only the accepted call as the reference, never a spoken reply."""
-    rows = re.split(r"[;；\r\n]+", call["args"]["slides"])
+    raw = call["args"]["slides"]
+    rows = re.split(r"[;；\r\n]+", raw)
+    if len(rows) == 1 and raw.count("|") >= 5:
+        # Same restricted fallback as the native plugin. Do not synthesize a
+        # missing title, body or layout, or try to align partial triples.
+        fields = raw.split("|")
+        if (len(fields) % 3 or len(fields) > 48 or len(raw.encode("utf-16-le")) > 6500 * 2
+                or re.search(r"｜|\\\||<\||\|>|end of listen", raw, re.I)
+                or any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in raw)):
+            raise ValueError("Ambiguous flat slide argument")
+        pages = []
+        for i in range(0, len(fields), 3):
+            kind, title, body = fields[i:i+3]
+            title, body = title.strip(), body.strip()
+            if (not re.fullmatch("[1-6]", kind) or not title or not body
+                    or len(title.encode("utf-16-le")) > 72 * 2 or len(body.encode("utf-16-le")) > 200 * 2):
+                raise ValueError("Invalid slide triple")
+            pages.append(dict(title=title, body=body))
+        return pages
     pages = []
     for row in rows:
         if row.strip():
@@ -141,8 +160,10 @@ def score(path, options):
     profile_id = digest(profile) if complete else None
     calls, replies = events["tool_call"], events["keynote.reply"]
     plan = first("plan")
-    call = next((c for c in calls if c["id"] == plan.get("id")), None)
+    matches = [c for c in calls if plan.get("id") and c.get("id") == plan["id"]]
+    call = matches[0] if len(matches) == 1 and matches[0].get("name") == "write_and_export_pptx" else None
     pages = pages_from_call(call) if call else []
+    flat = bool(len(pages) > 1 and not re.search(r"[;；\r\n]", call["args"]["slides"]))
     checks = check_files(path, pages, result, replies)
     readbacks = [r for r in events["edit.readback"] if r.get("ok")]
     indices = list(range(len(pages)))
@@ -194,7 +215,7 @@ def score(path, options):
                 profile_id=profile_id, ok=ok, reported_ok=result.get("ok"), error=result.get("error"),
                 after_speech_ms=times, speech_to_result_ms=elapsed(first("result"), "speech.start"),
                 tool_calls=len(calls), retries=retries, recovered=bool(retries and ok),
-                planned_pages=plan.get("pages"), state=result.get("state"),
+                planned_pages=plan.get("pages"), flat_triples=flat, state=result.get("state"),
                 failed_tool_results=sum(not r["result"].get("ok") for r in events["tool_result"]),
                 server_invalid_function_calls=server_invalid,
                 invalid=result.get("invalid") if calls else 0, duplicate=result.get("duplicate"), applied=applied,

@@ -36,12 +36,14 @@ private final class LatestFrame: NSObject, SCStreamOutput, SCStreamDelegate {
     private var epoch=0
     private var pinned:Check?
     private var presentationID:CGWindowID?
+    private var emptyFrames=0
     private let w=980,h=752
     private let background=CGColor(gray:0.15,alpha:1)
     private let queue=DispatchQueue(label:"SkyCPM.WindowStream",qos:.userInteractive)
     private func clear() async {
         let old=stream
         stream=nil;filter=nil;sink=nil;pinned=nil
+        emptyFrames=0
         try? await old?.stopCapture()
     }
     private func start(_ c:Check) async throws {
@@ -86,7 +88,17 @@ private final class LatestFrame: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         guard let sink else {throw GuardError.capture}
         let (n,pixel)=try sink.take()
-        guard let pixel else {return (["mask":true],nil)}
+        guard let pixel else {
+            // A suspended surface can remain blank after a window rebuild.
+            // Drop its filter, never the pinned window id or the time budget.
+            emptyFrames+=1
+            if Surface.presentation && emptyFrames>=3 {
+                Surface.source=nil
+                await clear()
+            }
+            return (["mask":true,"reason":"no_pixels"],nil)
+        }
+        emptyFrames=0
         guard CVPixelBufferGetWidth(pixel)==w,CVPixelBufferGetHeight(pixel)==h,
               CVPixelBufferGetPixelFormatType(pixel)==HardwareVideo.format else {throw GuardError.capture}
         return (["app":c.app,"epoch":epoch,"serial":n],pixel)
@@ -139,6 +151,7 @@ private final class LatestFrame: NSObject, SCStreamOutput, SCStreamDelegate {
         do {
             (ticket.header,ticket.pixel)=try await read()
         } catch let e as GuardError {
+            ticket.header["reason"]=e.rawValue
             await clear()
             switch e {
             case .changed,.ambiguous,.notFocused,.wrongDocument: break
@@ -165,7 +178,7 @@ private final class LatestFrame: NSObject, SCStreamOutput, SCStreamDelegate {
         let results=Results()
         guard let video=try? HardwareVideo() else {print("{\"error\":\"hardware_encoder\"}");return}
         while let request=readLine(), ["next","table","test"].contains(request) {
-            var header:[String:Any]=["mask":true],pixel:CVPixelBuffer?,packet=Data()
+            var header:[String:Any]=["mask":true,"reason":"busy"],pixel:CVPixelBuffer?,packet=Data()
             if request=="test" {
                 header=["app":"Test","epoch":1,"serial":1];pixel=video.mask
             } else if available.wait(timeout:.now()) == .success {
@@ -182,6 +195,8 @@ private final class LatestFrame: NSObject, SCStreamOutput, SCStreamDelegate {
                         if let o=results.pop() {header["vision"]=o}
                         Task { @MainActor in self.inspect(ticket,frameID,results) }
                     }
+                } else {
+                    header["reason"]="deadline"
                 }
             }
             if header["error"]==nil {

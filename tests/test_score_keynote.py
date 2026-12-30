@@ -61,3 +61,26 @@ class ScoreTest(unittest.TestCase):
                         dict(type="tool_result", id="x", result=dict(ok=False))], invalid=1)
         self.assertEqual(row["server_invalid_function_calls"], 0)
         self.assertEqual((row["tool_calls"], row["invalid"], row["failed_tool_results"]), (1, 1, 1))
+
+    def test_flat_argument_is_used_only_for_an_accepted_tool_call(self):
+        call = dict(type="tool_call", id="a", name="write_and_export_pptx", args={"slides": "1|A|B|4|C|D"})
+        save = dict(type="keynote.reply", verb="save", result=["A", "B", "C", "D"])
+        plan = dict(type="plan", id="a", pages=2)
+        row = self.row([call, plan, save])
+        self.assertTrue(row["flat_triples"])
+        self.assertTrue(row["files"]["save_matches"])
+        self.assertFalse(row["ok"])  # A save reply is insufficient.
+        for events in ([call], [call, dict(plan, id="b")], [dict(call, type="text"), plan],
+                       [dict(call, name="unknown"), plan], [call, call, plan]):
+            with self.subTest(events=events):
+                row = self.row([*events, save], invalid=1)
+                self.assertFalse(row["flat_triples"])
+                self.assertFalse(row["files"]["save_matches"])
+                self.assertFalse(row["ok"])
+
+    def test_invalid_flat_triples_are_never_repaired_in_scoring(self):
+        for slides in ("1|A|B|2|C", "1|A|B|2||D", "1|A|B|0|C|D", "1|A|B|2|C|D;",
+                       "1|A|B|2|C|D\u2028", "1|A|B|2|C|" + "x" * 201):
+            call = dict(type="tool_call", id="a", name="write_and_export_pptx", args={"slides": slides})
+            with self.subTest(slides=slides), self.assertRaises(ValueError):
+                self.row([call, dict(type="plan", id="a", pages=2)])
