@@ -1,0 +1,103 @@
+'use strict';
+const {EventEmitter}=require('node:events');
+const {spawn}=require('node:child_process');
+const {gateway}=require('../gateway.cjs');
+const {createInterface}=require('node:readline');
+const {homedir}=require('node:os');
+const path=require('node:path');
+const {setTimeout:delay}=require('node:timers/promises');
+
+// The Realtime client still validates all native session, tool and drain
+// events. This adapter routes just the RTC telemetry to the local bench.
+class RTCTransport extends EventEmitter {
+  constructor({binary,doc,image,table,note,shown,observed,test=false}){
+    super();
+    this.readyState=0;
+    this.frames=new Map();
+    this.sent=new Map();
+    Object.assign(this,{note,shown,observed});
+    const python=process.env.SKY_RTC_PYTHON||path.join(homedir(),'Library/Caches/SkyCPM/rtc-venv/bin/python');
+    const argv=['-Bu',path.join(__dirname,'peer.py'),'--send','--host',gateway()];
+    if(table)argv.push('--table');
+    if(test)argv.push('--test');
+    const child=this.child=spawn(python,[...argv,binary,doc,image],{stdio:['pipe','pipe','inherit']});
+    const fail=()=>{if(this.readyState<2)this.emit('error',Error('RTC process unavailable'))};
+    child.stdin.on('error',fail);
+    child.once('error',fail);
+    const lines=createInterface({input:child.stdout,crlfDelay:Infinity});
+    lines.on('line',line=>{
+      if(this.readyState>=2)return;
+      try{this.handle(JSON.parse(line),line)}
+      catch(e){this.emit('error',e)}
+    });
+    child.once('close',()=>{this.readyState=3;clearTimeout(this.timer);this.emit('close')});
+  }
+  handle({type,...d},line){
+    if(type==='rtc.failure')throw Error('RTC '+d.reason);
+    if(type==='rtc.capture'){
+      const f={...d,rtc:true,captured:performance.now()};
+      this.frames.set(d.id,f);
+      // Only metadata (never pixels). A cold Vision request may complete
+      // several seconds later. Keep the source reference until session end.
+      // The monotonic clock doesn't reset when the audio pre-roll starts.
+      this.note('capture',{...d,mono_ms:Math.round(f.captured)});
+    }else if(type==='rtc.vision'){
+      if(this.frames.get(d.id)?.app!=='Preview')throw Error('unverified Vision input');
+      this.note('rtc.vision',{id:d.id,cells:d.cells.length});
+      this.observed(d);
+    }else if(type==='rtc.slot'){
+      const f=this.frames.get(d.capture_id),sent=this.sent.get(d.index);
+      const now=performance.now();
+      if(!f||!sent||sent.t_ms!==d.t_ms||now-f.captured>650||d.rx_age_ms>380)throw Error('late RTC frame');
+      this.sent.delete(d.index);
+      this.note('frame',{...d,app:f.app,width:980,height:752,skew_ms:sent.skew,
+          age_ms:Math.round(now-f.captured),slot_rtt_ms:Math.round(now-sent.at)});
+      if(f.app!=='Mask')this.shown(f);
+    }else if(type==='rtc.negotiated'||type==='rtc.rtp'){
+      this.note(type,d);
+    }else{
+      if(type==='session.created')this.readyState=1;
+      this.emit('message',Buffer.from(line),false);
+    }
+  }
+  get bufferedAmount(){return this.child.stdin.writableLength}
+  send(line){
+    const e=JSON.parse(line);
+    if(e.type==='rtc.sample'){
+      const at=performance.now(),skew=Math.round(at-this.start-e.t_ms);
+      if(skew>350||this.sent.size>4)throw Error('RTC pacing stalled');
+      this.sent.set(e.index,{at,skew,t_ms:e.t_ms});
+    }
+    this.child.stdin.write(line+'\n');
+  }
+  close(){
+    if(this.readyState>=2)return;
+    this.readyState=2;
+    this.child.stdin.end();
+    this.timer=setTimeout(()=>this.child.kill(),4000);
+    this.timer.unref();
+  }
+  terminate(){this.close()}
+}
+
+// Keep PCM on a 20 ms clock. A window transition never blocks the sender.
+// The remote peer turns each slot marker into the most recent decoded frame.
+async function streamRTC({voice,pcm,start,finish,onSpeech,onSilence}){
+  const t0=voice.ws.start=performance.now();
+  start(t0,Date.now());
+  for(let i=0;voice.state==='ready';i++){
+    if(i%50===0&&finish(i/50))break;
+    const left=t0+i*20-performance.now();
+    if(left>0)await delay(left);
+    if(voice.state!=='ready')return;
+    if(i%(50/voice.hz)===0)voice.sample();
+    const buf=Buffer.alloc(640),pos=(i-50)*640;
+    if(pos>=0&&pos<pcm.length)pcm.copy(buf,0,pos,pos+640);
+    if(pos>=pcm.length)onSilence?.(buf,(pos-pcm.length)/32);
+    if(!voice.input(buf))return;
+    if(pos>=0&&pos<pcm.length)onSpeech?.(buf,pos+640>=pcm.length);
+  }
+  await delay(Math.max(0,t0+voice.samples/16-performance.now()));
+  voice.end();
+}
+module.exports={RTCTransport,streamRTC};

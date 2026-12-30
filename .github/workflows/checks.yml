@@ -1,0 +1,23 @@
+name: Offline checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  logic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - name: Check Python and shell syntax
+        run: |
+          python3 -m compileall -q SkyCPM/rtc bench tests
+          bash -n SkyCPM/build.sh
+          bash -n scripts/build-media.sh
+          sh -n bench/voice-tools/webrtc.sh

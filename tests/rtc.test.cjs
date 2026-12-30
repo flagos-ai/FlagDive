@@ -1,0 +1,59 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {validate}=require('../SkyCPM/gateway.cjs');
+const {Realtime,model}=require('../SkyCPM/solo/realtime.cjs');
+const {editorReady}=require('../SkyCPM/solo/tools.cjs');
+const {RTCTransport}=require('../SkyCPM/rtc/transport.cjs');
+
+test('gateway accepts private IPv4 literals only',()=>{
+  for(const ip of ['10.0.0.1','192.168.1.2','172.31.255.42'])assert.equal(validate(ip),ip);
+  for(const ip of ['','example.invalid','8.8.8.8','172.32.0.1','10.1.2.256','-v','127.0.0.1'])
+    assert.throws(()=>validate(ip));
+});
+test('save readiness requires the whole field and the insertion point at its end',()=>{
+  const ok={app:'TextEdit',text:'示例-42',caretAtEnd:true,selectedAll:false};
+  assert.equal(editorReady(ok,ok.text),true);
+  for(const x of [{app:'Preview'},{selectedAll:true},{caretAtEnd:false},{caretAtEnd:undefined},{text:'示例'}])
+    assert.equal(editorReady({...ok,...x},ok.text),false);
+});
+for(const hz of [1,5,10])test('RTC sample timestamps share the 16 kHz PCM clock at '+hz+' FPS',t=>{
+  const sent=[];
+  const s=new Realtime({tools:[],hz,transport:()=>{},emit(){},onClose(){}});
+  s.ws={readyState:1,bufferedAmount:0,send:x=>sent.push(JSON.parse(x)),terminate(){}};
+  s.start=performance.now();s.state='connecting';
+  t.after(()=>s.close());
+  s.event({type:'session.created',session:{model}});
+  assert.equal(sent.shift().session.sglang.stack_frames,hz);
+  const format={max_stack_frames:60,max_frames_per_unit:hz,max_bytes:524288,types:['image/jpeg']};
+  s.event({type:'session.updated',session:{model,tools:[],audio:{input:{format:{rate:16000}},
+    output:{format:{rate:24000}}},sglang:{granted:{native_full_duplex:true,native_unit_ms:1000,input_image_format:format}}}});
+  assert.throws(()=>s.input(Buffer.alloc(640)),/missing image/);
+  for(let i=0;i<50;i++){
+    if(i%(50/hz)===0)s.sample();
+    s.input(Buffer.alloc(640));
+  }
+  assert.equal(sent.filter(e=>e.audio).length,50);
+  assert.deepEqual(sent.filter(e=>!e.audio),Array.from({length:hz},(_,index)=>
+      ({type:'rtc.sample',index,t_ms:index*1000/hz})));
+});
+test('local OCR never enters the Realtime socket or the benchmark trace',()=>{
+  const log=[],observations=[];
+  const t=Object.assign(Object.create(RTCTransport.prototype),{frames:new Map(),
+    observed:o=>observations.push(o),note:(...info)=>log.push(info)});
+  const o={type:'rtc.vision',id:12,cells:[{text:'local preview'}]};
+  assert.throws(()=>t.handle(o),/unverified/);
+  t.handle({type:'rtc.capture',id:12,app:'Preview'});
+  t.handle(o);
+  assert.equal(observations[0].cells[0].text,'local preview');
+  assert.ok(!JSON.stringify(log).includes('local preview'));
+});
+test('a neutral transition frame cannot unlock a tool',()=>{
+  const now=performance.now();
+  const t=Object.assign(Object.create(RTCTransport.prototype),{frames:new Map(),sent:new Map(),
+    shown(){assert.fail('unverified window')},note(){}});
+  t.handle({type:'rtc.capture',id:3,app:'Mask'});
+  t.sent.set(0,{t_ms:0,at:now,skew:0});
+  const slot={type:'rtc.slot',index:0,capture_id:3,t_ms:0,rx_age_ms:12};
+  t.handle(slot);
+  assert.throws(()=>t.handle(slot),/late RTC frame/);
+});

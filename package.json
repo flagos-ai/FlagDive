@@ -1,0 +1,17 @@
+{
+  "name": "skycpm",
+  "private": true,
+  "version": "0.0.0-dev",
+  "description": "macOS voice and window streaming experiments for MiniCPM-o",
+  "license": "MIT",
+  "repository": "github:lvyufeng/SkyCPM",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test bench/voice-tools/*.test.cjs tests/*.test.cjs"
+  },
+  "dependencies": {
+    "ws": "8.23.4"
+  }
+}

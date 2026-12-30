@@ -1,0 +1,167 @@
+// One real-time, unaltered voice fixture. No planner endpoint or answers.
+// The optional offline recognizer can only request source focus or stop.
+'use strict';
+const fs=require('node:fs'),path=require('node:path');
+const {spawn,execFileSync}=require('node:child_process');
+const {setTimeout:delay}=require('node:timers/promises');
+const {Surface,stream}=require('../../SkyCPM/solo/surface.cjs');
+const {Actions,definitions}=require('../../SkyCPM/solo/tools.cjs');
+const {Duplex}=require('../../SkyCPM/duplex.cjs');
+const {Realtime}=require('../../SkyCPM/solo/realtime.cjs');
+const {streamNative}=require('../../SkyCPM/solo/native-stream.cjs');
+const {RTCTransport,streamRTC}=require('../../SkyCPM/rtc/transport.cjs');
+const {quickTools,QuickActions,EarlyFocus}=require('../../SkyCPM/solo/early.cjs');
+const {guardedTools,GuardedActions,Reminder,statusPCM}=require('../../SkyCPM/solo/guarded.cjs');
+const {tableTools,TableActions}=require('../../SkyCPM/solo/table.cjs');
+const bench=path.resolve(__dirname,'..'),fixtures=path.join(bench,'fixtures');
+const [task,directory,binary,picture,option]=process.argv.slice(2);
+if(!['A2','B2','C3'].includes(task)||!picture||!binary||!directory||![undefined,'--run'].includes(option))throw Error('solo.cjs A2|B2|C3 new-dir surface-binary order-image [--run]');
+process.umask(0o077);
+const native=process.env.SKY_REALTIME==='1';
+const rtc=process.env.SKY_RTC==='1';
+const quick=process.env.SKY_EARLY==='1';
+const guarded=process.env.SKY_STATUS==='1';
+const table=process.env.SKY_TABLE==='1';
+if(table&&!guarded)throw Error('table mode requires guarded profile');
+if(guarded&&!quick)throw Error('status requires early focus');
+if(quick&&!native)throw Error('early focus requires realtime');
+const hz=Number(process.env.SKY_SEND_HZ??1),captureHz=Number(process.env.SKY_CAPTURE_HZ??hz);
+if(rtc?(!native||![1,5,10].includes(hz)||captureHz!==10):
+   (![1,5].includes(hz)||![1,5].includes(captureHz)||captureHz<hz||(!native&&captureHz!==1)))throw Error('bad rates');
+const Session=native?Realtime:Duplex,play=rtc?streamRTC:native?streamNative:stream;
+const dir=fs.realpathSync(directory);
+const roots=['runs',native?'2026-12-30-fps':'2026-12-30-omni'].map(x=>path.resolve(bench,'../experiments',x)+path.sep);
+if(!roots.some(root=>dir.startsWith(root))||!process.env.CPM_KIT||!path.isAbsolute(process.env.CPM_KIT))throw Error('missing trial context');
+const file=name=>path.join(dir,name),doc=file('Bench.txt'),image=fs.realpathSync(picture);
+function matches(f,buf){
+ const s=fs.lstatSync(f);return s.isFile()&&s.nlink===1&&s.size===buf.length&&fs.readFileSync(f).equals(buf);
+}
+const original=fs.readFileSync(path.join(fixtures,'Orders.png'));
+if(!image.startsWith(bench+'/')||!matches(image,original)||!matches(doc,Buffer.from('TEST-START')))throw Error('fixture guard');
+if(!/interface: en\d+/.test(execFileSync('/sbin/route',['-n','get',require('../../SkyCPM/gateway.cjs').gateway()],{encoding:'utf8'})))throw Error('LAN only');
+const wav=fs.readFileSync(path.join(fixtures,'spoken-'+task+'.wav')),i=wav.indexOf('data',36);
+if(i<0||wav.readUInt16LE(20)!==1||wav.readUInt16LE(22)!==1||wav.readUInt32LE(24)!==16000||wav.readUInt16LE(34)!==16)throw Error('wav format');
+const pcm=wav.subarray(i+8,i+8+wav.readUInt32LE(i+4));
+function proxy(){
+ const script="import sys,json;sys.path.insert(0,sys.argv[1]);import deploy as d;d.identify();s=d.bridge();assert not s['active'] and not d.api('interaction/live').get('active');print(json.dumps([s['octopus']['requests'],s['octopus']['errors']]))";
+ return JSON.parse(execFileSync('/usr/bin/python3',['-IB','-c',script,process.env.CPM_KIT],{encoding:'utf8',timeout:5000,stdio:['ignore','pipe','ignore']}));
+}
+const before=proxy();
+const main=task==='C3'?'Calculator':'Preview',surface=new Surface(binary,doc,image);
+// High-frequency screenshots must not hold up focus or keystroke checks.
+const camera=native&&!rtc?new Surface(binary,doc,image):surface;
+let closed=false,stopped=false,log,t0=performance.now(),observer,observation,actions,voice,controller,working;
+let lastReply=0,activated=false,doneTool=false,error,early;
+const clock=()=>Math.round(performance.now()-t0);
+function note(event,data={}){
+ const msg={...data,event,ms:clock()};
+ if(log!==undefined)fs.writeSync(log,JSON.stringify(msg)+'\n');
+ if(!['frame','audio','vision','frame.flushed','unit.done','image.accepted','capture'].includes(event))console.log(JSON.stringify(msg));
+}
+function stop(why){
+ if(stopped||closed)return;
+ stopped=true;error=why;controller?.abort();note('stop',{reason:why});
+ if(voice)voice.close();else void finish({errors:1});
+}
+async function finish(stats){
+ if(closed)return;
+ closed=true;early?.close();controller?.abort();surface.close();camera.close();
+ clearTimeout(watchdog);
+ if(working)await working.catch(()=>{});
+ await actions?.close();
+ if(observer){
+   fs.writeFileSync(file('stop'),'',{flag:'wx'});
+   const id=setTimeout(()=>{if(observer.pid&&observer.exitCode===null)observer.kill()},4000);
+   await observation;clearTimeout(id);
+ }
+ let end;
+ try{end=proxy()}catch{error||='no proxy count'}
+ const summary={...stats,stop_reason:error,model_saved:actions?.saved??false,source_intact:matches(image,original),
+   m4_requests:end?end[0]-before[0]:null,proxy_errors:end?end[1]-before[1]:null};
+ note('finish',summary);
+ if(log!==undefined)fs.closeSync(log);
+ if(stats.errors||error||summary.m4_requests!==0||!summary.source_intact)process.exitCode=1;
+}
+function start(at,unix){
+ t0=at;activated=true;
+ fs.writeFileSync(file('submit.json'),JSON.stringify({unix_ms:unix+1000})+'\n',{flag:'wx'});
+ fs.writeFileSync(file('start'),'',{flag:'wx'});
+ note('clip',{task,duration_ms:pcm.length/32,start_ms:1000,unix_ms:unix+1000});
+}
+function focusEarly(app){
+ const owner=controller=new AbortController();
+ actions.signal=owner.signal;
+ working=(async()=>{
+   await actions.current('TextEdit');
+   await actions.focus(app,true);
+   note('source_ready',{app});
+ })().catch(e=>{
+   if(!owner.signal.aborted&&!closed)stop(e.message.slice(0,70));
+ }).finally(()=>{working=null});
+}
+function onCall(id,name,args){
+ if(working||!activated||stopped||clock()>=89000||actions.saved){
+   voice.respond(id,{ok:false,reason:actions.saved?'already_saved':'busy'});return;
+ }
+ const owner=controller=new AbortController();owner.id=id;
+ working=actions.call(name,args,owner.signal).then(result=>{
+   lastReply=clock();
+   if(!owner.signal.aborted&&!closed)voice.respond(id,result);
+ }).catch(e=>{
+   if(owner.signal.aborted||closed)return;
+   const why=e.message.split(':')[0].slice(0,70);
+   note('action_error',{why});
+   voice.respond(id,{ok:false,reason:why});
+   stop(why);
+ }).finally(()=>{working=null});
+}
+const watchdog=setTimeout(()=>stop('deadline'),104000);
+process.once('SIGINT',()=>stop('cancelled'));process.once('SIGTERM',()=>stop('cancelled'));
+(async()=>{
+ const state=await surface.request('state');
+ if(state.app!=='TextEdit'||state.text!=='TEST-START')throw Error('focus fresh TextEdit copy');
+ await surface.request(main);
+ if(option!=='--run'){console.log('Ready. No actions or images sent.');clearTimeout(watchdog);surface.close();camera.close();return}
+ if(['start','stop','submit.json','observe.jsonl','voice.jsonl'].some(x=>fs.existsSync(file(x))))throw Error('old trial');
+ log=fs.openSync(file('voice.jsonl'),'wx');
+ const guided=process.env.SKY_PREVIEW_HINT==='1',remember=process.env.SKY_REMEMBER==='1';
+ if(quick&&(guided||remember))throw Error('conflicting profiles');
+ note('policy',{native,rtc,verify_caret:rtc,captureHz,hz,guided,remember,planner:false,local_asr:quick,quick,guarded,table});
+ const reminder=guarded?new Reminder(statusPCM(),note):null;
+ const Driver=table?TableActions:guarded?GuardedActions:quick?QuickActions:Actions;
+ actions=new Driver({surface,doc,binary:path.resolve(binary),allowed:['TextEdit',main],guided,remember,note,alive:()=>!closed&&!stopped&&clock()<90000&&observer?.exitCode===null&&!fs.existsSync(file('stop'))});
+ if(quick)early=new EarlyFocus({note,allowed:actions.allowed,focus:focusEarly,cancel:stop,
+   onHypothesis:table?(text,end)=>actions.hypothesis(text,end):guarded?(text,end)=>actions.rowCheck.observe(text,end):undefined,
+   enabled:()=>activated&&!working&&!actions.count&&!closed&&!stopped&&clock()<1000+pcm.length/32});
+ actions.verifyCaret=rtc;
+ actions.canWrite=()=>activated&&(!quick||early.ended)&&clock()>=1000+pcm.length/32;
+ await actions.open();
+ observer=spawn('/usr/bin/python3',['-B',path.join(bench,'watch.py'),dir,'--preroll','1'],{stdio:'ignore'});
+ observation=new Promise(resolve=>{observer.once('close',resolve);observer.once('error',resolve)});
+ for(let i=0;i<120;i++){
+   if(fs.existsSync(file('observe.jsonl'))&&fs.readFileSync(file('observe.jsonl'),'utf8').includes('"ready"'))break;
+   if(i===119||observer.exitCode!==null)throw Error('observer unavailable');
+   await delay(60);
+ }
+ const tools=table?tableTools():guarded?guardedTools():quick?quickTools():definitions(remember);
+ const transport=rtc?()=>new RTCTransport({binary,doc,image,table,note,
+    shown:f=>actions.shown(f),observed:o=>actions.observed(o)}):undefined;
+ voice=new Session({mode:'omni',transport,hz,tools,audio:()=>{},onClose:finish,onCall,onCancel(id){
+   if(controller?.id===id&&working)stop('call cancelled')
+ },emit(type,d){
+   note(type,d);
+   if(table&&type==='text')actions.reply=(actions.reply+d.text).slice(-512);
+   if(type==='failure')error=d.message;
+   if(type==='tool.applied'&&actions.saved)doneTool=true;
+   if(type==='ready')play({voice,surface:camera,pcm,start,note,captureHz,shown:f=>actions.shown(f),
+       onSpeech:early?(buf,last)=>early.input(buf,last):undefined,
+       onSilence:guarded?(buf,elapsed)=>reminder.fill(buf,elapsed,
+         early.ended&&actions.seenSource&&!working&&!actions.written&&!actions.saved&&!stopped):undefined,
+       finish:n=>{
+         if(n>=90)return true;
+         if(working)return false;
+         return actions.saved&&doneTool&&clock()-lastReply>=2800;
+       }}).catch(e=>stop(e.message));
+ }});
+ voice.connect();
+})().catch(e=>stop(e.message.slice(0,100)));

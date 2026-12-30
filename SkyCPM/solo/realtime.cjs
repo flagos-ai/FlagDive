@@ -1,0 +1,144 @@
+'use strict';
+// Bench-only native Realtime client. No delegation path. Never silently fall
+// back to fewer frames or another endpoint after a failed negotiation.
+const {WebSocket}=require('../duplex.cjs');
+const model='MiniCPM-o-5_5';
+const {gateway}=require('../gateway.cjs');
+const actions=['switch_app','calculator_keys','save_text','calculate_and_save','save_table'];
+function ensure(ok,message){if(!ok)throw Error(message)}
+class Realtime {
+ constructor({tools,emit,onCall,onClose,onCancel,hz=1,transport}){
+   ensure((transport?[1,5,10]:[1,5]).includes(hz)&&Array.isArray(tools)&&tools.every(t=>actions.includes(t.name)),'invalid policy');
+   Object.assign(this,{tools,emit,onCall,onClose,onCancel,hz,transport});
+   this.state='idle';
+   this.samples=this.frames=this.accepted=this.units=this.packets=this.outputs=0;
+   this.calls=new Map();
+ }
+ connect(){
+   ensure(this.state==='idle','already started');
+   this.start=performance.now();this.state='connecting';
+   const ws=this.ws=this.transport?this.transport():new WebSocket('ws://'+gateway()+':51277/v1/realtime?model='+model,{perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152});
+   ws.on('message',(data,binary)=>{
+     try{ensure(!binary,'non-JSON event');this.event(JSON.parse(data))}
+     catch(e){this.close(e.message)}
+   });
+   ws.on('error',e=>this.close(this.transport?e.message:'realtime connection error'));
+   ws.on('close',()=>this.close(this.state==='done'?undefined:'unexpected socket close'));
+   this.arm();
+ }
+ arm(){clearTimeout(this.timer);this.timer=setTimeout(()=>this.close('realtime timeout'),12500)}
+ post(o){
+   ensure(this.ws?.readyState===WebSocket.OPEN,'socket closed');
+   ensure(this.ws.bufferedAmount<=1048576,'upload queue over limit');
+   this.ws.send(JSON.stringify(o));
+ }
+ event(e){
+   if(this.state==='closed')return;
+   const s=e.session,t=e.type;
+   if(t==='error'||t==='session.error')
+     throw Error([e.error?.code,e.error?.param,e.error?.message].filter(Boolean).join(' ').slice(0,210)||'server error');
+   if(this.state==='connecting'){
+     ensure(t==='session.created'&&s.model===model,'unexpected service');
+     this.state='configuring';
+     this.post({type:'session.update',event_id:'cfg-1',session:{type:'realtime',sglang:{stack_frames:this.hz},
+       tools:this.tools.map(x=>({...x,type:'function'}))}});
+     return;
+   }
+   if(this.state==='configuring'){
+     const g=s?.sglang?.granted,fmt=g?.input_image_format;
+     ensure(t==='session.updated'&&s.model===model&&g?.native_full_duplex&&g.native_unit_ms===1000&&
+       s.audio.input.format.rate===16000&&s.audio.output.format.rate===24000&&
+       fmt?.types?.includes(this.transport?'image/jpeg':'image/png')&&fmt.max_stack_frames>=this.hz&&fmt.max_frames_per_unit>=this.hz,
+       'incompatible native session or frame rate');
+     ensure(s.tools.length===this.tools.length&&this.tools.every(x=>s.tools.some(y=>y.name===x.name)),'tool mismatch');
+     this.maxBytes=fmt.max_bytes;
+     this.state='ready';this.arm();
+     this.emit('ready',{mode:'realtime',model,input_hz:16000,unit_ms:g.native_unit_ms,video_hz:this.hz,
+       format:fmt,handshake_ms:Math.round(performance.now()-this.start)});
+     return;
+   }
+   if(t==='sglang.input_image.accepted'){
+     ensure(this.accepted<this.frames,'unexpected image ack');
+     this.emit('image.accepted',{index:this.accepted++});
+   }else if(t==='sglang.input_audio.accepted'){
+     ensure(e.seq===this.packets++&&e.accepted_end_ms===20*this.packets,'audio ack mismatch');
+   }else if(t==='sglang.unit.done'){
+     const m=e.sglang.media_time;
+     ensure(m.t_start_ms===this.units*1000&&m.duration_ms===1000,'audio clock mismatch');
+     this.emit('unit.done',{index:this.units++,start_ms:m.t_start_ms,images_accepted:this.accepted});
+     this.arm();
+   }else if(t==='response.output_audio_transcript.delta'){
+     this.emit('text',{text:e.delta?.slice(0,600)});
+   }else if(t==='response.output_audio.delta'){
+     if(this.outputs++===0)this.emit('first.audio',{});
+   }else if(t==='response.function_call_arguments.done'){
+     const id=e.call_id;
+     ensure(this.state==='ready'&&id&&typeof id==='string'&&id.length<240&&!this.calls.has(id)&&
+       this.tools.some(x=>x.name===e.name),'invalid tool call');
+     this.calls.set(id,'waiting');
+     let args;
+     try{if(typeof e.arguments==='string'&&e.arguments.length<=512)args=JSON.parse(e.arguments)}catch{}
+     if(!args||typeof args!=='object'||Array.isArray(args)){this.respond(id,{ok:false,reason:'invalid arguments'});return}
+     this.emit('tool_call',{id,name:e.name,args});
+     this.onCall(id,e.name,args);
+   }else if((t==='conversation.item.added'||t==='conversation.item.done')&&e.item?.type==='function_call_output'){
+     const id=e.item.call_id;
+     ensure(this.calls.has(id),'unknown result id');
+     const done=t==='conversation.item.done';
+     if(done)ensure(e.item.status==='completed','tool result not consumed');
+     this.calls.set(id,done?'applied':'received');
+     this.emit(done?'tool.applied':'tool.received',{id});
+   }else if(t==='sglang.input_audio.drained'){
+     ensure(this.state==='draining'&&e.consumed_ms===this.samples/16&&e.accepted_end_ms===e.consumed_ms&&
+        !e.discarded_ms&&!e.padding_ms&&this.accepted===this.frames&&this.units*16000===this.samples&&
+        this.packets*320===this.samples,'incomplete input drain');
+     this.emit('drained',{ms_consumed:e.consumed_ms,frames:this.frames,accepted:this.accepted,units:this.units});
+     this.state='closing';this.post({type:'session.close'});
+   }else if(t==='session.closed'){
+     ensure(this.state==='closing','early close');
+     const unapplied=[...this.calls.values()].filter(v=>v!=='applied').length;
+     this.emit('session.done',{samples:this.samples,unapplied});
+     ensure(!unapplied,'unapplied tools');
+     this.state='done';this.ws.close(1000);
+   }
+ }
+ sample(){
+   ensure(this.transport&&this.state==='ready'&&this.samples*this.hz===16000*this.frames,'RTC video timing');
+   this.post({type:'rtc.sample',index:this.frames,t_ms:this.samples/16});
+   this.frames++;
+ }
+ picture(png){
+   ensure(this.state==='ready'&&this.samples*this.hz===16000*this.frames,'video timing');
+   ensure(typeof png==='string'&&png.startsWith('iVBORw0KGgo')&&Buffer.byteLength(png,'base64')<=this.maxBytes,'invalid PNG');
+   this.post({type:'sglang.input_image.append',event_id:'frame-'+this.frames,image:png,sglang:{t_ms:this.samples/16}});
+   this.frames++;
+ }
+ input(data){
+   if(this.state!=='ready')return false;
+   ensure(data.length===640&&this.frames===Math.floor(this.samples*this.hz/16000)+1,'missing image or bad PCM');
+   this.post({type:'input_audio_buffer.append',audio:data.toString('base64')});
+   this.samples+=320;
+   return true;
+ }
+ respond(id,result){
+   if(this.state!=='ready'||this.calls.get(id)!=='waiting')return false;
+   this.post({type:'conversation.item.create',item:{type:'function_call_output',call_id:id,output:JSON.stringify(result)}});
+   this.calls.set(id,'sent');
+   this.emit('tool_result',{id,result});
+   return true;
+ }
+ end(){
+   if(this.state!=='ready')return;
+   for(const [id,status] of this.calls)if(status==='waiting')this.respond(id,{ok:false,reason:'time limit'});
+   this.state='draining';this.arm();this.post({type:'sglang.input_audio.end'});
+ }
+ close(error){
+   if(this.state==='closed')return;
+   this.state='closed';clearTimeout(this.timer);
+   if(error)this.emit('failure',{message:error});
+   this.ws?.terminate();
+   this.onClose({units:this.units,frames:this.frames,accepted:this.accepted,output_packets:this.outputs,
+     total_samples:this.samples,errors:error?1:0});
+ }
+}
+module.exports={Realtime,model};

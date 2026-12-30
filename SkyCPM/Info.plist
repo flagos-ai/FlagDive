@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>SkyCPM</string>
+  <key>CFBundleName</key><string>SkyCPM</string>
+  <key>CFBundleIdentifier</key><string>local.skycpm.voice</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>3</string>
+  <key>CFBundleShortVersionString</key><string>0.0.0</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>你开始对话后，SkyCPM 将麦克风音频实时发送到你配置的内网 MiniCPM-o 语音服务。结束时停止收音。</string>
+  <key>NSLocalNetworkUsageDescription</key><string>连接你配置的内网语音模型，由本机 CPM-o Desktop 在你确认后执行桌面任务。</string>
+</dict>
+</plist>
