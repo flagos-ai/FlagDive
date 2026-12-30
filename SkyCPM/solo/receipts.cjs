@@ -40,9 +40,9 @@ class Receipts {
       if(action.window_id!==window?.window_id)throw Error('Window changed');
       const until=this.clock()+800;
       let mark=this.driver.mark();
-      while(!mark||this.clock()-mark.captured>450||mark.app!=='Keynote'){
+      while(!mark||this.clock()-mark.captured>450||mark.app!==this.driver.app){
         this.assertActive();
-        if(this.clock()>=until)throw Error('Missing fresh Keynote frame');
+        if(this.clock()>=until)throw Error('Missing fresh app frame');
         await delay(25);
         mark=this.driver.mark();
       }

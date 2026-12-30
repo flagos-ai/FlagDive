@@ -4,7 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {parseArgs}=require('node:util');
 const {setTimeout:delay}=require('node:timers/promises');
-const {Keynote}=require('../SkyCPM/solo/keynote.cjs');
+
 const {present,wavPCM}=require('../SkyCPM/solo/presentation.cjs');
 const {gateway}=require('../SkyCPM/gateway.cjs');
 const {spawn}=require('node:child_process');
@@ -21,7 +21,7 @@ function showActivity(cancel){
 async function main(){
   const {values:opt}=parseArgs({options:{
     wav:{type:'string'},brief:{type:'string'},out:{type:'string'},now:{type:'boolean'},fullscreen:{type:'boolean'},
-    snapshots:{type:'boolean'},status:{type:'boolean'},reopen:{type:'boolean'}
+    snapshots:{type:'boolean'},status:{type:'boolean'},reopen:{type:'boolean'},pi:{type:'boolean'}
   }});
   if(!opt.out||!opt.wav)throw Error('Usage: node scripts/keynote.cjs --wav audio.wav [--brief transcript.txt] --out NEW_DIR [--now]');
   gateway();
@@ -59,7 +59,13 @@ async function main(){
   const cancel=()=>controller.abort(Error('Stopped'));
   process.on('SIGTERM',cancel);process.on('SIGINT',cancel);
   const watcher=setInterval(()=>{if(exists('stop'))cancel()},65);
-  const driver=new Keynote(root,note,signal);
+  const setup=performance.now();
+  const pi=opt.pi?await import('../SkyCPM/pi/runtime.mjs'):null;
+  const plugin=pi?await pi.loadPlugin('keynote'):require('../SkyCPM/plugins/keynote/index.cjs');
+  const runtime=pi?.createRuntime({plugins:[plugin],brief,note});
+  const harness=pi?'pi':'native';
+  note('runtime',{harness,load_ms:Math.round(performance.now()-setup),rss:process.memoryUsage().rss});
+  const driver=plugin.createDriver(root,note,signal);
   driver.snapshots=opt.snapshots;
   if(opt.reopen)driver.reopen=pages=>driver.matches(pages,'reopen');
   let result;
@@ -70,9 +76,10 @@ async function main(){
     while(!opt.now&&!exists('start'))await delay(60,null,{signal});
     await driver.check();
     note('start',{mode:opt.now?'immediate':'signal'});
-    result=await present({wav,brief,driver,note,signal,meter:hud?.send});
+    result=await present({wav,brief,driver,note,signal,plugin,runtime,meter:hud?.send});
   }catch(error){result={ok:false,error:error.message,m4:false}}
   finally{clearInterval(watcher)}
+  result.harness=harness;
   result.file=driver.file;
   if(fs.existsSync(driver.output))result.pptx=driver.output;
   note('result',result);write('result.json',result);

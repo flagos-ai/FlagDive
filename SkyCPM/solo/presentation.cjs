@@ -6,7 +6,7 @@ const {createHash}=require('node:crypto');
 const {setTimeout:delay}=require('node:timers/promises');
 const {Realtime,model}=require('./realtime.cjs');
 const {RTCTransport,streamRTC}=require('../rtc/transport.cjs');
-const {tools,command}=require('./slides.cjs');
+
 const {Receipts}=require('./receipts.cjs');
 
 function wavPCM(buf){
@@ -28,52 +28,11 @@ function wavPCM(buf){
 }
 const sha=b=>createHash('sha256').update(b).digest('hex');
 
-async function applyPages({pages,driver,guard,visible,note,queue=new Receipts({driver,guard,note})}){
-  for(const [index,page] of pages.entries()){
-    await queue.dispatch('insert',index,async (mark,transition,check)=>{
-      note('edit.request',{index,layout:page.layout});
-      let result;
-      try{
-        result=await driver.insert(index,page);
-        if(!result.ok||result.count!==index+1)throw Error('Keynote did not confirm the edit');
-      }catch(error){
-        // A lost reply is not a failed write. Read once, never type twice.
-        check();
-        if(!driver.matches||!(await driver.matches(pages.slice(0,index+1))))throw error;
-        check();
-        result={ok:true,count:index+1,reconciled:true};
-        queue.reconciled++;
-      }
-      queue.confirmed=index+1;
-      transition('readback');
-      note('edit.readback',{index,...result});
-      check();
-      await visible(mark,index);
-      transition('observed');
-      check();
-      if(driver.snapshots)await driver.snapshot(index);
-    });
-  }
-  await queue.dispatch('save',pages.length,async()=>{
-    note('save.request',{pages:pages.length});
-    await driver.save(pages);
-    note('save.readback',{pages:pages.length});
-  });
-  return queue.dispatch('export',pages.length,async (_mark,transition,check)=>{
-    note('export.request',{format:'PowerPoint'});
-    await driver.export(pages.length);
-    transition('exported');
-    check();
-    const result=await driver.verify(pages);
-    if(!result.ok||result.pages!==pages.length)throw Error('PPTX verification failed');
-    note('export.verified',result);
-    return result;
-  });
-}
-function present({wav,brief,driver,note,signal,meter}){
+function present({wav,brief,driver,note,signal,meter,plugin,runtime}){
+  const declarations=runtime?runtime.declarations:plugin.tools(brief);
   const pcm=wavPCM(wav),duration=pcm.length/32;
   note('input',{model,mode:brief?'audio+verbatim_text':'audio',brief,wav_sha256:sha(wav),duration_ms:duration,
-    m4:false,tools:tools(brief)});
+    m4:false,tools:declarations});
   let started=false,heard=false,inflight=false,failure,exported,writing,lastFrame,lastSlot,acceptedIndex=-1;
   let applied=false,doneAt=0,units=0,operation,queue,plan,invalid=0,duplicate=0;
   const rejectedArgs=new Set();
@@ -88,7 +47,7 @@ function present({wav,brief,driver,note,signal,meter}){
       if(type==='frame'){
         video.slots++;
         if(d.held)video.held++;
-        if(d.app==='Keynote')lastSlot=d;
+        if(d.app===plugin.app)lastSlot=d;
         else {lastSlot=lastFrame=undefined;video.masked++}
       }
       note(type,d);
@@ -102,7 +61,7 @@ function present({wav,brief,driver,note,signal,meter}){
       while(performance.now()-t0<5200){
         guard();
         if(!lastSlot)slot=undefined;
-        if(!slot&&lastFrame?.captured>t0&&lastFrame.app==='Keynote'&&
+        if(!slot&&lastFrame?.captured>t0&&lastFrame.app===plugin.app&&
             (lastFrame.epoch!==previous?.epoch||lastFrame.serial>previous.serial)&&lastSlot?.capture_id===lastFrame.id)
           slot={index:lastSlot.index,serial:lastFrame.serial,capture_id:lastSlot.capture_id};
         if(slot&&acceptedIndex>=slot.index&&units*10>slot.index){
@@ -116,36 +75,37 @@ function present({wav,brief,driver,note,signal,meter}){
     function onCall(id,name,args){
       if(!heard||units*1000<duration+1000)return rejected(id,'请听完用户的整条语音后再调用。未执行。');
       if(inflight||writing||failure){duplicate++;return rejected(id,'已有操作在执行或已完成，重复请求未执行。')}
-      if(!lastFrame||lastFrame.app!=='Keynote'||performance.now()-lastFrame.captured>650)
-        return rejected(id,'Keynote 画面暂不可用');
-      let pages;
-      try{
-        ({pages}=command(name,args));
-        const match=brief?.match(/(?:^|[，。\s])(?:制作|共|需要|一共)?([1-9]|1[0-6]|[一二三四五六七八九十])\s*页(?:依次|[，。\s])/u);
-        const expected=match&&(Number(match[1])||' 一二三四五六七八九十'.indexOf(match[1]));
-        if(expected&&pages.length!==expected)throw Error('页数与用户要求不符，请重新提交完整文稿');
-      }catch(e){
-        invalid++;
-        const fingerprint=sha(JSON.stringify(args));
-        if(rejectedArgs.has(fingerprint)||invalid>=3){
-          failure='No progress after invalid tool calls';doneAt=performance.now();
-          note('stuck',{invalid});
-        }
-        rejectedArgs.add(fingerprint);
-        return rejected(id,e.message);
+      if(!lastFrame||lastFrame.app!==plugin.app||performance.now()-lastFrame.captured>650)
+        return rejected(id,plugin.app+' 画面暂不可用');
+      inflight=true;
+      async function execute(validated,progress){
+        guard();
+        plan=plugin.parse(name,validated,brief);
+        writing=id;
+        queue=new Receipts({driver,guard,note,task:id});
+        note('plan',{id,...plugin.describe(plan)});
+        return plugin.execute({pages:plan,driver,guard,visible,note,queue,progress});
       }
-      writing=id;inflight=true;plan=pages;
-      queue=new Receipts({driver,guard,note,task:id});
-      note('plan',{id,pages:pages.length,layouts:pages.map(p=>p.layout)});
-      operation=applyPages({pages,driver,guard,visible,note,queue}).then(result=>{
+      const work=runtime?runtime.dispatch({id,name,args,signal,model,execute}):execute(args);
+      operation=work.then(result=>{
         exported=result;
         guard();
-        voice.respond(id,{ok:true,pages:result.pages,verified:true,format:'Keynote + PPTX'});
+        voice.respond(id,plugin.receipt(result));
       }).catch(e=>{
+        if(!writing){
+          invalid++;
+          const fingerprint=sha(JSON.stringify(args));
+          if(rejectedArgs.has(fingerprint)||invalid>=3){
+            failure='No progress after invalid tool calls';doneAt=performance.now();
+            note('stuck',{invalid});
+          }
+          rejectedArgs.add(fingerprint);
+          return rejected(id,e.message);
+        }
         failure??=e.message;
         note('operation.failure',{reason:failure});
         if(voice.state==='ready')rejected(id,failure);
-      }).finally(()=>{inflight=false;doneAt=performance.now()});
+      }).finally(()=>{inflight=false;if(writing)doneAt=performance.now()});
     }
     function emit(type,d){
       note(type,d);
@@ -187,12 +147,12 @@ function present({wav,brief,driver,note,signal,meter}){
         file_verified:!!exported,confirmed:queue?.confirmed||0,reconciled:queue?.reconciled||0,invalid,duplicate,
         error:ok?undefined:failure||'No verified and acknowledged export'});
     }
-    const voice=new Realtime({scope:'presentation',tools:tools(brief),hz:10,
-      transport:()=>new RTCTransport({binary:driver.binary,doc:driver.file,image:'keynote',note:telemetry,
+    const voice=new Realtime({scope:plugin.scope,tools:declarations,hz:10,
+      transport:()=>new RTCTransport({binary:driver.binary,doc:driver.file,image:plugin.id,note:telemetry,
         shown:f=>{lastFrame=f}}),emit,onCall,onClose});
     signal.throwIfAborted();
     signal.addEventListener('abort',abort,{once:true});
     try{voice.connect()}catch(e){signal.removeEventListener('abort',abort);reject(e)}
   });
 }
-module.exports={present,applyPages,wavPCM};
+module.exports={present,wavPCM};

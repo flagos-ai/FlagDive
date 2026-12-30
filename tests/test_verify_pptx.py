@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 from xml.etree.ElementTree import fromstring
 
-from SkyCPM.solo.verify_pptx import Mismatch, check_slide, slide_order, verify
+from SkyCPM.plugins.keynote.verify_pptx import Mismatch, check_slide, slide_order, verify
 
 
 IDS = """<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst>
@@ -38,7 +38,7 @@ class NativeExportTest(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(Mismatch):
                 check_slide(fromstring(TREE), dict(PAIR, body=body), 1)
 
-    @patch("SkyCPM.solo.verify_pptx.zipfile.ZipFile")
+    @patch("SkyCPM.plugins.keynote.verify_pptx.zipfile.ZipFile")
     def test_file_checks(self, reader):
         archive = reader.return_value.__enter__.return_value
         parts = {"ppt/presentation.xml": IDS, "ppt/_rels/presentation.xml.rels": RELS,

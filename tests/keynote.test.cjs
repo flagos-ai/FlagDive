@@ -1,9 +1,10 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {tools,command}=require('../SkyCPM/solo/slides.cjs');
+const {tools,command}=require('../SkyCPM/plugins/keynote/slides.cjs');
 const {Realtime}=require('../SkyCPM/solo/realtime.cjs');
-const {applyPages,wavPCM}=require('../SkyCPM/solo/presentation.cjs');
+const {execute:applyPages}=require('../SkyCPM/plugins/keynote/index.cjs');
+const {wavPCM}=require('../SkyCPM/solo/presentation.cjs');
 const schema=tools('X');
 const name=schema[0].name;
 
@@ -22,7 +23,7 @@ test('only a complete model argument can supply slides',()=>{
 });
 function mock(){
   const calls=[];
-  const driver={
+  const driver={app:'Keynote',
     mark:()=>({id:8,app:'Keynote',captured:performance.now()}),check:async()=>calls.push('check'),
     insert:async i=>{calls.push('insert');return {ok:true,count:i+1}},
     save:async()=>calls.push('save'),export:async()=>calls.push('export'),

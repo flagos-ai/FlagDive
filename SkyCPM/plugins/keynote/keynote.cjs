@@ -3,7 +3,7 @@ const {execFile}=require('node:child_process');
 const path=require('node:path');
 const fs=require('node:fs');
 const {setTimeout:delay}=require('node:timers/promises');
-const build=path.resolve(__dirname,'../../.build');
+const build=path.resolve(__dirname,'../../../.build');
 const binary=path.join(build,'SurfaceRTC');
 const script=path.join(__dirname,'Keynote.applescript');
 
@@ -22,7 +22,7 @@ class Keynote {
   constructor(dir,note,signal){
     this.file=path.join(dir,'Deck.key');
     this.output=path.join(dir,'Deck.pptx');
-    Object.assign(this,{binary,note,signal});
+    Object.assign(this,{app:"Keynote",binary,note,signal});
   }
   async send(verb,...args){
     this.signal.throwIfAborted();
