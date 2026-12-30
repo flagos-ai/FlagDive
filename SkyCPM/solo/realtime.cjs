@@ -5,10 +5,13 @@ const {WebSocket}=require('../duplex.cjs');
 const model='MiniCPM-o-5_5';
 const {gateway}=require('../gateway.cjs');
 const actions=['switch_app','calculator_keys','save_text','calculate_and_save','save_table'];
+const presentation=['write_and_export_pptx'];
 function ensure(ok,message){if(!ok)throw Error(message)}
 class Realtime {
- constructor({tools,emit,onCall,onClose,onCancel,hz=1,transport}){
-   ensure((transport?[1,5,10]:[1,5]).includes(hz)&&Array.isArray(tools)&&tools.every(t=>actions.includes(t.name)),'invalid policy');
+ constructor({tools,emit,onCall,onClose,onCancel,hz=1,transport,scope='desktop'}){
+   const allowed=scope==='desktop'?actions:scope==='presentation'?presentation:null;
+   ensure(allowed&&(transport?[1,5,10]:[1,5]).includes(hz)&&Array.isArray(tools)&&tools.every(t=>allowed.includes(t.name)),'invalid policy');
+   this.argumentLimit=scope==='presentation'?12000:512;
    Object.assign(this,{tools,emit,onCall,onClose,onCancel,hz,transport});
    this.state='idle';
    this.samples=this.frames=this.accepted=this.units=this.packets=this.outputs=0;
@@ -77,7 +80,7 @@ class Realtime {
        this.tools.some(x=>x.name===e.name),'invalid tool call');
      this.calls.set(id,'waiting');
      let args;
-     try{if(typeof e.arguments==='string'&&e.arguments.length<=512)args=JSON.parse(e.arguments)}catch{}
+     try{if(typeof e.arguments==='string'&&e.arguments.length<=this.argumentLimit)args=JSON.parse(e.arguments)}catch{}
      if(!args||typeof args!=='object'||Array.isArray(args)){this.respond(id,{ok:false,reason:'invalid arguments'});return}
      this.emit('tool_call',{id,name:e.name,args});
      this.onCall(id,e.name,args);

@@ -26,6 +26,11 @@ struct Check {
 @main struct Surface {
     static let paths = Array(CommandLine.arguments.dropFirst())
     static let apps = ["com.apple.textedit":"TextEdit","com.apple.preview":"Preview","com.apple.calculator":"Calculator"]
+    // An explicit presentation session must never widen the set of windows
+    // visible to a desktop benchmark (or vice versa).
+    static var presentation:Bool {
+        paths.count==3 && paths[1]=="keynote" && paths[0].hasSuffix(".key")
+    }
     @MainActor static func checked(_ name:String? = nil) throws -> Check {
         guard let session=CGSessionCopyCurrentDictionary() as? [String:Any],
               session["kCGSSessionOnConsoleKey"] as? Bool == true,
@@ -40,14 +45,29 @@ struct Check {
             guard let current=workspace.frontmostApplication else{throw GuardError.foreignWindow}
             app=current
         }
-        guard let kind=apps[app.bundleIdentifier?.lowercased() ?? ""],
-              app.bundleURL?.path=="/System/Applications/"+kind+".app" else{throw GuardError.foreignWindow}
+        let kind:String
+        if presentation {
+            guard name==nil,app.bundleIdentifier=="com.apple.Keynote",
+                  app.bundleURL?.deletingLastPathComponent().path=="/Applications" else {throw GuardError.foreignWindow}
+            kind="Keynote"
+        } else {
+            guard let label=apps[app.bundleIdentifier?.lowercased() ?? ""],
+                  app.bundleURL?.path=="/System/Applications/"+label+".app" else{throw GuardError.foreignWindow}
+            kind=label
+        }
         let root=AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root,0.3)
-        let windows=((attr(root,"AXWindows") as? [AXUIElement]) ?? []).filter { w in
+        let candidates:[AXUIElement]
+        if presentation {
+            guard let focused=element(root,"AXFocusedWindow") else {throw GuardError.notFocused}
+            candidates=[focused]
+        } else {
+            candidates=attr(root,"AXWindows") as? [AXUIElement] ?? []
+        }
+        let windows=candidates.filter { w in
             if kind=="Calculator"{return attr(w,"AXSubrole") as? String=="AXStandardWindow"}
             guard let s=attr(w,"AXDocument") as? String,let url=URL(string:s),url.isFileURL else{return false}
-            return url.standardizedFileURL.path == paths[kind=="TextEdit" ? 0 : 1]
+            return url.standardizedFileURL.path == paths[kind=="Preview" ? 1 : 0]
         }
         guard windows.count==1,let window=windows.first,attr(window,"AXSubrole") as? String=="AXStandardWindow",
               attr(window,"AXMinimized") as? Bool != true else{throw GuardError.ambiguous}
@@ -58,17 +78,17 @@ struct Check {
         var pt=CGPoint.zero,sz=CGSize.zero
         guard let p=attr(window,"AXPosition"),let s=attr(window,"AXSize"),
               AXValueGetValue(p as! AXValue,.cgPoint,&pt), AXValueGetValue(s as! AXValue,.cgSize,&sz) else {throw GuardError.ambiguous}
-        let editor=element(root,"AXFocusedUIElement")
+        let editor=presentation ? nil:element(root,"AXFocusedUIElement")
         if kind=="TextEdit" && name==nil && (editor.flatMap{attr($0,"AXRole") as? String} != "AXTextArea") {throw GuardError.notFocused}
         return Check(app:kind,pid:app.processIdentifier,window:window,editor:editor,frame:CGRect(origin:pt,size:sz))
     }
-    // Cache only the single-window filter here. Verify the current
-    // AX identity, owner, window number, visibility and bounds on every use.
+    // AX resolves the document to a single window. Validate the owner,
+    // window number, visibility and bounds on every use.
     struct Source {
         let window:AXUIElement, id:CGWindowID, frame:CGRect, filter:SCContentFilter
     }
     @MainActor static var source:Source?
-    @MainActor static func live(_ item:Source,_ c:Check)->Bool {
+    @MainActor static func live(_ item:Source,_ c:Check, requireTitle:Bool=false)->Bool {
         guard CFEqual(c.window,item.window),
               let list=CGWindowListCopyWindowInfo(.optionIncludingWindow,item.id) as? [[String:Any]],
               list.count==1,let entry=list.first,
@@ -78,6 +98,10 @@ struct Check {
               entry[kCGWindowLayer as String] as? Int == 0,
               let bounds=entry[kCGWindowBounds as String] as? [String:Any],
               let rect=CGRect(dictionaryRepresentation:bounds as CFDictionary) else {return false}
+        if requireTitle {
+            guard let name=entry[kCGWindowName as String] as? String,
+                  name==URL(fileURLWithPath:paths[0]).lastPathComponent else {return false}
+        }
         return item.frame==rect && abs(rect.width-c.frame.width)<3 && abs(rect.height-c.frame.height)<3 &&
             abs(rect.minX-c.frame.minX)<3 && abs(rect.minY-c.frame.minY)<3
     }
@@ -98,7 +122,7 @@ struct Check {
         let item=try await currentSource(c)
         let width=item.frame.width,height=item.frame.height
         // fl-duplex rejects changes to the video size within one session.
-        let w=980,h=752
+        let w=presentation ? 1680:980,h=presentation ? Int(1680*height/width):752
         let scale=min(CGFloat(w)/width,CGFloat(h)/height)
         let iw=Int(width*scale),ih=Int(height*scale)
         guard min(iw,ih)>0 else{throw GuardError.capture}
@@ -122,7 +146,7 @@ struct Check {
                   let out=CGImageDestinationCreateWithData(data,"public.png" as CFString,1,nil)
             else {throw GuardError.capture}
             CGImageDestinationAddImage(out,snapshot,nil)
-            guard CGImageDestinationFinalize(out), data.length <= 524288 else {throw GuardError.capture}
+            guard CGImageDestinationFinalize(out), data.length <= (presentation ? 4194304:524288) else {throw GuardError.capture}
             return ["app":c.app,"width":w,"height":h,"png":data.base64EncodedString(options:[])]
         }
         var rgb=Data(count:w*h*3)
@@ -166,6 +190,33 @@ struct Check {
         _ = CGMainDisplayID()
         _ = NSApplication.shared
         #if RTC
+        if presentation && ["--inspect","--fullscreen","--snapshot"].contains(paths[2]) {
+            do {
+                guard AXIsProcessTrusted() && CGPreflightScreenCaptureAccess() else {throw GuardError.permission}
+                let item=try checked()
+                if paths[2]=="--snapshot" {
+                    let frame=try await capture(item,png:true)
+                    FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:frame))
+                    return
+                }
+                if paths[2]=="--fullscreen" {
+                    if attr(item.window,"AXFullScreen") as? Bool != true {
+                        guard AXUIElementSetAttributeValue(item.window,"AXFullScreen" as CFString,kCFBooleanTrue) == .success
+                        else {throw GuardError.changed}
+                    }
+                    print("{}")
+                    return
+                }
+                let src=try await currentSource(item)
+                guard live(src,try checked()) else {throw GuardError.changed}
+                let info:[String:Any]=["window_id":src.id,"pid":item.pid,
+                    "title":attr(item.window,"AXTitle") as? String ?? "Keynote",
+                    "width":item.frame.width,"height":item.frame.height,
+                    "fullscreen":attr(item.window,"AXFullScreen") as? Bool ?? false]
+                FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject:info))
+            } catch {print(error);exit(1)}
+            return
+        }
         if paths.count==3 && paths[2]=="--rtc" {
             await WindowStream().run()
             return

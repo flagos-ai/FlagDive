@@ -34,17 +34,23 @@ private final class LatestFrame: NSObject, SCStreamOutput, SCStreamDelegate {
 @MainActor final class WindowStream {
     private var stream:SCStream?, filter:Surface.Source?, sink:LatestFrame?
     private var epoch=0
+    private var pinned:Check?
+    private var presentationID:CGWindowID?
     private let w=980,h=752
     private let background=CGColor(gray:0.15,alpha:1)
     private let queue=DispatchQueue(label:"SkyCPM.WindowStream",qos:.userInteractive)
     private func clear() async {
         let old=stream
-        stream=nil;filter=nil;sink=nil
+        stream=nil;filter=nil;sink=nil;pinned=nil
         try? await old?.stopCapture()
     }
     private func start(_ c:Check) async throws {
         await clear()
         let src=try await Surface.currentSource(c)
+        if Surface.presentation {
+            guard presentationID==nil || presentationID==src.id else {throw GuardError.wrongDocument}
+            presentationID=src.id
+        }
         guard Surface.live(src,try Surface.checked()) else {throw GuardError.changed}
         let config=SCStreamConfiguration()
         config.width=w;config.height=h
@@ -57,11 +63,23 @@ private final class LatestFrame: NSObject, SCStreamOutput, SCStreamDelegate {
         let next=SCStream(filter:src.filter,configuration:config,delegate:output)
         try next.addStreamOutput(output,type:.screen,sampleHandlerQueue:queue)
         try await next.startCapture()
-        epoch+=1;stream=next;sink=output;filter=src
+        epoch+=1;stream=next;sink=output;filter=src;pinned=c
     }
     private func read() async throws -> ([String:Any],CVPixelBuffer?) {
         guard AXIsProcessTrusted(),CGPreflightScreenCaptureAccess() else {throw GuardError.permission}
-        let c=try Surface.checked()
+        let c:Check
+        if Surface.presentation,let pinned,let filter {
+            // Keynote's AX server can block for hundreds of ms during edits.
+            // Between AX document checks, keep the SCStream pinned to the
+            // exact original window and revalidate it via WindowServer.
+            guard let session=CGSessionCopyCurrentDictionary() as? [String:Any],
+                  session["kCGSSessionOnConsoleKey"] as? Bool == true,
+                  session["CGSSessionScreenIsLocked"] as? Bool != true else {throw GuardError.locked}
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier==pinned.pid
+                else {throw GuardError.changed}
+            if Surface.live(filter,pinned,requireTitle:true) {c=pinned}
+            else {c=try Surface.checked()}
+        }else {c=try Surface.checked()}
         if filter.map({Surface.live($0,c)}) != true {
             try await start(c)
             guard let filter,Surface.live(filter,try Surface.checked()) else {throw GuardError.changed}
@@ -124,6 +142,10 @@ private final class LatestFrame: NSObject, SCStreamOutput, SCStreamDelegate {
             await clear()
             switch e {
             case .changed,.ambiguous,.notFocused,.wrongDocument: break
+            // Keynote may rebuild its rendering surface during the first
+            // edit. Mask and reacquire the same AX document. The sender
+            // enforces its normal 2.7 s limit on consecutive masked frames.
+            case .capture where Surface.presentation: break
             default: ticket.header=["error":e.rawValue]
             }
         } catch {await clear();ticket.header=["error":"stream"]}
