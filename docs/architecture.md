@@ -1,6 +1,6 @@
 # 实时视频与工具执行
 
-[返回主页](../README.md) · [运行步骤](setup.md) · [测量方法](benchmarks.md)
+[返回中文主页](../README.zh-CN.md) · [运行步骤](setup.md) · [测量方法](benchmarks.md)
 
 ## 从窗口到视频轨
 

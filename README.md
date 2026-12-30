@@ -1,40 +1,38 @@
-# FlagDive
+<h1 align="center">FlagDive</h1>
 
-**让 Mac 上的语音助手边听、边看窗口、边执行。** FlagDive 是一个基于 MiniCPM-o 5.5 的 macOS 桌面智能体实验项目。它用真实应用、固定语音指令和独立的文件观察器，检验模型说出的结果有没有真正写进文稿。
+<p align="center"><strong>A real-time desktop agent for macOS, built on FlagOS from foundation model inference to the agent harness.</strong></p>
 
-[English overview](docs/english.md) · [架构](docs/architecture.md) · [搭建与运行](docs/setup.md) · [测量方法](docs/benchmarks.md) · [贡献指南](CONTRIBUTING.md) · [MIT](LICENSE)
+<p align="center">
+  <a href="https://github.com/flagos-ai/FlagDive/actions/workflows/checks.yml"><img alt="Offline checks" src="https://github.com/flagos-ai/FlagDive/actions/workflows/checks.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-237a57"></a>
+  <img alt="macOS on Apple silicon" src="https://img.shields.io/badge/macOS-Apple%20silicon-24292f">
+  <img alt="Development preview" src="https://img.shields.io/badge/status-development-orange">
+</p>
 
-> **开发中，尚未发布。** 主分支供源码研究和复测。当前的实时视频实验与麦克风面板是两个独立入口。首个版本 `0.1.0` 计划在实时看屏、语音打断、工具执行和结果核验能在同一个会话中稳定协作后再发布。
+<p align="center">
+  English · <a href="README.zh-CN.md">简体中文</a> · <a href="#quick-start">Quick start</a> · <a href="#the-flagos-stack">Architecture</a> · <a href="#what-we-measured">Results</a> · <a href="docs/english.md">Setup guide</a>
+</p>
 
-## 现在可以做什么
+Ask FlagDive to make a presentation in Keynote. Watch the slides appear in the app, interrupt to change a title, then open the saved deck and keep editing.
 
-| 入口 | 已验证的能力 | 使用条件 |
+**FlagOS provides the software stack for both inference and agent execution.** In our deployment, MiniCPM-o 5.5 interprets speech and a live window stream on a private network. The FlagDive harness on the Mac checks tool calls, operates native apps and verifies the result against the saved file.
+
+> [!NOTE]
+> **Development preview.** The most reproducible path uses recorded Mandarin speech. Live microphone use is experimental. There is no packaged release yet. The model service is deployed separately.
+
+## What you can try
+
+| Task | What happens on the Mac | Evidence |
 | --- | --- | --- |
-| 离线检查 | 校验音视频时钟、工具约束、硬编和解码 | 单元测试可单独运行。硬编测试需要 Apple 芯片 Mac |
-| WebRTC 连通测试 | 向网关发送 5 秒中性画面和静音，检查 50 帧确认 | 需要内网网关及兼容的 Realtime 服务，不开麦、不采集桌面 |
-| [Keynote 实验](docs/keynote.md) | 实时共享新文稿窗口，模型提交多页内容，本机通过 Keynote 原生接口逐页编辑、保存、导出并核验 | 已在中文 Keynote 16 上验证。使用任务录音，可选同文文字稿。关闭 M4 |
-| [实时交互](docs/live.md) | 原生悬浮语音条、增量听写、暂停改口、停止、接管与当前页单文本框修改 | [Pi Core 工具分发](docs/pi.md)。已用录音测试，麦克风需另行实测 |
-| 桌面实验 | 回放中文指令，在预览中读表或用计算器运算，写入指定的文本编辑副本 | 需要下文列出的外部组件。M4 关闭，开启本机语音识别和 Vision 核对 |
-| 语音面板 | SwiftUI 面板、双向语音、停止播放、确认后委派 | 旧版双工音频服务。面板尚未接入上面的 WebRTC 视频轨 |
+| [Create a deck](docs/keynote.md) | MiniCPM-o chooses layouts and writes slide text. Keynote creates native objects, saves the original and exports PowerPoint. | Reopen the `.key` file and compare editable PPTX text with the model's request. |
+| [Interrupt an edit](docs/live.md) | A floating voice bar shows audio activity and partial transcription. A new instruction can pause pending writes and revise the current title or body. | Check the changed field, unchanged text and any writes after cancellation. |
+| [Move data between apps](docs/benchmarks.md) | Read a table in Preview or calculate a result in Calculator, then save it in a disposable TextEdit document. | An independent observer checks the file on disk. |
 
-### 视频怎样进入模型
+## Quick start
 
-```mermaid
-flowchart LR
-  A[受控的 Mac 窗口] --> B[ScreenCaptureKit · SCStream]
-  B --> C[VideoToolbox · H.264]
-  C -->|WebRTC 视频轨| D[内网网关]
-  E[原速语音与工具回执] <-->|WebRTC 数据通道| D
-  D <-->|Realtime WebSocket| F[MiniCPM-o 5.5]
-  F -.工具调用经网关返回.-> G[Pi 校验工具调用 · Mac 原生执行与核验]
-  G --> A
-```
+### 1. Run the offline tests
 
-Mac 端直接把窗口像素缓冲交给硬件编码器。网关只取最新解码帧，根据音频时间戳转成模型接口接受的 JPEG。当前 WebRTC 会话终止在网关。模型端每秒处理一组输入，视频轨速率与模型收图频率分别测量。
-
-## 快速开始
-
-只运行逻辑测试需要 Node.js 22.19.0 或更新版本，测试不会连接模型、读取屏幕或操作桌面。
+Use **Node.js 22.19.0 or later**. These tests run without a Mac, a model endpoint, screen access or a microphone.
 
 ```sh
 git clone https://github.com/flagos-ai/FlagDive.git
@@ -43,7 +41,9 @@ npm ci --ignore-scripts
 npm test
 ```
 
-在 Apple 芯片 Mac 上准备 Xcode 26 或更新的 SDK 和 Python 3.12。执行下列命令会在项目内生成辅助程序，并用中性画面做编码测试。无需设备控制权限。
+### 2. Build the Mac helpers
+
+Use an **Apple silicon Mac**, Xcode 26 or later and Python 3.12. The hardware test encodes a neutral image. It does not capture your desktop.
 
 ```sh
 python3.12 -m venv .venv
@@ -52,30 +52,59 @@ scripts/build-media.sh
 .venv/bin/python -B -m unittest discover -s tests -v
 ```
 
-下一步可按[内网配置](docs/setup.md)连接已有的模型服务，先运行静音测试。要做真实桌面实验，还需要可信的 CPM-o Desktop、本机中文语音资源和测试副本。模型权重、第三方桌面程序和服务端部署包需要单独准备。
+### 3. Connect a model and try Keynote
 
-## 项目结构
+Follow the [English setup guide](docs/english.md) to connect a Linux LAN gateway to a compatible MiniCPM-o Realtime service. First run `node scripts/smoke-rtc.cjs`. Expect **50 accepted frames in five seconds** with silent audio and no tools enabled.
 
-| 路径 | 作用 |
-| --- | --- |
-| [FlagDive/](FlagDive/) | macOS 面板、音频、增量语音识别和本机控制接口 |
-| [FlagDive/solo/](FlagDive/solo/) | 窗口采集、H.264 编码、Realtime 时钟与工具执行 |
-| [FlagDive/rtc/](FlagDive/rtc/) | Mac 发送端和网关接收端共享的 WebRTC 实现 |
-| [FlagDive/plugins/keynote/](FlagDive/plugins/keynote/) | 工具定义、原生文稿操作和独立 PPTX 核验 |
-| [FlagDive/pi/](FlagDive/pi/) | Pi Agent Core 工具分发、参数校验和执行回执 |
-| [bench/](bench/) | 合成测试素材生成器、语音任务、独立观察器和评分器 |
-| [scripts/](scripts/) | 原生组件构建和无桌面连通测试 |
-| [tests/](tests/) | 传输、网关和硬件编码测试。任务级测试位于 [bench/voice-tools/](bench/voice-tools/) |
-| [docs/](docs/) | 设计、部署、测量口径和发布条件 |
+For a real run, open Keynote once, review [permissions and data sharing](#privacy-and-control), and prepare a 16 kHz mono PCM16 WAV of a short instruction. The optional text file contains the same words as the recording. Omit `--brief` for audio-only input.
 
-## 当前限制
+```sh
+node scripts/keynote.cjs --wav "$HOME/task.wav" --brief "$HOME/task.txt" \
+  --out "$PWD/experiments/keynote-$(date +%s)" \
+  --fullscreen --status --reopen --now
+```
 
-最新一轮同配置三题中，三次都提前切到目标窗口，两次正确写盘。一次模型口头给出了正确编号，但没有发出保存调用。**能传 10 FPS 与能可靠完成任务是两个独立指标。** [实验记录](docs/benchmarks.md)列出了解码速率、遮罩帧、重复帧及工具失误。
+On success, the new directory contains `Deck.key`, `Deck.pptx`, `result.json` and `events.jsonl`. Check `ok`, `reopened` and `file_verified` before treating the run as complete. For corrections, use the [two-recording walkthrough](docs/english.md#interrupt-an-edit).
 
-真实实验会切换窗口、输入文字并保存指定测试文件。请使用隔离的测试环境，先阅读[数据与权限说明](SECURITY.md)。不应把实验工具直接用于日常文稿。
+## The FlagOS stack
 
-## 参与开发
+```mermaid
+flowchart LR
+  subgraph Mac["Mac · FlagOS agent harness"]
+    W["Shared app window"] --> C["ScreenCaptureKit + VideoToolbox"]
+    P["Pi Agent Core"] --> T["Native app plugins"]
+    T --> W
+    T --> V["Readback and file checks"]
+  end
+  C -->|WebRTC H.264| G["LAN gateway"]
+  A["Voice input"] -->|PCM| G
+  G <-->|Realtime WebSocket| M["FlagOS inference service · MiniCPM-o 5.5"]
+  G -->|Tool calls| P
+  V -->|Tool results| G
+```
 
-当前优先解决漏调用、改口撤销和麦克风与视频合流。[发布条件](docs/roadmap.md)列出仍需验证的行为。欢迎提交带有复现步骤和脱敏计时数据的 Issue 或 Pull Request。
+- **Foundation model inference.** MiniCPM-o 5.5 processes speech and window frames together. The video track targets 10 FPS. The gateway samples decoded frames against the audio clock and sends them in one-second groups.
+- **Agent harness.** [FlagDive](FlagDive/solo/) owns session timing, window checks, cancellation and verification. [Pi Agent Core](FlagDive/pi/runtime.mjs) validates and dispatches the model's tool calls without starting a second model loop.
+- **Native execution.** The [Keynote](FlagDive/plugins/keynote/) and [desktop](FlagDive/plugins/desktop/) plugins expose different tools. The desktop benchmark also uses local speech recognition, Apple Vision and an external CPM-o Desktop helper.
 
-FlagDive 源码使用 [MIT 许可](LICENSE)。模型、系统语音、第三方程序及其依赖沿用各自的许可。
+## What we measured
+
+Selected development runs used recorded Mandarin, real apps and MiniCPM-o 5.5 as the only decision model. Each row describes a separate test.
+
+| Experiment | Observed result | Limit |
+| --- | --- | --- |
+| [Six-slide Keynote export](docs/pi.md) | The Pi harness verified 3 of 3 runs with audio and a matching transcript. | The audio-only Pi trial produced no edits. The sample is too small to estimate reliability. |
+| [Correct a title](docs/live.md) | The title changed, the body stayed intact and the exported deck passed verification. | Reconnecting after interruption took about 2.87 s in this run. |
+| [Stop a six-slide job](docs/live.md) | Dispatch stopped 24 ms after detected speech onset. Only the first slide remained. | The player was idle. This measures cancellation of pending actions, not speaker latency. |
+
+## Privacy and control
+
+Only use test documents on a trusted network. A real run sends the selected window, audio and tool results to your gateway and model service. The window can include sidebar content and tab titles. Close private documents first.
+
+Stopping blocks pending actions. An action already sent to macOS may still finish. Inspect the document before retrying. Keep raw logs, screen captures and recordings private. See the [security policy](SECURITY.md).
+
+## Contributing
+
+Start with the [setup guide](docs/english.md), [roadmap](docs/roadmap.md) and [contribution guide](CONTRIBUTING.md). For help, [open an issue](https://github.com/flagos-ai/FlagDive/issues) with your commit, environment, input mode and sanitized reproduction steps. Report sensitive findings through the [security policy](SECURITY.md).
+
+[MIT](LICENSE) covers the FlagDive source. Model weights, third-party tools and system voices retain their own licenses.

@@ -14,7 +14,7 @@
 ```sh
 npm ci --ignore-scripts
 scripts/build-media.sh
-export SKY_RTC_PYTHON="$PWD/.venv/bin/python"
+export FLAGDIVE_RTC_PYTHON="$PWD/.venv/bin/python"
 node scripts/keynote.cjs --wav "$HOME/task.wav" --brief "$HOME/task.txt" \
   --out "$PWD/experiments/keynote-$(date +%s)" \
   --fullscreen --snapshots --status --reopen --now

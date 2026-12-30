@@ -1,8 +1,8 @@
 # 搭建与运行
 
-[返回主页](../README.md) · [数据与权限](../SECURITY.md)
+[返回中文主页](../README.zh-CN.md) · [数据与权限](../SECURITY.md)
 
-下面的命令从仓库根目录执行。先完成[离线检查和原生构建](../README.md#快速开始)。没有内网服务时，离线检查仍可运行。
+下面的命令从仓库根目录执行。先完成[离线检查和原生构建](../README.zh-CN.md#快速开始)。没有内网服务时，离线检查仍可运行。
 
 ## 1. 准备网关
 
@@ -12,11 +12,13 @@
 
 在 Mac 上输入网关的局域网 IPv4 地址。命令只接受私有 IPv4。把账号及身份配置留在本机 SSH 配置中。
 
+> **先检查当前源码。** 如果 `FlagDive/gateway.cjs` 仍直接读取 `process.env.SKY_GATEWAY`，请将下文命令中的 `FLAGDIVE_` 前缀换为 `SKY_`，并将三条安装命令中的 `flagdive-rtc` 目录统一改为 `skycpm-rtc`。切换到新配置后可按下文直接运行。
+
 ```sh
-read -r SKY_GATEWAY
-export SKY_GATEWAY
+read -r FLAGDIVE_GATEWAY
+export FLAGDIVE_GATEWAY
 node -e 'require("./FlagDive/gateway.cjs").gateway()'
-export SKY_RTC_PYTHON="$PWD/.venv/bin/python"
+export FLAGDIVE_RTC_PYTHON="$PWD/.venv/bin/python"
 ```
 
 也可以将同一个地址单独写入已被 Git 忽略的 `FlagDive/gateway.local`。环境变量优先。不要在这个文件中填写密码或密钥。
@@ -24,12 +26,16 @@ export SKY_RTC_PYTHON="$PWD/.venv/bin/python"
 以下是**首次安装**示例，目标是网关账号的独立目录。若该目录已存在，先核对已有接收端，不要直接覆盖正在使用的部署。网关需能从其 Python 包源下载依赖。
 
 ```sh
-ssh -o StrictHostKeyChecking=yes "$SKY_GATEWAY" 'umask 077; mkdir -p ~/.local/share && mkdir ~/.local/share/skycpm-rtc'
-scp -o StrictHostKeyChecking=yes FlagDive/rtc/{peer.py,requirements.txt} "$SKY_GATEWAY":.local/share/skycpm-rtc/
-ssh -o StrictHostKeyChecking=yes "$SKY_GATEWAY" 'cd ~/.local/share/skycpm-rtc && python3 -m pip install --target lib -r requirements.txt'
+ssh -o StrictHostKeyChecking=yes "$FLAGDIVE_GATEWAY" 'umask 077; mkdir -p ~/.local/share && mkdir ~/.local/share/flagdive-rtc'
+scp -o StrictHostKeyChecking=yes FlagDive/rtc/{peer.py,requirements.txt} "$FLAGDIVE_GATEWAY":.local/share/flagdive-rtc/
+ssh -o StrictHostKeyChecking=yes "$FLAGDIVE_GATEWAY" 'cd ~/.local/share/flagdive-rtc && python3 -m pip install --target lib -r requirements.txt'
 ```
 
 Mac 和网关需要使用同一份 `peer.py`。每次会话通过 SSH 临时启动接收端，不需要新建公网监听服务。若局域网不允许 UDP 直连，本实现会停止。
+
+### 从旧部署迁移
+
+新配置统一使用 `FLAGDIVE_*`。若未设置对应的新变量，客户端仍读取旧的 `SKY_*`。Mac 优先使用 `~/Library/Caches/FlagDive/rtc-venv`，也可用 `FLAGDIVE_RTC_PYTHON` 指定解释器。网关优先使用 `~/.local/share/flagdive-rtc`。没有新目录时保留对旧接收端目录的兼容。切换前先确保新目录中的依赖已安装完整。
 
 ## 2. 先发 5 秒中性画面
 
@@ -52,8 +58,8 @@ node scripts/smoke-rtc.cjs
 
 ```sh
 export CPM_KIT="/absolute/path/to/trusted-kit"
-export SKY_LOCAL_SPEECH="$PWD/.build/LocalSpeech"
-export SKY_RTC_PYTHON="$PWD/.venv/bin/python"
+export FLAGDIVE_LOCAL_SPEECH="$PWD/.build/LocalSpeech"
+export FLAGDIVE_RTC_PYTHON="$PWD/.venv/bin/python"
 python3 -B bench/create_fixtures.py
 mkdir -p experiments/runs
 trial=$(mktemp -d "$PWD/experiments/runs/A2.XXXXXXXX")
@@ -74,7 +80,7 @@ sleep 5 && bench/voice-tools/webrtc.sh A2 "$trial" .build/SurfaceRTC bench/fixtu
 python3 -B bench/score_rtc.py "$trial"
 ```
 
-B2 和 C3 必须各建一份新副本。脚本默认每秒向模型提交 10 帧。通过环境变量 `SKY_SEND_HZ=5` 或 `SKY_SEND_HZ=1` 调整模型采样，WebRTC 视频轨仍以 10 FPS 为目标。评分脚本可以一次接收多个试次目录。中断记录不要与完整试次合并计分。
+B2 和 C3 必须各建一份新副本。脚本默认每秒向模型提交 10 帧。通过环境变量 `FLAGDIVE_SEND_HZ=5` 或 `FLAGDIVE_SEND_HZ=1` 调整模型采样，WebRTC 视频轨仍以 10 FPS 为目标。评分脚本可以一次接收多个试次目录。中断记录不要与完整试次合并计分。
 
 ## 4. 可选的 SwiftUI 语音面板
 

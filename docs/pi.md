@@ -21,18 +21,18 @@ B 组在 `beforeToolCall` 比对原始参数与校验后的参数，拒绝隐式
 
 对照版归档为 `7c1e094`。按此提交复现可让 A、B 共用同一份插件。历史首轮 A1 来自抽出插件前的基线 `a29111f`，没有 `--pi` 和运行时加载统计。严格重跑 A1 时在该版本的独立工作目录运行原生入口，再用对照版评分。**下面的记录只涵盖原始八轮，后续修复和复测应另建批次。**
 
-按[快速开始](../README.md#快速开始)准备 Apple 芯片 Mac、Xcode、Python 虚拟环境和原生辅助程序。两组统一用 Node.js 22.19.0 或更新版本。以下是当前主分支的安装命令。
+按[快速开始](../README.zh-CN.md#快速开始)准备 Apple 芯片 Mac、Xcode、Python 虚拟环境和原生辅助程序。两组统一用 Node.js 22.19.0 或更新版本。以下是当前主分支的安装命令。
 
 ```sh
 npm ci --ignore-scripts
 scripts/build-media.sh
-export SKY_RTC_PYTHON="$PWD/.venv/bin/python"
+export FLAGDIVE_RTC_PYTHON="$PWD/.venv/bin/python"
 node --test FlagDive/pi/runtime.test.mjs
 ```
 
 Pi 单测只用内存工具，不接模型，也不操作应用。根依赖将 `@earendil-works/pi-agent-core` 固定为 `1.12.0`，历史实验的单独锁文件中有 86 个依赖条目，磁盘占用约 108 MiB，包括 `pi-ai` 及其传递依赖。主分支移除了 `--pi` 开关，使用根目录锁文件。不必安装或替换桌面面板。
 
-**下文仅用于历史提交的对照复现**。独立检出 `7c1e094`，在该工作目录内运行 `npm ci --ignore-scripts`、`npm --prefix SkyCPM/pi ci --ignore-scripts` 及 `scripts/build-media.sh`。真实实验前完成[网关与静音连通测试](setup.md)及 [Keynote 权限检查](keynote.md)。关掉无关文稿和弹窗。每轮都启动全新的空白文稿，保持屏幕尺寸、主题和窗口状态一致。准备同一份要求制作六页的录音（16 kHz、单声道 PCM16 WAV，1 至 45 秒）和逐字稿。录音原速输入，不开麦。以下路径仅作示例，原实验素材不随仓库提供。
+**下文仅用于历史提交的对照复现**。旧版使用 `SKY_RTC_PYTHON`，复现时先运行 `export SKY_RTC_PYTHON="$FLAGDIVE_RTC_PYTHON"`。独立检出 `7c1e094`，在该工作目录内运行 `npm ci --ignore-scripts`、`npm --prefix SkyCPM/pi ci --ignore-scripts` 及 `scripts/build-media.sh`。真实实验前完成[网关与静音连通测试](setup.md)及 [Keynote 权限检查](keynote.md)。关掉无关文稿和弹窗。每轮都启动全新的空白文稿，保持屏幕尺寸、主题和窗口状态一致。准备同一份要求制作六页的录音（16 kHz、单声道 PCM16 WAV，1 至 45 秒）和逐字稿。录音原速输入，不开麦。以下路径仅作示例，原实验素材不随仓库提供。
 
 ```sh
 wav="$PWD/experiments/input/task.wav"
