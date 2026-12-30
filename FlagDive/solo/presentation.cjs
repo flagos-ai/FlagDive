@@ -29,7 +29,7 @@ function wavPCM(buf){
 const sha=b=>createHash('sha256').update(b).digest('hex');
 
 function present({wav,brief,driver,note,signal,meter,plugin,runtime}){
-  const declarations=runtime?runtime.declarations:plugin.tools(brief);
+  const {declarations}=runtime;
   const pcm=wavPCM(wav),duration=pcm.length/32;
   note('input',{model,mode:brief?'audio+verbatim_text':'audio',brief,wav_sha256:sha(wav),duration_ms:duration,
     m4:false,tools:declarations});
@@ -86,7 +86,7 @@ function present({wav,brief,driver,note,signal,meter,plugin,runtime}){
         note('plan',{id,...plugin.describe(plan)});
         return plugin.execute({pages:plan,driver,guard,visible,note,queue,progress});
       }
-      const work=runtime?runtime.dispatch({id,name,args,signal,model,execute}):execute(args);
+      const work=runtime.dispatch({id,name,args,signal,model,execute});
       operation=work.then(result=>{
         exported=result;
         guard();

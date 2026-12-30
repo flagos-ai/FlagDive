@@ -8,11 +8,11 @@ final class VoiceLink {
     private let process = Process()
     private let writer = Pipe()
     private let reader = Pipe()
-    private let queue = DispatchQueue(label: "SkyCPM.input")
+    private let queue = DispatchQueue(label: "FlagDive.input")
     private let slots = DispatchSemaphore(value: 20)
     private var stopping = false
     func start(demo: String?, receive: @escaping ([String:Any])->Void) throws {
-        guard let node=Bundle.main.object(forInfoDictionaryKey:"SkyCPMNode") as? String,
+        guard let node=Bundle.main.object(forInfoDictionaryKey:"FlagDiveNode") as? String,
               node.hasPrefix("/"),FileManager.default.isExecutableFile(atPath:node)
         else {throw CocoaError(.fileNoSuchFile)}
         process.executableURL = URL(fileURLWithPath:node)
@@ -124,7 +124,7 @@ final class Session: NSObject, ObservableObject, AVAudioPlayerDelegate {
         AVCaptureDevice.requestAccess(for: .audio) { [weak self] allowed in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.connection == id, self.active else { return }
-                guard allowed else { return self.stop("请在系统设置的“隐私与安全 · 麦克风”中允许 SkyCPM。") }
+                guard allowed else { return self.stop("请在系统设置的“隐私与安全 · 麦克风”中允许 FlagDive。") }
                 self.launch(id)
             }
         }
@@ -301,7 +301,7 @@ struct Console: View {
         if let demo = session.demo { return demo + " · " + session.phase }
         if session.working { return "M4 正在操作桌面" }
         if !session.task.isEmpty { return "请确认桌面任务" }
-        return session.active ? session.phase : "SkyCPM"
+        return session.active ? session.phase : "FlagDive"
     }
     @ViewBuilder var controls: some View {
         if !session.active {
@@ -342,7 +342,7 @@ struct Console: View {
                 Button { NSApp.terminate(nil) } label: {
                     Image(systemName:"xmark").font(.system(size:11,weight:.semibold))
                         .foregroundStyle(mist).frame(width:26,height:26).background(.white.opacity(0.08),in: Circle())
-                }.buttonStyle(.plain).accessibilityLabel("退出 SkyCPM").help("退出 SkyCPM 并停止收音")
+                }.buttonStyle(.plain).accessibilityLabel("退出 FlagDive").help("退出 FlagDive 并停止收音")
             }
             if session.working {
                 Text(session.step).lineLimit(2).foregroundStyle(mint)
@@ -422,12 +422,12 @@ final class SkyApp: NSObject, NSApplicationDelegate {
         let root = NSMenuItem()
         menu.addItem(root)
         root.submenu = appMenu
-        appMenu.addItem(withTitle:"退出 SkyCPM",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        appMenu.addItem(withTitle:"退出 FlagDive",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         NSApp.mainMenu = menu
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x:0,y:0,width:1280,height:720)
         let frame = NSRect(x:screen.maxX - 374, y:screen.maxY - 434, width:350, height:200)
         panel = FloatingPanel(contentRect:frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-        panel.title = "SkyCPM"
+        panel.title = "FlagDive"
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = true
         panel.becomesKeyOnlyIfNeeded = true

@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'), assert=require('node:assert/strict');
-const {EarlyFocus,QuickActions,quickTools,verifiedNumber}=require('../../SkyCPM/solo/early.cjs');
+const {EarlyFocus,QuickActions,quickTools,verifiedNumber}=require('../../FlagDive/solo/early.cjs');
 
 function fake(){
   const events=[];

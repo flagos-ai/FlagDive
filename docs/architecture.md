@@ -4,15 +4,15 @@
 
 ## 从窗口到视频轨
 
-1. [Surface.swift](../SkyCPM/solo/Surface.swift) 在本机验证控制台未锁定、应用身份、文稿路径、窗口编号、可见性和边界。只允许测试副本、对应的预览窗口和计算器。模型拿不到整棵 AX 树。
-2. [WindowStream.swift](../SkyCPM/solo/WindowStream.swift) 对选中的单窗口建立 [ScreenCaptureKit 持续流](https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos)。输出为 980 × 752 的 NV12 像素缓冲。配置的最小帧间隔为 1/30 秒，系统交付的完整帧数量受窗口活动影响。只保留最新的完整缓冲。
+1. [Surface.swift](../FlagDive/solo/Surface.swift) 在本机验证控制台未锁定、应用身份、文稿路径、窗口编号、可见性和边界。只允许测试副本、对应的预览窗口和计算器。模型拿不到整棵 AX 树。
+2. [WindowStream.swift](../FlagDive/solo/WindowStream.swift) 对选中的单窗口建立 [ScreenCaptureKit 持续流](https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos)。输出为 980 × 752 的 NV12 像素缓冲。配置的最小帧间隔为 1/30 秒，系统交付的完整帧数量受窗口活动影响。只保留最新的完整缓冲。
 3. 每次发送都重新核验当前窗口。切窗或核验超时时，编码器输出中性画面，执行器仍等待目标窗口。未经核验的画面不能放行工具。连续遮罩超过约 2.7 秒或视频到达中断会终止会话。
-4. [H264.swift](../SkyCPM/solo/H264.swift) 把同一份 `CVPixelBuffer` 交给 VideoToolbox，要求硬件编码，禁用帧重排序。编码后将 NAL 单元整理成 Annex B。Python 只接收压缩码流和本机元数据。这条路径没有做端到端零拷贝的性能证明。
-5. [peer.py](../SkyCPM/rtc/peer.py) 用 [aiortc](https://aiortc.readthedocs.io/en/latest/api.html) 建立真实的单向 H.264 媒体轨和有序双向数据通道。SSH 启动同一用户下的临时接收进程并交换 SDP。双方只通告选定的局域网 UDP 候选地址，不使用公共 STUN 或 TURN。SSH 断开或会话结束时清理接收进程。
+4. [H264.swift](../FlagDive/solo/H264.swift) 把同一份 `CVPixelBuffer` 交给 VideoToolbox，要求硬件编码，禁用帧重排序。编码后将 NAL 单元整理成 Annex B。Python 只接收压缩码流和本机元数据。这条路径没有做端到端零拷贝的性能证明。
+5. [peer.py](../FlagDive/rtc/peer.py) 用 [aiortc](https://aiortc.readthedocs.io/en/latest/api.html) 建立真实的单向 H.264 媒体轨和有序双向数据通道。SSH 启动同一用户下的临时接收进程并交换 SDP。双方只通告选定的局域网 UDP 候选地址，不使用公共 STUN 或 TURN。SSH 断开或会话结束时清理接收进程。
 
 ## 网关与音频时钟
 
-[Realtime 客户端](../SkyCPM/solo/realtime.cjs) 核对模型名、采样率、工具集合、媒体单元长度和图像上限。数据通道保留每个 20 毫秒的 640 字节单声道 PCM16 输入。每到一个视频采样点，客户端在对应的音频包之前发送帧序号与媒体时间。当前未使用 Opus 音轨。
+[Realtime 客户端](../FlagDive/solo/realtime.cjs) 核对模型名、采样率、工具集合、媒体单元长度和图像上限。数据通道保留每个 20 毫秒的 640 字节单声道 PCM16 输入。每到一个视频采样点，客户端在对应的音频包之前发送帧序号与媒体时间。当前未使用 Opus 音轨。
 
 网关持续解码视频，按采样点取最近一帧，在网关生成 JPEG，随后向回环地址上的 51277 转发。若此时只有上一帧，至多再等约 18 毫秒并标记复用。解码帧年龄达到 380 毫秒则中断。发送端另行检查排队、时序、图像确认和音频消费。
 
@@ -34,12 +34,12 @@
 
 ## 本机如何判断任务完成
 
-[DocumentTask](../SkyCPM/solo/task.cjs) 用一次性文稿为目标。只有实际接收的写入调用、输入事件、保存键、文件回读、成功的工具结果以及同一调用编号的服务回执齐全，状态才能变为完成。录音或模型文字中的“已完成”不参与判定。工具写入后，状态机拒绝再次提交写入。
+[DocumentTask](../FlagDive/solo/task.cjs) 用一次性文稿为目标。只有实际接收的写入调用、输入事件、保存键、文件回读、成功的工具结果以及同一调用编号的服务回执齐全，状态才能变为完成。录音或模型文字中的“已完成”不参与判定。工具写入后，状态机拒绝再次提交写入。
 
 实验沿用一次通用语音提醒。录音结束 18 秒后仍然空闲且没有写入时，运行器在下一个整秒边界标记失败并结束输入。已经开始执行的工具不因这个空闲计时器重试。成功回读后若匹配的回执迟迟未到，8 秒后会标为缺少回执。用户取消与原有的整体超时仍然有效。这只覆盖单个测试文稿，不能保证模型每次都发出调用。
 
 ## 原生能力的边界
 
-[AudioIO.swift](../SkyCPM/AudioIO.swift) 使用 AVAudioEngine，保留了 [VoiceProcessing](https://developer.apple.com/documentation/avfaudio/avaudioionode/setvoiceprocessingenabled(_:)) 开关，源码默认关闭。实时视频实验使用 WAV，无法评价外放回声或真人打断。
+[AudioIO.swift](../FlagDive/AudioIO.swift) 使用 AVAudioEngine，保留了 [VoiceProcessing](https://developer.apple.com/documentation/avfaudio/avaudioionode/setvoiceprocessingenabled(_:)) 开关，源码默认关闭。实时视频实验使用 WAV，无法评价外放回声或真人打断。
 
 后续可通过 [SCStream 的更新区域](https://developer.apple.com/documentation/screencapturekit/scstreamframeinfo/dirtyrects) 结合帧差评估静态降频。要减少模型实际接收的帧数，需要同时验证后端的可变采样语义。仅降低编码频率再由网关重复画面，仍会占用原来的模型采样点。

@@ -39,7 +39,7 @@ private final class LatestFrame: NSObject, SCStreamOutput, SCStreamDelegate {
     private var emptyFrames=0
     private let w=980,h=752
     private let background=CGColor(gray:0.15,alpha:1)
-    private let queue=DispatchQueue(label:"SkyCPM.WindowStream",qos:.userInteractive)
+    private let queue=DispatchQueue(label:"FlagDive.WindowStream",qos:.userInteractive)
     private func clear() async {
         let old=stream
         stream=nil;filter=nil;sink=nil;pinned=nil
@@ -165,7 +165,7 @@ private final class LatestFrame: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     func run() async {
         await withCheckedContinuation { promise in
-            DispatchQueue(label:"SkyCPM.H264",qos:.userInitiated).async {
+            DispatchQueue(label:"FlagDive.H264",qos:.userInitiated).async {
                 self.send()
                 promise.resume()
             }

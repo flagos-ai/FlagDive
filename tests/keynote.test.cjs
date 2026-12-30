@@ -1,10 +1,10 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {tools,command}=require('../SkyCPM/plugins/keynote/slides.cjs');
-const {Realtime}=require('../SkyCPM/solo/realtime.cjs');
-const {execute:applyPages}=require('../SkyCPM/plugins/keynote/index.cjs');
-const {wavPCM}=require('../SkyCPM/solo/presentation.cjs');
+const {tools,command}=require('../FlagDive/plugins/keynote/slides.cjs');
+const {Realtime}=require('../FlagDive/solo/realtime.cjs');
+const {execute:applyPages}=require('../FlagDive/plugins/keynote/index.cjs');
+const {wavPCM}=require('../FlagDive/solo/presentation.cjs');
 const schema=tools('X');
 const name=schema[0].name;
 
@@ -49,7 +49,7 @@ test('no save or export on lost window, changed text or cancellation',async()=>{
   }
 });
 
-const {Receipts}=require('../SkyCPM/solo/receipts.cjs');
+const {Receipts}=require('../FlagDive/solo/receipts.cjs');
 test('a reconciled page is never inserted twice',async()=>{
   const m=mock();
   m.driver.insert=async()=>{m.calls.push('insert');throw Error('lost reply')};

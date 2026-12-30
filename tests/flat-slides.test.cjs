@@ -1,8 +1,8 @@
 'use strict';
 const assert=require('node:assert/strict');
 const test=require('node:test');
-const {command}=require('../SkyCPM/plugins/keynote/slides.cjs');
-const {Realtime}=require('../SkyCPM/solo/realtime.cjs');
+const {command}=require('../FlagDive/plugins/keynote/slides.cjs');
+const {Realtime}=require('../FlagDive/solo/realtime.cjs');
 const name='write_and_export_pptx';
 const parse=slides=>command(name,{slides}).pages;
 

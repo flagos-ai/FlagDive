@@ -6,7 +6,7 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {QuickActions,quickTools}=require('./early.cjs');
 const status='系统提示，尚未写入，请直接调用工具。';
 function statusPCM(){
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'SkyCPM-status-'));
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'FlagDive-status-'));
   const aiff=path.join(dir,'notice.aiff'), wav=path.join(dir,'notice.wav');
   try{
     execFileSync('/usr/bin/say',['-v','Tingting','-r','260','-o',aiff,status],{timeout:6000});

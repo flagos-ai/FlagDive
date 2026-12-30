@@ -16,7 +16,9 @@ class RTCTransport extends EventEmitter {
     this.frames=new Map();
     this.sent=new Map();
     Object.assign(this,{note,shown,observed});
-    const python=process.env.SKY_RTC_PYTHON||path.join(homedir(),'Library/Caches/SkyCPM/rtc-venv/bin/python');
+    const env=path.join(homedir(),'Library/Caches/FlagDive/rtc-venv/bin/python');
+    const python=process.env.SKY_RTC_PYTHON||(require('node:fs').existsSync(env)?env:
+      path.join(homedir(),'Library/Caches/SkyCPM/rtc-venv/bin/python'));
     const argv=['-Bu',path.join(__dirname,'peer.py'),'--send','--host',gateway()];
     if(table)argv.push('--table');
     if(test)argv.push('--test');

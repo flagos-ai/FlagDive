@@ -1,6 +1,6 @@
-# SkyCPM
+# FlagDive
 
-**让 Mac 上的语音助手边听、边看窗口、边执行。** SkyCPM 是一个基于 MiniCPM-o 5.5 的 macOS 桌面智能体实验项目。它用真实应用、固定语音指令和独立的文件观察器，检验模型说出的结果有没有真正写进文稿。
+**让 Mac 上的语音助手边听、边看窗口、边执行。** FlagDive 是一个基于 MiniCPM-o 5.5 的 macOS 桌面智能体实验项目。它用真实应用、固定语音指令和独立的文件观察器，检验模型说出的结果有没有真正写进文稿。
 
 [English overview](docs/english.md) · [架构](docs/architecture.md) · [搭建与运行](docs/setup.md) · [测量方法](docs/benchmarks.md) · [贡献指南](CONTRIBUTING.md) · [MIT](LICENSE)
 
@@ -13,6 +13,7 @@
 | 离线检查 | 校验音视频时钟、工具约束、硬编和解码 | 单元测试可单独运行。硬编测试需要 Apple 芯片 Mac |
 | WebRTC 连通测试 | 向网关发送 5 秒中性画面和静音，检查 50 帧确认 | 需要内网网关及兼容的 Realtime 服务，不开麦、不采集桌面 |
 | [Keynote 实验](docs/keynote.md) | 实时共享新文稿窗口，模型提交多页内容，本机通过 Keynote 原生接口逐页编辑、保存、导出并核验 | 已在中文 Keynote 16 上验证。使用任务录音，可选同文文字稿。关闭 M4 |
+| [实时交互](docs/live.md) | 原生悬浮语音条、增量听写、暂停改口、停止、接管与当前页单文本框修改 | [Pi Core 工具分发](docs/pi.md)。已用录音测试，麦克风需另行实测 |
 | 桌面实验 | 回放中文指令，在预览中读表或用计算器运算，写入指定的文本编辑副本 | 需要下文列出的外部组件。M4 关闭，开启本机语音识别和 Vision 核对 |
 | 语音面板 | SwiftUI 面板、双向语音、停止播放、确认后委派 | 旧版双工音频服务。面板尚未接入上面的 WebRTC 视频轨 |
 
@@ -25,7 +26,7 @@ flowchart LR
   C -->|WebRTC 视频轨| D[内网网关]
   E[原速语音与工具回执] <-->|WebRTC 数据通道| D
   D <-->|Realtime WebSocket| F[MiniCPM-o 5.5]
-  F -.工具调用经网关返回.-> G[Mac 本机核验与执行]
+  F -.工具调用经网关返回.-> G[Pi 校验工具调用 · Mac 原生执行与核验]
   G --> A
 ```
 
@@ -33,11 +34,11 @@ Mac 端直接把窗口像素缓冲交给硬件编码器。网关只取最新解�
 
 ## 快速开始
 
-只运行逻辑测试需要 Node.js 22 或更新版本，测试不会连接模型、读取屏幕或操作桌面。
+只运行逻辑测试需要 Node.js 22.19.0 或更新版本，测试不会连接模型、读取屏幕或操作桌面。
 
 ```sh
-git clone https://github.com/lvyufeng/SkyCPM.git
-cd SkyCPM
+git clone https://github.com/flagos-ai/FlagDive.git
+cd FlagDive
 npm ci --ignore-scripts
 npm test
 ```
@@ -46,7 +47,7 @@ npm test
 
 ```sh
 python3.12 -m venv .venv
-.venv/bin/python -m pip install -r SkyCPM/rtc/requirements.txt
+.venv/bin/python -m pip install -r FlagDive/rtc/requirements.txt
 scripts/build-media.sh
 .venv/bin/python -B -m unittest discover -s tests -v
 ```
@@ -57,9 +58,11 @@ scripts/build-media.sh
 
 | 路径 | 作用 |
 | --- | --- |
-| [SkyCPM/](SkyCPM/) | macOS 面板、音频、增量语音识别和本机控制接口 |
-| [SkyCPM/solo/](SkyCPM/solo/) | 窗口采集、H.264 编码、Realtime 时钟与工具执行 |
-| [SkyCPM/rtc/](SkyCPM/rtc/) | Mac 发送端和网关接收端共享的 WebRTC 实现 |
+| [FlagDive/](FlagDive/) | macOS 面板、音频、增量语音识别和本机控制接口 |
+| [FlagDive/solo/](FlagDive/solo/) | 窗口采集、H.264 编码、Realtime 时钟与工具执行 |
+| [FlagDive/rtc/](FlagDive/rtc/) | Mac 发送端和网关接收端共享的 WebRTC 实现 |
+| [FlagDive/plugins/keynote/](FlagDive/plugins/keynote/) | 工具定义、原生文稿操作和独立 PPTX 核验 |
+| [FlagDive/pi/](FlagDive/pi/) | Pi Agent Core 工具分发、参数校验和执行回执 |
 | [bench/](bench/) | 合成测试素材生成器、语音任务、独立观察器和评分器 |
 | [scripts/](scripts/) | 原生组件构建和无桌面连通测试 |
 | [tests/](tests/) | 传输、网关和硬件编码测试。任务级测试位于 [bench/voice-tools/](bench/voice-tools/) |
@@ -75,4 +78,4 @@ scripts/build-media.sh
 
 当前优先解决漏调用、改口撤销和麦克风与视频合流。[发布条件](docs/roadmap.md)列出仍需验证的行为。欢迎提交带有复现步骤和脱敏计时数据的 Issue 或 Pull Request。
 
-SkyCPM 源码使用 [MIT 许可](LICENSE)。模型、系统语音、第三方程序及其依赖沿用各自的许可。
+FlagDive 源码使用 [MIT 许可](LICENSE)。模型、系统语音、第三方程序及其依赖沿用各自的许可。

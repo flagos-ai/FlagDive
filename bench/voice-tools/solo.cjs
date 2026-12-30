@@ -4,16 +4,17 @@
 const fs=require('node:fs'),path=require('node:path');
 const {spawn,execFileSync}=require('node:child_process');
 const {setTimeout:delay}=require('node:timers/promises');
-const {Surface,stream}=require('../../SkyCPM/solo/surface.cjs');
-const {Actions,definitions}=require('../../SkyCPM/solo/tools.cjs');
-const {Duplex}=require('../../SkyCPM/duplex.cjs');
-const {Realtime}=require('../../SkyCPM/solo/realtime.cjs');
-const {streamNative}=require('../../SkyCPM/solo/native-stream.cjs');
-const {RTCTransport,streamRTC}=require('../../SkyCPM/rtc/transport.cjs');
-const {DocumentTask}=require('../../SkyCPM/solo/task.cjs');
-const {quickTools,QuickActions,EarlyFocus}=require('../../SkyCPM/solo/early.cjs');
-const {guardedTools,GuardedActions,Reminder,statusPCM}=require('../../SkyCPM/solo/guarded.cjs');
-const {tableTools,TableActions}=require('../../SkyCPM/solo/table.cjs');
+const {Surface,stream}=require('../../FlagDive/solo/surface.cjs');
+const {Actions}=require('../../FlagDive/solo/tools.cjs');
+const {createDesktopRuntime}=require('../../FlagDive/plugins/desktop/index.cjs');
+const {Duplex}=require('../../FlagDive/duplex.cjs');
+const {Realtime}=require('../../FlagDive/solo/realtime.cjs');
+const {streamNative}=require('../../FlagDive/solo/native-stream.cjs');
+const {RTCTransport,streamRTC}=require('../../FlagDive/rtc/transport.cjs');
+const {DocumentTask}=require('../../FlagDive/solo/task.cjs');
+const {QuickActions,EarlyFocus}=require('../../FlagDive/solo/early.cjs');
+const {GuardedActions,Reminder,statusPCM}=require('../../FlagDive/solo/guarded.cjs');
+const {TableActions}=require('../../FlagDive/solo/table.cjs');
 const bench=path.resolve(__dirname,'..'),fixtures=path.join(bench,'fixtures');
 const [task,directory,binary,picture,option]=process.argv.slice(2);
 if(!['A2','B2','C3'].includes(task)||!picture||!binary||!directory||![undefined,'--run'].includes(option))throw Error('solo.cjs A2|B2|C3 new-dir surface-binary order-image [--run]');
@@ -39,7 +40,7 @@ function matches(f,buf){
 }
 const original=fs.readFileSync(path.join(fixtures,'Orders.png'));
 if(!image.startsWith(bench+'/')||!matches(image,original)||!matches(doc,Buffer.from('TEST-START')))throw Error('fixture guard');
-if(!/interface: en\d+/.test(execFileSync('/sbin/route',['-n','get',require('../../SkyCPM/gateway.cjs').gateway()],{encoding:'utf8'})))throw Error('LAN only');
+if(!/interface: en\d+/.test(execFileSync('/sbin/route',['-n','get',require('../../FlagDive/gateway.cjs').gateway()],{encoding:'utf8'})))throw Error('LAN only');
 const wav=fs.readFileSync(path.join(fixtures,'spoken-'+task+'.wav')),i=wav.indexOf('data',36);
 if(i<0||wav.readUInt16LE(20)!==1||wav.readUInt16LE(22)!==1||wav.readUInt32LE(24)!==16000||wav.readUInt16LE(34)!==16)throw Error('wav format');
 const pcm=wav.subarray(i+8,i+8+wav.readUInt32LE(i+4));
@@ -52,6 +53,7 @@ const main=task==='C3'?'Calculator':'Preview',surface=new Surface(binary,doc,ima
 // High-frequency screenshots must not hold up focus or keystroke checks.
 const camera=native&&!rtc?new Surface(binary,doc,image):surface;
 let closed=false,stopped=false,log,t0=performance.now(),observer,observation,actions,voice,controller,working;
+let runtime,model;
 let lastReply=0,activated=false,doneTool=false,error,early;
 const clock=()=>Math.round(performance.now()-t0);
 const progress=rtc&&table?new DocumentTask(d=>record('task_state',d)):null;
@@ -113,7 +115,7 @@ function onCall(id,name,args){
    voice.respond(id,{ok:false,reason:actions.saved?'already_saved':'busy'});return;
  }
  const owner=controller=new AbortController();owner.id=id;
- working=actions.call(name,args,owner.signal).then(result=>{
+ working=runtime.dispatch({id,name,args,signal:owner.signal,model}).then(result=>{
    lastReply=clock();
    if(!owner.signal.aborted&&!closed)voice.respond(id,result);
  }).catch(e=>{
@@ -135,7 +137,7 @@ process.once('SIGINT',()=>stop('cancelled'));process.once('SIGTERM',()=>stop('ca
  log=fs.openSync(file('voice.jsonl'),'wx');
  const guided=process.env.SKY_PREVIEW_HINT==='1',remember=process.env.SKY_REMEMBER==='1';
  if(quick&&(guided||remember))throw Error('conflicting profiles');
- note('policy',{native,rtc,verify_caret:rtc,captureHz,hz,guided,remember,planner:false,local_asr:quick,quick,guarded,table});
+ note('policy',{harness:'pi',native,rtc,verify_caret:rtc,captureHz,hz,guided,remember,planner:false,local_asr:quick,quick,guarded,table});
  const reminder=guarded?new Reminder(statusPCM(),note):null;
  const Driver=table?TableActions:guarded?GuardedActions:quick?QuickActions:Actions;
  actions=new Driver({surface,doc,binary:path.resolve(binary),allowed:['TextEdit',main],guided,remember,note,alive:()=>!closed&&!stopped&&clock()<90000&&observer?.exitCode===null&&!fs.existsSync(file('stop'))});
@@ -144,6 +146,8 @@ process.once('SIGINT',()=>stop('cancelled'));process.once('SIGTERM',()=>stop('ca
    enabled:()=>activated&&!working&&!actions.count&&!closed&&!stopped&&clock()<1000+pcm.length/32});
  actions.verifyCaret=rtc;
  actions.canWrite=()=>activated&&(!quick||early.ended)&&!progress?.terminal&&clock()>=1000+pcm.length/32;
+ runtime=await createDesktopRuntime({actions,table,guarded,quick,remember,note});
+ if(closed||stopped)return;
  await actions.open();
  observer=spawn('/usr/bin/python3',['-B',path.join(bench,'watch.py'),dir,'--preroll','1'],{stdio:'ignore'});
  observation=new Promise(resolve=>{observer.once('close',resolve);observer.once('error',resolve)});
@@ -152,13 +156,14 @@ process.once('SIGINT',()=>stop('cancelled'));process.once('SIGTERM',()=>stop('ca
    if(i===119||observer.exitCode!==null)throw Error('observer unavailable');
    await delay(60);
  }
- const tools=table?tableTools():guarded?guardedTools():quick?quickTools():definitions(remember);
+ const tools=runtime.declarations;
  const transport=rtc?()=>new RTCTransport({binary,doc,image,table,note,
     shown:f=>actions.shown(f),observed:o=>actions.observed(o)}):undefined;
  voice=new Session({mode:'omni',transport,hz,tools,audio:()=>{},onClose:finish,onCall,onCancel(id){
    if(controller?.id===id&&working)stop('call cancelled')
  },emit(type,d){
    note(type,d);
+   if(type==='ready')model=d.model??d.checkpoint_version;
    if(table&&type==='text')actions.reply=(actions.reply+d.text).slice(-512);
    if(type==='failure')error=d.message;
    if(type==='tool.applied'&&actions.saved&&(!progress||progress.phase==='complete'))doneTool=true;

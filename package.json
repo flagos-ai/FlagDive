@@ -1,17 +1,18 @@
 {
-  "name": "skycpm",
+  "name": "flagdive",
   "private": true,
   "version": "0.0.0-dev",
   "description": "macOS voice and window streaming experiments for MiniCPM-o",
   "license": "MIT",
-  "repository": "github:lvyufeng/SkyCPM",
+  "repository": "github:flagos-ai/FlagDive",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.19.0"
   },
   "scripts": {
-    "test": "node --test bench/voice-tools/*.test.cjs tests/*.test.cjs"
+    "test": "node --test bench/voice-tools/*.test.cjs tests/*.test.cjs FlagDive/pi/*.test.mjs"
   },
   "dependencies": {
+    "@earendil-works/pi-agent-core": "1.12.0",
     "ws": "8.23.4"
   }
 }

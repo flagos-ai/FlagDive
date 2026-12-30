@@ -1,0 +1,233 @@
+#!/usr/bin/env node
+'use strict';
+const fs=require('node:fs');
+const path=require('node:path');
+const {parseArgs}=require('node:util');
+const {spawn}=require('node:child_process');
+const {createInterface}=require('node:readline');
+const {setTimeout:delay}=require('node:timers/promises');
+const {createHash}=require('node:crypto');
+const {gateway}=require('../FlagDive/gateway.cjs');
+const {Listener}=require('../FlagDive/intent.cjs');
+const {SpeechGate,Generations}=require('../FlagDive/solo/turns.cjs');
+const {session}=require('../FlagDive/solo/interactive.cjs');
+const {wavPCM}=require('../FlagDive/solo/presentation.cjs');
+const {model}=require('../FlagDive/solo/realtime.cjs');
+const live=require('../FlagDive/plugins/keynote/live.cjs');
+const binary=name=>path.resolve(__dirname,'../.build',name);
+
+function child(name,args,onLine,onError){
+  const proc=spawn(binary(name),args,{stdio:['pipe','pipe','inherit']});
+  let ended=false;
+  const fail=()=>{if(!ended)onError(name+' unavailable')};
+  proc.once('error',fail);proc.once('exit',fail);proc.stdin.on('error',fail);
+  createInterface({input:proc.stdout}).on('line',line=>{
+    try{onLine(line)}catch{fail()}
+  });
+  return {
+    send(data){if(!ended&&proc.stdin.writable)proc.stdin.write(JSON.stringify(data)+'\n')},
+    end(){ended=true;proc.stdin.end()}
+  };
+}
+async function main(){
+  const {values:opt}=parseArgs({options:{
+    out:{type:'string'},mic:{type:'boolean'},wav:{type:'string'},interrupt:{type:'string'},
+    at:{type:'string',default:'edit.readback'},play:{type:'boolean'},snapshots:{type:'boolean'},
+    reopen:{type:'boolean'},fullscreen:{type:'boolean'}
+  }});
+  if(!opt.out||Boolean(opt.mic)===Boolean(opt.wav)||opt.mic&&opt.interrupt||
+    !['edit.readback','playback','edit.request'].includes(opt.at))
+    throw Error('Use --out NEW_DIR and either --mic or --wav FILE [--interrupt FILE] [--play]');
+  gateway();
+  const pi=await import('../FlagDive/pi/runtime.mjs');
+  const base=await pi.loadPlugin('keynote');
+  const clips=[opt.wav,opt.interrupt].filter(Boolean).map(name=>wavPCM(fs.readFileSync(name)));
+  process.umask(0o077);
+  fs.mkdirSync(opt.out,{recursive:true});
+  const dir=fs.realpathSync(opt.out);
+  if(fs.readdirSync(dir).length)throw Error('Use an empty directory');
+  const log=fs.openSync(path.join(dir,'events.jsonl'),'wx');
+  const terminal=new AbortController(),turns=new Generations();
+  let current,bar,io,recognizer,finished,why,error,hasSpeech=false,
+      nextClip=false,started=false,feedAt,staging=[],tick=0,pending=[],voiceTime=0,micFrames=0,playing=false;
+  const driver=base.createDriver(dir,note,terminal.signal);
+  driver.snapshots=opt.snapshots;driver.snapshotId=0;
+  const result=Promise.withResolvers();
+  const host={
+    pages:[],preview:{active:false},
+    permitted:()=>hasSpeech&&!finished&&(!turns.id||!gate.listening&&voiceTime>=700),
+    limits:()=>gate.limits,
+    arm:()=>{gate.armed=true},
+    ready(){
+      if(!started){started=true;feedAt=performance.now()+900}
+      bar?.send({mode:'listening',label:turns.id?'继续听取新指令':'正在听 · 当前窗口'});
+    }
+  };
+  const gate=new SpeechGate({pause,finish:stop,change:()=>{if(!finished&&!turns.id)current?.preview()}});
+  function note(type,data={}){
+    const e={unix_ms:Date.now(),generation:turns.id,...data,type};
+    fs.writeSync(log,JSON.stringify(e)+'\n');
+    if(['speech.start','speech.end','ready','interrupt','audio.flushed','voice_stop','preview.readback',
+        'preview.visible','preview.failure','edit.request','edit.readback','edit.failure','export.verified',
+        'failure','turn.done','reconcile','result'].includes(type))console.log(JSON.stringify(e));
+    if(finished||e.generation!==turns.id)return;
+    const label=({'preview.request':'显示标题框','preview.readback':'标题框已显示 · 继续听取',
+      'edit.request':data.kind==='replace'?'修改当前页文本':'正在编辑第 '+(data.index+1)+' 页',
+      'edit.readback':'核对第 '+(data.index+1)+' 页','save.request':'保存原稿','export.request':'导出可编辑 PPTX',
+      'export.verified':'导出已核验','speech.end':'等待模型操作','ready':'实时窗口已连接'})[type];
+    if(label)bar?.send({label,mode:type==='ready'||type==='preview.readback'?'listening':'acting'});
+    if(type===opt.at&&clips[1]&&!nextClip){
+      nextClip=true;
+      feedAt=performance.now()+(type==='playback'?180:20);
+      tick=0;
+    }
+  }
+  function listen(){
+    recognizer?.close();
+    recognizer=new Listener((kind)=>{
+      if(kind==='intent_unavailable')stop('语音识别不可用',true);
+    },binary('LocalSpeech'),(raw,end)=>{
+      if(finished)return;
+      note('asr',{text:raw,end});bar?.send({transcript:raw});
+      gate.hypothesis(raw,end);
+    });
+    recognizer.begin();
+  }
+  function flush(){
+    io?.send({flush:turns.id});
+    playing=false;
+  }
+  function stop(reason,failed=false){
+    if(finished)return;
+    finished=true;
+    why=reason;if(failed)error=reason;
+    note(reason==='voice_stop'?'voice_stop':'stop',{reason});
+    turns.next(reason);flush();
+    terminal.abort(Error(reason));
+    bar?.send({label:failed?'执行失败':'已停止',mode:failed?'error':'paused'});
+    if(!current)result.resolve({});
+  }
+  function pause(reason,onset=Date.now()){
+    if(finished||!current)return;
+    const prev=turns.id;
+    turns.next(reason);flush();
+    note('interrupt',{reason,onset_ms:onset,old:prev,blocked_ms:Date.now()-onset});
+    bar?.send({label:'旧操作已暂停 · 正在听',mode:'paused',transcript:''});
+    if(host.exported||prev>=5){stop('已导出或达到改口次数上限');return}
+    pending=reason==='speech'?staging.slice(-8):[];
+    gate.reset();voiceTime=0;hasSpeech=reason==='speech';
+    listen();
+    for(const frame of pending)recognizer.input(frame);
+  }
+  function audioFrame(buf){
+    if(finished||!started)return;
+    const generation=turns.id;
+    const level=gate.input(buf,Date.now());
+    if(turns.id!==generation)gate.input(buf,Date.now());
+    if(gate.listening)hasSpeech=true;
+    staging.push(buf);
+    if(staging.length>12)staging.shift();
+    recognizer.input(buf);voiceTime+=20;
+    if(++micFrames%3===0)bar?.send({level});
+    pending.push(buf);
+    if(pending.length>320)stop('音频等待超过上限',true);
+  }
+
+  function begin(){
+    const gen=turns.id;
+    note('turn.start',{generation:gen,pages:host.pages.length});
+    const plugin={...live.livePlugin(host.pages),...live};
+    current=session({host,plugin,pi,gen,signal:turns.current.signal,driver,note,
+      source:()=>pending.shift()||Buffer.alloc(640),
+      play(delta,generation){
+        if(!io||finished||generation!==turns.id||!delta||!hasSpeech||gate.listening)return;
+        if(!playing&&!Buffer.from(delta,'base64').some((b,i)=>i%2&&(b>1&&b<254)))return;
+        if(!playing){
+          playing=true;note('playback',{bytes:Buffer.byteLength(delta,'base64')});
+          host.arm();
+        }
+        io.send({play:delta,generation});
+      },
+      done:turn=>closeTurn(turn).catch(e=>{stop(e.message,true);result.resolve({})})});
+  }
+  async function closeTurn(turn){
+    note('turn.done',turn);
+    current=null;
+    if(finished)return result.resolve(turn);
+    if(!turn.interrupted){
+      if(!turn.receipt||turn.failed)error=turn.failed||'没有通过核验的导出';
+      finished=true;result.resolve(turn);return;
+    }
+    const window=await driver.check();
+    const match=!host.pages.length||await driver.matches(host.pages);
+    note('reconcile',{match,window_id:window.window_id,pages:host.pages.length});
+    if(!match)throw Error('已写内容发生变化，交还控制');
+    if(!finished&&driver.snapshots&&host.pages.length)await driver.snapshot(driver.snapshotId++);
+    if(!finished)begin();
+  }
+  let interval,deadline;
+  try{
+    note('input',{model,harness:'pi',m4:false,mic:!!opt.mic,
+      clips:clips.map(b=>({duration_ms:b.length/32,pcm_sha256:createHash('sha256').update(b).digest('hex')}))});
+    note('window',await driver.prepare(opt.fullscreen));
+    bar=child('VoiceBar',[],line=>{
+      if(line==='pause')pause('pause');
+      else if(line==='takeover'||line==='stop')stop(line);
+    },e=>stop(e,true));
+    bar.send({label:'连接 MiniCPM-o 5.5',mode:'listening'});
+    if(opt.play||opt.mic)io=child('VoiceIO',opt.mic?['--mic']:[],line=>{
+      const m=JSON.parse(line);
+      if(m.type==='error')stop(m.message,true);
+      else if(m.type==='audio')audioFrame(Buffer.from(m.pcm,'base64'));
+      else note('audio.'+m.type,m);
+    },e=>stop(e,true));
+    listen();
+    process.once('SIGINT',()=>stop('signal'));process.once('SIGTERM',()=>stop('signal'));
+    interval=setInterval(()=>{
+      if(finished)return;
+      if(fs.existsSync(path.join(dir,'stop')))return stop('stop');
+      if(opt.mic||!started||performance.now()<feedAt)return;
+      feedAt+=20;
+      const clip=clips[nextClip?1:0],offset=640*tick++;
+      const frame=Buffer.alloc(640);
+      if(!offset)note('speech.start',{clip:nextClip?1:0});
+      if(offset<clip.length){
+        clip.copy(frame,0,offset,offset+640);
+        if(offset+640>=clip.length)note('speech.end',{clip:nextClip?1:0});
+      }
+      audioFrame(frame);
+    },5);
+    deadline=setTimeout(()=>stop('会话超时',true),opt.mic?100000:68000);
+    begin();
+    const turn=await result.promise;
+    let reopened=false;
+    if(turn.receipt&&opt.reopen&&!error&&!why){
+      reopened=await driver.matches(host.pages,'reopen');
+      note('reopen.readback',{ok:reopened,pages:host.pages.length});
+      if(!reopened)error='重开核验失败';
+    }
+    if(why==='voice_stop'&&host.pages.length){
+      // Read only. Recheck after the previous batch would have continued.
+      const verify=base.createDriver(dir,note,new AbortController().signal);
+      Object.assign(verify,{windowId:driver.windowId,docId:driver.docId});
+      await delay(3300);
+      await verify.check();
+      const unchanged=await verify.matches(host.pages);
+      note('stop.readback',{unchanged,pages:host.pages.length,exported:fs.existsSync(driver.output)});
+      if(!unchanged)error='停止后内容变化';
+    }
+    const ok=!!turn.receipt&&!error&&!why;
+    const summary={ok,state:ok?'verified':error?'failed':'cancelled',model,m4:false,reason:error||why,
+      pages:host.pages.length,reopened,exported:fs.existsSync(driver.output),generations:turns.id+1};
+    note('result',summary);
+    fs.writeFileSync(path.join(dir,'result.json'),JSON.stringify(summary,null,2)+'\n',{flag:'wx'});
+    if(!ok)process.exitCode=1;
+    bar.send({mode:ok?'done':error?'error':'paused',label:ok?'原稿与导出已核验':error?'执行未完成':'已停止',done:true});
+    await delay(1400);
+  }finally{
+    clearInterval(interval);clearTimeout(deadline);
+    if(!finished)stop('exit');
+    io?.end();recognizer?.close();bar?.end();
+  }
+}
+main().catch(e=>{console.error(e.message);process.exitCode=1});

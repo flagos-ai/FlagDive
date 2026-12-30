@@ -1,4 +1,4 @@
--- SkyCPM's Keynote adapter. Inputs are Apple event values, never script text.
+-- FlagDive's Keynote adapter. Inputs are Apple event values, never script text.
 on operate(argv)
     set verb to item 1 of argv
     tell application id "com.apple.Keynote"
@@ -25,6 +25,52 @@ on operate(argv)
         set expectedCount to pageCount
         if pageCount is 0 then set expectedCount to 1
         if (count of slides of workDoc) is not expectedCount then error "Unexpected page count"
+        if verb is "preview" or verb is "hidePreview" then
+            set dest to slide 1 of workDoc
+            if not ((current slide of workDoc) is dest) then error "Different current slide"
+            set expectedItems to 2
+            if verb is "hidePreview" then set expectedItems to 3
+            if (count of text items of dest) is not expectedItems or (count of shapes of dest) is not 0 or (body showing of dest) then error "Slide changed"
+            repeat with valueText in (object text of every text item of dest)
+                if (valueText as text) is not "" then error "User entered text"
+            end repeat
+            set visibleTitle to (verb is "preview")
+            if (title showing of dest) is visibleTitle then error "Title state changed"
+            if not visibleTitle and (object text of default title item of dest as text) is not "" then error "User entered a title"
+            set title showing of dest to visibleTitle
+            if (title showing of dest) is not visibleTitle then error "Preview was not applied"
+            return "confirmed"
+        end if
+        if verb is "replace" then
+            set dest to slide pageCount of workDoc
+            if not ((current slide of workDoc) is dest) then error "Different current slide"
+            if (count of text items of dest) is not 4 or (count of shapes of dest) is 0 then error "Slide changed"
+            set fieldName to item 5 of argv
+            set expectedTitle to item 6 of argv
+            set expectedBody to item 7 of argv
+            set newValue to item 8 of argv
+            set occupied to {}
+            repeat with x from 1 to 4
+                if ((object text of text item x of dest) as text) is not "" then set end of occupied to x
+            end repeat
+            if (count of occupied) is not 2 then error "Slide changed"
+            set headingBox to text item (item 1 of occupied) of dest
+            set detailBox to text item (item 2 of occupied) of dest
+            if (object text of headingBox as text) is not expectedTitle or (object text of detailBox as text) is not expectedBody then error "Text changed"
+            if fieldName is "title" then
+                set targetBox to headingBox
+            else if fieldName is "body" then
+                set targetBox to detailBox
+            else
+                error "Unexpected text field"
+            end if
+            set oldStyle to {font of object text of targetBox, size of object text of targetBox, color of object text of targetBox}
+            set object text of targetBox to newValue
+            set font of object text of targetBox to item 1 of oldStyle
+            set size of object text of targetBox to item 2 of oldStyle
+            set color of object text of targetBox to item 3 of oldStyle
+            return {pageCount as text, object text of headingBox, object text of detailBox}
+        end if
         if verb is "insert" then
             set layoutKind to item 5 of argv
             set heading to item 6 of argv

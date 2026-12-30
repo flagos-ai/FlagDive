@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {DocumentTask}=require('../SkyCPM/solo/task.cjs');
+const {DocumentTask}=require('../FlagDive/solo/task.cjs');
 
 function setup(){
   const log=[];

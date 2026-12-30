@@ -2,8 +2,8 @@
 // Only simulated packets, a stub client and test files. No desktop actions.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {Duplex, WebSocket} = require('../../SkyCPM/duplex.cjs');
-const {Actions, definitions, parseKeys, normalizeApp} = require('../../SkyCPM/solo/tools.cjs');
+const {Duplex, WebSocket} = require('../../FlagDive/duplex.cjs');
+const {Actions, definitions, parseKeys, normalizeApp} = require('../../FlagDive/solo/tools.cjs');
 
 function wire(t, options={}) {
   const sent=[], emitted=[], calls=[];

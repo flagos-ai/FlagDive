@@ -1,9 +1,9 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {validate}=require('../SkyCPM/gateway.cjs');
-const {Realtime,model}=require('../SkyCPM/solo/realtime.cjs');
-const {editorReady}=require('../SkyCPM/solo/tools.cjs');
-const {RTCTransport}=require('../SkyCPM/rtc/transport.cjs');
+const {validate}=require('../FlagDive/gateway.cjs');
+const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
+const {editorReady}=require('../FlagDive/solo/tools.cjs');
+const {RTCTransport}=require('../FlagDive/rtc/transport.cjs');
 
 test('gateway accepts private IPv4 literals only',()=>{
   for(const ip of ['10.0.0.1','192.168.1.2','172.31.255.42'])assert.equal(validate(ip),ip);

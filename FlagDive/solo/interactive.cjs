@@ -1,0 +1,132 @@
+'use strict';
+const {setTimeout:delay}=require('node:timers/promises');
+const {Realtime,model}=require('./realtime.cjs');
+const {RTCTransport}=require('../rtc/transport.cjs');
+const {Receipts}=require('./receipts.cjs');
+
+// A new generation gets a new function-call channel. Keep audio on a bounded
+// FIFO while connecting. Never replay audio already delivered to the model.
+function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
+  let slot,frame,accepted=-1,units=0,busy,receipt,deadline,failed,errors=0,queued;
+  const write=(type,data)=>note(type,{...data,generation:gen});
+  const runtime=pi.createRuntime({plugins:[plugin],note:write});
+  const guard=()=>{
+    signal.throwIfAborted();
+    if(voice.state!=='ready'||failed)throw Error('当前会话已失效');
+  };
+  const queue=new Receipts({driver,note:write,guard});
+  queue.generation=gen;
+  driver.mark=()=>frame;
+  const abort=()=>{
+    queue.invalidate('superseded');
+    voice.close();
+  };
+  async function visible(before,index){
+    const start=performance.now();
+    let candidate;
+    while(performance.now()-start<5200){
+      guard();
+      if(!slot)candidate=undefined;
+      if(!candidate&&frame?.app===plugin.app&&frame.captured>start&&frame.id===slot?.capture_id&&
+          (frame.epoch!==before.epoch||frame.serial>before.serial)){
+        candidate={index:slot.index,serial:frame.serial,capture_id:frame.id};
+      }
+      if(candidate&&accepted>=candidate.index&&units*10>candidate.index){
+        write('edit.frame',{page:index,...candidate,units});return;
+      }
+      await delay(20);
+    }
+    throw Error('缺少操作后的窗口画面');
+  }
+  async function preview(){
+    if(busy||host.pages.length||host.preview.active||voice.state!=='ready')return;
+    const work=queue.dispatch('preview',0,async(mark,transition,active)=>{
+      write('preview.request');
+      await driver.preview(true);
+      host.preview.active=true;
+      active();
+      transition('readback');
+      write('preview.readback');
+      await visible(mark,0);
+      write('preview.visible');
+      if(driver.snapshots)await driver.snapshot(driver.snapshotId++);
+    }).catch(error=>{
+      if(!signal.aborted)write('preview.failure',{reason:error.message});
+    }).finally(()=>{if(busy===work)busy=null});
+    busy=work;
+    await work;
+  }
+  async function pump(){
+    const origin=voice.ws.start=performance.now();
+    for(let i=0;voice.state==='ready';i++){
+      const left=origin+i*20-performance.now();
+      if(left>0)await delay(left);
+      if(voice.state!=='ready')return;
+      if(i%50===0&&((receipt&&performance.now()>deadline)||i>=4400))break;
+      if(i%5===0)voice.sample();
+      const chunk=source();
+      if(!voice.input(chunk))return;
+    }
+    voice.end();
+  }
+  function onCall(id,name,args){
+    const deny=reason=>voice.respond(id,{ok:false,reason});
+    if(busy||queued||receipt||host.exported)return deny('上一个操作正在执行或已经完成');
+    if(!host.permitted())return deny('尚未听到明确的新指令，请等待用户说完');
+    if(!frame||frame.app!==plugin.app||performance.now()-frame.captured>450)return deny('工作窗口暂时不可用');
+    host.arm();
+    queued=id;
+    const before=queue.serial;
+    const work=runtime.dispatch({id,name,args,model,signal,execute:async(validated,progress)=>{
+      guard();
+      const edit=plugin.parseEdit(name,validated);
+      write('intent',{id,kinds:edit.edits.map(e=>e.kind),exportFile:edit.exportFile});
+      return plugin.perform({edit,driver,queue,note:write,progress,pages:host.pages,
+        limits:host.limits(),visible,check:guard,preview:host.preview});
+    }}).then(result=>{
+      guard();
+      if(result.exported)host.exported=id;
+      voice.respond(id,result);
+    }).catch(error=>{
+      if(signal.aborted){write('retired',{id});return}
+      write('edit.failure',{id,reason:error.message});
+      deny(error.message);
+      if(queue.serial!==before||++errors>=3)voice.close(error.message);
+    }).finally(()=>{busy=null;queued=null});
+    busy=work;
+  }
+  function telemetry(type,data){
+    if(type==='frame'){
+      if(data.app===plugin.app)slot=data;
+      else frame=slot=undefined;
+    }
+    write(type,data);
+  }
+  function emit(type,data={}){
+    write(type,data);
+    if(type==='image.accepted')accepted=data.index;
+    if(type==='unit.done')units=data.index+1;
+    if(type==='failure')failed=data.message;
+    if(type==='tool.applied'&&data.id===host.exported){
+      receipt=data.id;deadline=performance.now()+1200;
+    }
+    if(type==='ready'){
+      host.ready();
+      pump().catch(e=>voice.close(e.message));
+    }
+  }
+  const voice=new Realtime({scope:plugin.scope,tools:runtime.declarations,hz:10,emit,onCall,
+    onAudio:delta=>{if(!signal.aborted)play(delta,gen)},
+    transport:()=>new RTCTransport({binary:driver.binary,doc:driver.file,image:plugin.id,note:telemetry,
+      shown:f=>{frame=f}}),
+    onClose:async stats=>{
+      signal.removeEventListener('abort',abort);
+      await busy;
+      done({gen,stats,failed,receipt,interrupted:signal.aborted});
+    }});
+  signal.throwIfAborted();
+  signal.addEventListener('abort',abort,{once:true});
+  voice.connect();
+  return {preview,close:reason=>voice.close(reason)};
+}
+module.exports={session};

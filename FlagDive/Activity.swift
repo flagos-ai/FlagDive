@@ -19,7 +19,7 @@ import AppKit
         view.wantsLayer=true
         view.layer?.cornerRadius=18
         view.layer?.backgroundColor=NSColor(srgbRed:0.06,green:0.11,blue:0.16,alpha:0.97).cgColor
-        let name=NSTextField(labelWithString:"SkyCPM")
+        let name=NSTextField(labelWithString:"FlagDive")
         name.frame=NSRect(x:15,y:56,width:122,height:26)
         name.font = .systemFont(ofSize:20,weight:.semibold)
         let tint=NSColor(srgbRed:0.68,green:1,blue:0.82,alpha:1)

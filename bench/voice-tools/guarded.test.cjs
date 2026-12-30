@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {Reminder,RowCheck,rowTag,GuardedActions,guardedTools}=require('../../SkyCPM/solo/guarded.cjs');
+const {Reminder,RowCheck,rowTag,GuardedActions,guardedTools}=require('../../FlagDive/solo/guarded.cjs');
 test('row check only vetoes a stable unique label; it does not fill the answer',()=>{
   const r=new RowCheck();
   assert.equal(rowTag('把 Ｄ五 那一行'), 'D5');

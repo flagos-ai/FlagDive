@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {decide,Intent,Listener}=require('../../SkyCPM/intent.cjs');
+const {decide,Intent,Listener}=require('../../FlagDive/intent.cjs');
 const {setTimeout:delay}=require('node:timers/promises');
 test('direct command, allowed-app list, and second step',()=>{
  assert.equal(decide('请操作电脑，只用预览和文本编辑。切到预览，读取编号，再切回文本编辑'),'preview');
@@ -48,7 +48,7 @@ test('finalized prefix survives subsequent volatile continuation',()=>{
 });
 test('missing recognizer fails once without blocking duplex input or retaining audio',async()=>{
  const events=[];
- const local=new Listener(e=>events.push(e),'/nonexistent/SkyCPM/LocalSpeech');
+ const local=new Listener(e=>events.push(e),'/nonexistent/FlagDive/LocalSpeech');
  for(let i=0;i<90;i++)local.input(Buffer.alloc(640));
  assert.equal(local.history.length,25);local.begin();
  await delay(180);

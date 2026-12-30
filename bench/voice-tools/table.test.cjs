@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {fromCells,tableTools,TableActions}=require('../../SkyCPM/solo/table.cjs');
+const {fromCells,tableTools,TableActions}=require('../../FlagDive/solo/table.cjs');
 const cells=[['标签','地点','余量'],['K5','桃园','16'],['K6','长林','98']]
   .flatMap((row,i)=>row.map((text,j)=>({text,x:.1+.3*j,y:.2+.08*i,confidence:.97})));
 test('resolve actual header names in requested order from cell coordinates',()=>{

@@ -1,0 +1,68 @@
+'use strict';
+const {decide}=require('../intent.cjs');
+
+// VAD only pauses. Neither recognition nor energy can supply edit arguments.
+class SpeechGate {
+  constructor({pause,finish,change}){
+    Object.assign(this,{pause,finish,change});
+    this.reset();
+  }
+  reset(){
+    this.hot=0;this.quiet=0;this.listening=false;this.armed=false;
+    this.limits={export:false};
+    this.latest='';
+    this.previewed=false;this.candidate=undefined;
+  }
+  input(buf,now){
+    let power=0;
+    for(let i=0;i<640;i+=2)power+=(buf.readInt16LE(i)/32768)**2;
+    const rms=Math.sqrt(power/320);
+    if(rms>.015){
+      if(!this.hot)this.onset=now;
+      this.hot++;this.quiet=0;
+      if(this.hot===2){
+        this.listening=true;
+        if(this.armed){this.armed=false;this.pause('speech',this.onset)}
+      }
+    }else{
+      this.hot=0;
+      if(++this.quiet>=18)this.listening=false;
+    }
+    return Math.min(1,rms*6);
+  }
+  hypothesis(raw,end){
+    this.latest=raw;
+    const s=raw.normalize('NFKC').replace(/[\s，,。.!！、：:]/gu,'');
+    if(decide(raw)==='stop'||/^(请|立即|马上|先)*(停止操作|停止|取消任务|停下|别动|不要再操作了)$/.test(s)){
+      this.finish('voice_stop');return;
+    }
+    const uncertain=/[?？“”「」"]|如果|例如|比如|可不可以|可以吗|能否|是否|要不要/.test(raw);
+    const noExport=/(?:不|别|无需|禁止|取消|暂停)(?:再|要|用|需|需要|直接|立刻|马上|先|自动|保存|并|或|和|及|进行|允许|去)*导出/.test(s);
+    this.limits.export=!uncertain&&!noExport&&/导出/.test(s);
+    this.limits.noAdd=/(?:不要|不再|别)(?:再)?(?:新?增|添?加)(?:新)?页?/.test(s);
+    const positive=s.replace(/(?:不要|别|不用|不需要)(?:修改|改|更改)(?:标题|正文)/gu,'');
+    const match=positive.match(/(?:只|仅)(?:把|修改|改)?(?:这|当前|本)?(?:一)?(?:页)?(?:的)?(标题|正文)/)||
+      positive.match(/(?:把|修改|改一下|改下|更改|改)(?:这|当前|本)?(?:一)?(?:页)?(?:的)?(标题|正文)/)||
+      positive.match(/(标题|正文)(?:改成|改为|换成)/);
+    if(match)this.limits.field=match[1]==='标题'?'title':'body';
+    if(!this.previewed&&!uncertain&&/^(?:请|先|帮我|把|麻烦|现在)*(?:显示|打开)标题框/.test(s)){
+      this.candidate??=end;
+      if(end-this.candidate>=250){this.previewed=true;this.change('preview')}
+    }else this.candidate=undefined;
+  }
+}
+
+// Each interruption retires the old control channel. Realtime currently does
+// not echo a client generation on a model call. A new socket is an explicit
+// fence, unlike a fixed sleep or a guessed timestamp.
+class Generations {
+  constructor(){this.id=0;this.current=new AbortController()}
+  next(reason){
+    const old=this.current;
+    this.id++;
+    this.current=new AbortController();
+    old.abort(Error(reason));
+  }
+  guard(id){if(id!==this.id)throw Error('Superseded turn')}
+}
+module.exports={SpeechGate,Generations};

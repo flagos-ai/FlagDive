@@ -15,17 +15,17 @@
 ```sh
 read -r SKY_GATEWAY
 export SKY_GATEWAY
-node -e 'require("./SkyCPM/gateway.cjs").gateway()'
+node -e 'require("./FlagDive/gateway.cjs").gateway()'
 export SKY_RTC_PYTHON="$PWD/.venv/bin/python"
 ```
 
-也可以将同一个地址单独写入已被 Git 忽略的 `SkyCPM/gateway.local`。环境变量优先。不要在这个文件中填写密码或密钥。
+也可以将同一个地址单独写入已被 Git 忽略的 `FlagDive/gateway.local`。环境变量优先。不要在这个文件中填写密码或密钥。
 
 以下是**首次安装**示例，目标是网关账号的独立目录。若该目录已存在，先核对已有接收端，不要直接覆盖正在使用的部署。网关需能从其 Python 包源下载依赖。
 
 ```sh
 ssh -o StrictHostKeyChecking=yes "$SKY_GATEWAY" 'umask 077; mkdir -p ~/.local/share && mkdir ~/.local/share/skycpm-rtc'
-scp -o StrictHostKeyChecking=yes SkyCPM/rtc/{peer.py,requirements.txt} "$SKY_GATEWAY":.local/share/skycpm-rtc/
+scp -o StrictHostKeyChecking=yes FlagDive/rtc/{peer.py,requirements.txt} "$SKY_GATEWAY":.local/share/skycpm-rtc/
 ssh -o StrictHostKeyChecking=yes "$SKY_GATEWAY" 'cd ~/.local/share/skycpm-rtc && python3 -m pip install --target lib -r requirements.txt'
 ```
 
@@ -79,9 +79,9 @@ B2 和 C3 必须各建一份新副本。脚本默认每秒向模型提交 10 帧
 ## 4. 可选的 SwiftUI 语音面板
 
 ```sh
-bash SkyCPM/build.sh
+bash FlagDive/build.sh
 ```
 
-在配置网关后构建，会把该地址与当前 Node 的路径写入本地构建产物。默认输出为 `.build/SkyCPM.app`，不会替换已安装应用。仅在明确要安装到当前用户的 Applications 目录时使用 `--install`。安装前退出旧面板，并保留脚本输出的备份路径。
+在配置网关后构建，会把该地址与当前 Node 的路径写入本地构建产物。默认输出为 `.build/FlagDive.app`，不会替换已安装应用。仅在明确要安装到当前用户的 Applications 目录时使用 `--install`。安装前退出旧面板，并保留脚本输出的备份路径。
 
 面板依赖独立的旧版 51275 双工语音服务，开启对话后使用麦克风。桌面委派需要额外配置的本机代理及用户确认。只有 51277 的环境可使用前面三节的 WebRTC 实验。

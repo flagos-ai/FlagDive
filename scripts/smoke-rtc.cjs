@@ -1,10 +1,10 @@
 // Explicit LAN integration check. Only an opaque test plane and digital silence.
 'use strict';
-const {Realtime}=require('../SkyCPM/solo/realtime.cjs');
-const {RTCTransport,streamRTC}=require('../SkyCPM/rtc/transport.cjs');
+const {Realtime}=require('../FlagDive/solo/realtime.cjs');
+const {RTCTransport,streamRTC}=require('../FlagDive/rtc/transport.cjs');
 const {resolve}=require('node:path');
 const {execFileSync}=require('node:child_process');
-const {gateway}=require('../SkyCPM/gateway.cjs');
+const {gateway}=require('../FlagDive/gateway.cjs');
 const route=execFileSync('/sbin/route',['-n','get',gateway()],{encoding:'utf8',timeout:2000});
 if(!/interface: en\d+/.test(route))throw Error('LAN only');
 let held=0,packets;

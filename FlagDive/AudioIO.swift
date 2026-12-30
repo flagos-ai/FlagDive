@@ -149,8 +149,9 @@ final class AudioIO {
     init() {}
     deinit { stop() }
 
-    func start(onFrame: @escaping (Data) -> Void, onError: @escaping (String) -> Void) throws {
-        stop()
+    var playing: Bool { pending > 0 && player?.isPlaying == true }
+
+    private func attachMicrophone(to engine: AVAudioEngine) throws -> MicStream {
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
             throw AudioFailure("请先允许麦克风访问。")
         }
@@ -158,7 +159,6 @@ final class AudioIO {
             throw AudioFailure("未找到麦克风，请连接耳机或外接麦克风。")
         }
 
-        let engine = AVAudioEngine()
         let input = engine.inputNode
         if useVoiceProcessing {
             try input.setVoiceProcessingEnabled(true)
@@ -167,29 +167,39 @@ final class AudioIO {
                 .init(enableAdvancedDucking: false, duckingLevel: .min)
         }
         let source = input.outputFormat(forBus: 0)
-        let output = engine.outputNode.outputFormat(forBus: 0)
         guard source.channelCount > 0, (8_000...384_000).contains(source.sampleRate),
               source.commonFormat == .pcmFormatFloat32, !source.isInterleaved else {
             throw AudioFailure("麦克风输入格式不可用，请检查系统输入设备。")
         }
-        guard output.sampleRate > 0, output.channelCount > 0,
-              let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1) else {
-            throw AudioFailure("未找到可用的音频输出设备。")
-        }
-
         let stream = try MicStream(rate: source.sampleRate)
         let sink = AVAudioSinkNode { [ring = stream.ring] _, count, list in
             ring.push(list, count: Int(count))
             return noErr
         }
-        let player = AVAudioPlayerNode()
         engine.attach(sink)
-        engine.attach(player)
         if #available(macOS 27, *) {
             try engine.connectNode(input, to: sink, format: source)
-            try engine.connectNode(player, to: engine.mainMixerNode, format: format)
         } else {
             engine.connect(input, to: sink, format: source)
+        }
+        return stream
+    }
+
+    func start(microphone: Bool = true, onFrame: @escaping (Data) -> Void,
+               onError: @escaping (String) -> Void) throws {
+        stop()
+        let engine = AVAudioEngine()
+        let stream = microphone ? try attachMicrophone(to: engine) : nil
+        let output = engine.outputNode.outputFormat(forBus: 0)
+        guard output.sampleRate > 0, output.channelCount > 0,
+              let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1) else {
+            throw AudioFailure("未找到可用的音频输出设备。")
+        }
+        let player = AVAudioPlayerNode()
+        engine.attach(player)
+        if #available(macOS 27, *) {
+            try engine.connectNode(player, to: engine.mainMixerNode, format: format)
+        } else {
             engine.connect(player, to: engine.mainMixerNode, format: format)
         }
         engine.prepare()
@@ -203,7 +213,7 @@ final class AudioIO {
         self.player = player
         self.playbackFormat = format
         self.onError = onError
-        self.ring = stream.ring
+        self.ring = stream?.ring
 
         observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
@@ -214,7 +224,8 @@ final class AudioIO {
             }
         }
 
-        let queue = DispatchQueue(label: "SkyCPM.mic", qos: .userInteractive)
+        guard let stream else { return }
+        let queue = DispatchQueue(label: "FlagDive.mic", qos: .userInteractive)
         let clock = DispatchSource.makeTimerSource(queue: queue)
         clock.schedule(deadline: .now(), repeating: .milliseconds(5), leeway: .milliseconds(1))
         clock.setEventHandler { [weak self, weak engine] in

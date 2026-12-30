@@ -63,6 +63,13 @@ class Keynote {
     const [count,title,body]=await this.send('insert',index,p.layout,p.title,p.body);
     return {ok:p.title===title&&p.body===body,count:Number(count)};
   }
+  async preview(show){
+    if((await this.send(show?'preview':'hidePreview',0))[0]!=='confirmed')throw Error('Preview failed');
+  }
+  async replace(index,key,old,page){
+    const [count,title,body]=await this.send('replace',index+1,key,old.title,old.body,page[key]);
+    return {ok:title===page.title&&body===page.body,count:Number(count)};
+  }
   async snapshot(index){
     const {png}=await invoke(this.binary,[this.file,'keynote','--snapshot'],undefined,this.signal,4000);
     const name='page-'+String(index+1).padStart(2,'0')+'.png';

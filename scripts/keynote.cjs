@@ -5,8 +5,8 @@ const path=require('node:path');
 const {parseArgs}=require('node:util');
 const {setTimeout:delay}=require('node:timers/promises');
 
-const {present,wavPCM}=require('../SkyCPM/solo/presentation.cjs');
-const {gateway}=require('../SkyCPM/gateway.cjs');
+const {present,wavPCM}=require('../FlagDive/solo/presentation.cjs');
+const {gateway}=require('../FlagDive/gateway.cjs');
 const {spawn}=require('node:child_process');
 
 function showActivity(cancel){
@@ -21,7 +21,7 @@ function showActivity(cancel){
 async function main(){
   const {values:opt}=parseArgs({options:{
     wav:{type:'string'},brief:{type:'string'},out:{type:'string'},now:{type:'boolean'},fullscreen:{type:'boolean'},
-    snapshots:{type:'boolean'},status:{type:'boolean'},reopen:{type:'boolean'},pi:{type:'boolean'}
+    snapshots:{type:'boolean'},status:{type:'boolean'},reopen:{type:'boolean'}
   }});
   if(!opt.out||!opt.wav)throw Error('Usage: node scripts/keynote.cjs --wav audio.wav [--brief transcript.txt] --out NEW_DIR [--now]');
   gateway();
@@ -58,16 +58,16 @@ async function main(){
   const controller=new AbortController(),signal=controller.signal;
   const cancel=()=>controller.abort(Error('Stopped'));
   process.on('SIGTERM',cancel);process.on('SIGINT',cancel);
-  const watcher=setInterval(()=>{if(exists('stop'))cancel()},65);
   const setup=performance.now();
-  const pi=opt.pi?await import('../SkyCPM/pi/runtime.mjs'):null;
-  const plugin=pi?await pi.loadPlugin('keynote'):require('../SkyCPM/plugins/keynote/index.cjs');
-  const runtime=pi?.createRuntime({plugins:[plugin],brief,note});
-  const harness=pi?'pi':'native';
+  const pi=await import('../FlagDive/pi/runtime.mjs');
+  const plugin=await pi.loadPlugin('keynote');
+  const runtime=pi.createRuntime({plugins:[plugin],brief,note});
+  const harness='pi';
   note('runtime',{harness,load_ms:Math.round(performance.now()-setup),rss:process.memoryUsage().rss});
   const driver=plugin.createDriver(root,note,signal);
   driver.snapshots=opt.snapshots;
   if(opt.reopen)driver.reopen=pages=>driver.matches(pages,'reopen');
+  const watcher=setInterval(()=>{if(exists('stop'))cancel()},65);
   let result;
   try{
     const info=await driver.prepare(opt.fullscreen);

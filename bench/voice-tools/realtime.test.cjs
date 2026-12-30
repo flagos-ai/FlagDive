@@ -1,10 +1,10 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {WebSocket}=require('../../SkyCPM/duplex.cjs');
-const {Realtime,model}=require('../../SkyCPM/solo/realtime.cjs');
-const {checkFrame}=require('../../SkyCPM/solo/native-stream.cjs');
-const {definitions}=require('../../SkyCPM/solo/tools.cjs');
+const {WebSocket}=require('../../FlagDive/duplex.cjs');
+const {Realtime,model}=require('../../FlagDive/solo/realtime.cjs');
+const {checkFrame}=require('../../FlagDive/solo/native-stream.cjs');
+const {definitions}=require('../../FlagDive/solo/tools.cjs');
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 function fake(t,hz,serverHz=hz){

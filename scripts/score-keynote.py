@@ -14,7 +14,7 @@ from xml.etree.ElementTree import ParseError
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from SkyCPM.plugins.keynote.verify_pptx import normalized, verify
+from FlagDive.plugins.keynote.verify_pptx import normalized, verify
 
 
 def digest(value):

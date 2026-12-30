@@ -15,9 +15,13 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm test
+      - name: Check PowerPoint XML and trial scoring
+        run: |
+          python3 -B -m unittest discover -s tests -p 'test_verify_pptx.py'
+          python3 -B -m unittest discover -s tests -p 'test_score_keynote.py'
       - name: Check Python and shell syntax
         run: |
-          python3 -m compileall -q SkyCPM/rtc bench tests
-          bash -n SkyCPM/build.sh
+          python3 -m compileall -q FlagDive/rtc bench tests
+          bash -n FlagDive/build.sh
           bash -n scripts/build-media.sh
           sh -n bench/voice-tools/webrtc.sh

@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 import av
-from SkyCPM.rtc.peer import Latest, lan, upload
+from FlagDive.rtc.peer import Latest, lan, upload
 
 
 class GatewayTest(unittest.IsolatedAsyncioTestCase):

@@ -4,7 +4,7 @@
 
 ## 运行条件
 
-- Apple 芯片 Mac、Node.js 22、Xcode 工具链、Python 3 和 [WebRTC 网关](setup.md)。当前在 macOS 27、中文 Keynote 16.0 上验证。工具按 `com.apple.Keynote` 识别应用。旧版应用标识和主题名可能不同。
+- Apple 芯片 Mac、Node.js 22.19.0 或更新版本、Xcode 工具链、Python 3 和 [WebRTC 网关](setup.md)。当前在 macOS 27、中文 Keynote 16.0 上验证。工具按 `com.apple.Keynote` 识别应用。旧版应用标识和主题名可能不同。
 - 在 App Store 安装 Keynote，首次打开后完成系统提示。使用内置的基本白色主题，无需订阅。需要给运行程序授权辅助功能、录屏和自动化控制 Keynote。
 - 先关闭含有私人信息的文稿、标签和弹窗。模型可见整个目标应用窗口，包括侧栏、标签标题和工具栏。不要在会话中打开其他文稿。操作和导出限定在指定的新目录。
 - 任务音频为 1 至 45 秒、16 kHz、单声道、16 位 PCM WAV。可选的文字稿会随工具说明发送给同一个模型。含文字稿的实验不能当成纯语音识别结果。
@@ -41,7 +41,7 @@ node scripts/keynote.cjs --wav "$HOME/task.wav" --brief "$HOME/task.txt" \
 
 ## 设计参考
 
-下列链接供查阅实现思路。SkyCPM 使用自己的代码，未引入这些项目的运行服务，也未做跨项目性能排名。
+下列链接供查阅实现思路。FlagDive 使用自己的代码，未引入这些项目的运行服务，也未做跨项目性能排名。
 
 - [SkydiveLight 的调度器](https://github.com/skydivelight/SkydiveLight/blob/main/client/input/scheduler.py)和[执行反馈](https://github.com/skydivelight/SkydiveLight/blob/main/server/actions/feedback.py)帮助区分动作派发、部分写入和已验证状态。
 - [Anil-matcha 的执行循环](https://github.com/Anil-matcha/open-skydive/blob/main/src/openskydive/brain/loop.py)和 [NanoSkydive](https://github.com/TianyuCodings/NanoSkydive/blob/main/nano.py)提供无进展检测和精简动作协议的参考。

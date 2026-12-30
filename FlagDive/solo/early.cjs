@@ -72,7 +72,7 @@ class EarlyFocus {
   constructor({note,allowed,focus,cancel,enabled,recognizer,onHypothesis}){
     Object.assign(this,{note,allowed,focus,cancel,enabled});
     this.listener=recognizer||new Listener((event,data)=>this.accept(event,data),
-        process.env.SKY_LOCAL_SPEECH||path.join(os.homedir(),'Applications/SkyCPM.app/Contents/MacOS/LocalSpeech'),onHypothesis);
+        process.env.SKY_LOCAL_SPEECH||path.resolve(__dirname,'../../.build/LocalSpeech'),onHypothesis);
     this.sent=0;
   }
   input(frame,last){
