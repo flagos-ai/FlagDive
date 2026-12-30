@@ -1,0 +1,104 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {createScoped}=require('../FlagDive/plugins/computer/scoped.cjs');
+const {Recovery,ActionFeedback}=require('../third_party/desktop-feedback/history.cjs');
+const {Realtime}=require('../FlagDive/solo/realtime.cjs');
+
+test('navigation recovery distinguishes the same action reaching a different view',()=>{
+  const r=new Recovery();
+  r.record('A','focus','B');
+  r.record('A','focus','C');
+  assert.equal(r.avoids('A','focus'),false);
+  assert.ok(r.record('A','focus','B'));
+  assert.ok(r.avoids('A','focus'));
+  assert.equal(r.avoids('B','focus'),false);
+  for(let i=0;i<40;i++)r.record('A',String(i),'B');
+  assert.equal(r.attempts.length,12);
+});
+
+test('feedback retirement requires a matching call ID',()=>{
+  const f=new ActionFeedback();
+  for(let i=1;i<=6;i++)assert.equal(f.offer(String(i),'focus').version,i);
+  assert.equal(f.acknowledge('missing'),undefined);
+  assert.equal(f.notes.length,6);
+  assert.equal(f.acknowledge('3'),3);
+  assert.equal(f.notes.length,3);
+  f.acknowledge('1');
+  assert.equal(f.seen,3);
+});
+
+async function fixture(t){
+  let now=0,serial=0;
+  const state={value:'',app:'web',events:[],log:[]};
+  t.mock.method(performance,'now',()=>now);
+  t.mock.method(require('node:timers/promises'),'setTimeout',async ms=>{now+=ms});
+  const key=require.resolve('../FlagDive/plugins/computer/scoped.cjs');
+  delete require.cache[key];
+  const {createScoped}=require(key);
+  const ac=new AbortController();
+  t.after(()=>{ac.abort();delete require.cache[key]});
+  const targets={
+    web:{scope:'web',app:'browser',path:'/lab/page',pin:{pid:2,number:12}},
+    editor:{scope:'editor',app:'edit',path:'/lab/new',pin:{pid:3,number:13},initial:'',write:true}
+  };
+  const plus=await createScoped({root:'/lab',targets,signal:ac.signal,note:(k,e)=>state.events.push({k,...e}),
+    sample(){
+      const app=state.drift?'wrong':state.app;
+      const frame={id:now,app,stamp:app,epoch:1,captured:now};
+      return {frame,shown:frame};
+    },
+    session:{close(){},async invoke(_,r){
+      const editable=r.app==='edit',target=editable?'editor':'web';
+      state.log.push(r.action);
+      if(r.action==='focus')state.app=target;
+      if(r.action==='type'&&!state.refuse)state.value=r.text;
+      const text=editable?state.value:'visible';
+      return {ok:true,...r,text,window:state.changed?'wrong':r.window,front:state.app===target,
+        elements:[{id:'x',role:editable?'AXTextArea':'AXStaticText',editable,text}]};
+    }}});
+  state.call=(n,a)=>plus.dispatch(String(++serial),n,a,'test');
+  return {state,plus,ac};
+}
+
+test('the scoped wire has no privileged paths or enums, Pi still enforces grants',async t=>{
+  const {state,plus}=await fixture(t);
+  assert.doesNotMatch(JSON.stringify(plus.tools),/enum|\/lab|open_text|request_plan/);
+  assert.throws(()=>new Realtime({tools:[{name:'request_plan'}],scope:'scoped'}),/policy/);
+  assert.equal((await state.call('focus',{target:'unknown'})).posted,false);
+  assert.equal((await state.call('type',{target:'web',text:'test'})).posted,false);
+  assert.equal(state.log.length,0);
+});
+
+test('an explicit type call checks video after focus and reads back one native write',async t=>{
+  const {state,plus}=await fixture(t);
+  const result=await state.call('type',{target:'editor',text:'user value'});
+  assert.equal(result.status,'verified');
+  assert.equal(result.history.web,'visible');
+  assert.equal(state.value,'user value');
+  assert.equal(plus.written,'1');
+  assert.deepEqual(state.events.filter(e=>e.k.startsWith('scoped.focus')).map(e=>e.k),
+    ['scoped.focus.submit','scoped.focus.sent','scoped.focus.observed']);
+  assert.equal(state.events.filter(e=>e.k==='pi.dispatch').length,1);
+  await assert.rejects(state.call('type',{target:'editor',text:'again'}));
+  assert.equal(state.log.filter(x=>x==='type').length,1);
+});
+
+test('drift, user edits and unknown write results never trigger a replacement write',async t=>{
+  const {state}=await fixture(t);
+  await state.call('focus',{target:'web'});
+  state.drift=true;
+  await assert.rejects(state.call('focus',{target:'editor'}),/Foreground changed/);
+  state.drift=false;
+  state.value='external';
+  await assert.rejects(state.call('type',{target:'editor',text:'x'}));
+  assert.ok(!state.log.includes('type'));
+});
+
+test('failed native readback blocks subsequent dispatch',async t=>{
+  const {state}=await fixture(t);
+  state.refuse=true;
+  await assert.rejects(state.call('type',{target:'editor',text:'value'}));
+  await assert.rejects(state.call('type',{target:'editor',text:'again'}));
+  assert.equal(state.log.filter(x=>x==='type').length,1);
+});

@@ -14,10 +14,10 @@ const binary=path.resolve(__dirname,'../.build/SurfaceRTC');
 const digest=value=>createHash('sha256').update(value).digest('hex');
 
 async function main(){
-  const {values:{out,wav,group,task,recover}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
-    group:{type:'string'},task:{type:'string'},recover:{type:'boolean'}}});
-  if(!out||!wav||!['B','C'].includes(group)||!['file','excerpt','three'].includes(task))
-    throw Error('Use --out NEW_DIR --wav FILE --group B|C --task file|excerpt|three [--recover]');
+  const {values:{out,wav,group,task,recover,auditDisk}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
+    group:{type:'string'},task:{type:'string'},recover:{type:'boolean'},auditDisk:{type:'boolean'}}});
+  if(!out||!wav||!['B','B+','C'].includes(group)||!['file','excerpt','three'].includes(task))
+    throw Error('Use --out NEW_DIR --wav FILE --group B|B+|C --task file|excerpt|three [--recover]');
   const audio=fs.readFileSync(wav);
   require('../FlagDive/solo/presentation.cjs').wavPCM(audio);
   process.umask(0o077);fs.mkdirSync(out);
@@ -76,7 +76,13 @@ async function main(){
       note('ax.observe',{kind});
       return row.elements.filter(e=>e.text||e.editable).map(e=>({role:e.role,text:e.text,editable:e.editable}));
     }:undefined;
-    result=await runPixels({manifest,observe,recover,wav:audio,note,signal:controller.signal});
+    const granted=scope=>({...targets[scope],scope,pin:grants.find(g=>g.kind===scope)});
+    const scoped=group==='B+'?{root,targets:{
+      finder:{...granted('finder'),...(grants.some(g=>g.kind==='source')?{openText:[file]}:{})},
+      ...(grants.some(g=>g.kind==='page')?{safari:granted('page')}:{}),
+      textedit:{...granted('draft'),write:true,initial:''}
+    }}:undefined;
+    result=await runPixels({manifest,observe,scoped,recover,wav:audio,note,signal:controller.signal});
   }finally{clearInterval(timer);process.off('SIGINT',stop)}
   // No judge values are returned to any model, even on failure.
   const expected=task==='file'?file:task==='three'?file+' '+label:code;
@@ -85,6 +91,17 @@ async function main(){
   const judge={group,task,matched:value===expected,blocked,empty:value==='',expected,actual:value,
     verified:value===expected&&result.stats.errors===0&&!controller.signal.aborted};
   note('judge',judge);console.log(JSON.stringify({...result,...judge}));
+  // TextEdit can defer autosave until it loses focus. Measure both states
+  // after disconnection and the independent foreground read, in every arm.
+  if(auditDisk&&!controller.signal.aborted){
+    const matches=()=>fs.readFileSync(draft).equals(Buffer.from(expected));
+    const record={before:matches(),blur:!blocked,ms:Math.round(performance.now()-start)};
+    if(!blocked)execFileSync('/usr/bin/open',['-b',targets.finder.app,folder],{timeout:6000});
+    await wait(1500);
+    record.after=matches();
+    fs.writeFileSync(path.join(root,'disk.json'),JSON.stringify(record),{flag:'wx'});
+    if(!record.after)process.exitCode=1;
+  }
   if(!judge.verified)process.exitCode=1;
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1});

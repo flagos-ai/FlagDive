@@ -102,15 +102,11 @@ class WindowGuard {
     if(name==='type'&&this.denied.has(stamp))throw Error('Previously denied window');
   }
 }
-async function runPixels({manifest,wav,observe,signal,note,recover=false}){
+async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped}){
   const {createRuntime}=await import('../../pi/runtime.mjs');
-  // Holding the advertised tool set fixed makes the scoped receipt the
-  // only source of AX information in the hybrid arm.
-  const tools=declarations();
-  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>tools}],note});
   const pcm=wavPCM(wav);
   const lifetime=new AbortController(),active=AbortSignal.any([lifetime.signal,signal]);
-  const group=observe?'B':'C';
+  const group=scoped?'B+':observe?'B':'C';
   const memory=new ActionMemory(),replay=recover?new RecordedRecovery(pcm):null;
   let shownFrame,checkpoint,lastSpeech=-1,early=0;
   let frame,units=0,busy=false,done=false,stop,errors=0,count=0;
@@ -119,6 +115,10 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false}){
   const guard=new WindowGuard();
   const aligned=()=>current()&&shownFrame?.stamp===frame.stamp&&
     shownFrame.epoch===frame.epoch&&performance.now()-shownFrame.captured<500;
+  const plus=scoped&&await require('./scoped.cjs').createScoped({...scoped,note,signal:active,
+    sample:()=>aligned()?{frame,shown:shownFrame}:undefined});
+  const tools=plus?.tools??declarations();
+  const runtime=plus?null:createRuntime({plugins:[{id:'computer',tools:()=>tools}],note});
   async function visible(snapshot,id){
     if(!observe)return;
     try{
@@ -139,13 +139,16 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false}){
   }
   return new Promise(resolveRun=>{
     const abort=()=>voice.close('stopped');
-    const voice=new Realtime({scope:'pixels',hz:10,
+    const voice=new Realtime({scope:plus?'scoped':'pixels',hz:10,
       tools:tools.map(t=>({...t,parameters:{type:'object',properties:t.parameters.properties,required:t.parameters.required}})),
       transport:()=>new RTCTransport({binary,doc:manifest,image:'--pixels',note:media,shown}),
       emit(type,data){
         if(type==='unit.done')units++;
         if(type==='text')lastSpeech=units;
-        if(type==='tool.applied')last=Math.max(last,units);
+        if(type==='tool.applied'){
+          last=Math.max(last,units);
+          plus?.ack(data.id);
+        }
         if(type!=='image.accepted')note(type,data);
         if(type==='ready')streamRTC({voice,pcm,
           onSpeech(_,end){
@@ -167,7 +170,7 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false}){
             video:'SCStream',duration_ms:pcm.length/32})},finish(n){
           const pending=[...voice.calls.values()].some(v=>v!=='applied');
           const idle=units-last;
-          stop=done?'finished':count>=12||early>=20?'limit':errors>=3?'rejections':n>=55?'deadline':null;
+          stop=done?'finished':plus?.written&&!pending?'readback':count>=12||early>=20?'limit':errors>=3?'rejections':n>=55?'deadline':null;
           if(!stop&&!busy&&!pending&&!replay?.playing&&idle>12){
             const stable=aligned()&&frame.stamp===checkpoint?.stamp&&frame.epoch===checkpoint.epoch;
             if(replay?.begin({idle,pending,stable,edited:memory.edited,remaining:55-n})){
@@ -196,6 +199,14 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false}){
         const prior=frame;
         let submitted=false;
         try{
+          if(plus){
+            const result=await plus.dispatch(id,name,args,model);
+            active.throwIfAborted();
+            if(aligned())checkpoint={stamp:frame.stamp,epoch:frame.epoch};
+            last=Math.max(last,units);
+            errors=result.reason?errors+1:0;
+            return reply(result);
+          }
           const result=await runtime.dispatch({id,name,args,model,signal:active,execute:async data=>{
             if(!prior||!aligned()||prior.stamp!==frame.stamp||prior.epoch!==frame.epoch)
               throw Error('Stale observation');
@@ -242,6 +253,7 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false}){
           errors++;
           note('input.rejected',{id,name,reason:e.message});
           if(active.aborted)return;
+          if(plus)return voice.close('Unverified scoped action');
           if(submitted){
             if(e.message!=='Input denied before posting')return voice.close('Unverified input');
             if(name==='type')guard.denied.add(prior.stamp);

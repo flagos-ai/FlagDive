@@ -225,6 +225,26 @@ class PixelScoreTests(unittest.TestCase):
         r["result"]["memory"]={"recent":["click"], "prior_visible_data":["unauthorized"]}
         self.assertFalse(self.score()["verified"])
 
+    def test_scoped_write_needs_the_selected_target_and_matching_acknowledgment(self):
+        from collections import defaultdict
+        events = defaultdict(list, {
+            "scoped.receipt":[dict(id="t", version=1, target="editor", status="verified", _order=4)],
+            "tool_result":[dict(id="t", result=dict(target="editor", version=1, status="verified",
+                         elements=[dict(editable=True,text="chosen")]), _order=5)],
+            "scoped.ack":[dict(id="t", version=1, _order=6)],
+            "tool.applied":[dict(id="t", _order=7)],
+            "input.sent":[dict(id="t", _order=3)]
+        })
+        calls = {"t":dict(name="type",args=dict(target="editor",text="chosen"))}
+        def valid():
+            return module["scoped_evidence"](events,calls,lambda e: True,lambda e: True)
+        self.assertTrue(valid())
+        calls["t"]["args"]["text"]="different"
+        self.assertFalse(valid())
+        calls["t"]["args"]["text"]="chosen"
+        events["scoped.ack"][0]["version"]=2
+        self.assertFalse(valid())
+
     def test_notes_must_come_from_a_model_switch_and_a_real_transition(self):
         events = [
             dict(type="input.sent", id="a"),

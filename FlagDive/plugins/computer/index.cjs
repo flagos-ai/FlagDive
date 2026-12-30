@@ -22,7 +22,7 @@ function nativeAX(root,request,signal){
 
 // The host grants named, local fixtures only. The model cannot request a path,
 // a bundle ID, a process ID, a shortcut, or a click outside the observed tree.
-async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner}){
+async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner,profile}){
   const {createRuntime}=await import('../../pi/runtime.mjs');
   const grants=new Map(Object.entries(structuredClone(targets)));
   if(!path.isAbsolute(root)||!grants.size)throw Error('Missing workspace');
@@ -48,7 +48,7 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner}
   if([...grants.values()].some(g=>g.write))add('type','将指定可编辑文本框的内容替换为新文字。',['target','id','text']);
   if([...grants.values()].some(g=>g.replace))add('replace','仅替换目标文本框里唯一的一处文字。find 是原文片段，text 是替换后的新片段。不要重写全文。',['target','id','find','text'],['prefix','suffix']);
   if(planner)tools.push(structuredClone(planner.declaration));
-  const runtime=createRuntime({plugins:[{id:'computer',label:'Computer',tools:()=>tools}],note});
+  const runtime=createRuntime({plugins:[{id:'computer',label:'Computer',tools:()=>profile?.tools??tools}],note});
   const turns=new Generations(),seen=new Map(),ids=new Set();
   let active,front,sourcePin,uncertain=false;
   async function call(action,target,extra,signal){
@@ -182,7 +182,9 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner}
       if(!id||ids.has(id))throw Error('Duplicate operation');
       ids.add(id);
       const signal=turns.current.signal;
-      return runtime.dispatch({id,name,args,model,signal,execute:v=>apply(name,v,signal)});
+      const perform=(op,data)=>apply(op,data,signal);
+      return runtime.dispatch({id,name,args,model,signal,execute:v=>
+        profile?profile.execute({id,name,data:v,signal,perform}):perform(name,v)});
     }
   };
 }

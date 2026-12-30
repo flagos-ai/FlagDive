@@ -114,6 +114,46 @@ def audit_notes(events, captures, submitted, actions):
     return True, commits, returns
 
 
+def scoped_evidence(types, actions, confirmed, shown_before):
+    """Correlate the explicit model target, native action and consumed view."""
+    offers = types["scoped.receipt"]
+    receipts = {e["id"]:e for e in types["tool_result"]}
+    acks = {e["id"]:e for e in types["scoped.ack"]}
+    applied = {e["id"]:e for e in types["tool.applied"]}
+    for version, event in enumerate(offers, 1):
+        k = event["id"]
+        result = receipts[k]["result"]
+        if (event["version"]!=version or result["version"]!=version or
+                event["target"]!=result["target"] or event["status"]!=result["status"] or
+                k not in acks or acks[k]["version"]!=version or
+                not event["_order"]<receipts[k]["_order"]<acks[k]["_order"]<applied[k]["_order"]):
+            return False
+    if len(offers)!=len(acks) or len(acks)!=len(types["scoped.ack"]):
+        return False
+    for e in types["input.sent"]:
+        k = e["id"]
+        if not confirmed(e):
+            return False
+        if actions[k]["name"]=="type":
+            args = actions[k]["args"]
+            result = receipts[k]["result"]
+            if (args["target"]!=result["target"] or result["status"]!="verified" or
+                    not any(x["editable"] and x["text"]==args["text"] for x in result["elements"])):
+                return False
+    focus = types["scoped.focus.submit"]
+    sent, observed = types["scoped.focus.sent"], types["scoped.focus.observed"]
+    submits = {e["id"]:e for e in types["input.submit"]}
+    if len(focus)!=len(sent) or len(sent)!=len(observed):
+        return False
+    for a,b,c in zip(focus,sent,observed):
+        k = a["id"]
+        if (not shown_before(a) or actions[k]["name"]!="type" or not k==b["id"]==c["id"]
+                or c["scope"]!=submits[k]["scope"] or not c["window_changed"]
+                or not a["_order"]<b["_order"]<c["_order"]<submits[k]["_order"]):
+            return False
+    return True
+
+
 def score(path):
     row = dict(trial=path.name, group=path.name[0], task="unknown", status="incomplete", verified=False)
     try:
@@ -223,8 +263,9 @@ def score(path):
                    repeated_clicks=sum(e["reason"]=="Repeated selection" for e in types["input.rejected"]))
         delta = lambda e: round(e["ms"]-end, 2) if end is not None else None
         changed = next((f for f in useful if sent and f["_order"]>sent[0]["_order"] and f["app"]!="finder"), None)
+        opener = "open_text" if group=="B+" else "double_click"
         opened = any(f["app"]=="source" and any(
-            actions[s["id"]]["name"]=="double_click" and submitted[s["id"]]["scope"]=="finder"
+            actions[s["id"]]["name"]==opener and submitted[s["id"]]["scope"]=="finder"
             and s["_order"]<f["_order"] for s in sent) for f in useful)
         changes = [s for s in sent if actions[s["id"]]["name"]=="type"]
         late = sum(e["_order"]>=done["_order"] for e in types["input.submit"]+sent)
@@ -266,10 +307,19 @@ def score(path):
         answer = expected(path, trial["task"])
         (draft,) = path.glob("Draft-*.txt")
         row["disk_match"] = draft.read_bytes()==answer.encode()
+        audit = path/"disk.json"
+        if audit.is_file():
+            disk = json.loads(audit.read_text())
+            row.update(disk_at_judge=disk["before"], disk_after_blur=disk["after"])
+            row["disk_match"] = row["disk_match"] and disk["after"] is True
+        scoped_ok = scoped_evidence(types,actions,confirmed,shown_before) if group=="B+" and aligned else False
+        row.update(scoped_valid=scoped_ok if group=="B+" else None,
+                   focus_before_write=len(types["scoped.focus.observed"]))
         protocol = (start["model"]=="MiniCPM-o-5_5" and start["transcript"] is False
                     and start["m4"] is False and done["plannerRequests"]==0 and row["bridge_delta"] in (0,None)
                     and trial["group"]==start["group"]==done["group"]==judge["group"]
-                    and group in ("B","C") and trial["task"]==judge["task"]
+                    and group in ("B","B+","C") and trial["task"]==judge["task"]
+                    and (group!="B+" or (continuous and scoped_ok))
                     and (group!="C" or (not types["ax.observe"] and not ax_returns and not recalled and
                                         all(c["name"]!="observe" for c in calls)))
                     and notes_ok and valid_recovery and (not continuous or (not lockstep and aligned and
