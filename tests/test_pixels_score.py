@@ -224,3 +224,22 @@ class PixelScoreTests(unittest.TestCase):
         r = next(e for e in self.events if e["type"]=="tool_result")
         r["result"]["memory"]={"recent":["click"], "prior_visible_data":["unauthorized"]}
         self.assertFalse(self.score()["verified"])
+
+    def test_notes_must_come_from_a_model_switch_and_a_real_transition(self):
+        events = [
+            dict(type="input.sent", id="a"),
+            dict(type="input.observed", id="a", frame_id=2, window_changed=True),
+            dict(type="tool_result", result={"memory":{"notes":["from model"]}}),
+        ]
+        captures = {1:{"stamp":"first"}, 2:{"stamp":"second"}}
+        args = (events, captures, {"a":{"frame_id":1}},
+                {"a":{"name":"switch_app", "args":{"note":"from model"}}})
+        self.assertEqual(module["audit_notes"](*args), (True, 1, 1))
+        captures[2]["stamp"]="first"
+        self.assertFalse(module["audit_notes"](*args)[0])
+        captures[2]["stamp"]="second"
+        events[-1]["result"]["memory"]["notes"]=["host supplied"]
+        self.assertFalse(module["audit_notes"](*args)[0])
+        r = next(e for e in self.events if e["type"]=="tool_result")
+        r["result"]["memory"]={"notes":["host supplied"]}
+        self.assertFalse(self.score()["verified"])

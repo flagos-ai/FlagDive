@@ -82,6 +82,38 @@ def recovery_order(types, start):
                    for e in types["input.submit"]+types["input.sent"])
 
 
+def audit_notes(events, captures, submitted, actions):
+    """Only a model note on a posted and observed switch may enter memory."""
+    recent, posted = {}, set()
+    commits = returns = 0
+    for e in events:
+        if e["type"] == "input.sent":
+            posted.add(e["id"])
+        elif e["type"] == "input.observed" and e.get("window_changed") and e["id"] in posted:
+            call = actions[e["id"]]
+            if call["name"] not in ("switch_app", "next_window"):
+                continue
+            note = call.get("args", {}).get("note")
+            if not note:
+                continue
+            stamp = captures[submitted[e["id"]]["frame_id"]].get("stamp")
+            target = captures[e["frame_id"]].get("stamp")
+            if not stamp or not target or stamp == target or not isinstance(note, str) or len(note)>64:
+                return False, commits, returns
+            recent.pop(stamp, None)
+            recent[stamp] = note
+            if len(recent)>2:
+                del recent[next(iter(recent))]
+            commits += 1
+        elif e["type"] == "tool_result":
+            memory = e["result"].get("memory", {})
+            if "notes" in memory:
+                if not recent or memory["notes"] != list(recent.values()):
+                    return False, commits, returns
+                returns += 1
+    return True, commits, returns
+
+
 def score(path):
     row = dict(trial=path.name, group=path.name[0], task="unknown", status="incomplete", verified=False)
     try:
@@ -138,6 +170,10 @@ def score(path):
                    frames_after_ack=sum(e["type"]=="frame" and e["app"]!="Mask" for e in following),
                    response_ends_after_ack=sum(e["type"]=="wire" and e["kind"]=="response.done" for e in following))
         submitted = {s["id"]:s for s in types["input.submit"]}
+        notes_ok, commits, returns = audit_notes(events, captures, submitted, actions)
+        row.update(notes_valid=notes_ok, note_commits=commits, note_returns=returns,
+                   first_call_error=any(e.get("error_code")=="invalid_function_call" and
+                       (not deliveries or e["_order"]<deliveries[0]["_order"]) for e in wire))
         ax_returns = sum("elements" in e["result"] for e in feedback)
         sent = types["input.sent"]
         # A pre-speech or rejected call may be acknowledged even though no
@@ -236,7 +272,7 @@ def score(path):
                     and group in ("B","C") and trial["task"]==judge["task"]
                     and (group!="C" or (not types["ax.observe"] and not ax_returns and not recalled and
                                         all(c["name"]!="observe" for c in calls)))
-                    and valid_recovery and (not continuous or (not lockstep and aligned and
+                    and notes_ok and valid_recovery and (not continuous or (not lockstep and aligned and
                         len(types["speech.end"])==1 and not types["fc.boundary"] and not stale))
                     and (not lockstep or (ordered and aligned and len(types["speech.end"])==1))
                     and (not wire or aligned) and not row["server_errors"] and not row["local_argument_errors"]

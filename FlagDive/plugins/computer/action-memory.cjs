@@ -5,6 +5,7 @@
 class ActionMemory {
   history=[];
   observations=new Map();
+  notes=new Map();
   lastWrite=null;
   privateSteps=[];
   edited=false;
@@ -23,15 +24,20 @@ class ActionMemory {
     if(['click','double_click'].includes(c.action))return [c.action,c.x,c.y].join(':');
     if(c.action==='key'&&['cmd+tab','cmd+tab+tab','cmd+backtick'].includes(c.key))return c.key;
   }
-  record(name,command,from,to,elements){
-    // Only B has scoped AX text. Carry up to two previously returned
-    // observations across a switch. Treat it as data, never as actions.
-    if(Array.isArray(elements)){
-      const text=elements.map(e=>e.text).filter(Boolean).join(' ').slice(0,128);
-      this.observations.delete(to);
-      if(text)this.observations.set(to,text);
-      if(this.observations.size>2)this.observations.delete(this.observations.keys().next().value);
-    }
+  retain(store,stamp,text){
+    store.delete(stamp);
+    if(text)store.set(stamp,text);
+    if(store.size>2)store.delete(store.keys().next().value);
+  }
+  observe(stamp,elements){
+    if(Array.isArray(elements))
+      this.retain(this.observations,stamp,elements.map(e=>e.text).filter(Boolean).join(' ').slice(0,128));
+  }
+  record(name,command,from,to,elements,note){
+    this.observe(to,elements);
+    // A note is model-authored data from the departing view. Never send
+    // it to the OS. Commit it only after a verified window transition.
+    if(from!==to&&note)this.retain(this.notes,from,note);
     const key=this.key(command);
     const previous=this.privateSteps.at(-1);
     const returned=from!==to&&previous?.from===to&&previous.to===from;
@@ -44,12 +50,15 @@ class ActionMemory {
     const action=command.action==='key'?command.key:name;
     this.history.push(action+(from===to?'':'→'));
     if(this.history.length>4)this.history.shift();
-    return returned?'回到刚才的窗口。请检查是否切错应用。':
+    return returned?'回到了刚才的窗口。跨应用连续切一步会往返，切两步可跳过上个应用。':
+      command.key==='cmd+tab'?'画面只含窗口内容，不能凭白底认定是编辑器。再切一步会回原应用，要看其他应用可切两步。':
       name==='double_click'&&from===to?'双击后窗口未变，检查位置，不要原样重试。':undefined;
   }
   snapshot(stamp){
     const data=[...this.observations].filter(([k])=>k!==stamp).map(([,v])=>v);
-    return {recent:[...this.history],edited:this.edited,...(data.length?{prior_visible_data:data}:{})};
+    return {recent:[...this.history],edited:this.edited,
+      ...(this.notes.size?{notes:[...this.notes.values()]}:{}),
+      ...(data.length?{prior_visible_data:data}:{})};
   }
 }
 

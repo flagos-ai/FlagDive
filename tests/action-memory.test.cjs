@@ -45,3 +45,17 @@ test('recorded recovery is bounded and replays only original PCM with zero paddi
   assert.equal(r.begin(safe),false);
   assert.equal(r.playing,false);
 });
+
+test('notes follow their leaving view, refresh on revisit, and expire with the session',()=>{
+  const m=new ActionMemory();
+  const move=(from,to,note)=>m.record('switch_app',{action:'key',key:'cmd+tab'},from,to,undefined,note);
+  move('a','a','unchanged');
+  assert.equal(m.snapshot('a').notes,undefined);
+  move('a','b','first');
+  move('b','a','second');
+  move('a','c','revised');
+  assert.deepEqual(m.snapshot('c').notes,['second','revised']);
+  move('c','d','last');
+  assert.deepEqual(m.snapshot('d').notes,['revised','last']);
+  assert.equal(new ActionMemory().snapshot().notes,undefined);
+});

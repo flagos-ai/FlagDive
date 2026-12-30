@@ -137,6 +137,47 @@ test('a fresh delivered slot allows the receipt before the spoken response ends'
   assert.equal(f.commands.length,1);
 });
 
+async function switchWithNote(t,observe){
+  let now=0,f;
+  t.mock.method(performance,'now',()=>now);
+  t.mock.method(require('node:timers/promises'),'setTimeout',async ms=>{
+    now+=ms;
+    f.frame({stamp:'destination',app:'new',captured:now});
+  });
+  f=await setup(t,null,'{}',observe);
+  await f.call('first','switch_app',{steps:1,note:'model data'});
+  assert.deepEqual(f.commands,[{action:'key',key:'cmd+tab',stamp:'scope'}]);
+  assert.deepEqual(f.replies[0].r.memory.notes,['model data']);
+  return f.replies[0].r;
+}
+
+test('a direct first switch can carry text from both authorized views only in B',async t=>{
+  const reads=[];
+  const r=await switchWithNote(t,async app=>{
+    reads.push(app);
+    return [{text:app+' visible'}];
+  });
+  assert.deepEqual(reads,['example','new']);
+  assert.deepEqual(r.memory.prior_visible_data,['example visible']);
+  assert.deepEqual(r.elements,[{text:'new visible'}]);
+});
+
+test('C retains only model-provided text and neither view identity',async t=>{
+  const r=await switchWithNote(t);
+  assert.doesNotMatch(JSON.stringify(r),/elements|prior_visible_data|scope|destination|example/);
+});
+
+test('losing focus during departing AX read prevents the switch and drops the read',async t=>{
+  const f=await setup(t,null,'{}',async()=>{
+    f.frame({stamp:'changed',app:'another',captured:performance.now()});
+    return [{text:'stale data'}];
+  });
+  await f.call('first','switch_app',{steps:1,note:'old note'});
+  assert.equal(f.commands.length,0);
+  assert.equal(f.replies[0].r.posted,false);
+  assert.doesNotMatch(JSON.stringify(f.replies),/stale data|old note/);
+});
+
 test('scope changing during AX lookup prevents a stale receipt',async t=>{
   let moved;
   const f=await duringResponse(t,({frame},ms)=>{

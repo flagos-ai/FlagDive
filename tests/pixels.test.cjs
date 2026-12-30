@@ -6,7 +6,7 @@ const {Realtime}=require('../FlagDive/solo/realtime.cjs');
 
 test('both arms expose the same low-level controls without targets, transcript or planner',()=>{
   const c=declarations(false),b=declarations(true);
-  assert.deepEqual(c.map(t=>t.name),['click','double_click','scroll','switch_app','next_window','key','type','finish']);
+  assert.deepEqual(c.map(t=>t.name).sort(),['click','double_click','finish','key','next_window','scroll','switch_app','type']);
   assert.deepEqual(b,c);
   assert.ok(!b.some(t=>t.name==='observe'));
   for(const t of c){
@@ -21,8 +21,14 @@ test('both arms expose the same low-level controls without targets, transcript o
 test('window and application actions are keyboard equivalents without target selection',()=>{
   assert.deepEqual(lowLevel('next_window',{}),{action:'key',key:'cmd+backtick'});
   assert.deepEqual(lowLevel('switch_app',{steps:1}),{action:'key',key:'cmd+tab'});
+  assert.deepEqual(lowLevel('switch_app',{note:'visible text'}),{action:'key',key:'cmd+tab'});
+  assert.throws(()=>lowLevel('switch_app',{steps:null}));
   assert.deepEqual(lowLevel('switch_app',{steps:2}),{action:'key',key:'cmd+tab+tab'});
   assert.throws(()=>lowLevel('switch_app',{steps:3}));
+  assert.deepEqual(lowLevel('next_window',{note:'read only'}),{action:'key',key:'cmd+backtick'});
+  for(const note of ['a'.repeat(65),'multi\nline',3])
+    assert.throws(()=>lowLevel('switch_app',{steps:1,note}));
+  assert.deepEqual(declarations().filter(t=>t.parameters.properties.note).map(t=>t.name).sort(),['next_window','switch_app']);
 });
 
 test('permission denial cannot be inferred from a damaged or interrupted native reply',()=>{
