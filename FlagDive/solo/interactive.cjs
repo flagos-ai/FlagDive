@@ -77,14 +77,27 @@ function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
   function onCall(id,name,args){
     const deny=reason=>voice.respond(id,{ok:false,reason});
     if(busy||queued||receipt||host.exported)return deny('上一个操作正在执行或已经完成');
-    if(!host.permitted(units))return deny('尚未听到明确的新指令，请等待用户说完');
+    const reference=host.referenced?.();
+    if(!reference&&!host.permitted(units))return deny('尚未听到明确的新指令，请等待用户说完');
     if(!frame||frame.app!==plugin.app||performance.now()-frame.captured>450)return deny('工作窗口暂时不可用');
-    host.arm();
+    if(!reference)host.arm();
     queued=id;
     const before=queue.serial;
     const work=runtime.dispatch({id,name,args,model,signal,execute:async(validated,progress)=>{
       guard();
       const edit=plugin.parseEdit(name,validated);
+      plugin.validateHint?.(edit);
+      if(reference){
+        const until=performance.now()+16000;
+        if(!host.ended()||!host.permitted(units))write('intent.wait',{id});
+        while(!host.ended()||!host.permitted(units)){
+          guard();
+          if(performance.now()>=until)throw Error('本轮录音未确认');
+          await delay(25);
+        }
+        guard();
+        host.arm();
+      }
       write('intent',{id,kinds:edit.edits.map(e=>e.kind),exportFile:edit.exportFile});
       return plugin.perform({edit,driver,queue,note:write,progress,pages:host.pages,
         limits:host.limits(),visible,check:guard,preview:host.preview});

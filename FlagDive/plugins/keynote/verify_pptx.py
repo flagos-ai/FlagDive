@@ -69,12 +69,24 @@ def check_slide(slide, expected, number):
             texts[text] += 1
         elif node.find("./{*}spPr/{*}prstGeom") is not None or node.find("./{*}spPr/{*}custGeom") is not None:
             visuals += 1
-    for key in ("title", "body"):
-        value = normalized(expected.get(key))
+    fields = {"title": expected.get("title"), "body": expected.get("body")}
+    if expected.get("cover") is True:
+        # Only an explicit cover has five separate body boxes. A pipe in the
+        # ordinary two-box layout remains a literal part of its body.
+        body = fields.pop("body")
+        parts = body.replace("｜", "|").split("|") if isinstance(body, str) else []
+        if len(parts) != 5:
+            raise Mismatch(f"slide {number}: expected five cover fields")
+        fields.update({f"body[{i}]": part for i, part in enumerate(parts)})
+    for key, text in fields.items():
+        value = normalized(text)
         if not value or not texts[value]:
             raise Mismatch(f"slide {number}: {key} missing or changed")
         texts[value] -= 1
-    return Counter(editable_texts=2, extra_texts=sum(texts.values()), visuals=visuals)
+    extra = sum(texts.values())
+    if expected.get("cover") is True and extra:
+        raise Mismatch(f"slide {number}: unexpected cover text")
+    return Counter(editable_texts=len(fields), extra_texts=extra, visuals=visuals)
 
 
 def verify(data, expected):

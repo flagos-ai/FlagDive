@@ -38,6 +38,26 @@ class NativeExportTest(unittest.TestCase):
             with self.subTest(body=body), self.assertRaises(Mismatch):
                 check_slide(fromstring(TREE), dict(PAIR, body=body), 1)
 
+    def test_cover_requires_six_independent_text_boxes_and_no_extra_text(self):
+        def boxes(*parts):
+            xml = "".join(f"<sp><txBody><p><r><t>{p}</t></r></p></txBody></sp>" for p in parts)
+            return fromstring(f"<sld><cSld><spTree>{xml}</spTree></cSld></sld>")
+
+        expected = dict(cover=True, title="T", body="A ｜ B|C|D|D")
+        slide = boxes("T", "A", "B", "C", "D", "D")
+        self.assertEqual(check_slide(slide, expected, 1), {"editable_texts": 6, "extra_texts": 0, "visuals": 0})
+        for invalid in [boxes("T", "A|B|C|D|D"), boxes("T", "A", "B", "C", "D"),
+                        boxes("T", "A", "B", "C", "D", "E"), boxes("T", "A", "B", "C", "D", "D", "E")]:
+            with self.assertRaises(Mismatch):
+                check_slide(invalid, expected, 1)
+        for body in ["A||C|D|D", "A|B|C|D", "A|B|C|D|D|E", None]:
+            with self.assertRaises(Mismatch):
+                check_slide(slide, dict(expected, body=body), 1)
+        ordinary = dict(title="T", body="A|B|C|D|D")
+        self.assertEqual(check_slide(boxes("T", ordinary["body"]), ordinary, 1)["editable_texts"], 2)
+        with self.assertRaises(Mismatch):
+            check_slide(slide, ordinary, 1)
+
     @patch("FlagDive.plugins.keynote.verify_pptx.zipfile.ZipFile")
     def test_file_checks(self, reader):
         archive = reader.return_value.__enter__.return_value

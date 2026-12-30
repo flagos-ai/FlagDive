@@ -45,17 +45,26 @@ def correction(call):
     return ("title" if match[1] == "标题" else "body"), match[2].strip(), export
 
 
-def planned_pages(call):
+def planned_pages(call, cover=False):
     """Recover only the text provided by a typed model call."""
     if call.get("name") == "add_slide":
         args = call["args"]
         if (set(args) != {"title", "body", "layout"}
                 or not isinstance(args["layout"], str)
                 or args["layout"].strip().lower() not in ("封面", "聚焦", "并列", "流程", "强调", "收尾",
-                    "title slide", "title", "title and content", "title and body", "标题与正文", "标题和内容", "two content")
+                    "title slide", "title", "cover", "title and content", "title and body", "标题与正文", "标题和内容", "two content")
                 or not all(isinstance(args[k], str) and args[k].strip() for k in ("title", "body"))):
             return []
-        return [{k: args[k].strip() for k in ("title", "body")}]
+        page = {k: args[k].strip() for k in ("title", "body")}
+        if cover:
+            separator = r"[|｜]" if re.search(r"[|｜]", page["body"]) else r"\n"
+            parts = [s.strip() for s in re.split(separator, page["body"])]
+            if len(parts) != 5 or any(not s or re.search(r"[\n\r\u2028\u2029]", s) for s in parts):
+                return []
+            page["body"] = "|".join(parts)
+        return [page]
+    if cover:
+        return []
     field = {"edit_keynote": "action", "add_keynote_pages": "slides", "write_and_export_pptx": "slides"}
     if call.get("name") not in field:
         return []
@@ -102,6 +111,7 @@ def score(path, expect_title=None, expect_body=None):
                 and result["result"].get("ok") is True and result["result"].get("exported") == intent["exportFile"])
 
     task, end = first("input"), first("result")
+    cover = task.get("cover") is True
     start = first("speech.start", clip=0).get("unix_ms")
     spoken = first("speech.end", clip=0)
     second = first("speech.start", clip=1)
@@ -173,7 +183,7 @@ def score(path, expect_title=None, expect_body=None):
     original = [value for reply in inserts for value in reply["result"][1:3]]
     count = len(inserts)
     plans = [i for i in accepted if i["generation"] == 0 and "insert" in i["kinds"]]
-    planned = [p for plan in plans for p in planned_pages(first("tool_call", generation=0, id=plan["id"]))]
+    planned = [p for plan in plans for p in planned_pages(first("tool_call", generation=0, id=plan["id"]), cover)]
     row["pending_inserts"] = len(planned) - count
     row["late_insert_replies"] = sum(ordered(interrupt, e) for e in inserts)
     observed = first("keynote.reply", verb="observe", generation=gen)
@@ -192,6 +202,9 @@ def score(path, expect_title=None, expect_body=None):
         reconciled=ordered(interrupt, observed, reconciled) and observed["result"] == original,
         no_stale_writes=not stale and not stale_actions,
     )
+    if cover:
+        checks["single_cover"] = (count == len(plans) == len(planned) == 1
+                                  and not any(inserts[0]["result"][3:]))
     if stop:
         final = next((e for e in matching("keynote.reply", verb="observe") if e["_seq"] > stop["_seq"]), {})
         check = first("stop.readback", unchanged=True, pages=count, exported=False)
@@ -210,10 +223,12 @@ def score(path, expect_title=None, expect_body=None):
     call = first("tool_call", generation=gen, id=replacement.get("id"))
     key, value, combined = correction(call)
     row.update(field=key, replacement=value, target_specified=expect_title is not None or expect_body is not None)
+    if cover:
+        checks["cover_title_only"] = call.get("name") == "replace_text" and key == "title" and combined
     if not key or not count:
         checks["correction"] = False
         return row
-    expected = [dict(title=t, body=b) for t, b in zip(original[::2], original[1::2])]
+    expected = [dict(title=t, body=b, cover=cover) for t, b in zip(original[::2], original[1::2])]
     old = expected[-1][key]
     expected[-1][key] = value
     req = first("edit.request", generation=gen, kind="replace", index=count-1, field=key)

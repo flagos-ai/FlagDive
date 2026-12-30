@@ -56,6 +56,41 @@ test('structured corrections require a single field, typed export flag and local
     assert.throws(()=>parse({...action,...args}));
 });
 
+test('single-page terminology is exact, local to the first slide and never fills missing text',()=>{
+  const pages=[],hint='做一页产品介绍',terms=['Atlas-X 4.1','NorthOS'];
+  const initial=livePlugin(pages,{single:true,hint,terms});
+  const description=initial.tools()[0].description;
+  for(const phrase of [hint,...terms])assert.ok(description.includes(phrase));
+  const insert=(title,body)=>parseEdit('add_slide',{layout:'封面',title,body});
+  const bad=insert('NorthOS','atlas-X 4.1');
+  assert.throws(()=>initial.validateHint(bad),/Atlas-X 4\.1/);
+  assert.equal(bad.edits[0].page.body,'atlas-X 4.1');
+  assert.throws(()=>initial.validateHint(insert('NorthOS Atlas-X','4.1')),/Atlas-X/);
+  assert.throws(()=>initial.validateHint(insert('NorthOS','Atlas-X 4.1')),/NorthOS/);
+  const good=insert('介绍','NorthOS 与 Atlas-X 4.1');
+  initial.validateHint(good);
+  pages.push(good.edits[0].page);
+  initial.validateHint(insert('其他','说明'));
+  for(const invalid of ['Atlas',[2],[''],['a\nb']])
+    assert.throws(()=>livePlugin([],{single:true,terms:invalid}));
+  assert(!livePlugin([],{hint,terms}).tools()[0].description.includes(hint));
+});
+
+test('quoted corrections must match the intended field and literal text before dispatch',()=>{
+  for(const [field,key,quote] of [['正文','body','“A B，C”'],['标题','title','‘A B，C’'],['标题','title','"A B，C"']]){
+    const hint='只把当前页的'+field+'改成'+quote+'，其他内容不变，导出。';
+    const resumed=livePlugin([page()],{single:true,hint});
+    assert.ok(resumed.tools()[0].description.includes(hint));
+    const change=(text,field=key)=>parseEdit('replace_text',{field,text,export:true});
+    resumed.validateHint(change('A B，C'));
+    assert.throws(()=>resumed.validateHint(change('A B，C',key==='title'?'body':'title')),/重新调用/);
+    for(const text of ['AB，C','A B,C','A B，C”并导出当前页面',quote])
+      assert.throws(()=>resumed.validateHint(change(text)),/重新调用/);
+    assert.throws(()=>permit(change('A B，C'),listen('不要导出'),[page()]));
+  }
+  livePlugin([page()],{single:true,hint:'想一个关于“城市”的标题'}).validateHint(edit('标题|新文案'));
+});
+
 test('watch only counts idle model units and warns once before giving up',()=>{
   const watch=new ProgressWatch();
   assert.equal(watch.tick(4,true,18),undefined);
@@ -100,6 +135,29 @@ test('an explicit stop ends the turn, a negated or quoted stop does not',()=>{
   assert.deepEqual(stops,[]);
   gate.hypothesis('请立即停止操作。',900);
   assert.deepEqual(stops,['voice_stop']);
+});
+
+test('protecting a field does not cancel the turn or allow a change to that field',()=>{
+  const limits=listen('改成春天，正文别动');
+  permit(edit('标题|春天'),limits,[page()]);
+  assert.throws(()=>permit(edit('正文|春天'),limits,[page()]),/保持不变/);
+  const hold=listen('标题别动了，改成春天');
+  assert.throws(()=>permit(edit('标题|春天'),hold,[page()]),/保持不变/);
+  permit(edit('正文|春天'),hold,[page()]);
+  for(const s of ['别动','别动了','修改正文，别动','停止操作，标题别动','正文别动，别动']){
+    const stop=[];
+    new SpeechGate({pause:assert.fail,finish:x=>stop.push(x),change:assert.fail}).hypothesis(s,500);
+    assert.deepEqual(stop,['voice_stop'],s);
+  }
+});
+
+test('an unqualified quotation constrains the text without granting an edit or export',()=>{
+  const plugin=livePlugin([page()],{single:true,hint:'改成“春天”，正文别动了'});
+  for(const key of ['标题','正文']){
+    plugin.validateHint(edit(key+'|春天'));
+    assert.throws(()=>plugin.validateHint(edit(key+'|春天并导出')),/重新调用/);
+  }
+  assert.throws(()=>permit(edit('标题|春天;导出'),listen('改成春天，正文别动了'),[page()]));
 });
 
 test('preview requires stable audio progress in the same turn',()=>{

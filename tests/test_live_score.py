@@ -58,7 +58,7 @@ class LiveScoreTests(unittest.TestCase):
         (self.path / "events.jsonl").write_text("\n".join(map(json.dumps, self.events)))
         return score(self.path, **kwargs)
 
-    def deck(self, title, body):
+    def deck(self, *fields):
         with ZipFile(self.path / "Deck.key", "w") as archive:
             archive.writestr("Index/Document.iwa", "doc")
             archive.writestr("Index/Slide-7.iwa", "slide")
@@ -67,7 +67,7 @@ class LiveScoreTests(unittest.TestCase):
             archive.writestr("ppt/presentation.xml", '<root xmlns:r="r"><sldIdLst><sldId r:id="x"/></sldIdLst></root>')
             archive.writestr("ppt/_rels/presentation.xml.rels",
                              '<rels><Relationship Id="x" Type="r/slide" Target="slides/slide1.xml"/></rels>')
-            texts = "".join(f"<sp><txBody><p><r><t>{text}</t></r></p></txBody></sp>" for text in (title, body))
+            texts = "".join(f"<sp><txBody><p><r><t>{text}</t></r></p></txBody></sp>" for text in fields)
             archive.writestr("ppt/slides/slide1.xml", f"<sld><cSld><spTree>{texts}<pic/></spTree></cSld></sld>")
         return hashlib.sha256(pptx.read_bytes()).hexdigest()
 
@@ -131,6 +131,34 @@ class LiveScoreTests(unittest.TestCase):
         self.assertEqual(self.run_score(expect_title="New")["status"], "failed")
         next(e for e in self.events if e.get("verb") == "replace")["result"][1] = "Edited twice"
         self.assertEqual(self.run_score()["status"], "failed")
+
+    def test_explicit_cover_verifies_six_boxes_and_the_original_model_fields(self):
+        self.get("input")["cover"] = True
+        self.get("tool_call").update(name="add_slide", args=dict(
+            title="Old", body="A ｜ B | C | D | E", layout="Title Slide"))
+        self.get("pi.dispatch").update(name="add_slide")
+        self.get("intent").update(kinds=["insert"])
+        self.revise()
+        body = "A|B|C|D|E"
+        for e in self.events:
+            if e.get("id") == "b" and e["type"] in ("tool_call", "pi.dispatch"):
+                e["name"] = "replace_text"
+                if e["type"] == "tool_call":
+                    e["args"] = dict(field="title", text="New", export=True)
+            if e["type"] == "keynote.reply":
+                e["result"] = [body if t == "Body" else t for t in e["result"]]
+        self.get("export.verified")["sha256"] = self.deck("New", *body.split("|"))
+        row = self.run_score(expect_title="New")
+        self.assertEqual(row["status"], "revision_verified", row)
+        self.assertEqual(row["files"]["pptx"]["editable_texts"], 6)
+        self.get("input")["cover"] = False
+        self.assertFalse(self.run_score()["checks"]["disk"])
+        self.get("input")["cover"] = True
+        self.get("export.verified")["sha256"] = self.deck("New", body)
+        self.assertFalse(self.run_score()["checks"]["disk"])
+        for bad in ("A|B|C|D", "A|B|C|D| ", "A|B|C|D|F"):
+            self.get("tool_call")["args"]["body"] = bad
+            self.assertFalse(self.run_score()["checks"]["original"])
 
     def test_must_have_pi_receipts_and_reopen(self):
         self.revise()

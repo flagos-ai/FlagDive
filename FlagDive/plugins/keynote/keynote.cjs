@@ -33,7 +33,7 @@ class Keynote {
   }
   async prepare(fullscreen=false){
     if(fs.existsSync(this.file)||fs.existsSync(this.output))throw Error('Output exists');
-    const [docId,...layouts]=await this.send('prepare');
+    const [docId,...layouts]=await this.send('prepare',this.waves?'waves':'white');
     if(!docId||!layouts.length)throw Error('Missing Keynote document');
     this.docId=docId;
     let err,expanded=false;
@@ -60,14 +60,14 @@ class Keynote {
     return meta;
   }
   async insert(index,p){
-    const [count,title,body]=await this.send('insert',index,p.layout,p.title,p.body);
+    const [count,title,body]=await this.send('insert',index,p.layout,p.title,p.body,p.cover?'cover':'regular');
     return {ok:p.title===title&&p.body===body,count:Number(count)};
   }
   async preview(show){
     if((await this.send(show?'preview':'hidePreview',0))[0]!=='confirmed')throw Error('Preview failed');
   }
   async replace(index,key,old,page){
-    const [count,title,body]=await this.send('replace',index+1,key,old.title,old.body,page[key]);
+    const [count,title,body]=await this.send('replace',index+1,key,old.title,old.body,page[key],old.cover?'cover':'regular');
     return {ok:title===page.title&&body===page.body,count:Number(count)};
   }
   async snapshot(index){
@@ -77,7 +77,7 @@ class Keynote {
     this.note('snapshot',{index,name});
   }
   async matches(pages,verb='observe'){
-    const values=await this.send(verb,pages.length);
+    const values=await this.send(verb,pages.length,...pages.map(p=>p.cover?'cover':'regular'));
     return values.length===2*pages.length&&pages.every((p,i)=>
       p.title===values[i*2]&&p.body===values[i*2+1]);
   }

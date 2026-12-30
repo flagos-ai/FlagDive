@@ -33,13 +33,18 @@ class SpeechGate {
   hypothesis(raw,end){
     this.latest=raw;
     const s=raw.normalize('NFKC').replace(/[\s，,。.!！、：:]/gu,'');
-    if(decide(raw)==='stop'||/^(请|立即|马上|先)*(停止操作|停止|取消任务|停下|别动|不要再操作了)$/.test(s)){
+    // An incremental "正文别动" protects that object. A separate clause
+    // ("正文，别动") or an independent stop must still abort immediately.
+    const stopText=raw.replace(/(正\s*文|标\s*题)\s*别\s*动(?=\s*[了，,。.!！、：:]|\s*$)/gu,'$1不变');
+    if(decide(stopText)==='stop'||/^(请|立即|马上|先)*(停止操作|停止|取消任务|停下|别动了?|不要再操作了)$/.test(s)){
       this.finish('voice_stop');return;
     }
     const uncertain=/[?？“”「」"]|如果|例如|比如|可不可以|可以吗|能否|是否|要不要/.test(raw);
     const noExport=/(?:不|别|无需|禁止|取消|暂停)(?:再|要|用|需|需要|直接|立刻|马上|先|自动|保存|并|或|和|及|进行|允许|去)*导出/.test(s);
     this.limits.export=!uncertain&&!noExport&&/导出/.test(s);
     this.limits.noAdd=/(?:不要|不再|别)(?:再)?(?:新?增|添?加)(?:新)?页?/.test(s);
+    this.limits.keepBody=/正文(?:别动|不变|不要动)/.test(s);
+    this.limits.keepTitle=/标题(?:别动|不变|不要动)/.test(s);
     const positive=s.replace(/(?:不要|别|不用|不需要)(?:修改|改|更改)(?:标题|正文)/gu,'');
     const match=positive.match(/(?:只|仅)(?:把|修改|改)?(?:这|当前|本)?(?:一)?(?:页)?(?:的)?(标题|正文)/)||
       positive.match(/(?:把|修改|改一下|改下|更改|改)(?:这|当前|本)?(?:一)?(?:页)?(?:的)?(标题|正文)/)||
@@ -49,7 +54,7 @@ class SpeechGate {
     else if(this.limits.field)this.limits.withdrawn=true;
     if(field!==this.limits.field)this.limits.replaced=false;
     this.limits.field=field;
-    if(!this.previewed&&!uncertain&&/^(?:请|先|帮我|把|麻烦|现在)*(?:显示|打开)标题框/.test(s)){
+    if(!this.previewed&&!uncertain&&/^(?:请|先|帮我|把|麻烦|现在)*(?:(?:显示|打开)标题框|标题框打开)/.test(s)){
       this.candidate??=end;
       if(end-this.candidate>=250){this.previewed=true;this.change('preview')}
     }else this.candidate=undefined;

@@ -34,9 +34,12 @@ async function main(){
   const {values:opt}=parseArgs({options:{
     out:{type:'string'},mic:{type:'boolean'},wav:{type:'string'},interrupt:{type:'string'},
     at:{type:'string',default:'edit.readback'},play:{type:'boolean'},snapshots:{type:'boolean'},
-    reopen:{type:'boolean'},fullscreen:{type:'boolean'},compose:{type:'boolean'},single:{type:'boolean'}
+    reopen:{type:'boolean'},fullscreen:{type:'boolean'},compose:{type:'boolean'},single:{type:'boolean'},
+    'first-text':{type:'string'},'revision-text':{type:'string'},term:{type:'string',multiple:true},waves:{type:'boolean'},
+    cover:{type:'boolean'}
   }});
-  if(!opt.out||opt.single&&opt.compose||Boolean(opt.mic)===Boolean(opt.wav)||opt.mic&&opt.interrupt||
+  if(opt.cover&&!opt.single||(opt['first-text']||opt['revision-text']||opt.term)&&(!opt.single||!opt.wav)||
+    opt['revision-text']&&!opt.interrupt||!opt.out||opt.single&&opt.compose||Boolean(opt.mic)===Boolean(opt.wav)||opt.mic&&opt.interrupt||
     !['edit.readback','playback','edit.request'].includes(opt.at))
     throw Error('Use --out NEW_DIR and either --mic or --wav FILE [--interrupt FILE] [--play]');
   gateway();
@@ -52,12 +55,16 @@ async function main(){
   let current,bar,io,recognizer,finished,why,error,hasSpeech=false,
       nextClip=false,started=false,feedAt,staging=[],tick=0,pending=[],voiceTime=0,micFrames=0,playing=false;
   const driver=base.createDriver(dir,note,terminal.signal);
+  driver.waves=!!(opt.waves||opt.cover);
+  const transcript=()=>turns.id===0?opt['first-text']:turns.id===1&&nextClip?opt['revision-text']:undefined;
   driver.snapshots=opt.snapshots;driver.snapshotId=0;
   const result=Promise.withResolvers();
   let lastVoice=0,sentVoice=0,requiredUnit=0;
   const host={
     pages:[],preview:{active:false},
     link:new TurnLink({driver,note}),
+    referenced:()=>!!transcript()&&!!opt.wav,
+    ended:()=>!!opt.wav&&tick*640>=clips[nextClip?1:0].length,
     waitLimit:opt.mic?Infinity:opt.compose?28:18,
     stopping:()=>finished,
     permitted:units=>hasSpeech&&!finished&&!gate.listening&&voiceTime>=700&&
@@ -96,7 +103,8 @@ async function main(){
       if(kind==='intent_unavailable')stop('语音识别不可用',true);
     },binary('LocalSpeech'),(raw,end)=>{
       if(finished)return;
-      note('asr',{text:raw,end});bar?.send({transcript:raw});
+      note('asr',{text:raw,end});
+      if(!transcript())bar?.send({transcript:raw});
       gate.hypothesis(raw,end);
     });
     recognizer.begin();
@@ -147,7 +155,12 @@ async function main(){
   function begin(){
     const gen=turns.id;
     note('turn.start',{generation:gen,pages:host.pages.length});
-    const plugin={...live.livePlugin(host.pages,{compose:!!opt.compose&&!gen,single:!!opt.single}),...live};
+    const hint=transcript()||'',terms=gen?[]:opt.term||[];
+    const plugin=live.livePlugin(host.pages,{compose:!!opt.compose&&!gen,single:!!opt.single,cover:!!opt.cover,hint,terms});
+    if(hint||terms.length){
+      note('input.reference',{hint,terms});
+      bar?.send({transcript:hint?'文字指令 · '+hint:'专名 · '+terms.join('，')});
+    }
     note('tools',{declarations:plugin.tools()});
     current=session({host,plugin,pi,gen,signal:turns.current.signal,driver,note,
       source:i=>{
@@ -186,7 +199,7 @@ async function main(){
   }
   let interval,deadline;
   try{
-    note('input',{model,harness:'pi',m4:false,mic:!!opt.mic,compose:!!opt.compose,single:!!opt.single,
+    note('input',{model,harness:'pi',m4:false,mic:!!opt.mic,compose:!!opt.compose,single:!!opt.single,cover:!!opt.cover,
       clips:clips.map(b=>({duration_ms:b.length/32,pcm_sha256:createHash('sha256').update(b).digest('hex')}))});
     note('window',await driver.prepare(opt.fullscreen));
     bar=child('VoiceBar',[],line=>{
