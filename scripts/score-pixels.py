@@ -97,6 +97,7 @@ def score(path):
                    held=sum(bool(f["held"]) for f in frames), windows=windows, opened=opened,
                    first_send_ms=delta(sent[0]) if sent else None,
                    first_window_ms=delta(changed) if changed else None,
+                   first_type_ms=delta(changes[0]) if changes else None,
                    to_judge_ms=delta(judge), calls=len(calls), sent=len(sent), writes=len(changes),
                    ax_reads=len(types["ax.observe"]), ax_returns=ax_returns, rejected=len(types["input.rejected"]),
                    replies=len(feedback), applied=len(applied), unconfirmed=unconfirmed,
@@ -166,6 +167,8 @@ def summarize(rows):
         groups[(row["group"],row["task"],row.get("wav"),row.get("build"))].append(row)
     return [dict(group=group, task=task, wav=wav, build=build, n=len(samples),
                  verified=sum(r["verified"] for r in samples), statuses=Counter(r["status"] for r in samples),
+                 verified_without_finish=sum(bool(r["verified"] and not r.get("finish_requested")) for r in samples),
+                 verified_on_disk=sum(bool(r["verified"] and r.get("disk_match")) for r in samples),
                  opened=sum(bool(r.get("opened")) for r in samples),
                  page=sum(bool(r.get("page")) for r in samples),
                  calls=sum(r.get("calls",0) for r in samples),

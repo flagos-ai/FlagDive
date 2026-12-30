@@ -112,3 +112,17 @@ class PixelScoreTests(unittest.TestCase):
         self.assertTrue(none["call_after_first_ack"])
         self.assertFalse(none["first_input_ack"])
         self.assertFalse(none["call_after_input"])
+
+    def test_correct_write_without_finish_is_separate_from_session_and_disk(self):
+        done=self.events[-2]
+        done.update(done=False,stop="stalled")
+        a=self.score()
+        self.assertTrue(a["verified"])
+        self.assertLess(a["first_type_ms"],a["to_judge_ms"])
+        (self.root/"Draft-new.txt").write_text("472031")
+        b=self.score()
+        done.update(done=True,stop="finished")
+        c=self.score()
+        result,=module["summarize"]([a,b,c])
+        self.assertEqual(result["verified_without_finish"],2)
+        self.assertEqual(result["verified_on_disk"],2)
