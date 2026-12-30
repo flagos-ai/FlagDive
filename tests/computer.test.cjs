@@ -53,3 +53,26 @@ test('reject changed content, drift, retired commands and unverified writes with
     }
   }
 });
+test('a readback cannot grant permission to overwrite unexpected user text',async()=>{
+  let text='',writes=0;
+  const pc=await createComputer({root:'/lab',targets:{draft:{app:'editor',path:'/lab/draft.txt',write:true,initial:''}},
+    invoke:async(_,r)=>{
+      if(r.action==='type'){text=r.text;writes++}
+      return {...r,pid:7,window:'w',ok:true,front:true,text,elements:[{id:'e',role:'editor',editable:true,text}]};
+    }});
+  let id=0;
+  const call=(name,extra={})=>pc.dispatch({model:'test',id:String(++id),generation:pc.generation,name,args:{target:'draft',...extra}});
+  await call('observe');
+  text='changed by hand';
+  await assert.rejects(call('readback'),/Destination changed/);
+  await assert.rejects(call('type',{id:'e',text:'stale'}));
+  assert.equal(writes,0);
+});
+test('phase one CLI refuses delegation before opening fixtures',()=>{
+  const {spawnSync}=require('node:child_process');
+  const {resolve}=require('node:path');
+  const result=spawnSync(process.execPath,[resolve(__dirname,'../scripts/smoke-computer.cjs'),'--planner'],
+    {encoding:'utf8',env:{...process.env,FLAGDIVE_M4_LOCAL_VERIFIED:'1'}});
+  assert.equal(result.status,1);
+  assert.match(result.stderr,/Unknown option.*planner/);
+});

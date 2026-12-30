@@ -148,3 +148,35 @@ test('external generation changes pause the plan and cancellation during recover
   await assert.rejects(task.run(next()));
   assert.equal(writes.length,1);
 });
+
+test('query leaves the writer paused, revision keeps confirmed steps and unaffected suffix',async()=>{
+  const {task,next,turns,writes}=fixture([{kind:'read'},{kind:'type'},{kind:'save'}]);
+  await task.run(next());
+  const old=task.snapshot();
+  const paused=await task.control({kind:'pause',generation:0});
+  assert.deepEqual(await task.control({kind:'query',generation:1}),paused);
+  const change={generation:turns.id,kind:'revise',from:1,remove:1,authorized:true,
+    steps:[{kind:'replace'}],readback:()=> 'confirmed'};
+  await assert.rejects(task.control({...change,from:0}),/range/);
+  await assert.rejects(task.control({...change,readback:()=> 'absent'}),/changed/);
+  const revised=await task.control(change);
+  assert.equal(revised.steps[0].step_id,old.steps[0].step_id);
+  assert.equal(revised.steps[2].step_id,old.steps[2].step_id);
+  assert.notEqual(revised.steps[1].step_id,old.steps[1].step_id);
+  assert.equal(revised.task_id,old.task_id);
+  await task.run(next());
+  task.pause();
+  const added=await task.control({...change,kind:'append',generation:turns.id,steps:[{kind:'check'}]});
+  assert.deepEqual(added.steps.map(x=>x.kind),['read','replace','save','check']);
+  assert.deepEqual(writes.map(x=>x.kind),['read','replace']);
+  await task.control({kind:'cancel',generation:turns.id});
+  await assert.rejects(task.control({...change,generation:turns.id,kind:'resume'}));
+});
+test('a late change confirmed during reconciliation may not be replayed',async()=>{
+  const {task,next,turns}=fixture();
+  await assert.rejects(task.run(next({execute(){throw Error('lost')}})));
+  await assert.rejects(task.control({kind:'revise',from:0,remove:1,steps:[{kind:'write'}],
+    generation:turns.id,authorized:true,readback:()=> 'confirmed'}),/Reconciled/);
+  assert.equal(task.snapshot().confirmed,1);
+  assert.equal(task.snapshot().status,'paused');
+});

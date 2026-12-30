@@ -121,3 +121,28 @@ class ComputerScoreTests(unittest.TestCase):
             row = self.run_score()
             self.assertEqual(row["reason"], why)
             self.assertEqual(row["status"], "timeout" if why == "deadline" else why)
+
+    def test_recovery_after_read_only_failure_does_not_count_as_a_first_pass(self):
+        events = self.events
+        self.events = []
+        self.add("attempt.start", task_id="t", revision=0)
+        self.events.append(events[0])
+        self.add("failure", message="invalid_function_call")
+        self.add("computer.done", reason="invalid_function_call", completed=False, stats={"errors": 1})
+        self.add("recovery", task_id="t", revision=1)
+        self.add("attempt.start", task_id="t", revision=1)
+        self.events.extend(events[1:])
+        row = self.run_score()
+        self.assertEqual(row["status"], "verified")
+        self.assertFalse(row["first_pass"])
+        self.assertTrue(row["retry_pass"])
+        self.assertEqual(row["first_stop"], "invalid_function_call")
+        self.events.insert(2, dict(type="action", state="submitted", kind="type", ms=1))
+        self.assertNotEqual(self.run_score()["status"], "verified")
+
+    def test_a_dispatch_from_a_retired_revision_invalidates_even_a_correct_write(self):
+        self.events[:0] = [{"type": "attempt.start", "task_id": "t", "revision": 2, "ms": 0},
+                          {"type": "scheduler", "task_id": "t", "revision": 1, "state": "dispatch", "ms": 0}]
+        row = self.run_score()
+        self.assertEqual(row["stale_dispatches"], 1)
+        self.assertNotEqual(row["status"], "verified")

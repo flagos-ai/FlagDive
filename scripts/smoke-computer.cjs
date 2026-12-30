@@ -11,9 +11,9 @@ const {setTimeout:wait}=require('node:timers/promises');
 const {createComputer}=require('../FlagDive/plugins/computer/index.cjs');
 
 async function main(){
-  const {values:{out,browser,wav,brief,planner:usePlanner}}=parseArgs({options:{out:{type:'string'},browser:{type:'boolean'},
-    wav:{type:'string'},brief:{type:'string'},planner:{type:'boolean'}}});
-  if(usePlanner&&!wav)throw Error('--planner requires a model run');
+  const {values:{out,browser,wav,brief,excerpt}}=parseArgs({options:{out:{type:'string'},browser:{type:'boolean'},
+    wav:{type:'string'},brief:{type:'string'},excerpt:{type:'boolean'}}});
+  if(excerpt&&(browser||!wav))throw Error('--excerpt requires --wav and no --browser');
   if(Boolean(wav)!==Boolean(brief))throw Error('Supply both --wav and --brief, or neither');
   if(!out)throw Error('Use --out NEW_DIRECTORY [--browser]');
   process.umask(0o077);
@@ -23,10 +23,19 @@ async function main(){
   const token='Note-'+randomInt(1000,10000);
   const inbox=path.join(root,'Inbox'),doc=path.join(root,'Draft.txt'),page=path.join(root,'Source.html');
   fs.mkdirSync(inbox);
-  fs.writeFileSync(path.join(inbox,filename),'Test fixture\n');
+  const code=String(randomInt(100000,1000000));
+  const lines=['订单号：'+randomInt(1000000,10000000),'领取码：'+code,'有效期：'+randomInt(10,90)+'天'];
+  if(excerpt){
+    for(let i=lines.length-1;i>0;i--){
+      const j=randomInt(0,i+1);
+      [lines[i],lines[j]]=[lines[j],lines[i]];
+    }
+  }
+  fs.writeFileSync(path.join(inbox,filename),excerpt?lines.join('\n'):'Test fixture\n');
   fs.writeFileSync(doc,'');
   const targets={inbox:{app:'com.apple.finder',path:inbox,click:!wav},
-    draft:{app:'com.apple.TextEdit',path:doc,write:true}};
+    draft:{app:'com.apple.TextEdit',path:doc,write:true,initial:''}};
+  if(excerpt)targets.inbox.openText=[filename];
   if(browser){
     fs.writeFileSync(page,'<!doctype html><meta charset=utf-8><title>FlagDive AX</title><p>'+token+'</p>');
     targets.page={app:'com.apple.Safari',path:page};
@@ -34,8 +43,9 @@ async function main(){
   const now=performance.now();
   const note=(type,data)=>fs.appendFileSync(path.join(root,'events.jsonl'),
     JSON.stringify({type,...data,ms:Math.round(performance.now()-now)})+'\n');
-  const planner=usePlanner?require('../FlagDive/solo/local-planner.cjs').createLocalPlanner({note}):undefined;
-  const pc=await createComputer({root,targets,note,planner});
+  if(excerpt)note('fixture.excerpt',{});
+  const started=process.cpuUsage();
+  const pc=await createComputer({root,targets,note});
   let serial=0;
   async function call(name,target,extra={}){
     const args={target,...extra},id=String(++serial);
@@ -66,15 +76,16 @@ async function main(){
     process.once('SIGINT',stop);
     try{
       if(browser)await open('page');
-      const labels={inbox:'访达',draft:'文本编辑'};
+      const labels={inbox:'访达',draft:excerpt?'文本编辑空白文稿':'文本编辑'};
       if(browser)labels.page='Safari';
-      const session=await runComputer({pc,brief,wav:fs.readFileSync(wav),targets:labels,signal:controller.signal,note,planner});
+      const session=await runComputer({pc,brief,wav:fs.readFileSync(wav),targets:labels,signal:controller.signal,note,recover:true});
       controller.signal.throwIfAborted();
       const after=await call('readback','draft');
       controller.signal.throwIfAborted();
-      const verified=after.front&&after.text===(browser?filename+' '+token:filename);
-      const result={verified,source:'AX',harness:'pi',model:'MiniCPM-o-5_5',browser:!!browser,
-        group:planner?'local-m4':'solo',plannerRequests:planner?.requests??0,
+      const verified=after.front&&after.text===(excerpt?code:browser?filename+' '+token:filename);
+      const result={verified,source:'AX',harness:'pi',model:'MiniCPM-o-5_5',browser:!!browser,excerpt:!!excerpt,
+        group:'solo',plannerRequests:0,attempts:session.attempts,
+        host_cpu_us:process.cpuUsage(started),host_max_rss_kib:process.resourceUsage().maxRSS,
         calls:session.calls,ms:Math.round(performance.now()-now)};
       note('result',result);
       console.log(JSON.stringify(result));

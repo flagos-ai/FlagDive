@@ -96,6 +96,7 @@ function wire(){
 }
 test('real-time call waits for the final unit and can only consult the opt-in planner once',async t=>{
   const {pc,planner,log}=await fixture(async()=>response());
+  await pc.dispatch({id:'setup',name:'observe',args:{target:'src'},model:'test',generation:0});
   const stop=new AbortController(),w=wire(),outputs=[];
   const done=runComputer({pc,planner,signal:stop.signal,brief:'Read source',wav:silentTestWave(),
     targets:{src:'source'},transport:()=>w.ws,note(type,data){if(type==='tool_result')outputs.push(data)}});
@@ -110,7 +111,7 @@ test('real-time call waits for the final unit and can only consult the opt-in pl
   w.unit(1);
   for(let i=0;i<30&&!outputs.length;i++)await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(outputs[0].result.target,'src');
-  assert.deepEqual(log,['focus']);
+  assert.deepEqual(log,['observe','observe','focus']);
   w.call('p2','request_plan',{reason:'complex'});
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(outputs[1].result.ok,false);
@@ -128,4 +129,39 @@ test('an early focus is dropped on takeover, with no access to planner in solo m
   stop.abort();
   await assert.rejects(done,/No verified/);
   assert.deepEqual(log,[]);
+});
+test('solo recovery rechecks AX and fences old calls, with one replan at most',async()=>{
+  const {pc,log}=await fixture(null,false);
+  await pc.dispatch({id:'initial',name:'observe',args:{target:'src'},model:'test',generation:0});
+  const attempts=[],notes=[],controller=new AbortController();
+  const done=runComputer({pc,signal:controller.signal,brief:'Read source',wav:silentTestWave(),recover:true,
+    targets:{src:'source'},transport:()=>{const w=wire();attempts.push(w);return w.ws},
+    note(type,data){notes.push({type,...data})}});
+  attempts[0].configure();
+  attempts[0].ws.emit('error',Error('invalid_function_call'));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(attempts.length,2);
+  attempts[1].configure();
+  attempts[0].call('old','focus',{target:'src'});
+  attempts[1].ws.emit('error',Error('invalid_function_call'));
+  await assert.rejects(done,/No verified/);
+  assert.equal(attempts.length,2);
+  assert.equal(notes.filter(e=>e.type==='recovery').length,1);
+  assert.equal(notes.filter(e=>e.type==='input'||e.type==='recovery.input').every(e=>e.m4===false),true);
+  assert.deepEqual(log,['observe','observe']);
+});
+test('a changed foreground document prevents restarting a failed solo turn',async()=>{
+  let text='first';
+  const pc=await createComputer({root:'/lab',targets:{src:{path:'/lab/a.txt',app:'reader'}},
+    invoke:async(_,req)=>({...req,ok:true,pid:2,window:'win',front:true,elements:[{id:'a',text}]})});
+  await pc.dispatch({id:'initial',name:'observe',args:{target:'src'},model:'test',generation:0});
+  const w=wire(),events=[];
+  const done=runComputer({pc,signal:new AbortController().signal,brief:'Read source',wav:silentTestWave(),recover:true,
+    targets:{src:'source'},transport:()=>w.ws,note(type){events.push(type)}});
+  w.configure();
+  text='human change';
+  w.ws.emit('error',Error('invalid_function_call'));
+  await assert.rejects(done,/Foreground changed/);
+  assert.ok(events.includes('recovery.blocked'));
+  assert.equal(events.filter(e=>e==='attempt.start').length,1);
 });

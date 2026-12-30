@@ -1,5 +1,14 @@
 'use strict';
 const {Generations}=require('./turns.cjs');
+const {randomUUID}=require('node:crypto');
+
+function pending(plan){
+  if(!Array.isArray(plan)||!plan.length)throw Error('Expected a nonempty plan');
+  return Array.from(plan,step=>{
+    if(typeof step?.kind!=='string'||!step.kind.trim())throw Error('Missing action kind');
+    return {step:structuredClone(step),state:'pending',id:randomUUID()};
+  });
+}
 
 // One ordered model plan. The host validates the actions and owns all device
 // I/O. Only its independent verify/readback callbacks can confirm an effect.
@@ -11,21 +20,19 @@ class TaskState {
   #busy=false;
   #queue;
 
-  constructor({plan,turns=new Generations()}){
-    if(!Array.isArray(plan)||!plan.length)throw Error('Expected a nonempty plan');
-    this.#steps=Array.from(plan,step=>{
-      if(typeof step?.kind!=='string'||!step.kind.trim())throw Error('Missing action kind');
-      return {step:structuredClone(step),state:'pending'};
-    });
+  #id;
+  constructor({plan,turns=new Generations(),taskId=randomUUID()}){
+    this.#id=taskId;
+    this.#steps=pending(plan);
     this.#turns=turns;
     turns.current.signal.addEventListener('abort',this.#retire,{once:true});
   }
   get generation(){return this.#turns.id}
   snapshot(){
     const status=this.#status;
-    return {generation:this.generation,status,confirmed:this.#confirmed,
+    return {task_id:this.#id,revision:this.generation,generation:this.generation,status,confirmed:this.#confirmed,
       next:status==='active'&&!this.#busy?this.#confirmed:null,
-      steps:this.#steps.map(({step,state},index)=>({index,kind:step.kind,state}))};
+      steps:this.#steps.map(({step,state,id},index)=>({index,step_id:id,kind:step.kind,state}))};
   }
   #retire=()=>{
     if(this.#status==='active')this.#status='paused';
@@ -50,6 +57,31 @@ class TaskState {
       this.#turns.current.signal.removeEventListener('abort',this.#retire);
       this.#queue=null;
     }
+  }
+
+  // Only a validated semantic decision may enter here. A question neither
+  // cancels a task nor resumes a paused writer. Revisions replace pending
+  // steps only. Editing a confirmed object requires a new explicit action.
+  async control({kind,generation,authorized,readback,steps,from,remove}){
+    this.#turns.guard(generation);
+    if(kind==='query')return this.snapshot();
+    if(kind==='pause'||kind==='cancel'){
+      if(kind==='pause')this.pause();else this.cancel();
+      return this.snapshot();
+    }
+    if(kind==='resume')return this.resume({generation,authorized,readback});
+    if(!['revise','append'].includes(kind)||authorized!==true||this.#status!=='paused'||this.#busy)
+      throw Error('Cannot change plan');
+    const added=pending(steps);
+    const index=kind==='append'?this.#steps.length:from;
+    const count=kind==='append'?0:remove;
+    if(!Number.isSafeInteger(index)||!Number.isSafeInteger(count)||count<0||
+       index<this.#confirmed||index+count>this.#steps.length)
+      throw Error('Invalid pending range');
+    return this.#reconcile({generation,authorized,readback},()=>{
+      if(index<this.#confirmed)throw Error('Reconciled step cannot be replaced');
+      this.#steps.splice(index,count,...added);
+    });
   }
 
   // Bind both generation and index before enqueueing. An old command cannot
@@ -99,7 +131,8 @@ class TaskState {
   // Wait for the old executor to settle first. 'absent' means the native
   // operation definitively did not take effect, never a missing or stale frame.
   // Recovery itself is read-only. A later run must explicitly select the step.
-  async resume({generation,authorized,readback}){
+  async resume(options){return this.#reconcile(options)}
+  async #reconcile({generation,authorized,readback},amend){
     this.#turns.guard(generation);
     if(this.#busy||!['paused','takeover'].includes(this.#status))throw Error('Cannot resume');
     if(authorized!==true||typeof readback!=='function')throw Error('Resume requires authorization and readback');
@@ -120,6 +153,10 @@ class TaskState {
           }
           else throw Error('Effect still unknown');
         }
+      }
+      if(amend){
+        amend();
+        if(this.#confirmed<this.#steps.length)this.#status='paused';
       }
       if(this.#status!=='complete'){
         this.#status='active';

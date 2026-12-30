@@ -15,7 +15,7 @@
 
 FlagDive operates existing macOS applications. The current experiments cover moving data between windows, editing documents and interrupting an ongoing task. Keynote is a regression test for multi-step work. The [roadmap](docs/roadmap.md) prioritizes reusable cross-application controls.
 
-The default baseline uses MiniCPM-o alone. [Optional local planning](docs/local-planning.md) requires a verified private MiniMax M4 deployment. The adapter has only been tested offline.
+[Phase 1](docs/phase-1.md) uses MiniCPM-o alone. Its benchmark has no delegation switch. [Private planning](docs/local-planning.md) is deferred until the general control tests pass and an authorized local MiniMax M4 deployment is verified.
 
 **FlagOS provides the software stack for both inference and agent execution.** In our deployment, MiniCPM-o 5.5 interprets speech and a live window stream on a private network. The FlagDive harness on the Mac checks tool calls, operates native apps and verifies the result against the saved file.
 

@@ -61,14 +61,32 @@ def outcome(events, row, path):
     is_model = bool(start or done or by_type["tool_call"] or result.get("model"))
     replay = not is_model and result.get("model", UNKNOWN) is None
     browser = (path / "Source.html").is_file() or result.get("browser") is True
+    excerpt = result.get("excerpt") is True or bool(by_type["fixture.excerpt"])
     group = result.get("group", done.get("group", start.get("group", "solo" if start.get("m4") is False else UNKNOWN)))
     if not isinstance(group, str):
         raise ValueError("invalid experiment group")
     row.update(mode="model" if is_model else "scripted" if replay else UNKNOWN,
                group=group if is_model else "offline" if replay else UNKNOWN,
-               task="finder-safari-textedit" if browser else "finder-textedit",
+               task="finder-excerpt" if excerpt else "finder-safari-textedit" if browser else "finder-textedit",
                model=start.get("model", result.get("model")), elapsed_ms=events[-1]["ms"])
+    attempts = by_type["attempt.start"]
+    row.update(attempts=len(attempts) or 1, retries=len(by_type["recovery"]),
+               first_stop=(by_type["computer.done"] or [{}])[0].get("reason"),
+               resource_scope="node_host_only", host_cpu_us=result.get("host_cpu_us"),
+               host_max_rss_kib=result.get("host_max_rss_kib"))
+    schedule = by_type["scheduler"]
+    row["deferred"] = sum(e["state"] == "deferred" for e in schedule)
+    latest = None
+    stale = 0
+    for e in events:
+        if e["type"] == "attempt.start":
+            latest = (e["task_id"], e["revision"])
+        elif e["type"] == "scheduler" and e["state"] == "dispatch" and latest != (e["task_id"], e["revision"]):
+            stale += 1
+    row["stale_dispatches"] = stale if schedule else UNKNOWN
     count = result.get("plannerRequests", done.get("plannerRequests"))
+    if by_type["computer.done"] and all(type(e.get("plannerRequests")) is int for e in by_type["computer.done"]):
+        count = sum(e["plannerRequests"] for e in by_type["computer.done"])
     if type(count) is int and count >= 0:
         row.update(m4_requests=count, m4_evidence="plannerRequests")
     elif group == "local-m4":
@@ -81,6 +99,14 @@ def outcome(events, row, path):
 
     expected = fixture(path, browser)
     text = " ".join(expected.values())
+    if excerpt and expected:
+        source = path / "Inbox" / expected["inbox"]
+        content = source.read_text()
+        codes = re.findall(r"^领取码：([0-9]{6})$", content, re.M)
+        if len(codes) != 1:
+            raise ValueError("invalid excerpt fixture")
+        text = codes[0]
+        expected["source"] = content
     # TextEdit may autosave after the session closes. This separate, later
     # sample cannot substitute for the in-session verification or time a save.
     draft = path / "Draft.txt"
@@ -147,14 +173,28 @@ def outcome(events, row, path):
         valid = (valid and write_ok and start.get("model") == result.get("model") == MODEL
                  and done.get("completed") is True and done["stats"]["errors"] == 0)
     finish = row["finish_reason"] = last("computer.finish").get("reason")
-    reason = last("failure").get("message") or result.get("reason") or ""
+    # Keep the first attempt in the denominator even after a successful retry.
+    active_events = events
+    if len(attempts) > 1:
+        active_events = events[events.index(attempts[-1]):]
+        valid = (valid and len(attempts) == 2 and len(by_type["recovery"]) == 1
+                 and attempts[0]["task_id"] == attempts[1]["task_id"]
+                 and attempts[0]["revision"] < attempts[1]["revision"]
+                 and not any(e["type"] == "action" and e["state"] == "submitted"
+                             for e in events[:events.index(attempts[-1])]))
+        finish = row["finish_reason"] = next((e["reason"] for e in reversed(active_events)
+                                             if e["type"] == "computer.finish"), None)
+    if stale:
+        valid = False
+    reason = next((e.get("message") for e in reversed(active_events) if e["type"] == "failure"), None)
+    reason = reason or last("recovery.blocked").get("reason") or result.get("reason") or ""
     if re.search("timeout|timed out|超时", reason, re.I):
         status = "timeout"
     elif reason == "stopped":
         status = "stopped"
     elif reason:
         status = "failed"
-    elif finish in ("no_progress", "deadline", "call_limit"):
+    elif finish in ("loop", "no_progress", "deadline", "call_limit"):
         reason = finish
         status = "timeout" if finish == "deadline" else finish
     elif valid:
@@ -167,6 +207,8 @@ def outcome(events, row, path):
     else:
         status = "failed" if result or done else "incomplete"
     row.update(status=status, reason=reason or None,
+               first_pass=status == "verified" and len(attempts) <= 1,
+               retry_pass=status == "verified" and len(attempts) == 2,
                self_recovered=recovered and status == "verified" and row["m4_requests"] == 0,
                recovered_after_error=recovered and status == "verified")
 
@@ -201,7 +243,8 @@ def summary(rows):
         counts = [r["m4_requests"] for r in items if r["m4_requests"] != UNKNOWN]
         totals = {field: sum(r.get(field, 0) for r in items)
                   for field in ("calls", "failed_calls", "unanswered_calls", "rejected_actions",
-                                "self_recovered", "recovered_after_error", "ax_readback")}
+                                "self_recovered", "recovered_after_error", "ax_readback",
+                                "first_pass", "retry_pass", "retries", "deferred")}
         return dict(trials=len(items), statuses=statuses, verified=verified,
                     success_rate=verified/len(items), timings=timings, **totals,
                     disk_matches=sum(r.get("disk_match_at_scoring") is True for r in items),

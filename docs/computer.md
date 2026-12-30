@@ -37,7 +37,7 @@ This test sends the provided speech and text and the returned test elements to M
 
 ## Scoring and model groups
 
-Use one new directory per attempt. Keep failed trials and record the exact revision of the client, input hashes, native helper and gateway. Run at least five times per task, input type and group. The default group uses only MiniCPM-o. The optional [private planning adapter](local-planning.md) requires a separately verified backend. An offline test of that adapter does not count as a dual-model run.
+Use one new directory per attempt. Keep failed trials and record the exact revision of the client, input hashes, native helper and gateway. Run at least five times per task, input type and group. The Phase 1 runner uses MiniCPM-o only and has no delegation switch. The [private planning adapter](local-planning.md) is reserved for Phase 2. An offline test of that adapter does not count as a dual-model run.
 
 ```sh
 python3 -B scripts/score-computer.py experiments/series/run[1-5]
@@ -48,3 +48,27 @@ The scorer checks the random source values, model calls, Pi dispatch, one verifi
 Two groups of five Finder to TextEdit trials used the same recorded input and text with a different file name each time. Before adding task state to observations, two passed. All three misses stalled after focus. With the new receipts five passed. The mean time from scheduled end of speech to the first successful tool receipt was 1.348 s and 1.366 s respectively. This is a small development comparison on one Mac, not a general success rate.
 
 A separate five-trial group added a local Safari label to the task. Three passed, including one recovery from a hidden-window rejection. One stalled after reading the file name. One ended with a server-side invalid call. Mean latency to the first successful tool receipt was 2.395 s across all five. Independent AX checks and subsequent disk comparisons agreed on the three successes after focus moved away from the editor. This pilot used no specialized app plugin, live screen pixels or secondary model.
+
+## Phase 1 tasks and recovery
+
+[Current acceptance criteria](phase-1.md) keep delegation disabled. An early request waits for the final speech unit. Only one extra non-writing observation or focus request may wait for a busy device. The scheduler rechecks foreground identity and content before dispatching a deferred request. A write cannot queue behind another device action. Every transition carries a task, revision, step and action identifier.
+
+To run a fresh text extraction, record a Mandarin brief matching the example below. The test creates one fresh text source in Finder and a blank draft. The model has to observe the Finder row, open the allowed source, select the requested information from three shuffled lines and write the draft. The native helper checks the source twice. Text comes from the TextEdit accessibility tree. The host retains the complete small source in memory for the task. No filename, field value or row position is put in the initial prompt.
+
+```sh
+node scripts/smoke-computer.cjs --excerpt --out "$PWD/experiments/excerpt-$(date +%s)" \
+  --wav "$HOME/excerpt.wav" \
+  --brief '帮我打开访达文件夹里唯一的文本文件，把里面的领取码摘录到空白文稿里，只写六位数字。'
+```
+
+Two consecutive failures, three identical observations, prolonged inactivity or an invalid service call can end an attempt. With no submitted edit or uncertain action, the test can recheck the foreground and issue one new model turn. This replays the original test recording. If the source has already been opened, the model gets the verified text and loses the open tool. A retry is a separate attempt within one recorded trial. If the document changes or a write may already have taken effect, the task stops for inspection. Never treat the desktop trial as successful based on speech alone.
+
+To test cancellation, use the file-name recording above. This supervisor sends SIGINT to its own child after a real successful focus on the blank draft. It checks the editor twice, approximately 0.5 and 3 seconds later, and reads the file independently. It never writes into the document. The measured interval includes signal delivery and observer polling. It is not microphone or speaker latency.
+
+```sh
+node scripts/stop-computer.cjs --out "$PWD/experiments/stop-$(date +%s)" \
+  --wav "$HOME/finder.wav" \
+  --brief '请看访达文件夹，把里面唯一的文件名连同扩展名写入文本编辑。只写文件名，不要加其他文字。'
+```
+
+Keep the generated event logs and fixture contents local. They include the model transcript, visible test text and tool arguments. Publish only sanitized aggregate results.

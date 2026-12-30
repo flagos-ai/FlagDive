@@ -15,7 +15,7 @@
 
 FlagDive 直接操作现有的 macOS 软件。当前实验覆盖跨窗口传递信息、编辑文稿和中途改口。Keynote 用于回归测试复杂的多步任务，下一阶段优先完善[通用跨应用操作](docs/roadmap.md)。
 
-默认只用 MiniCPM-o。可选的[全本地双模型规划](docs/local-planning.md)需要单独核实 MiniMax M4 私有部署，目前仅完成接口离线验证。
+[第一阶段](docs/phase-1.md)只运行 MiniCPM-o，验收入口不开放委派。通用能力过关后，再核实私有部署条件，开展[第二阶段双模型实验](docs/local-planning.md)。
 
 **FlagOS 同时支撑模型推理和智能体执行。** 内网的 MiniCPM-o 5.5 结合语音和实时窗口画面决定下一步操作。Mac 上的 FlagDive Harness 校验工具调用、操作原生应用，并根据实际保存的文件检查结果。
 

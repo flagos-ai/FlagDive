@@ -39,13 +39,15 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner}
   }
   add('focus','切换到获准的目标窗口并观察控件。',['target']);
   add('observe','读取指定窗口可见的控件和文本。',['target']);
+  if([...grants.values()].some(g=>g.openText))
+    add('open_text','用文本编辑打开访达中刚看到的文本文件并读取正文。',['target','id']);
   add('readback','再次读取目标，核验操作结果。',['target']);
   if([...grants.values()].some(g=>g.click))add('click','点击上次观察中可操作的控件。',['target','id']);
   if([...grants.values()].some(g=>g.write))add('type','将指定可编辑文本框的内容替换为新文字。',['target','id','text']);
   if(planner)tools.push(structuredClone(planner.declaration));
   const runtime=createRuntime({plugins:[{id:'computer',label:'Computer',tools:()=>tools}],note});
   const turns=new Generations(),seen=new Map(),ids=new Set();
-  let active,uncertain=false;
+  let active,front,sourcePin,uncertain=false;
   async function call(action,target,extra,signal){
     const {app,path:file}=grants.get(target);
     signal.throwIfAborted();
@@ -56,9 +58,30 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner}
     return row;
   }
   function remember(target,row){
-    seen.set(target,{pid:row.pid,window:row.window,elements:structuredClone(row.elements)});
+    const snapshot={pid:row.pid,window:row.window,elements:structuredClone(row.elements)};
+    seen.set(target,snapshot);
+    if(row.front)front={target,...snapshot};
     // Omit native identifiers and host paths from the model-facing receipt.
     return {target,front:row.front,elements:row.elements,text:row.text};
+  }
+  async function checkFront(generation){
+    turns.guard(generation);
+    if(!front||uncertain)throw Error('No verified foreground');
+    if(sourcePin){
+      const {text,...identity}=sourcePin;
+      const pin=await invoke(root,{...identity,action:'readback'},turns.current.signal);
+      turns.guard(generation);
+      if(!pin.ok||Object.keys(identity).some(k=>identity[k]!==pin[k])||pin.text!==text||
+        (front.target==='source'&&!pin.front))throw Error('Source changed');
+      if(front.target==='source')return front.target;
+    }
+    const {target,pid,window,elements}=front;
+    const row=await call('observe',target,{pid,window},turns.current.signal);
+    turns.guard(generation);
+    const state=rows=>rows.filter(r=>r.text||r.editable||r.selected).map(r=>[r.id,r.text,r.selected]);
+    if(!row.front||JSON.stringify(state(row.elements))!==JSON.stringify(state(elements)))
+      throw Error('Foreground changed');
+    return target;
   }
   async function apply(name,data,signal){
     if(name==='request_plan'){
@@ -72,12 +95,29 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner}
       if(name==='focus')seen.clear();
       const row=await call(name,target,{},signal);
       if(name==='focus'&&!row.front)throw Error('Focus failed');
+      if(grant.write&&typeof grant.initial==='string'&&row.text!==grant.initial){
+        seen.clear();front=undefined;
+        throw Error('Destination changed');
+      }
       return remember(target,row);
     }
     if(uncertain)throw Error('Takeover required after an unverified change');
     const prior=seen.get(target),node=prior?.elements.find(e=>e.id===id);
+    if(name==='open_text'){
+      if(sourcePin||!node||node.role!=='AXRow'||grant.app!=='com.apple.finder'||!grant.openText?.includes(node.text))
+        throw Error('File unavailable or not permitted');
+      if(await checkFront(turns.id)!==target)throw Error('Foreground changed');
+      const {openText}=require('./text-source.cjs');
+      const result=await openText({base:grant.path,root,filename:node.text,signal,invoke});
+      signal.throwIfAborted();
+      const {pin,...view}=result;
+      sourcePin=pin;
+      seen.clear();front={target:'source'};
+      return view;
+    }
     if(!node||!(name==='type'?grant.write&&node.editable&&text.length<=4096:grant.click&&node.pressable))
       throw Error('Element unavailable or not permitted');
+    if(sourcePin&&await checkFront(turns.id)!==target)throw Error('Foreground changed');
     const {pid,window}=prior;
     const generation=turns.id;
     let mark,confirmed;
@@ -103,12 +143,19 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner}
           confirmed.elements.some(e=>e.id===id&&(e.focused||e.selected));
       }});
       uncertain=false;
+      if(name==='type'&&typeof grant.initial==='string')grant.initial=confirmed.text;
       return remember(target,confirmed);
     }finally{active=null}
   }
   return {
-    declarations:runtime.declarations,
-    takeover(){seen.clear();if(active)active.takeover();else turns.next('takeover')},
+    declarations:runtime.declarations,checkFront,
+    get sourceObservation(){return sourcePin?.text},
+    retire(generation){
+      turns.guard(generation);
+      if(uncertain||active)throw Error('Unsettled action');
+      seen.clear();turns.next('replan');
+    },
+    takeover(){sourcePin=undefined;front=undefined;seen.clear();if(active)active.takeover();else turns.next('takeover')},
     get generation(){return turns.id},
     get signal(){return turns.current.signal},
     dispatch({id,name,args,model,generation}){
