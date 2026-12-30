@@ -108,3 +108,26 @@ test('an FC barrier waits for unit and result, without waiting for next-unit con
   assert.equal(advanced,true);
   await assert.rejects(waitForUnit(voice,0),/unit mismatch/);
 });
+
+test('continuous PCM and image slots advance during an outstanding function call',async t=>{
+  const {streamRTC}=require('../FlagDive/rtc/transport.cjs');
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  const samples=[];
+  const voice={state:'ready',ws:{},units:0,hz:10,samples:0,calls:new Map([['pending','waiting']]),
+    input(){this.samples+=320;return true},sample(){samples.push(this.samples)},end(){this.state='done'}};
+  // Use a virtual timer before loading the transport so no hardware clock
+  // or actual connection participates in this test.
+  t.mock.method(require('node:timers/promises'),'setTimeout',async ms=>{now+=ms});
+  const file=require.resolve('../FlagDive/rtc/transport.cjs');
+  const cached=require.cache[file];
+  delete require.cache[file];
+  t.after(()=>{require.cache[file]=cached});
+  const rtc=require(file);
+  assert.notEqual(rtc.streamRTC,streamRTC);
+  await rtc.streamRTC({voice,pcm:Buffer.alloc(32000),start(){},finish:n=>n>=3});
+  assert.deepEqual(samples,Array.from({length:30},(_,n)=>n*1600));
+  assert.equal(voice.samples,48000);
+  assert.equal(now,3000);
+  assert.equal(voice.state,'done');
+});

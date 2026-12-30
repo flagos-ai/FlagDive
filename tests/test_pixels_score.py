@@ -190,3 +190,37 @@ class PixelScoreTests(unittest.TestCase):
         trace[-4]=wire("error",error_code="invalid_function_call")
         self.assertEqual(self.score()["server_errors"],["invalid_function_call"])
         self.assertFalse(self.score()["verified"])
+
+    def test_new_replay_cannot_convert_a_completed_draft_to_a_first_pass(self):
+        (self.root/"Draft-new.txt").write_text("472031")
+        self.events[2].update(recover=True)
+        self.events[3:3] = [
+            dict(type="speech.end", ms=300),
+            dict(type="recovery.start", ms=301, idle=13),
+            dict(type="recovery.end", ms=302, samples=16)]
+        r = self.score()
+        self.assertTrue(r["completed"] and r["replayed"])
+        g, = module["summarize"]([r])
+        self.assertEqual((g["first_pass"],g["replayed"],g["recovered"]), (0,1,1))
+        self.events[5]["samples"] = 8
+        self.assertFalse(self.score()["completed"])
+        self.events[5]["samples"] = 16
+        self.events.insert(4,dict(type="memory.update",ms=300,edited=True))
+        self.assertFalse(self.score()["completed"])
+
+    def test_recovery_requires_an_idle_session_with_no_unsent_or_unapplied_calls(self):
+        self.events[2].update(recover=True)
+        self.events.insert(3,dict(type="speech.end",ms=300))
+        ack=next(i for i,e in enumerate(self.events) if e["type"]=="tool.applied")
+        self.events[ack:ack]=[dict(type="recovery.start", ms=1100, idle=13),
+                              dict(type="recovery.end", ms=1101, samples=16)]
+        self.assertFalse(self.score()["recovery_ordered"])
+        self.events[ack:ack+3]=[self.events[ack+2],*self.events[ack:ack+2]]
+        self.assertTrue(self.score()["recovery_ordered"])
+        self.events[ack+1]["idle"]=12
+        self.assertFalse(self.score()["recovery_ordered"])
+
+    def test_cannot_carry_an_ax_read_across_windows_in_pixels_only(self):
+        r = next(e for e in self.events if e["type"]=="tool_result")
+        r["result"]["memory"]={"recent":["click"], "prior_visible_data":["unauthorized"]}
+        self.assertFalse(self.score()["verified"])

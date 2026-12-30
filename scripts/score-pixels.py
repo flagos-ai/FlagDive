@@ -62,6 +62,26 @@ def fc_order(events):
     return bool(boundaries and not waiting and units == boundaries and frames == units*10)
 
 
+def recovery_order(types, start):
+    """Keep a replay in its original trial. It must never cross a prior edit."""
+    if not types["recovery.start"] and not types["recovery.end"]:
+        return True
+    if (not start.get("recover") or len(types["speech.end"])!=1 or
+            len(types["recovery.start"])!=1 or len(types["recovery.end"])!=1):
+        return False
+    begin, end = types["recovery.start"][0], types["recovery.end"][0]
+    if not (types["speech.end"][0]["_order"] < begin["_order"] < end["_order"]
+            and begin["idle"] > 12 and end["samples"]==round(start["duration_ms"]*16)):
+        return False
+    applied = {e["id"] for e in types["tool.applied"] if e["_order"] < begin["_order"]}
+    if any(e["_order"] < begin["_order"] and e["id"] not in applied for e in types["tool_call"]):
+        return False
+    if any(e["edited"] and e["_order"] < begin["_order"] for e in types["memory.update"]):
+        return False
+    return not any(begin["_order"] < e["_order"] < end["_order"]
+                   for e in types["input.submit"]+types["input.sent"])
+
+
 def score(path):
     row = dict(trial=path.name, group=path.name[0], task="unknown", status="incomplete", verified=False)
     try:
@@ -130,8 +150,9 @@ def score(path):
                        for e in tail)
         scheduled_end = start["ms"] + 1000 + start["duration_ms"]
         lockstep = start.get("lockstep", False)
-        end = None if lockstep else scheduled_end
-        if lockstep and types["speech.end"]:
+        continuous = start.get("continuous", False)
+        end = None if lockstep or continuous else scheduled_end
+        if (lockstep or continuous) and types["speech.end"]:
             # The event marks dispatch of the last 20 ms packet. Count the
             # final samples but exclude the packet's zero padding.
             end = types["speech.end"][0]["ms"] + start["duration_ms"] - (ceil(start["duration_ms"]/20)-1)*20
@@ -143,7 +164,7 @@ def score(path):
             seen = captures[slot["capture_id"]]
             local = captures[s["frame_id"]]
             return (seen.get("stamp") and seen["stamp"] == local.get("stamp") and
-                    seen["epoch"] == local["epoch"] and 0 <= s["ms"]-seen["ms"] <= 1000)
+                    seen["epoch"] == local["epoch"] and 0 <= s["ms"]-seen["ms"] <= (500 if continuous else 1000))
         # A second input may have opened an unapproved window. Require a
         # corresponding readback, a delivered frame and a consumed reply too.
         observations = {e["id"]:e for e in types["input.observed"]}
@@ -175,7 +196,14 @@ def score(path):
                     if (e["frame_id"] not in captures or not captures[e["frame_id"]].get("stamp")
                         or captures[e["frame_id"]]["app"]!=e["scope"]
                         or not 0<=e["ms"]-captures[e["frame_id"]]["ms"]<=500
-                        or (lockstep and not shown_before(e))))
+                        or ((lockstep or continuous) and not shown_before(e))))
+        replayed = bool(types["recovery.start"])
+        valid_recovery = recovery_order(types,start)
+        recalled = sum(bool(e["result"].get("memory",{}).get("prior_visible_data")) for e in feedback)
+        row.update(continuous=continuous, replayed=replayed, recovery_ordered=valid_recovery,
+                   memory_returns=recalled, memory_updates=len(types["memory.update"]),
+                   before_replay_posts=sum(s["_order"] < types["recovery.start"][0]["_order"] for s in sent)
+                   if replayed else len(sent))
         row.update(frames=len(frames), accepted=stats["accepted"], masks=len(frames)-len(useful),
                    held=sum(bool(f["held"]) for f in frames), windows=windows, opened=opened,
                    first_send_ms=delta(sent[0]) if sent else None,
@@ -206,8 +234,10 @@ def score(path):
                     and start["m4"] is False and done["plannerRequests"]==0 and row["bridge_delta"] in (0,None)
                     and trial["group"]==start["group"]==done["group"]==judge["group"]
                     and group in ("B","C") and trial["task"]==judge["task"]
-                    and (group!="C" or (not types["ax.observe"] and not ax_returns and
+                    and (group!="C" or (not types["ax.observe"] and not ax_returns and not recalled and
                                         all(c["name"]!="observe" for c in calls)))
+                    and valid_recovery and (not continuous or (not lockstep and aligned and
+                        len(types["speech.end"])==1 and not types["fc.boundary"] and not stale))
                     and (not lockstep or (ordered and aligned and len(types["speech.end"])==1))
                     and (not wire or aligned) and not row["server_errors"] and not row["local_argument_errors"]
                     and not late and not stale and not unconfirmed and len(actions)==len(calls)
@@ -224,6 +254,7 @@ def score(path):
                             and s["_order"]<done["_order"] for s in sent)
                     and stats["frames"]==stats["accepted"]==len(frames)
                     and not stats["errors"] and judge["_order"]>=done["_order"])
+        row["stream_valid"] = bool(protocol)
         if not protocol:
             row["status"]="invalid_or_incomplete_stream"
         elif (judge["verified"] and not judge["blocked"] and judge.get("actual")==answer
@@ -243,6 +274,7 @@ def score(path):
             row["status"]="no_write"
         else:
             row["status"]="unverified_write"
+        row["completed"] = row["verified"] and row["disk_match"]
     except (OSError,KeyError,TypeError,ValueError,IndexError,AttributeError) as exc:
         row["problem"]=type(exc).__name__
     return row
@@ -256,6 +288,9 @@ def summarize(rows):
                  verified=sum(r["verified"] for r in samples), statuses=Counter(r["status"] for r in samples),
                  verified_without_finish=sum(bool(r["verified"] and not r.get("finish_requested")) for r in samples),
                  verified_on_disk=sum(bool(r["verified"] and r.get("disk_match")) for r in samples),
+                 first_pass=sum(bool(r.get("completed") and not r.get("replayed")) for r in samples),
+                 replayed=sum(bool(r.get("replayed")) for r in samples),
+                 recovered=sum(bool(r.get("completed") and r.get("replayed")) for r in samples),
                  opened=sum(bool(r.get("opened")) for r in samples),
                  page=sum(bool(r.get("page")) for r in samples),
                  calls=sum(r.get("calls",0) for r in samples),
