@@ -10,13 +10,13 @@ const {wavPCM}=require('../../solo/presentation.cjs');
 const binary=resolve(__dirname,'../../../.build/SurfaceRTC');
 
 function declarations(){
-  const control='按语音直接动手。所有目标窗口已授权，仅可编辑已打开的空白文稿，不能新建。每次只调用一个工具，观察最新画面后继续，不要口述步骤和内容。';
+  const control='每次一步，收到结果后看新画面继续调用，直到完成。静默操作。';
   const tool=(name,description,fields={})=>({name,description:description+control,
     parameters:{type:'object',additionalProperties:false,properties:fields,required:Object.keys(fields)}});
   const point={x:{type:'integer',description:'归一化横坐标 0 到 1000'},y:{type:'integer',description:'归一化纵坐标 0 到 1000'}};
   return [
-    tool('click','单击画面，左上角为原点。',point),
-    tool('double_click','双击坐标处的对象。',point),
+    tool('click','单击选择，双击打开。左上角为原点。',point),
+    tool('double_click','双击打开坐标处的对象。',point),
     tool('scroll','在指定位置滚动，正数向上，负数向下。',{...point,lines:{type:'integer'}}),
     tool('switch_app','切换到其他应用查看或操作，使用 Command+Tab。steps 取 1 或 2，对应按一次或两次 Tab。',{steps:{type:'integer'}}),
     tool('next_window','切换到已打开的另一份文稿或窗口，同一应用内使用 Command+反引号。'),
@@ -56,8 +56,17 @@ function deniedBeforeInput(err,out){
 }
 function feedback(name,changed,elements,reason){
   const status=reason?{posted:false,reason}:{posted:true,window_changed:changed};
-  return {action:name,...status,elements,task:'in_progress',
-    request:'请立刻执行下一步。同一应用切换文稿只能用 next_window()。切换不同应用用 switch_app(steps=1或2)。输入用 type(text)。也可点击、双击、按键、滚动。直接调用工具，不要解释。已完成则调用 finish。'};
+  const result={action:name,...status,task:'in_progress',
+    request:reason?'请换一种操作。':'根据新画面继续调用工具，完成才用 finish。'};
+  // Fit the upstream FC limit without serializing half of an AX entry.
+  if(Array.isArray(elements)){
+    result.elements=[];
+    for(const item of elements){
+      result.elements.push(item);
+      if(JSON.stringify(result).length>3000){result.elements.pop();break}
+    }
+  }
+  return result;
 }
 function post(manifest,command,signal){
   return new Promise((accept,reject)=>{
@@ -97,13 +106,19 @@ async function runPixels({manifest,wav,observe,signal,note}){
   const pcm=wavPCM(wav);
   const lifetime=new AbortController(),active=AbortSignal.any([lifetime.signal,signal]);
   const group=observe?'B':'C';
-  const turns=new Map();
-  let frame,lastSpeech=-1,units=0,busy=false,done=false,stop,errors=0,count=0;
+  let shownFrame,previousClick;
+  let frame,units=0,busy=false,done=false,stop,errors=0,count=0;
   let last=Math.ceil(1+pcm.length/32000);
   const current=()=>frame?.stamp&&performance.now()-frame.captured<500;
   const guard=new WindowGuard();
-  function shown(f){guard.update(f);frame=f}
+  // RTP continues across FC barriers. Use the last delivered frame for
+  // model scope, and a fresh local capture for the independent safety check.
+  function shown(f){shownFrame=f}
   function media(type,data){
+    if(type==='capture'){
+      frame=data.stamp&&data.app!=='Mask'?{...data,captured:data.mono_ms}:undefined;
+      guard.update(frame);
+    }
     if(type==='frame'&&data.app==='Mask')shown(undefined);
     note(type,data);
   }
@@ -113,18 +128,17 @@ async function runPixels({manifest,wav,observe,signal,note}){
       tools:tools.map(t=>({...t,parameters:{type:'object',properties:t.parameters.properties,required:t.parameters.required}})),
       transport:()=>new RTCTransport({binary,doc:manifest,image:'--pixels',note:media,shown}),
       emit(type,data){
-        if(type==='wire'&&data.response_id){
-          if(data.kind==='response.function_call_arguments.done')turns.set(data.call_id,data.response_id);
-          if(data.kind==='response.done')
-            for(const [call,turn] of turns)if(turn===data.response_id)turns.delete(call);
-        }
         if(type==='unit.done')units++;
-        if(type==='text')lastSpeech=units;
         if(type==='tool.applied')last=Math.max(last,units);
         if(type!=='image.accepted')note(type,data);
-        if(type==='ready')streamRTC({voice,pcm,start(){note('input',{group,model,m4:false,transcript:false,
+        if(type==='ready')streamRTC({voice,pcm,lockstep:true,
+          onSpeech(_,end){if(end)note('speech.end',{})},
+          start(){note('input',{group,model,lockstep:true,m4:false,transcript:false,
           video:'SCStream',duration_ms:pcm.length/32})},finish(n){
           stop=done?'finished':count>=12?'limit':errors>=3?'rejections':units-last>12?'stalled':n>=55?'deadline':null;
+          // Leave one input unit for the server to consume even a final
+          // finish/refusal receipt. Never dispatch again while draining.
+          if(stop&&[...voice.calls.values()].some(v=>v!=='applied')&&n<56)return false;
           return !!stop&&!busy;
         }}).catch(e=>voice.close(e.message));
       },
@@ -137,18 +151,26 @@ async function runPixels({manifest,wav,observe,signal,note}){
         let submitted=false;
         try{
           const result=await runtime.dispatch({id,name,args,model,signal:active,execute:async data=>{
-            if(!current()||!prior||prior.stamp!==frame.stamp)throw Error('Stale observation');
+            if(!current()||!prior||prior.stamp!==frame.stamp||!shownFrame||
+                shownFrame.stamp!==frame.stamp||shownFrame.epoch!==frame.epoch||
+                performance.now()-shownFrame.captured>1000)throw Error('Stale observation');
             if(voice.samples<16000+pcm.length/2)throw Error('Speaking');
             if(name==='finish'){done=true;return {ok:true}}
             const command=lowLevel(name,data);
             guard.check(name,prior.stamp);
-            note('input.submit',{id,name,frame_id:frame.id,serial:frame.serial,scope:frame.app});
+            // Repeating an identical selection cannot open the object.
+            // Reject a replay, never promote a click to a double-click.
+            const click=name==='click'?[frame.stamp,data.x,data.y].join(':'):null;
+            if(click&&previousClick===click)throw Error('Repeated selection');
+            note('input.submit',{id,name,frame_id:frame.id,serial:frame.serial,scope:frame.app,
+              shown_id:shownFrame.id,shown_age_ms:Math.round(performance.now()-shownFrame.captured)});
             submitted=true;
             await post(manifest,{...command,stamp:prior.stamp},active);
             active.throwIfAborted();
             const after=performance.now();
             note('input.sent',{id,name});
-            // Require a post-action slot acknowledged by the RTC receiver.
+            // Waiting for another model slot here would deadlock FC.
+            // Observe SCStream now, then resample live RTP in the next unit.
             const switching=command.action==='key'&&['cmd+tab','cmd+tab+tab','cmd+backtick'].includes(command.key);
             const observed=()=>current()&&guard.observed(frame,after,prior.stamp,switching,name==='double_click');
             while(performance.now()-after<3000&&!observed())
@@ -156,18 +178,8 @@ async function runPixels({manifest,wav,observe,signal,note}){
             if(!observed())throw Error('No post-action video');
             note('input.observed',{id,name,frame_id:frame.id,scope:frame.app,serial:frame.serial,
               window_changed:prior.stamp!==frame.stamp});
-            // For the initial pointer action a reply may land in the middle
-            // of the model's spoken acknowledgment. Keep streaming while
-            // waiting for this response only. Never hold a text input.
-            const started=performance.now(),stamp=frame.stamp;
-            const limit=name==='click'&&count===1?3400:stamp!==prior.stamp?1500:0;
-            while(turns.has(id)&&performance.now()-started<limit){
-              if(!current()||frame.stamp!==stamp)throw Error('No post-action video');
-              await wait(20,null,{signal:active});
-            }
-            if(!current()||frame.stamp!==stamp)throw Error('No post-action video');
-            note('receipt.ready',{id,wait_ms:Math.round(performance.now()-started),quiet:units-lastSpeech>1,
-              response_open:turns.has(id),limit_ms:limit});
+            const stamp=frame.stamp;
+            previousClick=stamp===prior.stamp?click:null;
             let elements;
             if(observe){
               const snapshot=frame;
@@ -177,6 +189,7 @@ async function runPixels({manifest,wav,observe,signal,note}){
               }catch{note('ax.unavailable',{id})}
             }
             if(!current()||frame.stamp!==stamp)throw Error('No post-action video');
+            note('receipt.ready',{id,observed_ms:Math.round(performance.now()-after)});
             return feedback(name,prior.stamp!==frame.stamp,elements);
           }});
           last=Math.max(last,units);errors=0;reply(result);
@@ -190,7 +203,8 @@ async function runPixels({manifest,wav,observe,signal,note}){
           }
           last=Math.max(last,units);
           if(e.message==='Speaking')return reply({posted:false,reason:'语音还未结束，听完再操作。'});
-          const reason=refusal(name,args)||(name==='type'
+          const reason=e.message==='Repeated selection'?'刚才已发送相同单击，未重复。请重新看图。':
+            refusal(name,args)||(name==='type'
             ? '未写入。请核对当前画面和编辑权限，不要对同一窗口重复输入。'
             : '本次操作未执行。请查看最新画面，更换操作。');
           reply(feedback(name,undefined,undefined,reason));

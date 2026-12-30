@@ -10,7 +10,12 @@ const audio=require('../FlagDive/solo/presentation.cjs');
 async function setup(t,err,output,observe){
   const replies=[],commands=[],log=[],start=Promise.withResolvers();
   let frame;
-  t.mock.method(rtc,'RTCTransport',function(options){frame=options.shown});
+  t.mock.method(rtc,'RTCTransport',function(options){
+    frame=(f,send=true)=>{
+      options.note('capture',{...f,mono_ms:f.captured});
+      if(send)options.shown(f);
+    };
+  });
   t.mock.method(audio,'wavPCM',()=>Buffer.alloc(32000));
   t.mock.method(require('node:child_process'),'execFile',(_,args,_options,cb)=>({
     stdin:{on(){},end(data){
@@ -103,7 +108,7 @@ async function duringResponse(t,step,observe){
   t.mock.method(performance,'now',()=>now);
   t.mock.method(require('node:timers/promises'),'setTimeout',async ms=>{
     now+=ms;
-    fixture.frame({stamp:'scope',app:'example',captured:now});
+    fixture.frame({stamp:'scope',app:'example',captured:now},false);
     step(fixture,now);
   });
   fixture=await setup(t,null,'{}',observe);
@@ -112,31 +117,48 @@ async function duringResponse(t,step,observe){
   return {...fixture,now};
 }
 
-test('a first click waits only for its own response and then observes the hybrid window',async t=>{
+test('a first click observes the hybrid window before the spoken response ends',async t=>{
   let reads=0;
   const f=await duringResponse(t,({voice},ms)=>{
     if(ms===300||ms===460)voice.emit('wire',{kind:'response.done',response_id:ms===300?'other':'first'});
   },async()=>{reads++;return [{role:'example'}]});
-  assert.equal(f.now,460);
+  assert.equal(f.now,220);
   assert.equal(reads,1);
   assert.equal(f.replies.length,1);
   assert.equal(f.replies[0].r.elements[0].role,'example');
   assert.equal(f.commands.length,1);
 });
 
-test('a missing response end cannot block the receipt indefinitely',async t=>{
+test('post-action capture does not need another model slot or a spoken response end',async t=>{
   const f=await duringResponse(t,()=>{});
-  assert.equal(f.now,220+3400);
+  assert.equal(f.now,220);
   assert.equal(f.replies.length,1);
   assert.equal(f.replies[0].r.elements,undefined);
   assert.equal(f.commands.length,1);
 });
 
-test('a switch during the reply wait closes without a stale AX answer or another action',async t=>{
+test('scope changing during AX lookup prevents a stale receipt',async t=>{
+  let moved;
   const f=await duringResponse(t,({frame},ms)=>{
-    if(ms===320)frame({stamp:'changed',app:'other',captured:ms});
-  },async()=>assert.fail('read after switch'));
+    moved=()=>frame({stamp:'changed',app:'other',captured:ms},false);
+  },async()=>{moved();return [{role:'stale'}]});
   assert.equal(f.voice.state,'closed');
   assert.equal(f.commands.length,1);
   assert.equal(f.replies.length,0);
+});
+
+test('a fresh local capture cannot authorize a different window than the delivered frame',async t=>{
+  const f=await setup(t,null,'{}');
+  f.frame({app:'example',stamp:'a',captured:performance.now()});
+  f.frame({app:'other',stamp:'b',captured:performance.now()},false);
+  await f.voice.onCall('a','click',{x:1,y:1});
+  assert.equal(f.commands.length,0);
+  assert.equal(f.replies[0].r.posted,false);
+});
+
+test('an identical consecutive click is refused without inventing a double click',async t=>{
+  const f=await duringResponse(t,()=>{});
+  await f.call('next','click',{x:500,y:500});
+  assert.equal(f.commands.length,1);
+  assert.equal(f.replies[1].r.posted,false);
 });

@@ -85,13 +85,33 @@ class RTCTransport extends EventEmitter {
   terminate(){this.close()}
 }
 
-// Keep PCM on a 20 ms clock. A window transition never blocks the sender.
-// The remote peer turns each slot marker into the most recent decoded frame.
-async function streamRTC({voice,pcm,start,finish,onSpeech,onSilence}){
-  const t0=voice.ws.start=performance.now();
+// Recorded FC input only. Capture and RTP continue while the server finishes
+// the unit. A result must be *sent*, not applied: the next unit consumes it.
+async function waitForUnit(voice,n){
+  const since=performance.now();
+  while(voice.state==='ready'&&(voice.units<n||[...voice.calls.values()].includes('waiting'))){
+    if(performance.now()-since>8000)throw Error('FC unit timeout');
+    await delay(5);
+  }
+  if(voice.state==='ready'&&voice.units!==n)throw Error('FC unit mismatch');
+}
+
+// Keep PCM on a 20 ms clock within a unit. Never catch up by bursting
+// buffered frames after a barrier. Live input keeps the continuous clock.
+async function streamRTC({voice,pcm,start,finish,onSpeech,onSilence,lockstep=false}){
+  let t0=voice.ws.start=performance.now();
   start(t0,Date.now());
   for(let i=0;voice.state==='ready';i++){
-    if(i%50===0&&finish(i/50))break;
+    if(i%50===0){
+      if(lockstep&&i){
+        await waitForUnit(voice,i/50);
+        if(voice.state!=='ready')return;
+        const pause=Math.max(0,performance.now()-t0-i*20);
+        t0=voice.ws.start=t0+pause;
+        voice.emit('fc.boundary',{unit:i/50-1,pause_ms:Math.round(pause),accepted:voice.accepted});
+      }
+      if(finish(i/50))break;
+    }
     const left=t0+i*20-performance.now();
     if(left>0)await delay(left);
     if(voice.state!=='ready')return;
@@ -105,4 +125,4 @@ async function streamRTC({voice,pcm,start,finish,onSpeech,onSilence}){
   await delay(Math.max(0,t0+voice.samples/16-performance.now()));
   voice.end();
 }
-module.exports={RTCTransport,streamRTC};
+module.exports={RTCTransport,streamRTC,waitForUnit};

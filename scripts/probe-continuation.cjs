@@ -12,7 +12,7 @@ const {RTCTransport,streamRTC}=require('../FlagDive/rtc/transport.cjs');
 const {wavPCM}=require('../FlagDive/solo/presentation.cjs');
 
 async function probe(){
-  const {values}=parseArgs({options:{wav:{type:'string'},delay:{type:'string',default:'650'}}});
+  const {values}=parseArgs({options:{wav:{type:'string'},delay:{type:'string',default:'650'},lockstep:{type:'boolean'}}});
   const lag=Number(values.delay);
   if(!values.wav||!Number.isInteger(lag)||lag<0||lag>3000)throw Error('Expected --wav FILE [--delay 0..3000]');
   const pcm=wavPCM(readFileSync(values.wav));
@@ -29,8 +29,10 @@ async function probe(){
   const voice=new Realtime({scope:'pixels',hz:10,tools,
     transport:()=>new RTCTransport({binary:resolve(__dirname,'../.build/SurfaceRTC'),doc:'-',image:'-',test:true,note(){},shown(){}}),
     emit(type,data){
-      if(type==='ready')streamRTC({voice,pcm,start(){log('start',{lag})},finish:n=>n>=stopAt})
+      if(type==='ready')streamRTC({voice,pcm,lockstep:values.lockstep,
+        start(){log('start',{lag,lockstep:!!values.lockstep})},finish:n=>n>=stopAt})
         .catch(e=>voice.close(e.message));
+      if(type==='fc.boundary')log(type,data);
       if(type==='unit.done')units++;
       if(type==='tool.applied'){
         if(data.id===first)consumed=true;

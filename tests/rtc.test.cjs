@@ -90,3 +90,21 @@ test('pixel traces correlate server failures, receipts and outputs without repla
     arguments:'{"x":50,"y":10}',call_id:'two'});
   assert.equal(calls.length,1);
 });
+
+test('an FC barrier waits for unit and result, without waiting for next-unit consumption',async t=>{
+  const {waitForUnit}=require('../FlagDive/rtc/transport.cjs');
+  const voice={state:'ready',units:0,calls:new Map([['a','waiting']])};
+  let advanced=false;
+  const gate=waitForUnit(voice,1).then(()=>{advanced=true});
+  t.after(()=>{voice.state='closed'});
+  const delay=require('node:timers/promises').setTimeout;
+  await delay(12);
+  assert.equal(advanced,false);
+  voice.units=1;
+  await delay(12);
+  assert.equal(advanced,false);
+  voice.calls.set('a','sent');
+  await gate;
+  assert.equal(advanced,true);
+  await assert.rejects(waitForUnit(voice,0),/unit mismatch/);
+});

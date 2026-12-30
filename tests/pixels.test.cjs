@@ -75,3 +75,11 @@ test('a native write denial sticks only to that window for this session',()=>{
   guard.check('type','another');
   new WindowGuard().check('type','blocked');
 });
+
+test('FC output keeps whole AX entries inside the wire limit',()=>{
+  const {feedback}=require('../FlagDive/plugins/computer/pixels.cjs');
+  const first={text:'abc'};
+  const result=feedback('click',false,[first,{text:'x'.repeat(3000)}]);
+  assert.deepEqual(result.elements,[first]);
+  assert.ok(JSON.stringify(result).length<=3000);
+});
