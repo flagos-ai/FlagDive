@@ -43,7 +43,11 @@ class SpeechGate {
     const noExport=/(?:不|别|无需|禁止|取消|暂停)(?:再|要|用|需|需要|直接|立刻|马上|先|自动|保存|并|或|和|及|进行|允许|去)*导出/.test(s);
     this.limits.export=!uncertain&&!noExport&&/导出/.test(s);
     this.limits.noAdd=/(?:不要|不再|别)(?:再)?(?:新?增|添?加)(?:新)?页?/.test(s);
-    this.limits.keepBody=/正文(?:别动|不变|不要动)/.test(s);
+    this.limits.keepBody=/正文(?:别动|别改|不变|不要动|不要改)/.test(s);
+    // A title correction alone does not authorize writing pending steps.
+    // Re-evaluate every incremental hypothesis, including retractions.
+    this.limits.resume=!uncertain&&/(?:继续|接着)(?:做|写|完成|制作|生成|添加)/.test(s)&&
+      !/(?:暂停|停下|取消|停止|不要|不用|先别|别再|不再)(?:再|往下)?(?:继续|接着|做|写|添加|制作|生成)/.test(s);
     this.limits.keepTitle=/标题(?:别动|不变|不要动)/.test(s);
     const positive=s.replace(/(?:不要|别|不用|不需要)(?:修改|改|更改)(?:标题|正文)/gu,'');
     const match=positive.match(/(?:只|仅)(?:把|修改|改)?(?:这|当前|本)?(?:一)?(?:页)?(?:的)?(标题|正文)/)||

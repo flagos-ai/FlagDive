@@ -20,7 +20,7 @@ cp Info.plist "$app/Contents/"
 plutil -insert FlagDiveNode -string "$(command -v node)" "$app/Contents/Info.plist"
 mkdir -p "$res/node_modules"
 cp -R ../node_modules/ws "$res/node_modules/"
-if [[ -n "${SKY_GATEWAY:-}" || -f gateway.local ]]; then
+if [[ -n "${FLAGDIVE_GATEWAY-${SKY_GATEWAY:-}}" || -f gateway.local ]]; then
     node -e 'console.log(require("./gateway.cjs").gateway())' > "$res/gateway.local"
 fi
 for source in live.cjs desktop.cjs duplex.cjs intent.cjs rehearsal.cjs gateway.cjs; do

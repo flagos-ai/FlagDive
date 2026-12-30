@@ -6,6 +6,14 @@ const layoutAliases=new Map([
   ['标题与正文','聚焦'],['标题和内容','聚焦'],['two content','并列']
 ]);
 
+// Only the native adapter uses a delimited body. Each Keynote text box is
+// supplied separately by the model, in the order read back by Keynote.
+const coverFields={
+  title:'主标题，不重复眉题',eyebrow:'眉题，写发布主题或系列名',subtitle:'副标题，一句说明',
+  focus1:'左侧短语',focus2:'中间短语',focus3:'右侧短语'
+};
+const coverKeys=Object.keys(coverFields);
+
 // A written instruction can constrain the model's arguments. It never
 // supplies a missing field, performs an edit or grants permission to export.
 function turnHint(hint,terms,pages){
@@ -18,7 +26,7 @@ function turnHint(hint,terms,pages){
   const value=quoted&&quoted.slice(2).find(s=>s!==undefined);
   const description=(hint?'本轮文字指令：'+hint+'\n':'')+
     (required.length?'正文必须逐字保留以下专名，区分大小写、空格和连字符：'+JSON.stringify(required)+'。':'')+
-    (quoted?'只把引号内的新文字逐字传入 text，保留空格及标点。禁止带引号或追加操作指令。':'');
+    (quoted?'新文字必须逐字等于下行，保留空格和标点，不加引号：\n'+value:'');
   function validateHint({edits}){
     if(quoted&&(edits.length!==1||edits[0].kind!=='replace'||(field&&edits[0].key!==field)||edits[0].value!==value))
       throw Error('请重新调用 replace_text，'+(field?'field 填 '+field+'，':'')+'text 仅填 '+JSON.stringify(value)+'，不要附加指令');
@@ -28,14 +36,16 @@ function turnHint(hint,terms,pages){
       if(missing.length)throw Error('请重新提交同一页，正文逐字保留专名 '+JSON.stringify(missing));
     }
   }
-  return {description,validateHint};
+  return {description,validateHint,retryMessage:()=>quoted?
+    '文字未通过核对。直接使用以下原文，不加引号，不解释：\n'+value:
+    '请逐字核对用户要求的名称并补齐内容，直接重做，不要解释。'};
 }
 
 function livePlugin(pages=[],{compose=false,single=false,cover=false,hint='',terms=[]}={}){
   if(cover&&(!single||compose))throw Error('完整封面需要逐页模式');
   const titleOnly=single&&pages.length>0&&(cover||pages.at(-1).cover);
   const prior=pages.length?'已中断旧操作。当前是第'+pages.length+'页，当前页的已有文字为'+
-    JSON.stringify({title:pages.at(-1).title,body:pages.at(-1).body})+'。不要重建已有页面。':'当前是新文稿。';
+    JSON.stringify({title:pages.at(-1).title,body:titleOnly?pages.at(-1).body.split('|'):pages.at(-1).body})+'。不要重建已有页面。':'当前是新文稿。';
   const edit={
     name:'edit_keynote',
     description:prior+'按用户最新语音立刻调用，勿口述。新增时每页写成 数字|实际标题|正文，多页一次提交，用分号分隔各页，正文内不用分号。数字版式选1封面、2聚焦、3并列、4流程、5强调、6收尾。只改当前页用 标题|新文字 或 正文|新文字，仅提交变动的字段。需要保存和导出时在末尾加 ;导出。禁止重复写入。',
@@ -58,11 +68,12 @@ function livePlugin(pages=[],{compose=false,single=false,cover=false,hint='',ter
       export:{type:'boolean',description:'是否还要导出 PPTX'}
     },required:['field','text','export']}};
   if(cover){
-    append.description='直接调用 add_slide 制作一页完整封面。自拟主标题和五段正文，用四个 | 分隔，勿口述。只写指令中已说明的能力，三个短语各写一个不同的操作，不编造功能、指标或日期。不要在页面写“封面”或排版说明。';
-    append.parameters.properties.body.description='活动或系列名|一句副标题|焦点短语一|焦点短语二|焦点短语三。填写实际内容。';
+    append.description='立即制作一页封面。自拟标题和正文，三个短语各写一个不同的动作。只写已知事实，不编造数据。语音只简短回应用户，不解释内部步骤。';
+    append.parameters={type:'object',properties:Object.fromEntries(
+      coverKeys.map(key=>[key,{type:'string',description:coverFields[key]}])),required:[...coverKeys]};
   }
   if(titleOnly){
-    patch.description=prior+'直接调用 replace_text 修改封面主标题，保留其他文字。仅在用户要求导出时把 export 设为 true。';
+    patch.description=prior+'立即修改封面主标题，保留其他文字。仅在用户要求时导出。语音只简短回应用户，不解释内部步骤。';
     patch.parameters.properties.field.description='只允许 title';
   }
   const tools=single?(pages.length?[patch]:[append]):pages.length||!compose?[edit]:base.tools('');
@@ -74,20 +85,19 @@ function livePlugin(pages=[],{compose=false,single=false,cover=false,hint='',ter
       throw Error('封面只允许修改主标题，请调用 replace_text，field 填 title');
     context?.validateHint(edit);
   }
-  return {...base,scope:'live-presentation',tools:()=>tools,validateHint,
+  return {...base,scope:'live-presentation',tools:()=>tools,validateHint,retryMessage:context?.retryMessage,
     parseEdit:cover?parseCover:parseEdit,perform};
 }
 
 function parseCover(name,args){
-  const edit=parseEdit(name,args);
-  if(name==='replace_text')return edit;
-  if(name!=='add_slide')throw Error('请只提交一页封面');
-  const page=edit.edits[0].page;
-  const parts=page.body.split(/[|｜]/u.test(page.body)?/[|｜]/u:/\n/u).map(s=>s.trim());
-  if(parts.length!==5||parts.some(s=>!s||/[\n\u2028\u2029]/u.test(s)))
-    throw Error('请重新调用 add_slide，body 用四个 | 分隔眉题、副标题和三个焦点短语');
-  page.body=parts.join('|');
-  page.cover=true;
+  if(name==='replace_text')return parseEdit(name,args);
+  if(name!=='add_slide'||Object.keys(args||{}).length!==coverKeys.length||
+    !coverKeys.every(k=>Object.hasOwn(args,k)&&typeof args[k]==='string'&&args[k].trim()&&
+      !/[|｜\p{Cc}\p{Cf}\u2028\u2029]/u.test(args[k])))
+    throw Error('请完整填写主标题、眉题、副标题和三个短语');
+  const [title,...parts]=coverKeys.map(key=>args[key].trim());
+  const edit=parseEdit(name,{title,body:parts.join('|'),layout:'封面'});
+  edit.edits[0].page.cover=true;
   return edit;
 }
 

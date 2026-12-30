@@ -331,3 +331,18 @@ test('a late native reply records the committed page but cannot continue its old
   assert(!m.events.some(e=>e.state==='verified'||e.type==='export.verified'));
   assert.throws(()=>permit(edit('1|A|B'),{},m.pages));
 });
+
+test('resume is an explicit, retractable permission in the current turn',()=>{
+  const gate=new SpeechGate({pause(){},finish(){},change(){}});
+  gate.hypothesis('第三页标题改成山路，正文别改',100);
+  assert.equal(gate.limits.keepBody,true);
+  assert.equal(gate.limits.resume,false);
+  gate.hypothesis('第三页标题改成山路，正文别改，继续做完',200);
+  assert.equal(gate.limits.resume,true);
+  gate.hypothesis('第三页标题改成山路，正文别改，不要继续做',300);
+  assert.equal(gate.limits.resume,false);
+  gate.hypothesis('继续做完可以吗',400);
+  assert.equal(gate.limits.resume,false);
+  gate.reset();
+  assert.ok(!gate.limits.resume);
+});

@@ -1,7 +1,7 @@
 'use strict';
 const {EventEmitter}=require('node:events');
 const {spawn}=require('node:child_process');
-const {gateway}=require('../gateway.cjs');
+const {gateway,setting}=require('../gateway.cjs');
 const {createInterface}=require('node:readline');
 const {homedir}=require('node:os');
 const path=require('node:path');
@@ -10,19 +10,21 @@ const {setTimeout:delay}=require('node:timers/promises');
 // The Realtime client still validates all native session, tool and drain
 // events. This adapter routes just the RTC telemetry to the local bench.
 class RTCTransport extends EventEmitter {
-  constructor({binary,doc,image,table,note,shown,observed,test=false,turns=false}){
+  constructor({binary,doc,image,table,note,shown,observed,test=false,turns=false,deferCapture=false}){
     super();
     this.readyState=0;
     this.frames=new Map();
     this.sent=new Map();
     Object.assign(this,{note,shown,observed});
     const env=path.join(homedir(),'Library/Caches/FlagDive/rtc-venv/bin/python');
-    const python=process.env.SKY_RTC_PYTHON||(require('node:fs').existsSync(env)?env:
-      path.join(homedir(),'Library/Caches/SkyCPM/rtc-venv/bin/python'));
+    const legacy=path.join(homedir(),'Library/Caches/SkyCPM/rtc-venv/bin/python');
+    const {existsSync}=require('node:fs');
+    const python=setting('RTC_PYTHON')||(existsSync(env)||!existsSync(legacy)?env:legacy);
     const argv=['-Bu',path.join(__dirname,'peer.py'),'--send','--host',gateway()];
     if(table)argv.push('--table');
     if(test)argv.push('--test');
     if(turns)argv.push('--turns');
+    if(deferCapture)argv.push('--defer-capture');
     const child=this.child=spawn(python,[...argv,binary,doc,image],{stdio:['pipe','pipe','inherit']});
     const fail=()=>{if(this.readyState<2)this.emit('error',Error('RTC process unavailable'))};
     child.stdin.on('error',fail);

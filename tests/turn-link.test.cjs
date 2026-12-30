@@ -203,3 +203,37 @@ test('failure to send a rotate request falls back to a fresh physical link',()=>
   assert.deepEqual(next.errors,[]);
   assert.equal(next.socket.readyState,1);
 });
+
+test('speculative signaling never starts video before document binding',()=>{
+  const {link,relays,open}=fixture();
+  link.preconnect();
+  const raw=relays[0];
+  assert.equal(raw.deferCapture,true);
+  raw.push('rtc.waiting');
+  assert.throws(()=>open(0),/Unverified/);
+  assert.deepEqual(raw.out,[]);
+  link.driver.windowId=33;
+  const first=open(0);
+  assert.equal(first.raw,raw);
+  assert.deepEqual(raw.out,[{type:'rtc.activate'}]);
+  assert.throws(()=>link.preconnect(),/idle/);
+  link.close();
+});
+test('expiry or cancellation cannot release the speculative capture gate',()=>{
+  for(const cancel of [false,true]){
+    const {link,relays,open}=fixture();
+    link.preconnect();
+    const raw=relays[0];
+    raw.push('rtc.waiting');
+    link.waitingAt-=6000;
+    if(cancel)link.close();
+    else{
+      link.driver.windowId=5;
+      const first=open(0);
+      assert.notEqual(first.raw,raw);
+      assert.equal(first.raw.deferCapture,false);
+    }
+    assert.equal(raw.terminations,1);
+    assert.deepEqual(raw.out,[]);
+  }
+});

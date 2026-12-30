@@ -2,7 +2,7 @@
   "name": "flagdive",
   "private": true,
   "version": "0.0.0-dev",
-  "description": "macOS voice and window streaming experiments for MiniCPM-o",
+  "description": "FlagDive macOS desktop agent for real-time voice and window interaction with MiniCPM-o",
   "license": "MIT",
   "repository": "github:flagos-ai/FlagDive",
   "engines": {

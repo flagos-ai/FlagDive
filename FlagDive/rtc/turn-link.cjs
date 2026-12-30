@@ -10,8 +10,39 @@ class TurnLink {
     Object.assign(this,{driver,note,create});
     this.turn=0;
   }
+  // Only negotiate SDP in parallel with native window creation. The local
+  // peer cannot start RTP until open() explicitly releases it.
+  preconnect(){
+    if(this.raw||this.active||this.closed)throw Error('Media link is not idle');
+    this.connect(true);
+    this.warming=true;
+    this.waitingAt=undefined;
+    this.note('relay.preconnect',{});
+  }
+  connect(deferCapture){
+    const raw=this.raw=this.create({
+      binary:this.driver.binary,doc:this.driver.file,image:'keynote',turns:true,deferCapture,
+      note:(type,data)=>{if(this.raw===raw&&!this.rotating&&!this.closed)this.active?.note(type,data)},
+      shown:f=>{if(this.raw===raw&&!this.rotating&&!this.closed)this.active?.shown(f)}
+    });
+    raw.on('message',bytes=>{
+      if(this.raw!==raw||this.closed)return;
+      try{this.receive(bytes)}catch(error){this.fail(error)}
+    });
+    raw.on('error',error=>{if(this.raw===raw)this.fail(error)});
+    raw.on('close',()=>{if(this.raw===raw)this.fail(Error('Media link ended'))});
+  }
   open({shown,note,gen}){
     if(this.active||this.closed)throw Error('Media link is not idle');
+    if(this.warming){
+      if(!this.driver.windowId)throw Error('Unverified capture target');
+      // The receiver's handshake is time limited. An expired attempt has
+      // never carried user data; discard it before starting a fresh link.
+      if(this.failure||performance.now()-this.waitingAt>5400){
+        this.note('relay.expired',{gen});
+        this.disconnect();
+      }
+    }
     const link=this;
     const socket=Object.assign(new EventEmitter(),{shown,note,gen,readyState:0});
     this.active=socket;
@@ -32,18 +63,11 @@ class TurnLink {
       socket.terminate();
       queueMicrotask(()=>socket.emit('close'));
     };
-    if(!this.raw){
-      const raw=this.raw=this.create({
-        binary:this.driver.binary,doc:this.driver.file,image:'keynote',turns:true,
-        note:(type,data)=>{if(this.raw===raw&&!this.rotating&&!this.closed)this.active?.note(type,data)},
-        shown:f=>{if(this.raw===raw&&!this.rotating&&!this.closed)this.active?.shown(f)}
-      });
-      raw.on('message',bytes=>{
-        if(this.raw!==raw||this.closed)return;
-        try{this.receive(bytes)}catch(error){this.fail(error)}
-      });
-      raw.on('error',error=>{if(this.raw===raw)this.fail(error)});
-      raw.on('close',()=>{if(this.raw===raw)this.fail(Error('Media link ended'))});
+    if(!this.raw)this.connect(false);
+    if(this.warming){
+      this.warming=false;
+      this.raw.send('{"type":"rtc.activate"}');
+      this.note('relay.activated',{gen});
     }
     queueMicrotask(()=>{
       if(this.active!==socket)return;
@@ -54,6 +78,11 @@ class TurnLink {
   }
   receive(bytes){
     const event=JSON.parse(bytes);
+    if(event.type==='rtc.waiting'){
+      this.waitingAt=performance.now();
+      this.note('relay.prepared',{});
+      return;
+    }
     if(event.type==='rtc.turn'){
       if(event.turn!==this.turn||(!this.rotating&&this.supported))
         throw Error('Unexpected media turn');
@@ -96,7 +125,7 @@ class TurnLink {
   }
   disconnect(){
     const raw=this.raw;
-    this.raw=null;this.supported=false;this.rotating=false;this.turn=0;
+    this.warming=false;this.raw=null;this.supported=false;this.rotating=false;this.turn=0;
     this.created=null;this.failure=null;
     raw?.terminate();
   }

@@ -32,20 +32,30 @@ function child(name,args,onLine,onError){
 }
 async function main(){
   const {values:opt}=parseArgs({options:{
-    out:{type:'string'},mic:{type:'boolean'},wav:{type:'string'},interrupt:{type:'string'},
+    out:{type:'string'},mic:{type:'boolean'},wav:{type:'string'},interrupt:{type:'string',multiple:true,default:[]},
+    'plan-pages':{type:'string'},'after-page':{type:'string',multiple:true,default:[]},
     at:{type:'string',default:'edit.readback'},play:{type:'boolean'},snapshots:{type:'boolean'},
     reopen:{type:'boolean'},fullscreen:{type:'boolean'},compose:{type:'boolean'},single:{type:'boolean'},
-    'first-text':{type:'string'},'revision-text':{type:'string'},term:{type:'string',multiple:true},waves:{type:'boolean'},
+    'first-text':{type:'string'},'revision-text':{type:'string',multiple:true,default:[]},term:{type:'string',multiple:true},waves:{type:'boolean'},
     cover:{type:'boolean'}
   }});
-  if(opt.cover&&!opt.single||(opt['first-text']||opt['revision-text']||opt.term)&&(!opt.single||!opt.wav)||
-    opt['revision-text']&&!opt.interrupt||!opt.out||opt.single&&opt.compose||Boolean(opt.mic)===Boolean(opt.wav)||opt.mic&&opt.interrupt||
+  const planned=opt['plan-pages']!==undefined;
+  const count=Number(opt['plan-pages']),after=opt['after-page'].map(Number);
+  if(planned){
+    if(!Number.isInteger(count)||count<2||count>8||opt.cover||opt.single||opt.compose||opt.term||
+       after.length!==opt.interrupt.length||opt.at!=='edit.readback'||after.length>5||
+       after.some((n,i)=>!Number.isInteger(n)||n<1||n>=count||(i>0&&n<=after[i-1])))
+      throw Error('Use --plan-pages N and an increasing --after-page for each interruption');
+  }else if(after.length||opt.interrupt.length>1)throw Error('Multiple interruptions require --plan-pages');
+  const plan=planned?require('../FlagDive/plugins/keynote/resume.cjs').createPlan({count}):null;
+  if(opt.cover&&!opt.single||(opt['first-text']||opt['revision-text'].length||opt.term)&&(!(opt.single||plan)||!opt.wav)||
+    opt['revision-text'].length>opt.interrupt.length||!opt.out||opt.single&&opt.compose||Boolean(opt.mic)===Boolean(opt.wav)||opt.mic&&opt.interrupt.length||
     !['edit.readback','playback','edit.request'].includes(opt.at))
     throw Error('Use --out NEW_DIR and either --mic or --wav FILE [--interrupt FILE] [--play]');
   gateway();
   const pi=await import('../FlagDive/pi/runtime.mjs');
   const base=await pi.loadPlugin('keynote');
-  const clips=[opt.wav,opt.interrupt].filter(Boolean).map(name=>wavPCM(fs.readFileSync(name)));
+  const clips=[opt.wav,...opt.interrupt].filter(Boolean).map(name=>wavPCM(fs.readFileSync(name)));
   process.umask(0o077);
   fs.mkdirSync(opt.out,{recursive:true});
   const dir=fs.realpathSync(opt.out);
@@ -53,10 +63,14 @@ async function main(){
   const log=fs.openSync(path.join(dir,'events.jsonl'),'wx');
   const terminal=new AbortController(),turns=new Generations();
   let current,bar,io,recognizer,finished,why,error,hasSpeech=false,
-      nextClip=false,started=false,feedAt,staging=[],tick=0,pending=[],voiceTime=0,micFrames=0,playing=false;
+      clipIndex=0,started=false,feedAt,staging=[],tick=0,pending=[],voiceTime=0,micFrames=0,playing=false;
+  // A short, explicitly referenced recording can be heard locally while
+  // Keynote opens. Leave room for VAD silence inside the existing 6.4s FIFO.
+  const earlyClip=!!opt['first-text']&&clips[0]?.length<=4*32000;
+  let connected=false;
   const driver=base.createDriver(dir,note,terminal.signal);
   driver.waves=!!(opt.waves||opt.cover);
-  const transcript=()=>turns.id===0?opt['first-text']:turns.id===1&&nextClip?opt['revision-text']:undefined;
+  const transcript=()=>turns.id===0?opt['first-text']:turns.id===clipIndex?opt['revision-text'][turns.id-1]:undefined;
   driver.snapshots=opt.snapshots;driver.snapshotId=0;
   const result=Promise.withResolvers();
   let lastVoice=0,sentVoice=0,requiredUnit=0;
@@ -65,15 +79,25 @@ async function main(){
     playbackEnabled:!!(opt.play||opt.mic),
     link:new TurnLink({driver,note}),
     referenced:()=>!!transcript()&&!!opt.wav,
-    ended:()=>!!opt.wav&&tick*640>=clips[nextClip?1:0].length,
-    waitLimit:opt.mic?Infinity:opt.compose?28:18,
+    ended:()=>!!opt.wav&&tick*640>=clips[clipIndex].length,
+    waitLimit:opt.mic?Infinity:opt.compose||planned?28:18,
     stopping:()=>finished,
     permitted:units=>hasSpeech&&!finished&&!gate.listening&&voiceTime>=700&&
       lastVoice>0&&sentVoice===lastVoice&&units>=requiredUnit,
-    limits:()=>gate.limits,
+    limits:()=>{
+      if(plan)note('scope.checked',{...gate.limits});
+      return gate.limits;
+    },
     arm:()=>{gate.armed=true},
     ready(){
-      if(!started){started=true;feedAt=performance.now()+900}
+      if(!connected){
+        connected=true;
+        if(!started){started=true;feedAt=performance.now()+900}
+        // Rebase only if preconnect paused the clock. Never insert a gap
+        // inside a clip that is still being fed to the local recognizer.
+        else if(earlyClip&&tick*640>=clips[0].length+22*640)
+          feedAt=performance.now()+pending.length*20;
+      }
       bar?.send({mode:'listening',label:turns.id?'继续听取新指令':'正在听 · 当前窗口'});
     }
   };
@@ -92,8 +116,9 @@ async function main(){
       'edit.failure':'操作未通过校验','tool.wait':'未收到新操作 · 可改口',
       'frame.wait':'等候窗口画面','frame.recovered':'已重新核对窗口'})[type];
     if(label)bar?.send({label,mode:type==='ready'||type==='preview.readback'?'listening':'acting'});
-    if(type===opt.at&&clips[1]&&!nextClip){
-      nextClip=true;
+    if(type===opt.at&&clips[clipIndex+1]&&turns.id===clipIndex&&
+       (!plan||(data.kind==='insert'&&data.ok&&data.index+1===after[clipIndex]))){
+      clipIndex++;
       feedAt=performance.now()+(type==='playback'?180:20);
       tick=0;
     }
@@ -157,7 +182,7 @@ async function main(){
     const gen=turns.id;
     note('turn.start',{generation:gen,pages:host.pages.length});
     const hint=transcript()||'',terms=gen?[]:opt.term||[];
-    const plugin=live.livePlugin(host.pages,{compose:!!opt.compose&&!gen,single:!!opt.single,cover:!!opt.cover,hint,terms});
+    const plugin=plan?plan.plugin(host.pages,{generation:gen,hint}):live.livePlugin(host.pages,{compose:!!opt.compose&&!gen,single:!!opt.single,cover:!!opt.cover,hint,terms});
     if(hint||terms.length){
       note('input.reference',{hint,terms});
       bar?.send({transcript:hint?'文字指令 · '+hint:'专名 · '+terms.join('，')});
@@ -165,7 +190,14 @@ async function main(){
     note('tools',{declarations:plugin.tools()});
     current=session({host,plugin,pi,gen,signal:turns.current.signal,driver,note,
       source:i=>{
+        // Pre-roll while the decoder acquires the first live frames. Never
+        // replay the initial clip on the next generation.
+        if(!gen&&earlyClip&&i<45){
+          if(!i)note('media.start',{pending_ms:pending.length*20,warmup_ms:900});
+          return Buffer.alloc(640);
+        }
         const next=pending.shift();
+        if(next?.seq===1)note('speech.forward',{sample:i*320});
         if(next?.voiced){sentVoice=next.seq;requiredUnit=Math.floor(i/50)+1}
         if(i===0)note('media.start',{pending_ms:pending.length*20});
         return next?.buf||Buffer.alloc(640);
@@ -202,13 +234,37 @@ async function main(){
   }
   let interval,deadline;
   try{
-    note('input',{model,harness:'pi',m4:false,mic:!!opt.mic,compose:!!opt.compose,single:!!opt.single,cover:!!opt.cover,
+    note('input',{model,harness:'pi',m4:false,mic:!!opt.mic,planPages:plan?count:undefined,compose:!!opt.compose,single:!!opt.single,cover:!!opt.cover,
       clips:clips.map(b=>({duration_ms:b.length/32,pcm_sha256:createHash('sha256').update(b).digest('hex')}))});
-    note('window',await driver.prepare(opt.fullscreen));
     bar=child('VoiceBar',[],line=>{
-      if(line==='pause')pause('pause');
+      if(line==='pause')current?pause('pause'):stop('pause');
       else if(line==='takeover'||line==='stop')stop(line);
     },e=>stop(e,true));
+    bar.send({label:'正在新建 Keynote 文稿',mode:'acting'});
+    if(earlyClip){
+      listen();
+      started=true;
+      feedAt=performance.now();
+    }
+    process.once('SIGINT',()=>stop('signal'));process.once('SIGTERM',()=>stop('signal'));
+    interval=setInterval(()=>{
+      if(finished)return;
+      if(fs.existsSync(path.join(dir,'stop')))return stop('stop');
+      if(opt.mic||!started||performance.now()<feedAt)return;
+      if(!connected&&earlyClip&&tick*640>=clips[0].length+22*640)return;
+      feedAt+=20;
+      const clip=clips[clipIndex],offset=640*tick++;
+      const frame=Buffer.alloc(640);
+      if(!offset)note('speech.start',{clip:clipIndex});
+      if(offset<clip.length){
+        clip.copy(frame,0,offset,offset+640);
+        if(offset+640>=clip.length)note('speech.end',{clip:clipIndex});
+      }
+      audioFrame(frame);
+    },5);
+    host.link.preconnect();
+    note('window',await driver.prepare(opt.fullscreen));
+    if(finished||fs.existsSync(path.join(dir,'stop')))throw Error('任务已取消');
     bar.send({label:'连接 MiniCPM-o 5.5',mode:'listening'});
     if(opt.play||opt.mic)io=child('VoiceIO',opt.mic?['--mic']:[],line=>{
       const m=JSON.parse(line);
@@ -216,23 +272,8 @@ async function main(){
       else if(m.type==='audio')audioFrame(Buffer.from(m.pcm,'base64'));
       else note('audio.'+m.type,m);
     },e=>stop(e,true));
-    listen();
-    process.once('SIGINT',()=>stop('signal'));process.once('SIGTERM',()=>stop('signal'));
-    interval=setInterval(()=>{
-      if(finished)return;
-      if(fs.existsSync(path.join(dir,'stop')))return stop('stop');
-      if(opt.mic||!started||performance.now()<feedAt)return;
-      feedAt+=20;
-      const clip=clips[nextClip?1:0],offset=640*tick++;
-      const frame=Buffer.alloc(640);
-      if(!offset)note('speech.start',{clip:nextClip?1:0});
-      if(offset<clip.length){
-        clip.copy(frame,0,offset,offset+640);
-        if(offset+640>=clip.length)note('speech.end',{clip:nextClip?1:0});
-      }
-      audioFrame(frame);
-    },5);
-    deadline=setTimeout(()=>stop('会话超时',true),opt.mic?100000:68000);
+    if(!recognizer)listen();
+    deadline=setTimeout(()=>stop('会话超时',true),planned?108000:opt.mic?100000:68000);
     begin();
     const turn=await result.promise;
     let reopened=false;
@@ -251,6 +292,9 @@ async function main(){
       note('stop.readback',{unchanged,pages:host.pages.length,exported:fs.existsSync(driver.output)});
       if(!unchanged)error='停止后内容变化';
     }
+    const incompleteReplay=!!opt.wav&&(clipIndex!==opt.interrupt.length||turns.id!==clipIndex);
+    if(planned&&!why&&!error&&(incompleteReplay||host.pages.length!==count))
+      error='计划页数或改口轮数不完整';
     const ok=!!turn.receipt&&!error&&!why;
     const summary={ok,state:ok?'verified':error?'failed':'cancelled',model,m4:false,reason:error||why,
       pages:host.pages.length,reopened,exported:fs.existsSync(driver.output),generations:turns.id+1};

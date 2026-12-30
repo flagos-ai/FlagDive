@@ -11,6 +11,7 @@ import argparse
 import json
 import re
 import runpy
+import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -48,7 +49,23 @@ def correction(call):
 def planned_pages(call, cover=False):
     """Recover only the text provided by a typed model call."""
     if call.get("name") == "add_slide":
-        args = call["args"]
+        args = call.get("args")
+        if not isinstance(args, dict):
+            return []
+        fields = ("title", "eyebrow", "subtitle", "focus1", "focus2", "focus3")
+        if cover and set(args) == set(fields):
+            for value in args.values():
+                if (not isinstance(value, str) or not value.strip() or "end of listen" in value.lower()
+                        or any(c in "|｜" or unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp")
+                               for c in value)):
+                    return []
+            title, *parts = (args[k].strip() for k in fields)
+            body = "|".join(parts)
+            # Mirror the adapter's UTF-16 code-unit limits (String.length in JS).
+            if len(title.encode("utf-16-le")) // 2 > 72 or len(body.encode("utf-16-le")) // 2 > 200:
+                return []
+            return [{"title": title, "body": body}]
+        # Earlier recordings used a single delimited body and a layout name.
         if (set(args) != {"title", "body", "layout"}
                 or not isinstance(args["layout"], str)
                 or args["layout"].strip().lower() not in ("封面", "聚焦", "并列", "流程", "强调", "收尾",

@@ -341,6 +341,13 @@ async def close_child(child):
         await child.wait()
 
 
+async def authorize_capture(reader):
+    # A local, one-shot IPC marker. No remote track, frame request or
+    # microphone packet may flow on a speculative connection.
+    message = await asyncio.wait_for(reader.readline(), 6)
+    check(message == b'{"type":"rtc.activate"}\n', "capture not authorized")
+
+
 async def transmit(args):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.connect((args.host, 51277))
@@ -387,12 +394,17 @@ async def transmit(args):
         remote = await asyncio.create_subprocess_exec(
             "/usr/bin/ssh", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
             "-oConnectTimeout=5", "-oClearAllForwardings=yes", args.host,
-            "cd ~/.local/share/skycpm-rtc && " + receiver,
+            # Preserve existing gateways only when the new directory is absent.
+            "cd ~/.local/share && { if [ -d flagdive-rtc ]; then cd flagdive-rtc; "
+            "else cd skycpm-rtc; fi; } && " + receiver,
             stdin=-1, stdout=-1)
         remote.stdin.write(line(local_description(pc, ip)))
         await remote.stdin.drain()
         answer = json.loads(await asyncio.wait_for(remote.stdout.readline(), 8))
         check("H264/90000" in answer["sdp"], "H264 unavailable")
+        if args.defer_capture:
+            emit(dict(type="rtc.waiting"))
+            await authorize_capture(reader)
         await pc.setRemoteDescription(RTCSessionDescription(**answer))
         emit(dict(type="rtc.negotiated", codec="H264", encoder="VideoToolbox-hw",
                   hz=HZ, audio="pcm16-sctp", capture="test" if args.test else "SCStream"))
@@ -421,6 +433,7 @@ if __name__ == "__main__":
     parser.add_argument("--host", type=lan, required=True)
     parser.add_argument("--test", action="store_true")
     parser.add_argument("--turns", action="store_true")
+    parser.add_argument("--defer-capture", action="store_true")
     parser.add_argument("--table", action="store_true")
     parser.add_argument("binary", nargs="?")
     parser.add_argument("doc", nargs="?")

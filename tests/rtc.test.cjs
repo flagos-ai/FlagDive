@@ -1,10 +1,17 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {validate}=require('../FlagDive/gateway.cjs');
+const {validate,setting}=require('../FlagDive/gateway.cjs');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {editorReady}=require('../FlagDive/solo/tools.cjs');
 const {RTCTransport}=require('../FlagDive/rtc/transport.cjs');
 
+test('FlagDive configuration takes precedence over legacy shell variables',()=>{
+  const env={SKY_SEND_HZ:'5'};
+  assert.equal(setting('SEND_HZ',env),'5');
+  assert.equal(setting('SEND_HZ',{...env,FLAGDIVE_SEND_HZ:'10'}),'10');
+  assert.equal(setting('SEND_HZ',{...env,FLAGDIVE_SEND_HZ:''}),'');
+  assert.equal(setting('RTC_PYTHON',env),undefined);
+});
 test('gateway accepts private IPv4 literals only',()=>{
   for(const ip of ['10.0.0.1','192.168.1.2','172.31.255.42'])assert.equal(validate(ip),ip);
   for(const ip of ['','example.invalid','8.8.8.8','172.32.0.1','10.1.2.256','-v','127.0.0.1'])

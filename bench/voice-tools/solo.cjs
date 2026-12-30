@@ -4,6 +4,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const {spawn,execFileSync}=require('node:child_process');
 const {setTimeout:delay}=require('node:timers/promises');
+const {setting}=require('../../FlagDive/gateway.cjs');
 const {Surface,stream}=require('../../FlagDive/solo/surface.cjs');
 const {Actions}=require('../../FlagDive/solo/tools.cjs');
 const {createDesktopRuntime}=require('../../FlagDive/plugins/desktop/index.cjs');
@@ -19,15 +20,15 @@ const bench=path.resolve(__dirname,'..'),fixtures=path.join(bench,'fixtures');
 const [task,directory,binary,picture,option]=process.argv.slice(2);
 if(!['A2','B2','C3'].includes(task)||!picture||!binary||!directory||![undefined,'--run'].includes(option))throw Error('solo.cjs A2|B2|C3 new-dir surface-binary order-image [--run]');
 process.umask(0o077);
-const native=process.env.SKY_REALTIME==='1';
-const rtc=process.env.SKY_RTC==='1';
-const quick=process.env.SKY_EARLY==='1';
-const guarded=process.env.SKY_STATUS==='1';
-const table=process.env.SKY_TABLE==='1';
+const native=setting('REALTIME')==='1';
+const rtc=setting('RTC')==='1';
+const quick=setting('EARLY')==='1';
+const guarded=setting('STATUS')==='1';
+const table=setting('TABLE')==='1';
 if(table&&!guarded)throw Error('table mode requires guarded profile');
 if(guarded&&!quick)throw Error('status requires early focus');
 if(quick&&!native)throw Error('early focus requires realtime');
-const hz=Number(process.env.SKY_SEND_HZ??1),captureHz=Number(process.env.SKY_CAPTURE_HZ??hz);
+const hz=Number(setting('SEND_HZ')??1),captureHz=Number(setting('CAPTURE_HZ')??hz);
 if(rtc?(!native||![1,5,10].includes(hz)||captureHz!==10):
    (![1,5].includes(hz)||![1,5].includes(captureHz)||captureHz<hz||(!native&&captureHz!==1)))throw Error('bad rates');
 const Session=native?Realtime:Duplex,play=rtc?streamRTC:native?streamNative:stream;
@@ -135,7 +136,7 @@ process.once('SIGINT',()=>stop('cancelled'));process.once('SIGTERM',()=>stop('ca
  if(option!=='--run'){console.log('Ready. No actions or images sent.');clearTimeout(watchdog);surface.close();camera.close();return}
  if(['start','stop','submit.json','observe.jsonl','voice.jsonl'].some(x=>fs.existsSync(file(x))))throw Error('old trial');
  log=fs.openSync(file('voice.jsonl'),'wx');
- const guided=process.env.SKY_PREVIEW_HINT==='1',remember=process.env.SKY_REMEMBER==='1';
+ const guided=setting('PREVIEW_HINT')==='1',remember=setting('REMEMBER')==='1';
  if(quick&&(guided||remember))throw Error('conflicting profiles');
  note('policy',{harness:'pi',native,rtc,verify_caret:rtc,captureHz,hz,guided,remember,planner:false,local_asr:quick,quick,guarded,table});
  const reminder=guarded?new Reminder(statusPCM(),note):null;

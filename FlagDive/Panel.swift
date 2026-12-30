@@ -405,13 +405,13 @@ final class FloatingPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 @main
-final class SkyApp: NSObject, NSApplicationDelegate {
+final class FlagDiveApp: NSObject, NSApplicationDelegate {
     private let session = Session()
     private var panel: FloatingPanel!
     static func main() {
         signal(SIGPIPE, SIG_IGN)
         let app = NSApplication.shared
-        let controller = SkyApp()
+        let controller = FlagDiveApp()
         app.delegate = controller
         app.setActivationPolicy(.regular)
         withExtendedLifetime(controller) { app.run() }

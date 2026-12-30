@@ -151,6 +151,16 @@ class LiveScoreTests(unittest.TestCase):
         row = self.run_score(expect_title="New")
         self.assertEqual(row["status"], "revision_verified", row)
         self.assertEqual(row["files"]["pptx"]["editable_texts"], 6)
+        legacy = self.get("tool_call")["args"]
+        fields = dict(title="Old", eyebrow="A", subtitle="B", focus1="C", focus2="D", focus3="E")
+        self.get("tool_call")["args"] = fields
+        self.assertEqual(self.run_score(expect_title="New")["status"], "revision_verified")
+        for bad in (dict(fields, focus1="D", focus2="C"), dict(fields, focus1="C|D"),
+                    dict(fields, body=body), dict(fields, focus3=""), dict(fields, focus2=4),
+                    {k: v for k, v in fields.items() if k != "eyebrow"}):
+            self.get("tool_call")["args"] = bad
+            self.assertFalse(self.run_score()["checks"]["original"])
+        self.get("tool_call")["args"] = legacy
         self.get("input")["cover"] = False
         self.assertFalse(self.run_score()["checks"]["disk"])
         self.get("input")["cover"] = True

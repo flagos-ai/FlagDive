@@ -7,10 +7,22 @@ import unittest
 from pathlib import Path
 
 import av
-from FlagDive.rtc.peer import Latest, lan, upload
+from FlagDive.rtc.peer import Latest, lan, upload, authorize_capture
 
 
 class GatewayTest(unittest.IsolatedAsyncioTestCase):
+    async def test_capture_stays_locked_until_local_activation(self):
+        for invalid in (b"", b"{}\n", b'{"type":"rtc.sample"}\n', b'{"type":"rtc.activate","x":1}\n'):
+            reader = asyncio.StreamReader()
+            reader.feed_data(invalid)
+            reader.feed_eof()
+            with self.assertRaisesRegex(ValueError, "capture not authorized"):
+                await authorize_capture(reader)
+        reader = asyncio.StreamReader()
+        reader.feed_data(b'{"type":"rtc.activate"}\nnext\n')
+        await authorize_capture(reader)
+        self.assertEqual(await reader.readline(), b"next\n")
+
     def test_lan(self):
         self.assertEqual(lan("10.0.0.2"), "10.0.0.2")
         for arg in ("-v", "example.org", "127.0.0.1", "8.8.8.8", "172.32.0.1"):

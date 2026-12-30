@@ -3,6 +3,7 @@ const {setTimeout:delay}=require('node:timers/promises');
 const {Realtime,model}=require('./realtime.cjs');
 const {Receipts}=require('./receipts.cjs');
 const {ProgressWatch,ReplyTail}=require('./turns.cjs');
+const {SpokenReplies}=require('./spoken-replies.cjs');
 
 // A new generation gets a new function-call channel. Keep audio on a bounded
 // FIFO while connecting. Never replay audio already delivered to the model.
@@ -10,6 +11,7 @@ function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
   let slot,frame,accepted=-1,units=0,busy,receipt,failed,errors=0,queued;
   const tail=new ReplyTail();
   const write=(type,data)=>note(type,{...data,generation:gen});
+  const replies=new SpokenReplies(write);
   const runtime=pi.createRuntime({plugins:[plugin],note:write});
   const watch=new ProgressWatch();
   const guard=()=>{
@@ -22,6 +24,7 @@ function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
   queue.generation=gen;
   driver.mark=()=>frame;
   const abort=()=>{
+    replies.clear();
     queue.invalidate('superseded');
     if(host.stopping())host.link.close();
     else host.link.retire(gen);
@@ -72,6 +75,7 @@ function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
       if(i%5===0)voice.sample();
       const chunk=source(i);
       if(!voice.input(chunk))return;
+      if(!signal.aborted&&replies.pump(delta=>play(delta,gen))&&receipt)tail.bump(performance.now());
     }
     voice.end();
   }
@@ -109,7 +113,8 @@ function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
     }).catch(error=>{
       if(signal.aborted){write('retired',{id});return}
       write('edit.failure',{id,reason:error.message});
-      deny(error.message);
+      // Keep Pi errors, native diagnostics and argument schemas local.
+      deny(plugin.retryMessage?.(error)||'未能完成本次操作。请核对用户要求，直接修正，不要口述过程。');
       if(queue.serial!==before||++errors>=3)voice.close(error.message);
     }).finally(()=>{busy=null;queued=null});
     busy=work;
@@ -124,7 +129,11 @@ function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
   function emit(type,data={}){
     write(type,data);
     if(type==='image.accepted')accepted=data.index;
-    if(type==='tool_result')watch.reset();
+    if(type==='tool_result'){
+      watch.reset();
+      if(!data.result?.ok)replies.retry();
+    }
+    if(type==='first.audio'&&host.permitted(units))host.arm();
     if(type==='unit.done'){
       units=data.index+1;
       const state=watch.tick(units,!busy&&!receipt&&!host.exported&&host.permitted(units),
@@ -147,8 +156,11 @@ function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
     }
   }
   const voice=new Realtime({scope:plugin.scope,tools:runtime.declarations,hz:10,emit,onCall,
-    onAudio:delta=>{
-      if(!signal.aborted&&play(delta,gen)===true&&receipt)tail.bump(performance.now());
+    onSpeech:event=>{
+      if(signal.aborted||!host.playbackEnabled)return;
+      if(host.exported)replies.confirm();
+      replies.receive(event);
+      if(receipt&&event.type==='response.output_audio.delta')tail.bump(performance.now());
     },
     transport:()=>host.link.open({gen,note:telemetry,
       shown:f=>{frame=f}}),

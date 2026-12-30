@@ -8,12 +8,13 @@ const actions=['switch_app','calculator_keys','save_text','calculate_and_save','
 const presentation=['write_and_export_pptx'];
 function ensure(ok,message){if(!ok)throw Error(message)}
 class Realtime {
- constructor({tools,emit,onCall,onClose,onCancel,onAudio,hz=1,transport,scope='desktop'}){
+ constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz=1,transport,scope='desktop'}){
    const allowed=scope==='desktop'?actions:scope==='presentation'?presentation:
+     scope==='computer'?['observe','focus','readback','click','type','request_plan']:
      scope==='live-presentation'?[...presentation,'edit_keynote','add_slide','replace_text']:null;
    ensure(allowed&&(transport?[1,5,10]:[1,5]).includes(hz)&&Array.isArray(tools)&&tools.every(t=>allowed.includes(t.name)),'invalid policy');
-   this.argumentLimit=scope==='desktop'?512:12000;
-   Object.assign(this,{tools,emit,onCall,onClose,onCancel,onAudio,hz,transport});
+   this.argumentLimit=scope==='desktop'?512:scope==='computer'?5000:12000;
+   Object.assign(this,{tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz,transport});
    this.state='idle';
    this.samples=this.frames=this.accepted=this.units=this.packets=this.outputs=0;
    this.calls=new Map();
@@ -72,10 +73,14 @@ class Realtime {
      this.emit('unit.done',{index:this.units++,start_ms:m.t_start_ms,images_accepted:this.accepted});
      if(this.state!=='closed')this.arm();
    }else if(t==='response.output_audio_transcript.delta'){
+     this.onSpeech?.(e);
      this.emit('text',{text:e.delta?.slice(0,600)});
    }else if(t==='response.output_audio.delta'){
      if(this.outputs++===0)this.emit('first.audio',{});
-     if(this.onAudio&&typeof e.delta==='string'&&e.delta.length<=128000)this.onAudio(e.delta);
+     if(this.onSpeech)this.onSpeech(e);
+     else if(this.onAudio&&typeof e.delta==='string'&&e.delta.length<=128000)this.onAudio(e.delta);
+   }else if(t==='response.output_audio.done'||t==='response.output_audio_transcript.done'){
+     this.onSpeech?.(e);
    }else if(t==='response.function_call_arguments.done'){
      const id=e.call_id;
      ensure(this.state==='ready'&&id&&typeof id==='string'&&id.length<240&&!this.calls.has(id)&&

@@ -36,27 +36,55 @@ class Keynote {
     const [docId,...layouts]=await this.send('prepare',this.waves?'waves':'white');
     if(!docId||!layouts.length)throw Error('Missing Keynote document');
     this.docId=docId;
-    let err,expanded=false;
-    for(let i=0;i<16;i++){
-      await delay(280);
+    const start=performance.now();
+    // Never replay an AX write after a missing or ambiguous acknowledgement.
+    if(fullscreen)await this.expand();
+    const deadline=performance.now()+6000;
+    let previous,pid,probes=0;
+    while(performance.now()<deadline){
       this.signal.throwIfAborted();
+      let window;
+      probes++;
       try{
-        if(fullscreen&&!expanded){
-          await invoke(this.binary,[this.file,'keynote','--fullscreen'],undefined,this.signal,4000);
-          expanded=true;
-          await delay(1400);
+        window=await this.check(Math.max(1,Math.min(4000,Math.ceil(deadline-performance.now()))));
+      }catch(e){
+        // During a Space transition, AX and WindowServer can briefly disagree
+        // on bounds. Never retry a lost foreground, permission or document.
+        if(!['ambiguous','changed'].includes(e.message))throw e;
+      }
+      this.signal.throwIfAborted();
+      if(performance.now()>=deadline)break;
+      if(window){
+        // Keynote can migrate a window to another Space while expanding.
+        // Each probe checks the exact AXDocument; pin the SCWindow only
+        // once it actually represents the requested fullscreen document.
+        if(fullscreen)this.note('keynote.probe',{pid:window.pid,window_id:window.window_id,
+          fullscreen:window.fullscreen,width:window.width,height:window.height});
+        pid??=window.pid;
+        if(window.pid!==pid)throw Error('Keynote window changed');
+        // AXFullScreen can flip before the animation has settled. Require two
+        // consecutive matching AX + ScreenCaptureKit observations.
+        if(!fullscreen||(window.fullscreen&&previous?.fullscreen&&window.window_id===previous.window_id&&
+          previous.width===window.width&&previous.height===window.height)){
+          this.windowId=window.window_id;
+          this.windowPid=window.pid;
+          this.note('keynote.ready',{fullscreen,probes,window_ms:Math.round(performance.now()-start)});
+          return {...window,app:'com.apple.Keynote',file:this.file};
         }
-        const window=await this.check();
-        if(fullscreen&&!window.fullscreen)throw Error('Keynote did not enter full screen');
-        this.windowId=window.window_id;
-        return {...window,app:'com.apple.Keynote',file:this.file};
-      }catch(e){err=e}
+      }
+      previous=window;
+      await delay(60,undefined,{signal:this.signal});
     }
-    throw err;
+    throw Error('Keynote window did not settle before deadline');
   }
-  async check(){
-    const meta=await invoke(this.binary,[this.file,'keynote','--inspect'],undefined,this.signal,4000);
-    if(!meta.window_id||(this.windowId&&this.windowId!==meta.window_id))throw Error('Keynote window changed');
+  async expand(){
+    await invoke(this.binary,[this.file,'keynote','--fullscreen'],undefined,this.signal,4000);
+  }
+  async check(timeout=4000){
+    const meta=await invoke(this.binary,[this.file,'keynote','--inspect'],undefined,this.signal,timeout);
+    if(!meta.window_id||!meta.pid||!(meta.width>0&&meta.height>0)||
+       (this.windowId&&this.windowId!==meta.window_id)||(this.windowPid&&this.windowPid!==meta.pid))
+      throw Error('Keynote window changed');
     return meta;
   }
   async insert(index,p){

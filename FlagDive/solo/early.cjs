@@ -4,7 +4,8 @@
 // withdrawal and stop events only. It never supplies tool arguments for edits.
 const {Actions,normalizeApp,parseKeys}=require('./tools.cjs');
 const {Listener}=require('../intent.cjs');
-const os=require('node:os'), path=require('node:path');
+const {setting}=require('../gateway.cjs');
+const path=require('node:path');
 const {setTimeout:delay}=require('node:timers/promises');
 
 function spec(name,description,field,help){
@@ -72,7 +73,7 @@ class EarlyFocus {
   constructor({note,allowed,focus,cancel,enabled,recognizer,onHypothesis}){
     Object.assign(this,{note,allowed,focus,cancel,enabled});
     this.listener=recognizer||new Listener((event,data)=>this.accept(event,data),
-        process.env.SKY_LOCAL_SPEECH||path.resolve(__dirname,'../../.build/LocalSpeech'),onHypothesis);
+        setting('LOCAL_SPEECH')||path.resolve(__dirname,'../../.build/LocalSpeech'),onHypothesis);
     this.sent=0;
   }
   input(frame,last){
