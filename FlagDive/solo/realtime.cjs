@@ -10,7 +10,7 @@ function ensure(ok,message){if(!ok)throw Error(message)}
 class Realtime {
  constructor({tools,emit,onCall,onClose,onCancel,onAudio,hz=1,transport,scope='desktop'}){
    const allowed=scope==='desktop'?actions:scope==='presentation'?presentation:
-     scope==='live-presentation'?[...presentation,'edit_keynote']:null;
+     scope==='live-presentation'?[...presentation,'edit_keynote','add_slide','replace_text']:null;
    ensure(allowed&&(transport?[1,5,10]:[1,5]).includes(hz)&&Array.isArray(tools)&&tools.every(t=>allowed.includes(t.name)),'invalid policy');
    this.argumentLimit=scope==='desktop'?512:12000;
    Object.assign(this,{tools,emit,onCall,onClose,onCancel,onAudio,hz,transport});
@@ -70,7 +70,7 @@ class Realtime {
      const m=e.sglang.media_time;
      ensure(m.t_start_ms===this.units*1000&&m.duration_ms===1000,'audio clock mismatch');
      this.emit('unit.done',{index:this.units++,start_ms:m.t_start_ms,images_accepted:this.accepted});
-     this.arm();
+     if(this.state!=='closed')this.arm();
    }else if(t==='response.output_audio_transcript.delta'){
      this.emit('text',{text:e.delta?.slice(0,600)});
    }else if(t==='response.output_audio.delta'){
@@ -88,8 +88,10 @@ class Realtime {
      this.onCall(id,e.name,args);
    }else if((t==='conversation.item.added'||t==='conversation.item.done')&&e.item?.type==='function_call_output'){
      const id=e.item.call_id;
-     ensure(this.calls.has(id),'unknown result id');
      const done=t==='conversation.item.done';
+     const prior=this.calls.get(id);
+     ensure(prior,'unknown result id');
+     ensure(prior==='sent'||(done&&prior==='received'),'unexpected result receipt');
      if(done)ensure(e.item.status==='completed','tool result not consumed');
      this.calls.set(id,done?'applied':'received');
      this.emit(done?'tool.applied':'tool.received',{id});

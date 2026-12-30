@@ -61,6 +61,18 @@ test('a Realtime tool call is answered once with its original call id',t=>{
   assert.equal(emitted.at(-1)[0],'tool.applied');
   assert.throws(()=>rt.event(event),/invalid tool/);
 });
+test('a receipt must follow a local tool reply and cannot be consumed twice',t=>{
+  const {rt,ack}=fake(t,1);
+  rt.event(ack);
+  rt.event({type:'response.function_call_arguments.done',call_id:'b',name:'switch_app',arguments:'{"app":"预览"}'});
+  const item={type:'function_call_output',status:'completed',call_id:'b'};
+  const done={type:'conversation.item.done',item};
+  assert.throws(()=>rt.event(done),/unexpected result receipt/);
+  assert.equal(rt.respond('b',{ok:true}),true);
+  rt.event(done);
+  assert.throws(()=>rt.event(done),/unexpected result receipt/);
+  assert.throws(()=>rt.event({type:'conversation.item.added',item}),/unexpected result receipt/);
+});
 test('do not count unacknowledged images as a valid run',t=>{
   const {rt,ack}=fake(t,1);
   rt.event(ack);rt.picture(png);rt.end();

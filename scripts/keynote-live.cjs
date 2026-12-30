@@ -11,6 +11,7 @@ const {gateway}=require('../FlagDive/gateway.cjs');
 const {Listener}=require('../FlagDive/intent.cjs');
 const {SpeechGate,Generations}=require('../FlagDive/solo/turns.cjs');
 const {session}=require('../FlagDive/solo/interactive.cjs');
+const {TurnLink}=require('../FlagDive/rtc/turn-link.cjs');
 const {wavPCM}=require('../FlagDive/solo/presentation.cjs');
 const {model}=require('../FlagDive/solo/realtime.cjs');
 const live=require('../FlagDive/plugins/keynote/live.cjs');
@@ -33,9 +34,9 @@ async function main(){
   const {values:opt}=parseArgs({options:{
     out:{type:'string'},mic:{type:'boolean'},wav:{type:'string'},interrupt:{type:'string'},
     at:{type:'string',default:'edit.readback'},play:{type:'boolean'},snapshots:{type:'boolean'},
-    reopen:{type:'boolean'},fullscreen:{type:'boolean'},compose:{type:'boolean'}
+    reopen:{type:'boolean'},fullscreen:{type:'boolean'},compose:{type:'boolean'},single:{type:'boolean'}
   }});
-  if(!opt.out||Boolean(opt.mic)===Boolean(opt.wav)||opt.mic&&opt.interrupt||
+  if(!opt.out||opt.single&&opt.compose||Boolean(opt.mic)===Boolean(opt.wav)||opt.mic&&opt.interrupt||
     !['edit.readback','playback','edit.request'].includes(opt.at))
     throw Error('Use --out NEW_DIR and either --mic or --wav FILE [--interrupt FILE] [--play]');
   gateway();
@@ -53,9 +54,14 @@ async function main(){
   const driver=base.createDriver(dir,note,terminal.signal);
   driver.snapshots=opt.snapshots;driver.snapshotId=0;
   const result=Promise.withResolvers();
+  let lastVoice=0,sentVoice=0,requiredUnit=0;
   const host={
     pages:[],preview:{active:false},
-    permitted:()=>hasSpeech&&!finished&&(!turns.id||!gate.listening&&voiceTime>=700),
+    link:new TurnLink({driver,note}),
+    waitLimit:opt.mic?Infinity:opt.compose?28:18,
+    stopping:()=>finished,
+    permitted:units=>hasSpeech&&!finished&&!gate.listening&&voiceTime>=700&&
+      lastVoice>0&&sentVoice===lastVoice&&units>=requiredUnit,
     limits:()=>gate.limits,
     arm:()=>{gate.armed=true},
     ready(){
@@ -74,7 +80,9 @@ async function main(){
     const label=({'preview.request':'显示标题框','preview.readback':'标题框已显示 · 继续听取',
       'edit.request':data.kind==='replace'?'修改当前页文本':'正在编辑第 '+(data.index+1)+' 页',
       'edit.readback':'核对第 '+(data.index+1)+' 页','save.request':'保存原稿','export.request':'导出可编辑 PPTX',
-      'export.verified':'导出已核验','speech.end':'等待模型操作','ready':'实时窗口已连接'})[type];
+      'export.verified':'导出已核验','speech.end':'等待模型操作','ready':'实时窗口已连接',
+      'edit.failure':'操作未通过校验','tool.wait':'未收到新操作 · 可改口',
+      'frame.wait':'等候窗口画面','frame.recovered':'已重新核对窗口'})[type];
     if(label)bar?.send({label,mode:type==='ready'||type==='preview.readback'?'listening':'acting'});
     if(type===opt.at&&clips[1]&&!nextClip){
       nextClip=true;
@@ -115,9 +123,10 @@ async function main(){
     bar?.send({label:'旧操作已暂停 · 正在听',mode:'paused',transcript:''});
     if(host.exported||prev>=5){stop('已导出或达到改口次数上限');return}
     pending=reason==='speech'?staging.slice(-8):[];
+    lastVoice=sentVoice=requiredUnit=0;
     gate.reset();voiceTime=0;hasSpeech=reason==='speech';
     listen();
-    for(const frame of pending)recognizer.input(frame);
+    for(const frame of pending)recognizer.input(frame.buf);
   }
   function audioFrame(buf){
     if(finished||!started)return;
@@ -125,21 +134,28 @@ async function main(){
     const level=gate.input(buf,Date.now());
     if(turns.id!==generation)gate.input(buf,Date.now());
     if(gate.listening)hasSpeech=true;
-    staging.push(buf);
+    const packet={buf,seq:micFrames+1,voiced:gate.listening};
+    if(packet.voiced)lastVoice=packet.seq;
+    staging.push(packet);
     if(staging.length>12)staging.shift();
     recognizer.input(buf);voiceTime+=20;
     if(++micFrames%3===0)bar?.send({level});
-    pending.push(buf);
+    pending.push(packet);
     if(pending.length>320)stop('音频等待超过上限',true);
   }
 
   function begin(){
     const gen=turns.id;
     note('turn.start',{generation:gen,pages:host.pages.length});
-    const plugin={...live.livePlugin(host.pages,{compose:!!opt.compose&&!gen}),...live};
+    const plugin={...live.livePlugin(host.pages,{compose:!!opt.compose&&!gen,single:!!opt.single}),...live};
     note('tools',{declarations:plugin.tools()});
     current=session({host,plugin,pi,gen,signal:turns.current.signal,driver,note,
-      source:()=>pending.shift()||Buffer.alloc(640),
+      source:i=>{
+        const next=pending.shift();
+        if(next?.voiced){sentVoice=next.seq;requiredUnit=Math.floor(i/50)+1}
+        if(i===0)note('media.start',{pending_ms:pending.length*20});
+        return next?.buf||Buffer.alloc(640);
+      },
       play(delta,generation){
         if(!io||finished||generation!==turns.id||!delta||!hasSpeech||gate.listening)return;
         if(!playing&&!Buffer.from(delta,'base64').some((b,i)=>i%2&&(b>1&&b<254)))return;
@@ -159,8 +175,10 @@ async function main(){
       if(!turn.receipt||turn.failed)error=turn.failed||'没有通过核验的导出';
       finished=true;result.resolve(turn);return;
     }
-    const window=await driver.check();
-    const match=!host.pages.length||await driver.matches(host.pages);
+    if(driver.uncertain||fs.existsSync(driver.output))throw Error('上一次操作未完成核验，请接管检查文稿');
+    const [window,match]=await Promise.all([
+      driver.check(),!host.pages.length||driver.matches(host.pages)
+    ]);
     note('reconcile',{match,window_id:window.window_id,pages:host.pages.length});
     if(!match)throw Error('已写内容发生变化，交还控制');
     if(!finished&&driver.snapshots&&host.pages.length)await driver.snapshot(driver.snapshotId++);
@@ -168,7 +186,7 @@ async function main(){
   }
   let interval,deadline;
   try{
-    note('input',{model,harness:'pi',m4:false,mic:!!opt.mic,compose:!!opt.compose,
+    note('input',{model,harness:'pi',m4:false,mic:!!opt.mic,compose:!!opt.compose,single:!!opt.single,
       clips:clips.map(b=>({duration_ms:b.length/32,pcm_sha256:createHash('sha256').update(b).digest('hex')}))});
     note('window',await driver.prepare(opt.fullscreen));
     bar=child('VoiceBar',[],line=>{
@@ -228,7 +246,7 @@ async function main(){
   }finally{
     clearInterval(interval);clearTimeout(deadline);
     if(!finished)stop('exit');
-    io?.end();recognizer?.close();bar?.end();
+    host.link.close();io?.end();recognizer?.close();bar?.end();
   }
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1});

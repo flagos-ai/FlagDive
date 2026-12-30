@@ -1,8 +1,8 @@
 'use strict';
 const {setTimeout:delay}=require('node:timers/promises');
 const {Realtime,model}=require('./realtime.cjs');
-const {RTCTransport}=require('../rtc/transport.cjs');
 const {Receipts}=require('./receipts.cjs');
+const {ProgressWatch}=require('./turns.cjs');
 
 // A new generation gets a new function-call channel. Keep audio on a bounded
 // FIFO while connecting. Never replay audio already delivered to the model.
@@ -10,15 +10,20 @@ function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
   let slot,frame,accepted=-1,units=0,busy,receipt,deadline,failed,errors=0,queued;
   const write=(type,data)=>note(type,{...data,generation:gen});
   const runtime=pi.createRuntime({plugins:[plugin],note:write});
+  const watch=new ProgressWatch();
   const guard=()=>{
     signal.throwIfAborted();
     if(voice.state!=='ready'||failed)throw Error('当前会话已失效');
   };
-  const queue=new Receipts({driver,note:write,guard});
+  // SurfaceRTC has a 2.7 s limit for a masked Keynote surface. Wait
+  // inside that budget, then re-check the pinned document before dispatch.
+  const queue=new Receipts({driver,note:write,guard,reacquireMs:1650});
   queue.generation=gen;
   driver.mark=()=>frame;
   const abort=()=>{
     queue.invalidate('superseded');
+    if(host.stopping())host.link.close();
+    else host.link.retire(gen);
     voice.close();
   };
   async function visible(before,index){
@@ -64,7 +69,7 @@ function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
       if(voice.state!=='ready')return;
       if(i%50===0&&((receipt&&performance.now()>deadline)||i>=4400))break;
       if(i%5===0)voice.sample();
-      const chunk=source();
+      const chunk=source(i);
       if(!voice.input(chunk))return;
     }
     voice.end();
@@ -72,7 +77,7 @@ function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
   function onCall(id,name,args){
     const deny=reason=>voice.respond(id,{ok:false,reason});
     if(busy||queued||receipt||host.exported)return deny('上一个操作正在执行或已经完成');
-    if(!host.permitted())return deny('尚未听到明确的新指令，请等待用户说完');
+    if(!host.permitted(units))return deny('尚未听到明确的新指令，请等待用户说完');
     if(!frame||frame.app!==plugin.app||performance.now()-frame.captured>450)return deny('工作窗口暂时不可用');
     host.arm();
     queued=id;
@@ -105,7 +110,17 @@ function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
   function emit(type,data={}){
     write(type,data);
     if(type==='image.accepted')accepted=data.index;
-    if(type==='unit.done')units=data.index+1;
+    if(type==='tool_result')watch.reset();
+    if(type==='unit.done'){
+      units=data.index+1;
+      const state=watch.tick(units,!busy&&!receipt&&!host.exported&&host.permitted(units),
+        host.waitLimit??Infinity);
+      if(state==='waiting'){
+        host.arm();
+        write('tool.wait',{errors,units});
+      }
+      if(state==='timeout')voice.close(errors?'模型未纠正无效操作':'未收到可执行的模型操作');
+    }
     if(type==='failure')failed=data.message;
     if(type==='tool.applied'&&data.id===host.exported){
       receipt=data.id;deadline=performance.now()+1200;
@@ -117,7 +132,7 @@ function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
   }
   const voice=new Realtime({scope:plugin.scope,tools:runtime.declarations,hz:10,emit,onCall,
     onAudio:delta=>{if(!signal.aborted)play(delta,gen)},
-    transport:()=>new RTCTransport({binary:driver.binary,doc:driver.file,image:plugin.id,note:telemetry,
+    transport:()=>host.link.open({gen,note:telemetry,
       shown:f=>{frame=f}}),
     onClose:async stats=>{
       signal.removeEventListener('abort',abort);

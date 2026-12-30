@@ -44,7 +44,11 @@ class SpeechGate {
     const match=positive.match(/(?:只|仅)(?:把|修改|改)?(?:这|当前|本)?(?:一)?(?:页)?(?:的)?(标题|正文)/)||
       positive.match(/(?:把|修改|改一下|改下|更改|改)(?:这|当前|本)?(?:一)?(?:页)?(?:的)?(标题|正文)/)||
       positive.match(/(标题|正文)(?:改成|改为|换成)/);
-    if(match)this.limits.field=match[1]==='标题'?'title':'body';
+    const field=match?(match[1]==='标题'?'title':'body'):undefined;
+    if(field)this.limits.withdrawn=false;
+    else if(this.limits.field)this.limits.withdrawn=true;
+    if(field!==this.limits.field)this.limits.replaced=false;
+    this.limits.field=field;
     if(!this.previewed&&!uncertain&&/^(?:请|先|帮我|把|麻烦|现在)*(?:显示|打开)标题框/.test(s)){
       this.candidate??=end;
       if(end-this.candidate>=250){this.previewed=true;this.change('preview')}
@@ -65,4 +69,20 @@ class Generations {
   }
   guard(id){if(id!==this.id)throw Error('Superseded turn')}
 }
-module.exports={SpeechGate,Generations};
+// Count processed one-second units, not elapsed wall time. A tool in flight,
+// unconsumed input or renewed speech suspends the wait. Speech output alone
+// must never extend the deadline for a tool request.
+class ProgressWatch {
+  constructor(){this.reset()}
+  reset(){this.since=null;this.warned=false}
+  tick(unit,idle,max){
+    if(!idle){this.reset();return}
+    this.since??=unit;
+    if(unit-this.since>=max)return 'timeout';
+    if(unit-this.since>=7&&!this.warned){
+      this.warned=true;
+      return 'waiting';
+    }
+  }
+}
+module.exports={SpeechGate,Generations,ProgressWatch};

@@ -19,6 +19,7 @@ jobs:
         run: |
           python3 -B -m unittest discover -s tests -p 'test_verify_pptx.py'
           python3 -B -m unittest discover -s tests -p 'test_score_keynote.py'
+          python3 -B -m unittest discover -s tests -p 'test_live_score.py'
       - name: Check Python and shell syntax
         run: |
           python3 -m compileall -q FlagDive/rtc bench tests

@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {SpeechGate,Generations}=require('../FlagDive/solo/turns.cjs');
+const {SpeechGate,Generations,ProgressWatch}=require('../FlagDive/solo/turns.cjs');
 const {Receipts}=require('../FlagDive/solo/receipts.cjs');
 const {livePlugin,parseEdit,permit,perform}=require('../FlagDive/plugins/keynote/live.cjs');
 
@@ -30,6 +30,45 @@ test('a batch requires export consent and is withdrawn on a resumed document',as
   assert.throws(()=>permit(plan,listen('请导出'),[page()]));
   permit(plan,listen('请导出'),[]);
   await assert.rejects(resume.dispatch({name,args}),/disabled/);
+});
+
+test('single page mode separates literal text from the action syntax',async()=>{
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const runtime=createRuntime({plugins:[livePlugin([],{single:true})]});
+  const name='add_slide',args={...page(),body:'A|B;导出'};
+  assert.deepEqual(runtime.declarations.map(t=>t.name),[name]);
+  assert.deepEqual(livePlugin([page()],{single:true}).tools().map(t=>t.name),['replace_text']);
+  const res=await runtime.dispatch({id:'page-one',name,args,signal:new AbortController().signal,
+    execute:async validated=>parseEdit(name,validated)});
+  assert.deepEqual(res,{edits:[{kind:'insert',page:args}],exportFile:false});
+  assert.deepEqual(parseEdit(name,{...args,layout:'Title and Content'}),res);
+  for(const data of [{title:'X',body:'Y'},{...args,body:''},{...args,export:true},{...args,layout:'invalid'}])
+    assert.throws(()=>parseEdit(name,data));
+});
+
+test('structured corrections require a single field, typed export flag and local permission',()=>{
+  const action={field:'title',text:'A;B',export:true};
+  const parse=args=>parseEdit('replace_text',args);
+  assert.deepEqual(parse(action),{edits:[{kind:'replace',key:'title',value:'A;B'}],exportFile:true});
+  assert.throws(()=>permit(parse(action),listen('只改正文，然后导出'),[page()]));
+  assert.throws(()=>permit(parse(action),listen('只改标题，不要导出'),[page()]));
+  for(const args of [{export:'false'},{field:'both'},{text:''},{other:'extra'}])
+    assert.throws(()=>parse({...action,...args}));
+});
+
+test('watch only counts idle model units and warns once before giving up',()=>{
+  const watch=new ProgressWatch();
+  assert.equal(watch.tick(4,true,18),undefined);
+  assert.equal(watch.tick(11,true,18),'waiting');
+  assert.equal(watch.tick(12,true,18),undefined);
+  watch.tick(18,false,18);
+  assert.equal(watch.tick(25,true,18),undefined);
+  assert.equal(watch.tick(34,true,18),'waiting');
+  assert.equal(watch.tick(43,true,18),'timeout');
+  watch.reset();
+  assert.equal(watch.tick(49,true,Infinity),undefined);
+  assert.equal(watch.tick(100,true,Infinity),'waiting');
+  assert.equal(watch.tick(101,true,Infinity),undefined);
 });
 
 test('armed speech requires two consecutive hot packets and pauses once at the onset',()=>{
@@ -146,6 +185,58 @@ test('takeover while checking the original document prevents the pending write',
   await assert.rejects(m.run('标题|C;导出',listen('请修改标题，然后导出')),/Superseded/);
   assert.deepEqual(m.calls,[]);
   assert.deepEqual(m.pages,[page()]);
+});
+
+test('a withdrawn field cannot be silently widened by another ASR partial',()=>{
+  const gate=new SpeechGate({pause:assert.fail,finish:assert.fail,change:assert.fail});
+  gate.hypothesis('只改标题',300);
+  gate.hypothesis('等一下',600);
+  gate.hypothesis('等一下请',900);
+  assert.throws(()=>permit(edit('正文|C'),gate.limits,[page()]),/操作范围/);
+  gate.hypothesis('等一下请只改正文',1300);
+  permit(edit('正文|C'),gate.limits,[page()]);
+});
+
+test('authorization is checked again before each insert, save and export',async()=>{
+  for(const stage of ['insert','save']){
+    const m=fixture(),limits=listen('制作并导出');
+    const proceed=m.driver[stage];
+    m.driver[stage]=async(...args)=>{
+      const reply=await proceed(...args);
+      limits.export=false;
+      return reply;
+    };
+    await assert.rejects(m.run('1|A|B;2|C|D;导出',limits),/确认导出/);
+    assert.equal(m.pages.length,stage==='insert'?1:2);
+    assert(!m.calls.includes('export'));
+  }
+});
+
+test('an unconfirmed native write leaves the document unsafe to resume',async()=>{
+  const m=fixture();
+  m.driver.insert=async()=>({ok:false});
+  await assert.rejects(m.run('1|A|B;2|C|D',{}),/未核实/);
+  assert.equal(m.driver.uncertain,'insert');
+  assert.equal(m.pages.length,0);
+});
+
+test('a delayed frame requires a fresh window check, and never a second write',async()=>{
+  for(const changed of [false,true]){
+    let now=0,checks=0,writes=0;
+    const driver={windowId:3,app:'Keynote',check:async()=>{
+      checks++;
+      return {window_id:changed&&checks===2?4:3};
+    },mark:()=>{
+      if(!now){now=810;return}
+      return {app:'Keynote',id:91,captured:now};
+    }};
+    const queue=new Receipts({driver,clock:()=>now,guard:()=>{},note:()=>{},reacquireMs:1650});
+    const result=queue.dispatch('save',1,async mark=>{assert.equal(mark.id,91);writes++});
+    if(changed)await assert.rejects(result,/Window changed/);
+    else await result;
+    assert.equal(checks,2);
+    assert.equal(writes,changed?0:1);
+  }
 });
 
 test('a stop during save blocks export and a late verification cannot mark completion',async()=>{

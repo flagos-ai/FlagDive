@@ -134,7 +134,7 @@ class Latest:
                     image=base64.b64encode(data).decode(), sglang={"t_ms": media_ms})
 
 
-async def upload(ws, channel, queue, video):
+async def upload(ws, channel, queue, video, turn=None):
     hz = frames = packets = 0
     while True:
         data = await queue.get()
@@ -145,6 +145,11 @@ async def upload(ws, channel, queue, video):
         else:
             msg = json.loads(data)
             kind = msg["type"]
+            if kind == "rtc.rotate":
+                check(turn is not None and 0 <= turn < 5 and
+                      type(msg.get("turn")) is int and msg["turn"] == turn + 1,
+                      "invalid turn boundary")
+                return turn + 1
             if kind == "session.update":
                 check(not hz, "reconfiguration")
                 hz = msg["session"]["sglang"]["stack_frames"]
@@ -177,7 +182,34 @@ async def download(ws, channel, pc):
     raise ConnectionError("early backend close")
 
 
-async def receive(host):
+async def model_sessions(channel, queue, video, pc, rotate=False):
+    """Keep one media track. A turn boundary orders both SCTP directions.
+
+    Neither a tool nor a packet from a retired WS can cross the marker.
+    The client does not send the next session.update until session.created.
+    """
+    turn = 0 if rotate else None
+    while True:
+        async with connect(BACKEND, proxy=None, compression=None, open_timeout=5,
+                           close_timeout=1, max_size=2097152) as ws:
+            if rotate:
+                send(channel, dict(type="rtc.turn", turn=turn))
+            up = asyncio.create_task(upload(ws, channel, queue, video, turn))
+            down = asyncio.create_task(download(ws, channel, pc))
+            try:
+                done, _ = await asyncio.wait([up, down], return_when=asyncio.FIRST_COMPLETED)
+                if down in done:
+                    down.result()
+                    return
+                turn = up.result()
+                check(rotate and turn is not None, "unexpected upload close")
+            finally:
+                up.cancel()
+                down.cancel()
+                await asyncio.gather(up, down, return_exceptions=True)
+
+
+async def receive(host, rotate=False):
     reader = await standard_input()
     pc = peer()
     offer = json.loads(await asyncio.wait_for(reader.readline(), 10))
@@ -221,16 +253,13 @@ async def receive(host):
             await connected.wait()
             await video.ready.wait()
         tasks += [asyncio.create_task(reader.read(1)), asyncio.create_task(disconnected.wait())]
-        async with connect(BACKEND, proxy=None, compression=None, open_timeout=5,
-                           close_timeout=1, max_size=2097152) as ws:
-            tasks.extend([asyncio.create_task(upload(ws, channel, queue, video)),
-                          asyncio.create_task(download(ws, channel, pc))])
-            done, _ = await asyncio.wait(tasks, timeout=110, return_when=asyncio.FIRST_COMPLETED)
-            for task in done:
-                try:
-                    task.result()
-                except MediaStreamError:
-                    pass  # A sender that closed its video track is finished.
+        tasks.append(asyncio.create_task(model_sessions(channel, queue, video, pc, rotate)))
+        done, _ = await asyncio.wait(tasks, timeout=110, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            try:
+                task.result()
+            except MediaStreamError:
+                pass  # A sender that closed its video track is finished.
     finally:
         for task in tasks:
             task.cancel()
@@ -351,10 +380,14 @@ async def transmit(args):
                 failed.set_exception(ConnectionError("ICE failed"))
 
         await pc.setLocalDescription(await pc.createOffer())
+        receiver = 'PYTHONPATH=lib python3 -Bu peer.py --receive --host ' + args.host
+        if args.turns:
+            receiver = ('if [ -f peer-turns-v1.py ]; then PYTHONPATH=lib python3 -Bu peer-turns-v1.py '
+                        '--receive --turns --host ' + args.host + '; else ' + receiver + '; fi')
         remote = await asyncio.create_subprocess_exec(
             "/usr/bin/ssh", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
             "-oConnectTimeout=5", "-oClearAllForwardings=yes", args.host,
-            "cd ~/.local/share/skycpm-rtc && PYTHONPATH=lib python3 -Bu peer.py --receive --host " + args.host,
+            "cd ~/.local/share/skycpm-rtc && " + receiver,
             stdin=-1, stdout=-1)
         remote.stdin.write(line(local_description(pc, ip)))
         await remote.stdin.drain()
@@ -387,13 +420,14 @@ if __name__ == "__main__":
     mode.add_argument("--send", action="store_true")
     parser.add_argument("--host", type=lan, required=True)
     parser.add_argument("--test", action="store_true")
+    parser.add_argument("--turns", action="store_true")
     parser.add_argument("--table", action="store_true")
     parser.add_argument("binary", nargs="?")
     parser.add_argument("doc", nargs="?")
     parser.add_argument("image", nargs="?")
     opts = parser.parse_args()
     try:
-        asyncio.run(receive(opts.host) if opts.receive else transmit(opts))
+        asyncio.run(receive(opts.host, opts.turns) if opts.receive else transmit(opts))
     except Exception as exc:
         if opts.send:
             emit(dict(type="rtc.failure", reason=str(exc)[:80] if type(exc) in (ValueError, ConnectionError)

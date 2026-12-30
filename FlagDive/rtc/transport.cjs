@@ -10,7 +10,7 @@ const {setTimeout:delay}=require('node:timers/promises');
 // The Realtime client still validates all native session, tool and drain
 // events. This adapter routes just the RTC telemetry to the local bench.
 class RTCTransport extends EventEmitter {
-  constructor({binary,doc,image,table,note,shown,observed,test=false}){
+  constructor({binary,doc,image,table,note,shown,observed,test=false,turns=false}){
     super();
     this.readyState=0;
     this.frames=new Map();
@@ -22,6 +22,7 @@ class RTCTransport extends EventEmitter {
     const argv=['-Bu',path.join(__dirname,'peer.py'),'--send','--host',gateway()];
     if(table)argv.push('--table');
     if(test)argv.push('--test');
+    if(turns)argv.push('--turns');
     const child=this.child=spawn(python,[...argv,binary,doc,image],{stdio:['pipe','pipe','inherit']});
     const fail=()=>{if(this.readyState<2)this.emit('error',Error('RTC process unavailable'))};
     child.stdin.on('error',fail);

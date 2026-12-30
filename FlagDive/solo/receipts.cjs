@@ -5,8 +5,8 @@ const {setTimeout:delay}=require('node:timers/promises');
 // The desktop side owns one queue per generation. A model batch is never a
 // license to replay the whole sequence after an ambiguous application reply.
 class Receipts {
-  constructor({guard,note,driver,clock=()=>performance.now(),task=randomUUID()}){
-    Object.assign(this,{guard,note,driver,clock,task});
+  constructor({guard,note,driver,clock=()=>performance.now(),task=randomUUID(),reacquireMs=0}){
+    Object.assign(this,{guard,note,driver,clock,task,reacquireMs});
     this.generation=1;
     this.serial=0;
     this.confirmed=0;
@@ -38,13 +38,27 @@ class Receipts {
       transition('pending');
       const window=await this.driver.check();
       if(action.window_id!==window?.window_id)throw Error('Window changed');
-      const until=this.clock()+800;
+      let until=this.clock()+800,rechecking=false;
       let mark=this.driver.mark();
       while(!mark||this.clock()-mark.captured>450||mark.app!==this.driver.app){
         this.assertActive();
-        if(this.clock()>=until)throw Error('Missing fresh app frame');
+        if(this.clock()>=until){
+          if(rechecking||!this.reacquireMs)throw Error('Missing fresh app frame');
+          rechecking=true;
+          this.note('frame.wait',{kind,index});
+          until+=this.reacquireMs;
+        }
         await delay(25);
         mark=this.driver.mark();
+      }
+      if(rechecking){
+        this.assertActive();
+        const latest=await this.driver.check();
+        if(action.window_id!==latest?.window_id)throw Error('Window changed');
+        mark=this.driver.mark();
+        if(!mark||this.clock()-mark.captured>450||mark.app!==this.driver.app)
+          throw Error('Missing fresh app frame');
+        this.note('frame.recovered',{kind,index,frame_id:mark.id});
       }
       this.assertActive();
       action.frame_id=mark.id;
