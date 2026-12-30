@@ -176,3 +176,7 @@ C 三次切换了应用，均回到访达。一次读对了数字并申请输入
 ### #6 · Recorded FC unit scheduling
 
 [The next 20 real-window attempts and per-trial evidence](fc-comparison.md) show 10/17 later inputs, 7/17 pairs with frame and receipt evidence, and 0/20 verified drafts. M4 request delta stayed at zero. Keep this issue in validation. Full-unit waiting is restricted to recorded tests.
+
+### #6 · Continuous 10 FPS with bounded recovery
+
+[The next 20 attempts](continuous-comparison.md) passed the exact application and disk check in 3/20 runs (two first-pass and one recovery), all on file extraction. The three-app task still has 0/10. Eight of the 20 attempts hit a server call error before the first valid action. M4 remained off. Validation continues.
