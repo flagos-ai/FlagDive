@@ -193,3 +193,5 @@ An extra unranked `--group B+ --direct` arm tests shorter tool descriptions
 explaining that switching preserves the current view. It uses the same
 grants and action checks, and cannot be combined with a decision service.
 Compare it separately from regular B+ and either ranked arm.
+
+See the [private GPU worker setup and measured comparison](decision-comparison.md) for tested configurations and per-trial outcomes.
