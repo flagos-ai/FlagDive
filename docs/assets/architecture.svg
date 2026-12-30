@@ -1,46 +1,148 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="526" viewBox="0 0 1000 526" role="img" aria-labelledby="title desc">
-<title id="title">FlagDive on FlagOS</title>
-<desc id="desc">The macOS harness streams speech, the selected window and tool results through a LAN gateway to MiniCPM-o 5.5. Tool calls return to the Mac for validation, native execution and verification.</desc>
-<defs>
-  <linearGradient id="model" x2="1" y2="0"><stop stop-color="#16294c"/><stop offset="1" stop-color="#15203b"/></linearGradient>
-  <linearGradient id="signal"><stop stop-color="#486fcc"/><stop offset=".5" stop-color="#9edfff"/><stop offset="1" stop-color="#6b87f8"/></linearGradient>
-  <linearGradient id="mac" x2="1" y2=".3"><stop stop-color="#103137"/><stop offset="1" stop-color="#10242e"/></linearGradient>
-</defs>
-<rect width="1000" height="526" rx="22" fill="#0a1220"/>
-<g font-family="Arial, PingFang SC, sans-serif">
-  <rect x="24" y="24" width="952" height="134" rx="16" fill="url(#model)" stroke="#354f81"/>
-  <g transform="translate(56 65)" stroke="#9fc9ff" fill="none" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round">
-    <rect x="6" y="6" width="40" height="40" rx="8"/><rect x="17" y="17" width="18" height="18" rx="3"/>
-    <path d="M16 0v6m10-6v6m10-6v6M16 46v6m10-6v6m10-6v6M0 16h6m-6 10h6m-6 10h6M46 16h6m-6 10h6m-6 10h6"/>
-  </g>
-  <text x="136" y="79" font-size="20" fill="#a5c9ff" font-weight="600" text-anchor="start">FlagOS  /  Foundation model inference</text>
-  <text x="136" y="122" font-size="36" fill="#f5f9ff" font-weight="700" text-anchor="start">MiniCPM-o 5.5</text>
-  <path d="M628 88v6 M635 88v6 M642 87v8 M649 87v8 M656 86v10 M663 87v8 M670 88v6 M677 85v12 M684 79v24 M691 77v28 M698 81v20 M705 87v8 M712 86v10 M719 76v30 M726 66v50 M733 67v48 M740 79v24 M747 88v6 M754 82v18 M761 67v48 M768 58v66 M775 66v50 M782 82v18 M789 88v6 M796 78v26 M803 65v52 M810 63v56 M817 74v34 M824 86v10 M831 87v8 M838 79v24 M845 73v36 M852 76v30 M859 83v16 M866 88v6 M873 87v8 M880 84v14 M887 84v14 M894 86v10 M901 88v6 M908 88v6 M915 88v6 M922 88v6" stroke="url(#signal)" stroke-width="4" stroke-linecap="round"/>
-  <path d="M76 312V172" stroke="#82b9ff" stroke-width="3"/>
-  <path d="M68 177l8-15 8 15Z" fill="#82b9ff"/>
-  <path d="M924 158V298" stroke="#51dbc0" stroke-width="3"/>
-  <path d="M916 293l8 15 8-15Z" fill="#51dbc0"/>
-  <text x="105" y="226" font-size="21" fill="#accfff" font-weight="600" text-anchor="start">Voice + window video</text>
-  <text x="105" y="254" font-size="18" fill="#b6c5dd" font-weight="500" text-anchor="start">Tool results</text>
-  <rect x="359" y="191" width="282" height="88" rx="14" fill="#152031" stroke="#3a4a61"/>
-  <text x="500" y="226" font-size="21" fill="#f1f5fc" font-weight="600" text-anchor="middle">LAN gateway</text>
-  <text x="500" y="254" font-size="17" fill="#bbcce4" font-weight="400" text-anchor="middle">WebRTC  ↔  Realtime WS</text>
-  <text x="895" y="226" font-size="21" fill="#70e6cb" font-weight="600" text-anchor="end">Tool calls</text>
-  <text x="895" y="254" font-size="18" fill="#b6c5dd" font-weight="500" text-anchor="end">Spoken responses</text>
-  <rect x="24" y="312" width="952" height="190" rx="16" fill="url(#mac)" stroke="#245659"/>
-  <text x="56" y="359" font-size="26" fill="#71e5cc" font-weight="700" text-anchor="start">FlagOS  /  Agent harness</text>
-  <text x="943" y="359" font-size="20" fill="#b7dcd9" font-weight="500" text-anchor="end">FlagDive  ·  macOS</text>
-  <path d="M56 380H944M352 403V474M650 403V474" fill="none" stroke="#32515a"/>
-  <g fill="none" stroke="#71e5cc" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2">
-    <rect x="57" y="407" width="26" height="18" rx="3"/><path d="M70 425v5m-7 0h14"/>
-    <path d="M397 405l12 5v7q0 9-12 15-12-6-12-15v-7Z M392 417l4 4 7-8"/>
-    <path d="M681 408h24v20h-24Z M681 414h24m-18 7 4 3 8-7"/>
-  </g>
-  <text x="96" y="427" font-size="22" fill="#f1fcfb" font-weight="600" text-anchor="start">Capture</text>
-  <text x="56" y="464" font-size="18" fill="#bbd5d9" font-weight="400" text-anchor="start">ScreenCaptureKit · H.264</text>
-  <text x="423" y="427" font-size="22" fill="#f1fcfb" font-weight="600" text-anchor="start">Check &amp; dispatch</text>
-  <text x="385" y="464" font-size="18" fill="#bbd5d9" font-weight="400" text-anchor="start">Pi Agent Core</text>
-  <text x="719" y="427" font-size="22" fill="#f1fcfb" font-weight="600" text-anchor="start">Act &amp; verify</text>
-  <text x="681" y="464" font-size="18" fill="#bbd5d9" font-weight="400" text-anchor="start">Native app plugins</text>
-</g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="956" viewBox="0 0 1200 956" role="img"><title>FlagDive on FlagOS</title><defs><linearGradient id="brand"><stop stop-color="#153cba"/><stop offset="1" stop-color="#316af0"/></linearGradient></defs><g font-family="Arial, PingFang SC, sans-serif">
+<rect x="0" y="0" width="1200" height="956" fill="#f7f9fe" rx="0" stroke="none"/>
+<text x="38" y="61" font-size="43" fill="#10234a" font-weight="700" text-anchor="start">FlagDive</text>
+<path d="M240 29v36" stroke="#b6c8e6" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="269" y="57" font-size="30" fill="#475f83" font-weight="500" text-anchor="start">Full-stack architecture</text>
+<text x="1160" y="57" font-size="35" fill="#1746c5" font-weight="700" text-anchor="end">FlagOS</text>
+<path d="M40 86H1160" stroke="#cfdbef" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="119" font-size="16" fill="#007f77" font-weight="700" text-anchor="start">01</text>
+<path d="M71 113h30" stroke="#007f77" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="148" font-size="22" fill="#10234a" font-weight="700" text-anchor="start">Desktop</text>
+<text x="40" y="174" font-size="22" fill="#10234a" font-weight="700" text-anchor="start">apps</text>
+<rect x="230" y="104" width="940" height="84" fill="#e1f6f3" rx="14" stroke="none"/>
+<path transform="translate(263 130)" d="M1 2h30v20H1zM16 22v9m-7 0h14M7 16l6-6 5 4 7-7" stroke="#007f77" stroke-width="2.3" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="309" y="154" font-size="23" fill="#084b50" font-weight="600" text-anchor="start">Keynote</text>
+<path transform="translate(492 130)" d="M2 3h28v25H2zM3 23l9-10 6 6 4-4 7 7M21 9a2 2 0 1 1 .1 0" stroke="#007f77" stroke-width="2.3" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="538" y="154" font-size="23" fill="#084b50" font-weight="600" text-anchor="start">Preview</text>
+<path d="M461 126v40" stroke="#b4ded7" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(721 130)" d="M6 1h20q3 0 3 3v23q0 4-3 4H6q-3 0-3-4V4q0-3 3-3ZM9 7h14v5H9zM10 19h1m5 0h1m5 0h1m-13 6h1m5 0h1m5 0h1" stroke="#007f77" stroke-width="2.3" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="767" y="154" font-size="23" fill="#084b50" font-weight="600" text-anchor="start">Calculator</text>
+<path d="M690 126v40" stroke="#b4ded7" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(950 130)" d="M27 19v10H2V4h13M9 22l2-6L26 1l5 5-15 15-7 1Z" stroke="#007f77" stroke-width="2.3" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="996" y="154" font-size="23" fill="#084b50" font-weight="600" text-anchor="start">TextEdit</text>
+<path d="M919 126v40" stroke="#b4ded7" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="237" font-size="16" fill="#007f77" font-weight="700" text-anchor="start">02</text>
+<path d="M71 231h30" stroke="#007f77" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="266" font-size="22" fill="#10234a" font-weight="700" text-anchor="start">Agent</text>
+<text x="40" y="292" font-size="22" fill="#10234a" font-weight="700" text-anchor="start">harness</text>
+<rect x="230" y="206" width="940" height="132" fill="#12394a" rx="14" stroke="none"/>
+<text x="256" y="242" font-size="26" fill="#ffffff" font-weight="700" text-anchor="start">FlagDive Agent Harness</text>
+<text x="1142" y="241" font-size="20" fill="#9ce6da" font-weight="600" text-anchor="end">macOS</text>
+<path d="M256 257H1142" stroke="#356170" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="256" y="288" font-size="22" fill="#9ff2dc" font-weight="700" text-anchor="start">Window + voice</text>
+<text x="256" y="318" font-size="19" fill="#eefbff" font-weight="500" text-anchor="start">SCStream · PCM audio</text>
+<text x="560" y="288" font-size="22" fill="#9ff2dc" font-weight="700" text-anchor="start">Tool dispatch</text>
+<text x="560" y="318" font-size="19" fill="#eefbff" font-weight="500" text-anchor="start">Pi Agent Core</text>
+<path d="M535 274v42" stroke="#477182" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="864" y="288" font-size="22" fill="#9ff2dc" font-weight="700" text-anchor="start">Native actions</text>
+<text x="864" y="318" font-size="19" fill="#eefbff" font-weight="500" text-anchor="start">Plugins · verification</text>
+<path d="M839 274v42" stroke="#477182" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M389 188v18" stroke="#007f77" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M700 188v18" stroke="#007f77" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1011 188v18" stroke="#007f77" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M389 338v70M1011 418v-70" stroke="#1746c5" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M382 406l7 9 7-9M1004 351l7-9 7 9" stroke="#1746c5" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="303" y="376" font-size="18" fill="#1746c5" font-weight="600" text-anchor="middle">Media</text>
+<text x="303" y="398" font-size="18" fill="#1746c5" font-weight="600" text-anchor="middle">+ results</text>
+<text x="1095" y="376" font-size="18" fill="#1746c5" font-weight="600" text-anchor="middle">Voice</text>
+<text x="1095" y="398" font-size="18" fill="#1746c5" font-weight="600" text-anchor="middle">+ tool calls</text>
+<text x="700" y="373" font-size="21" fill="#1746c5" font-weight="600" text-anchor="middle">WebRTC   ↔   LAN gateway   ↔   Realtime API</text>
+<text x="700" y="399" font-size="17" fill="#475f83" font-weight="500" text-anchor="middle">H.264 video  ·  PCM  ·  Tool events</text>
+<text x="40" y="442" font-size="16" fill="#1746c5" font-weight="700" text-anchor="start">03</text>
+<path d="M71 436h30" stroke="#1746c5" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="471" font-size="22" fill="#10234a" font-weight="700" text-anchor="start">Model</text>
+<text x="40" y="497" font-size="22" fill="#10234a" font-weight="700" text-anchor="start">inference</text>
+<rect x="230" y="418" width="940" height="96" fill="url(#brand)" rx="14" stroke="none"/>
+<text x="258" y="458" font-size="31" fill="#ffffff" font-weight="700" text-anchor="start">MiniCPM-o 5.5</text>
+<text x="258" y="491" font-size="21" fill="#d9e9ff" font-weight="500" text-anchor="start">FlagOS real-time inference service</text>
+<path d="M714 463v6" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M722 463v6" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M730 463v6" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M738 462v8" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M746 461v10" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M754 461v10" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M762 462v8" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M770 463v6" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M778 462v8" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M786 458v16" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M794 453v26" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M802 451v30" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M810 455v22" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M818 460v12" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M826 463v6" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M834 459v14" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M842 450v32" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M850 441v50" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M858 440v52" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M866 448v36" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M874 458v16" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M882 463v6" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M890 457v18" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M898 444v44" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M906 434v64" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M914 435v62" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M922 446v40" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M930 458v16" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M938 463v6" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M946 457v18" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M954 445v42" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M962 438v56" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M970 440v52" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M978 450v32" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M986 460v12" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M994 463v6" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1002 459v14" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1010 453v26" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1018 449v34" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1026 452v28" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1034 457v18" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1042 462v8" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1050 463v6" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1058 462v8" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1066 460v12" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1074 460v12" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1082 461v10" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1090 462v8" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1098 463v6" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1106 463v6" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1114 463v6" stroke="#b8e3ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="553" font-size="16" fill="#1746c5" font-weight="700" text-anchor="start">04</text>
+<path d="M71 547h30" stroke="#1746c5" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="582" font-size="22" fill="#10234a" font-weight="700" text-anchor="start">Framework</text>
+<text x="40" y="608" font-size="22" fill="#10234a" font-weight="700" text-anchor="start">adapters</text>
+<rect x="230" y="535" width="940" height="130" fill="#e4ecff" rx="14" stroke="none"/>
+<path d="M700 514v10M389 524H1011M389 524v11M700 524v11M1011 524v11M389 665v10H1011V665M700 665v10M545 675v11M1006 675v11" stroke="#81a2e6" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="389" y="572" font-size="23" fill="#475f83" font-weight="600" text-anchor="middle">PyTorch</text>
+<rect x="245" y="589" width="288" height="57" fill="#ffffff" rx="9" stroke="#bdcff6"/>
+<text x="389" y="626" font-size="24" fill="#1746c5" font-weight="700" text-anchor="middle">Torch-FL</text>
+<text x="700" y="572" font-size="23" fill="#475f83" font-weight="600" text-anchor="middle">vLLM</text>
+<rect x="556" y="589" width="288" height="57" fill="#ffffff" rx="9" stroke="#bdcff6"/>
+<text x="700" y="626" font-size="24" fill="#1746c5" font-weight="700" text-anchor="middle">vllm-plugin-FL</text>
+<text x="1011" y="572" font-size="23" fill="#475f83" font-weight="600" text-anchor="middle">SGLang</text>
+<rect x="867" y="589" width="288" height="57" fill="#ffffff" rx="9" stroke="#bdcff6"/>
+<text x="1011" y="626" font-size="24" fill="#1746c5" font-weight="700" text-anchor="middle">sglang-plugin-FL</text>
+<text x="40" y="720" font-size="16" fill="#1746c5" font-weight="700" text-anchor="start">05</text>
+<path d="M71 714h30" stroke="#1746c5" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="749" font-size="22" fill="#10234a" font-weight="700" text-anchor="start">FlagOS core</text>
+<text x="40" y="775" font-size="22" fill="#10234a" font-weight="700" text-anchor="start">libraries</text>
+<rect x="230" y="686" width="940" height="161" fill="#e4ecff" rx="14" stroke="none"/>
+<rect x="246" y="700" width="597" height="60" fill="#ffffff" rx="9" stroke="none"/>
+<rect x="246" y="772" width="597" height="60" fill="#ffffff" rx="9" stroke="none"/>
+<rect x="857" y="700" width="297" height="132" fill="#ffffff" rx="9" stroke="none"/>
+<text x="267" y="738" font-size="24" fill="#1746c5" font-weight="700" text-anchor="start">FlagGems</text>
+<text x="445" y="737" font-size="20" fill="#475f83" font-weight="500" text-anchor="start">Triton operator library</text>
+<text x="267" y="810" font-size="24" fill="#1746c5" font-weight="700" text-anchor="start">FlagTree</text>
+<text x="445" y="809" font-size="20" fill="#475f83" font-weight="500" text-anchor="start">Multi-backend compiler</text>
+<path d="M545 760v12" stroke="#81a2e6" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1006" y="756" font-size="25" fill="#1746c5" font-weight="700" text-anchor="middle">FlagCX</text>
+<text x="1006" y="790" font-size="19" fill="#475f83" font-weight="500" text-anchor="middle">Collective communication</text>
+<text x="40" y="889" font-size="16" fill="#1746c5" font-weight="700" text-anchor="start">06</text>
+<path d="M71 883h30" stroke="#1746c5" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="918" font-size="22" fill="#10234a" font-weight="700" text-anchor="start">Hardware</text>
+<rect x="230" y="869" width="940" height="65" fill="#142b53" rx="13" stroke="none"/>
+<path transform="translate(254 886)" d="M4 4h24v24H4zM10 10h12v12H10zM9 0v4m7-4v4m7-4v4M9 28v4m7-4v4m7-4v4M0 9h4m-4 7h4m-4 7h4M28 9h4m-4 7h4m-4 7h4" stroke="#a8cdff" stroke-width="2.3" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="308" y="910" font-size="24" fill="#ffffff" font-weight="600" text-anchor="start">Heterogeneous AI accelerators</text>
+<text x="1142" y="909" font-size="20" fill="#c5dcff" font-weight="500" text-anchor="end">Test platform  ·  NVIDIA H100</text>
+<path d="M545 847v22" stroke="#81a2e6" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1006 847v22" stroke="#81a2e6" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</g></svg>

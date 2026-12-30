@@ -68,7 +68,9 @@ On success, the new directory contains `Deck.key`, `Deck.pptx`, `result.json` an
 
 ## The FlagOS stack
 
-[![FlagOS stack for FlagDive. The macOS harness sends voice, window video and tool results through the LAN gateway. MiniCPM-o 5.5 returns tool calls and speech.](docs/assets/architecture.svg)](docs/assets/architecture.svg)
+[![FlagDive on FlagOS, from macOS apps and the agent harness through MiniCPM-o 5.5 inference, framework adapters and core libraries to AI accelerators.](docs/assets/architecture.svg)](docs/assets/architecture.svg)
+
+The diagram shows the [FlagOS architecture](https://docs.flagos.io/en/latest/overview.html) for desktop agents. Torch-FL, vllm-plugin-FL and sglang-plugin-FL are framework-specific integration options. The core libraries provide operators (FlagGems), compilation (FlagTree) and collective communication (FlagCX).
 
 - **Foundation model inference.** MiniCPM-o 5.5 processes speech and window frames together. The video track targets 10 FPS. The gateway samples decoded frames against the audio clock and sends them in one-second groups.
 - **Agent harness.** [FlagDive](FlagDive/solo/) owns session timing, window checks, cancellation and verification. [Pi Agent Core](FlagDive/pi/runtime.mjs) validates and dispatches the model's tool calls without starting a second model loop.

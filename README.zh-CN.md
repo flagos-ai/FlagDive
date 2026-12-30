@@ -32,7 +32,9 @@
 
 ## FlagOS 软件栈
 
-[![FlagDive 的 FlagOS 软件栈。Mac 上的智能体执行框架通过内网网关发送语音、窗口画面和工具结果，MiniCPM-o 5.5 返回工具调用和语音。](docs/assets/architecture.zh-CN.svg)](docs/assets/architecture.zh-CN.svg)
+[![FlagDive 六层架构，涵盖 macOS 应用、智能体执行框架、MiniCPM-o 5.5 推理服务、框架适配插件、FlagOS 核心库与异构 AI 芯片。](docs/assets/architecture.zh-CN.svg)](docs/assets/architecture.zh-CN.svg)
+
+图中展示了面向桌面智能体的 [FlagOS 架构](https://docs.flagos.io/zh-cn/latest/overview.html)。可按所用框架选择 Torch-FL、vllm-plugin-FL 或 sglang-plugin-FL。底层由 FlagGems 提供算子，FlagTree 负责编译，FlagCX 负责集合通信。
 
 FlagDive Harness 负责会话时序、权限检查、打断与结果核验。Pi Agent Core 只校验和分发模型发出的工具调用。Keynote 与桌面插件分别提供适用于当前任务的原生操作。
 
