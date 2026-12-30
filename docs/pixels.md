@@ -77,3 +77,5 @@ Pixel runs emit local `wire` records with a wall clock in milliseconds, session,
 - A delivered call followed by `argument.rejected` failed local argument decoding. A Pi or native refusal has its own separate evidence.
 - After `conversation.item.done`, check later unit, frame, response and tool events. An acknowledged result and further speech do not establish another requested action.
 - To distinguish generation from parsing, compare only the matching tool block and parser outcome, including incomplete or aborted blocks across units. A missing raw record is inconclusive. Never convert unstructured text into input or execute a recovered malformed call.
+
+For traces with `wire` records, scoring requires a single opened and closed session, matching ordered delivery and acknowledgment IDs and no protocol or argument errors. `single_session` and `wire_aligned` are unknown for older traces. The summary omits raw identifiers. Check `server_errors`, `local_argument_errors`, `frames_after_ack` and `response_ends_after_ack` alongside application outcomes.

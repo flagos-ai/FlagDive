@@ -126,3 +126,27 @@ class PixelScoreTests(unittest.TestCase):
         result,=module["summarize"]([a,b,c])
         self.assertEqual(result["verified_without_finish"],2)
         self.assertEqual(result["verified_on_disk"],2)
+
+    def test_wire_ids_are_checked_but_not_exported(self):
+        def wire(kind, **fields):
+            return dict(type="wire",kind=kind,ms=1,session_id="private-id",**fields)
+        trace=[wire("session.created")]
+        for e in self.events:
+            if e["type"]=="tool_call":
+                trace.append(wire("response.function_call_arguments.done",call_id=e["id"]))
+            if e["type"]=="tool.applied":
+                trace.append(wire("conversation.item.done",call_id=e["id"]))
+            trace.append(e)
+        trace.insert(-2,wire("session.closed"))
+        self.events=trace
+        row=self.score()
+        self.assertTrue(row["verified"] and row["wire_aligned"])
+        self.assertNotIn("private-id",json.dumps(row))
+        trace[-3]["session_id"]="another"
+        self.assertFalse(self.score()["verified"])
+        trace[-3]["session_id"]="private-id"
+        trace.insert(-3,wire("response.function_call_arguments.done",call_id="missing"))
+        self.assertFalse(self.score()["verified"])
+        trace[-4]=wire("error",error_code="invalid_function_call")
+        self.assertEqual(self.score()["server_errors"],["invalid_function_call"])
+        self.assertFalse(self.score()["verified"])

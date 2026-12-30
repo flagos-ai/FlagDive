@@ -70,6 +70,25 @@ def score(path):
         ack_order = {e["id"]:e["_order"] for e in types["tool.applied"]}
         reply_order = {e["id"]:e["_order"] for e in types["tool_result"]}
         call_order = {e["id"]:e["_order"] for e in types["tool_call"]}
+        # New traces carry protocol evidence. Never expose session or event
+        # identifiers in the summary or combine calls across connections.
+        wire = types["wire"]
+        opened_sessions = [e for e in wire if e["kind"]=="session.created"]
+        deliveries = [e for e in wire if e["kind"]=="response.function_call_arguments.done"]
+        receipts = [e for e in wire if e["kind"]=="conversation.item.done" and e.get("call_id")]
+        single_session = (len(opened_sessions)==1 and bool(wire[0].get("session_id"))
+                          and wire[0]["kind"]=="session.created" and wire[-1]["kind"]=="session.closed"
+                          and all(e.get("session_id")==wire[0]["session_id"] for e in wire)) if wire else None
+        aligned = (single_session and [e.get("call_id") for e in deliveries]==list(call_order)
+                   and [e.get("call_id") for e in receipts]==list(ack_order)
+                   and all(e["_order"]<call_order[e["call_id"]] for e in deliveries)
+                   and all(reply_order[e["call_id"]]<e["_order"]<ack_order[e["call_id"]] for e in receipts))
+        row.update(single_session=single_session, wire_aligned=aligned,
+                   server_calls=len(deliveries) if wire else None,
+                   server_errors=[e.get("error_code") for e in wire if e["kind"] in ("session.error","error")],
+                   local_argument_errors=len(types["argument.rejected"]),
+                   frames_after_ack=sum(e["type"]=="frame" and e["app"]!="Mask" for e in following),
+                   response_ends_after_ack=sum(e["type"]=="wire" and e["kind"]=="response.done" for e in following))
         submitted = {s["id"]:s for s in types["input.submit"]}
         ax_returns = sum("elements" in e["result"] for e in feedback)
         sent = types["input.sent"]
@@ -123,6 +142,7 @@ def score(path):
                     and group in ("B","C") and trial["task"]==judge["task"]
                     and (group!="C" or (not types["ax.observe"] and not ax_returns and
                                         all(c["name"]!="observe" for c in calls)))
+                    and (not wire or aligned) and not row["server_errors"] and not row["local_argument_errors"]
                     and not late and not stale and not unconfirmed and len(actions)==len(calls)
                     and len(feedback)==len(calls)==len(types["tool.applied"])
                     and set(actions)==set(applied)==set(reply_order)
