@@ -195,3 +195,10 @@ grants and action checks, and cannot be combined with a decision service.
 Compare it separately from regular B+ and either ranked arm.
 
 See the [private GPU worker setup and measured comparison](decision-comparison.md) for tested configurations and per-trial outcomes.
+
+The runner handles SIGINT, SIGTERM and a per-trial `stop` file from fixture
+setup through disk observation. It allows an already requested window to
+appear for identification, then skips the remaining setup if stopped.
+Interruption does not grant permission to save or discard changes. Check
+`cleanup.json` before continuing. SIGKILL, a crash or a system shutdown
+can still leave windows for manual inspection.

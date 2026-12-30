@@ -46,10 +46,12 @@ async function main(){
   if(task==='three')fs.writeFileSync(page,'<!doctype html><meta charset=utf-8><title>'+title+
     '</title><p style="margin:180px 0 0 340px;font-size:28px">'+label+'</p>');
   const grants=[];
-  async function open(kind){
+  async function open(kind,signal){
+    signal.throwIfAborted();
     const t=targets[kind];
     execFileSync('/usr/bin/open',['-b',t.app,t.path],{timeout:6000});
     for(let i=0;i<10;i++){
+      // Once Launch Services accepts an open, let its window appear for safe teardown.
       await wait(270);
       try{
         const g=JSON.parse(execFileSync(binary,['--bind-pixels',kind,kind==='page'?title:path.basename(t.path)],
@@ -59,20 +61,19 @@ async function main(){
     }
     throw Error('Cannot bind isolated '+kind+' window');
   }
-  try{
-    await runTrial();
-  }finally{
+  await require('./trial-lifetime.cjs').withTrialCleanup(runTrial,()=>{
     // Only these newly created paths. Never save or close the application.
     const {status,stdout}=require('node:child_process').spawnSync(teardown,[root,tag,file],
       {encoding:'utf8',timeout:15000});
     fs.writeFileSync(path.join(root,'cleanup.json'),JSON.stringify({ok:status===0,summary:stdout?.trim()}));
     if(status!==0)throw Error('Could not verify window cleanup. Stop before opening the next fixture.');
-  }
-  async function runTrial(){
-  const draftGrant=await open('draft');
+  },()=>fs.existsSync(path.join(root,'stop')));
+  async function runTrial(signal){
+  const draftGrant=await open('draft',signal);
   if(task==='excerpt')grants.push({kind:'source',pid:draftGrant.pid,titleHash:digest(file)});
-  if(task==='three')await open('page');
-  await open('finder');
+  if(task==='three')await open('page',signal);
+  await open('finder',signal);
+  signal.throwIfAborted();
   fs.writeFileSync(manifest,JSON.stringify(grants),{flag:'wx'});
   const start=performance.now();
   const clock=()=>Math.round(performance.now()-start);
@@ -82,10 +83,6 @@ async function main(){
     if(type==='input.sent'&&data.name==='type')firstWrite??=ms;
     fs.appendFileSync(path.join(root,'events.jsonl'),JSON.stringify({type,...data,ms})+'\n');
   };
-  const controller=new AbortController();
-  const stop=()=>controller.abort();
-  const timer=setInterval(()=>{if(fs.existsSync(path.join(root,'stop')))stop()},60);
-  process.once('SIGINT',stop);
   let result,serial=0;
   async function read(kind){
     const observer=await createComputer({root,targets:{[kind]:targets[kind]}});
@@ -94,7 +91,7 @@ async function main(){
     if(!r.front)throw Error('Background');
     return r;
   }
-  try{
+  {
     note('trial',{task,group,ranker,direct,wav_sha256:digest(audio)});
     const observe=group==='B'?async kind=>{
       const row=await read(kind);
@@ -107,31 +104,33 @@ async function main(){
       ...(grants.some(g=>g.kind==='page')?{safari:granted('page')}:{}),
       textedit:{...granted('draft'),write:true,initial:''}
     }}:undefined;
-    result=await runPixels({manifest,observe,scoped,recover,wav:audio,note,signal:controller.signal});
-  }finally{clearInterval(timer);process.off('SIGINT',stop)}
+    result=await runPixels({manifest,observe,scoped,recover,wav:audio,note,signal});
+  }
+  signal.throwIfAborted();
   // No judge values are returned to any model, even on failure.
   const expected=task==='file'?file:task==='three'?file+' '+label:code;
   let value,blocked=false;
   try{value=(await read('draft')).text}catch{blocked=true}
   const judge={group,task,matched:value===expected,blocked,empty:value==='',expected,actual:value,
-    verified:value===expected&&result.stats.errors===0&&!controller.signal.aborted};
+    verified:value===expected&&result.stats.errors===0&&!signal.aborted};
   note('judge',judge);console.log(JSON.stringify({...result,...judge}));
   // TextEdit can defer autosave until it loses focus. Measure both states
   // after disconnection and the independent foreground read, in every arm.
-  if(auditDisk&&!controller.signal.aborted){
+  if(auditDisk&&!signal.aborted){
     const matches=()=>fs.readFileSync(draft).equals(Buffer.from(expected));
     const record={before:matches(),blur:!blocked,ms:Math.round(performance.now()-start)};
     if(!blocked)execFileSync('/usr/bin/open',['-b',targets.finder.app,folder],{timeout:6000});
-    await wait(1500);
+    await wait(1500,null,{signal});
     record.after=matches();
     // Preserve the historical score. Add a second metric with the same
     // deadline relative to the posted input regardless of controller stop.
     if(judge.verified&&!blocked){
-      record.write=await observePersistence({posted:firstWrite,clock,read:matches,signal:controller.signal});
+      record.write=await observePersistence({posted:firstWrite,clock,read:matches,signal});
     }
     // Freeze the disk outcome before any close can cause an autosave.
-    while(firstWrite!=null&&!controller.signal.aborted&&clock()-firstWrite<60000&&
-        fs.readFileSync(draft).length===0)await wait(250);
+    while(firstWrite!=null&&!signal.aborted&&clock()-firstWrite<60000&&
+        fs.readFileSync(draft).length===0)await wait(250,null,{signal});
+    signal.throwIfAborted();
     record.beforeClose={exact:matches(),ms:clock()};
     fs.writeFileSync(path.join(root,'disk.json'),JSON.stringify(record),{flag:'wx'});
     if(!record.after)process.exitCode=1;
