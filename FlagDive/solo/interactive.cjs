@@ -2,12 +2,13 @@
 const {setTimeout:delay}=require('node:timers/promises');
 const {Realtime,model}=require('./realtime.cjs');
 const {Receipts}=require('./receipts.cjs');
-const {ProgressWatch}=require('./turns.cjs');
+const {ProgressWatch,ReplyTail}=require('./turns.cjs');
 
 // A new generation gets a new function-call channel. Keep audio on a bounded
 // FIFO while connecting. Never replay audio already delivered to the model.
 function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
-  let slot,frame,accepted=-1,units=0,busy,receipt,deadline,failed,errors=0,queued;
+  let slot,frame,accepted=-1,units=0,busy,receipt,failed,errors=0,queued;
+  const tail=new ReplyTail();
   const write=(type,data)=>note(type,{...data,generation:gen});
   const runtime=pi.createRuntime({plugins:[plugin],note:write});
   const watch=new ProgressWatch();
@@ -67,7 +68,7 @@ function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
       const left=origin+i*20-performance.now();
       if(left>0)await delay(left);
       if(voice.state!=='ready')return;
-      if(i%50===0&&((receipt&&performance.now()>deadline)||i>=4400))break;
+      if(i%50===0&&(tail.expired(performance.now())||i>=4400))break;
       if(i%5===0)voice.sample();
       const chunk=source(i);
       if(!voice.input(chunk))return;
@@ -136,15 +137,19 @@ function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
     }
     if(type==='failure')failed=data.message;
     if(type==='tool.applied'&&data.id===host.exported){
-      receipt=data.id;deadline=performance.now()+1200;
+      receipt=data.id;
+      tail.start(performance.now(),host.playbackEnabled);
     }
+    if(receipt&&type==='text'&&data.text?.trim())tail.bump(performance.now());
     if(type==='ready'){
       host.ready();
       pump().catch(e=>voice.close(e.message));
     }
   }
   const voice=new Realtime({scope:plugin.scope,tools:runtime.declarations,hz:10,emit,onCall,
-    onAudio:delta=>{if(!signal.aborted)play(delta,gen)},
+    onAudio:delta=>{
+      if(!signal.aborted&&play(delta,gen)===true&&receipt)tail.bump(performance.now());
+    },
     transport:()=>host.link.open({gen,note:telemetry,
       shown:f=>{frame=f}}),
     onClose:async stats=>{

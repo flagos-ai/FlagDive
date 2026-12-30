@@ -62,6 +62,7 @@ async function main(){
   let lastVoice=0,sentVoice=0,requiredUnit=0;
   const host={
     pages:[],preview:{active:false},
+    playbackEnabled:!!(opt.play||opt.mic),
     link:new TurnLink({driver,note}),
     referenced:()=>!!transcript()&&!!opt.wav,
     ended:()=>!!opt.wav&&tick*640>=clips[nextClip?1:0].length,
@@ -171,12 +172,14 @@ async function main(){
       },
       play(delta,generation){
         if(!io||finished||generation!==turns.id||!delta||!hasSpeech||gate.listening)return;
-        if(!playing&&!Buffer.from(delta,'base64').some((b,i)=>i%2&&(b>1&&b<254)))return;
+        const audible=Buffer.from(delta,'base64').some((b,i)=>i%2&&(b>1&&b<254));
+        if(!playing&&!audible)return;
         if(!playing){
           playing=true;note('playback',{bytes:Buffer.byteLength(delta,'base64')});
           host.arm();
         }
         io.send({play:delta,generation});
+        return audible;
       },
       done:turn=>closeTurn(turn).catch(e=>{stop(e.message,true);result.resolve({})})});
   }

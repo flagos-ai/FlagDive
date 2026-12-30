@@ -90,4 +90,17 @@ class ProgressWatch {
     }
   }
 }
-module.exports={SpeechGate,Generations,ProgressWatch};
+// Realtime produces speech in one-second units, including silent packets.
+// After export, wait for the spoken confirmation to finish. The tool gate
+// remains closed and the reply cannot extend the task indefinitely.
+class ReplyTail {
+  start(now,enabled){
+    this.limit=enabled?now+14000:undefined;
+    this.until=now+(enabled?2600:1200);
+  }
+  bump(now){
+    if(this.limit!==undefined)this.until=Math.min(this.limit,Math.max(this.until,now+1800));
+  }
+  expired(now){return this.until!==undefined&&now>=this.until}
+}
+module.exports={SpeechGate,Generations,ProgressWatch,ReplyTail};
