@@ -1,0 +1,123 @@
+'use strict';
+const {execFile}=require('node:child_process');
+const path=require('node:path');
+const {randomUUID}=require('node:crypto');
+const {Receipts}=require('../../solo/receipts.cjs');
+const {Generations}=require('../../solo/turns.cjs');
+const {TaskState}=require('../../solo/task-state.cjs');
+
+function nativeAX(root,request,signal){
+  return new Promise((resolve,reject)=>{
+    const binary=path.resolve(__dirname,'../../../.build/Accessibility');
+    const child=execFile(binary,[root],{signal,timeout:4500,maxBuffer:256*1024},(error,out)=>{
+      let row;
+      try{row=JSON.parse(out)}catch{return reject(Error('Accessibility helper unavailable'))}
+      if(error||!row.ok)return reject(Error('AX '+(row.error||'unavailable')));
+      resolve(row);
+    });
+    child.stdin.on('error',()=>{});
+    child.stdin.end(JSON.stringify(request));
+  });
+}
+
+// The host grants named, local fixtures only. The model cannot request a path,
+// a bundle ID, a process ID, a shortcut, or a click outside the observed tree.
+async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner}){
+  const {createRuntime}=await import('../../pi/runtime.mjs');
+  const grants=new Map(Object.entries(structuredClone(targets)));
+  if(!path.isAbsolute(root)||!grants.size)throw Error('Missing workspace');
+  for(const [name,target] of grants){
+    if(!/^[a-z][a-z0-9_-]{0,35}$/.test(name)||!path.isAbsolute(target.path)||
+       !path.resolve(target.path).startsWith(path.resolve(root)+path.sep))throw Error('Invalid target');
+  }
+  const names=[...grants.keys()];
+  const args={target:{type:'string',enum:names},id:{type:'string'},text:{type:'string'}};
+  const tools=[];
+  function add(name,description,keys){
+    tools.push({name,description,parameters:{type:'object',additionalProperties:false,
+      properties:Object.fromEntries(keys.map(k=>[k,args[k]])),required:keys}});
+  }
+  add('focus','切换到获准的目标窗口并观察控件。',['target']);
+  add('observe','读取指定窗口可见的控件和文本。',['target']);
+  add('readback','再次读取目标，核验操作结果。',['target']);
+  if([...grants.values()].some(g=>g.click))add('click','点击上次观察中可操作的控件。',['target','id']);
+  if([...grants.values()].some(g=>g.write))add('type','将指定可编辑文本框的内容替换为新文字。',['target','id','text']);
+  if(planner)tools.push(structuredClone(planner.declaration));
+  const runtime=createRuntime({plugins:[{id:'computer',label:'Computer',tools:()=>tools}],note});
+  const turns=new Generations(),seen=new Map(),ids=new Set();
+  let active,uncertain=false;
+  async function call(action,target,extra,signal){
+    const {app,path:file}=grants.get(target);
+    signal.throwIfAborted();
+    const row=await invoke(root,{app,path:file,action,...extra},signal);
+    signal.throwIfAborted();
+    if(!row.ok||row.app!==app||row.path!==file||!row.pid||!row.window||!Array.isArray(row.elements)||
+       (extra.pid&&(row.pid!==extra.pid||row.window!==extra.window)))throw Error('AX target changed');
+    return row;
+  }
+  function remember(target,row){
+    seen.set(target,{pid:row.pid,window:row.window,elements:structuredClone(row.elements)});
+    // Omit native identifiers and host paths from the model-facing receipt.
+    return {target,front:row.front,elements:row.elements,text:row.text};
+  }
+  async function apply(name,data,signal){
+    if(name==='request_plan'){
+      if(!planner||planner.requests||uncertain||Object.keys(data).length!==1||
+        !['complex','blocked'].includes(data.reason))throw Error('Planning unavailable');
+      return {reason:data.reason};
+    }
+    const {target,id,text}=data,grant=grants.get(target);
+    if(!grant)throw Error('Target unavailable');
+    if(name==='focus'||name==='observe'||name==='readback'){
+      if(name==='focus')seen.clear();
+      const row=await call(name,target,{},signal);
+      if(name==='focus'&&!row.front)throw Error('Focus failed');
+      return remember(target,row);
+    }
+    if(uncertain)throw Error('Takeover required after an unverified change');
+    const prior=seen.get(target),node=prior?.elements.find(e=>e.id===id);
+    if(!node||!(name==='type'?grant.write&&node.editable&&text.length<=4096:grant.click&&node.pressable))
+      throw Error('Element unavailable or not permitted');
+    const {pid,window}=prior;
+    const generation=turns.id;
+    let mark,confirmed;
+    const driver={app:grant.app,windowId:window,mark:()=>mark,check:async()=>{
+      const row=await call('observe',target,{pid,window},signal);
+      if(!row.front||!row.elements.some(e=>e.id===id&&e.role===node.role&&e.text===node.text))
+        throw Error('Focus or element changed');
+      mark={id:randomUUID(),captured:performance.now(),app:grant.app,source:'AX'};
+      return {window_id:window};
+    }};
+    const task=active=new TaskState({turns,plan:[{kind:name,target,id}]});
+    const queue=new Receipts({driver,note,guard:()=>signal.throwIfAborted()});
+    queue.generation=generation;
+    seen.clear();
+    try{
+      await task.run({generation,index:0,queue,execute:async()=>{
+        uncertain=true;
+        await call(name,target,{pid,window,id,text},signal);
+      },verify:async()=>{
+        confirmed=await call('readback',target,{pid,window},signal);
+        if(!confirmed.front)return false;
+        return name==='type'?confirmed.text===text:
+          confirmed.elements.some(e=>e.id===id&&(e.focused||e.selected));
+      }});
+      uncertain=false;
+      return remember(target,confirmed);
+    }finally{active=null}
+  }
+  return {
+    declarations:runtime.declarations,
+    takeover(){seen.clear();if(active)active.takeover();else turns.next('takeover')},
+    get generation(){return turns.id},
+    get signal(){return turns.current.signal},
+    dispatch({id,name,args,model,generation}){
+      turns.guard(generation);
+      if(!id||ids.has(id))throw Error('Duplicate operation');
+      ids.add(id);
+      const signal=turns.current.signal;
+      return runtime.dispatch({id,name,args,model,signal,execute:v=>apply(name,v,signal)});
+    }
+  };
+}
+module.exports={createComputer};

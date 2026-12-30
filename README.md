@@ -1,6 +1,6 @@
 <h1 align="center">FlagDive</h1>
 
-<p align="center"><strong>A real-time desktop agent for macOS, built on FlagOS from foundation model inference to the agent harness.</strong></p>
+<p align="center"><strong>An open-source, privately deployable computer use agent for real-time speech, vision and native desktop actions.</strong></p>
 
 <p align="center">
   <a href="https://github.com/flagos-ai/FlagDive/actions/workflows/checks.yml"><img alt="Offline checks" src="https://github.com/flagos-ai/FlagDive/actions/workflows/checks.yml/badge.svg?branch=main"></a>
@@ -13,7 +13,9 @@
   English · <a href="README.zh-CN.md">简体中文</a> · <a href="#quick-start">Quick start</a> · <a href="#the-flagos-stack">Architecture</a> · <a href="#what-we-measured">Results</a> · <a href="docs/english.md">Setup guide</a>
 </p>
 
-Ask FlagDive to make a presentation in Keynote. Watch the slides appear in the app, interrupt to change a title, then open the saved deck and keep editing.
+FlagDive operates existing macOS applications. The current experiments cover moving data between windows, editing documents and interrupting an ongoing task. Keynote is a regression test for multi-step work. The [roadmap](docs/roadmap.md) prioritizes reusable cross-application controls.
+
+The default baseline uses MiniCPM-o alone. [Optional local planning](docs/local-planning.md) requires a verified private MiniMax M4 deployment. The adapter has only been tested offline.
 
 **FlagOS provides the software stack for both inference and agent execution.** In our deployment, MiniCPM-o 5.5 interprets speech and a live window stream on a private network. The FlagDive harness on the Mac checks tool calls, operates native apps and verifies the result against the saved file.
 
@@ -24,6 +26,7 @@ Ask FlagDive to make a presentation in Keynote. Watch the slides appear in the a
 
 | Task | What happens on the Mac | Evidence |
 | --- | --- | --- |
+| [Cross-app control](docs/computer.md) | Inspect a Finder folder, read an optional local Safari page, and type into a new TextEdit document. | The offline check uses scripted Pi calls. The separate LAN test uses model-selected tools and a neutral video track. |
 | [Create a deck](docs/keynote.md) | MiniCPM-o chooses layouts and writes slide text. Keynote creates native objects, saves the original and exports PowerPoint. | Reopen the `.key` file and compare editable PPTX text with the model's request. |
 | [Interrupt an edit](docs/live.md) | A floating voice bar shows audio activity and partial transcription. A new instruction can pause pending writes and revise the current title or body. | Check the changed field, unchanged text and any writes after cancellation. |
 | [Move data between apps](docs/benchmarks.md) | Read a table in Preview or calculate a result in Calculator, then save it in a disposable TextEdit document. | An independent observer checks the file on disk. |

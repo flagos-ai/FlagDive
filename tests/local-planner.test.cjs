@@ -1,0 +1,131 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {createLocalPlanner}=require('../FlagDive/solo/local-planner.cjs');
+const {createComputer}=require('../FlagDive/plugins/computer/index.cjs');
+const env={FLAGDIVE_M4_LOCAL_VERIFIED:'1',FLAGDIVE_M4_ORIGIN:'https://10.0.0.4:8843'};
+const first={name:'focus',target:'src'};
+const response=(steps=[first])=>({model:'MiniMax-M4',choices:[{finish_reason:'stop',message:{content:JSON.stringify(steps)}}]});
+async function fixture(request,enabled=true){
+  const notes=[],log=[];
+  const note=(type,data)=>notes.push({type,...data});
+  const planner=enabled?createLocalPlanner({env,request,note}):undefined;
+  const pc=await createComputer({root:'/lab',targets:{src:{path:'/lab/private.txt',app:'reader'}},note,planner,
+    async invoke(root,r){
+      log.push(r.action);
+      return {app:r.app,path:r.path,ok:true,pid:4,window:'7',front:true,text:'secret',elements:[]};
+    }});
+  const signal=new AbortController().signal;
+  const ask=reason=>planner.consult({pc,generation:0,signal,reason,brief:'find source',
+    history:[{name:'observe',target:'src',ok:false,text:'secret',path:'/lab/private.txt'}]});
+  return {pc,ask,notes,log,planner};
+}
+test('no network capability by default, no implicit old proxy or public endpoint',async()=>{
+  const {pc}=await fixture(null,false);
+  assert.equal(pc.declarations.some(t=>t.name==='request_plan'),false);
+  assert.throws(()=>createLocalPlanner({env:{FLAGDIVE_M4_ORIGIN:env.FLAGDIVE_M4_ORIGIN}}));
+  for(const origin of ['https://api.minimax.io:443','https://127.0.0.1:46335','https://1.1.1.1:8080',
+    'https://10.1.2.3:2345/path','http://10.1.2.3:8080','https://10.2.3.4:65536'])
+    assert.throws(()=>createLocalPlanner({env:{...env,FLAGDIVE_M4_ORIGIN:origin}}));
+});
+test('one bounded planning call, sanitized state, only first observation through Pi',async()=>{
+  let sent;
+  const {pc,ask,notes,log,planner}=await fixture(async(address,body)=>{
+    sent=JSON.stringify(body);
+    return response([first,{name:'observe',target:'src'}]);
+  });
+  assert.equal(pc.declarations.some(t=>t.name==='request_plan'),true);
+  await assert.rejects(ask('normal'));
+  assert.equal(planner.requests,0);
+  assert.equal((await ask('blocked')).remaining.length,1);
+  assert.doesNotMatch(sent,/private|secret|image|video|audio/);
+  assert.deepEqual(log,['focus']);
+  assert.ok(notes.some(n=>n.type==='pi.dispatch'&&n.name==='focus'));
+  await assert.rejects(ask('complex'));
+  assert.equal(planner.requests,1);
+});
+test('malformed plans, unknown targets and remote writes never reach the native executor',async()=>{
+  for(const invalid of [[{name:'type',target:'src'}],[{...first,target:'unknown'}],[first,first],
+    [{...first,text:'injected'}],[],[first,{name:'click',target:'src'}]]){
+    const {ask,log}=await fixture(async()=>response(invalid));
+    await assert.rejects(ask('complex'));
+    assert.deepEqual(log,[]);
+  }
+});
+test('takeover aborts an in-flight planner and invalidates even late successful responses',async()=>{
+  const pending=Promise.withResolvers();
+  let observed;
+  const {pc,ask,log}=await fixture(async(_,body,signal)=>{observed=signal;return pending.promise});
+  const waiting=ask('blocked');
+  pc.takeover();
+  assert.equal(observed.aborted,true);
+  pending.resolve(response());
+  await assert.rejects(waiting);
+  assert.deepEqual(log,[]);
+});
+
+const {EventEmitter}=require('node:events');
+const {runComputer}=require('../FlagDive/plugins/computer/session.cjs');
+const {model}=require('../FlagDive/solo/realtime.cjs');
+function silentTestWave(){
+  const buffer=Buffer.alloc(32044);
+  buffer.write('RIFF');buffer.writeUInt32LE(32036,4);buffer.write('WAVEfmt ',8);
+  buffer.writeUInt32LE(16,16);buffer.writeUInt16LE(1,20);buffer.writeUInt16LE(1,22);
+  buffer.writeUInt32LE(16000,24);buffer.writeUInt32LE(32000,28);
+  buffer.writeUInt16LE(2,32);buffer.writeUInt16LE(16,34);
+  buffer.write('data',36);buffer.writeUInt32LE(32000,40);
+  return buffer;
+}
+function wire(){
+  const ws=new EventEmitter();
+  const packets=[];
+  const emit=e=>ws.emit('message',Buffer.from(JSON.stringify(e)),false);
+  Object.assign(ws,{readyState:1,bufferedAmount:0,terminate(){},
+    send(line){packets.push(JSON.parse(line))}});
+  function configure(){
+    emit({type:'session.created',session:{model}});
+    const {tools}=packets[0].session;
+    const format={max_stack_frames:60,max_frames_per_unit:10,max_bytes:524288,types:['image/jpeg']};
+    emit({type:'session.updated',session:{model,tools,audio:{input:{format:{rate:16000}},
+      output:{format:{rate:24000}}},sglang:{granted:{native_full_duplex:true,native_unit_ms:1000,input_image_format:format}}}});
+    return tools;
+  }
+  function call(id,name,args){emit({type:'response.function_call_arguments.done',call_id:id,name,arguments:JSON.stringify(args)})}
+  function unit(n){emit({type:'sglang.unit.done',sglang:{media_time:{t_start_ms:n*1000,duration_ms:1000}}})}
+  return {ws,packets,call,unit,configure};
+}
+test('real-time call waits for the final unit and can only consult the opt-in planner once',async t=>{
+  const {pc,planner,log}=await fixture(async()=>response());
+  const stop=new AbortController(),w=wire(),outputs=[];
+  const done=runComputer({pc,planner,signal:stop.signal,brief:'Read source',wav:silentTestWave(),
+    targets:{src:'source'},transport:()=>w.ws,note(type,data){if(type==='tool_result')outputs.push(data)}});
+  t.after(()=>stop.abort());
+  const tools=w.configure();
+  assert.ok(tools.some(x=>x.name==='request_plan'));
+  assert.ok(tools.every(x=>!x.parameters.properties.target?.enum));
+  w.call('p','request_plan',{reason:'blocked'});
+  w.unit(0);
+  await new Promise(resolve=>setTimeout(resolve,30));
+  assert.equal(planner.requests,0);
+  w.unit(1);
+  for(let i=0;i<30&&!outputs.length;i++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(outputs[0].result.target,'src');
+  assert.deepEqual(log,['focus']);
+  w.call('p2','request_plan',{reason:'complex'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(outputs[1].result.ok,false);
+  assert.equal(planner.requests,1);
+  stop.abort();
+  await assert.rejects(done,/No verified/);
+});
+test('an early focus is dropped on takeover, with no access to planner in solo mode',async()=>{
+  const {pc,log}=await fixture(null,false);
+  const stop=new AbortController(),w=wire();
+  const done=runComputer({pc,signal:stop.signal,brief:'Read source',wav:silentTestWave(),
+    targets:{src:'source'},transport:()=>w.ws,note(){}});
+  assert.equal(w.configure().some(x=>x.name==='request_plan'),false);
+  w.call('early','focus',{target:'src'});
+  stop.abort();
+  await assert.rejects(done,/No verified/);
+  assert.deepEqual(log,[]);
+});

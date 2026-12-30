@@ -1,6 +1,6 @@
 <h1 align="center">FlagDive</h1>
 
-<p align="center"><strong>面向 macOS 的实时桌面智能体。从基础模型推理服务到智能体执行框架（Agent Harness），整个软件栈都基于 FlagOS。</strong></p>
+<p align="center"><strong>开源、可私有部署的实时多模态电脑操作智能体</strong></p>
 
 <p align="center">
   <a href="https://github.com/flagos-ai/FlagDive/actions/workflows/checks.yml"><img alt="离线检查" src="https://github.com/flagos-ai/FlagDive/actions/workflows/checks.yml/badge.svg?branch=main"></a>
@@ -13,7 +13,9 @@
   <a href="README.md">English</a> · 简体中文 · <a href="#快速开始">快速开始</a> · <a href="docs/setup.md">搭建与运行</a> · <a href="docs/architecture.md">架构</a> · <a href="docs/benchmarks.md">测量方法</a>
 </p>
 
-用语音让 FlagDive 在 Keynote 里做一份演示文稿。你可以看着幻灯片逐页生成，插话修改当前页标题，再打开原稿继续编辑。
+FlagDive 直接操作现有的 macOS 软件。当前实验覆盖跨窗口传递信息、编辑文稿和中途改口。Keynote 用于回归测试复杂的多步任务，下一阶段优先完善[通用跨应用操作](docs/roadmap.md)。
+
+默认只用 MiniCPM-o。可选的[全本地双模型规划](docs/local-planning.md)需要单独核实 MiniMax M4 私有部署，目前仅完成接口离线验证。
 
 **FlagOS 同时支撑模型推理和智能体执行。** 内网的 MiniCPM-o 5.5 结合语音和实时窗口画面决定下一步操作。Mac 上的 FlagDive Harness 校验工具调用、操作原生应用，并根据实际保存的文件检查结果。
 
@@ -23,6 +25,7 @@
 
 | 入口 | 已验证的能力 | 使用条件 |
 | --- | --- | --- |
+| [跨应用控制](docs/computer.md) | 观察访达文件夹，可选读取 Safari 本地网页，向文本编辑输入并回读 | 离线检查使用脚本指定的 Pi 调用。内网测试单独评估模型自主调用，视频轨只传中性画面 |
 | 离线检查 | 校验音视频时钟、工具约束、硬编和解码 | 单元测试可单独运行。硬编测试需要 Apple 芯片 Mac |
 | WebRTC 连通测试 | 向网关发送 5 秒中性画面和静音，检查 50 帧确认 | 需要内网网关及兼容的 Realtime 服务，不开麦、不采集桌面 |
 | [Keynote 实验](docs/keynote.md) | 实时共享新文稿窗口，模型提交多页内容，本机通过 Keynote 原生接口逐页编辑、保存、导出并核验 | 已在中文 Keynote 16 上验证。使用任务录音，可选同文文字稿。关闭 M4 |

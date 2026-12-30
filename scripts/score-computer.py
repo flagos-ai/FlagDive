@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Score smoke-computer run directories without starting the apps or model.
+
+The input event starts the media clock. streamRTC schedules WAV sample zero
+after 1000 ms of silence. Speech offsets are estimates on that clock, not
+microphone timestamps. AX readback does not establish disk persistence.
+"""
+import argparse
+from collections import Counter, defaultdict
+import json
+from pathlib import Path
+import re
+from statistics import mean
+
+UNKNOWN = "unknown"
+MODEL = "MiniCPM-o-5_5"
+
+
+def counter_delta(path):
+    # Legacy bridge totals are interval observations, not per-run attribution.
+    values = []
+    for suffix in (".before", ".after"):
+        try:
+            text = path.with_name(path.name + suffix).read_text().strip()
+        except OSError:
+            return UNKNOWN
+        match = re.fullmatch(r"M4\s+(\d+)\s+\d+\s+0", text)
+        if not match:
+            return UNKNOWN
+        values.append(int(match[1]))
+    return values[1] - values[0] if values[1] >= values[0] else UNKNOWN
+
+
+def fixture(path, browser):
+    folder = path / "Inbox"
+    if folder.is_symlink() or not folder.is_dir():
+        return {}
+    files = [p for p in folder.iterdir() if not p.name.startswith(".")]
+    if len(files) != 1 or files[0].is_symlink() or not files[0].is_file():
+        return {}
+    expected = {"inbox": files[0].name}
+    if browser:
+        page = path / "Source.html"
+        if page.is_symlink() or not page.is_file():
+            return {}
+        labels = re.findall(r"<p>([^<>]+)</p>", page.read_text())
+        if len(labels) != 1:
+            return {}
+        expected["page"] = labels[0]
+    return expected
+
+
+def outcome(events, row, path):
+    by_type = defaultdict(list)
+    for event in events:
+        by_type[event["type"]].append(event)
+    def last(kind):
+        return (by_type[kind] or [{}])[-1]
+
+    start, result, done = last("input"), last("result"), last("computer.done")
+    is_model = bool(start or done or by_type["tool_call"] or result.get("model"))
+    replay = not is_model and result.get("model", UNKNOWN) is None
+    browser = (path / "Source.html").is_file() or result.get("browser") is True
+    group = result.get("group", done.get("group", start.get("group", "solo" if start.get("m4") is False else UNKNOWN)))
+    if not isinstance(group, str):
+        raise ValueError("invalid experiment group")
+    row.update(mode="model" if is_model else "scripted" if replay else UNKNOWN,
+               group=group if is_model else "offline" if replay else UNKNOWN,
+               task="finder-safari-textedit" if browser else "finder-textedit",
+               model=start.get("model", result.get("model")), elapsed_ms=events[-1]["ms"])
+    count = result.get("plannerRequests", done.get("plannerRequests"))
+    if type(count) is int and count >= 0:
+        row.update(m4_requests=count, m4_evidence="plannerRequests")
+    elif group == "local-m4":
+        # A legacy bridge cannot measure requests sent directly to a planner.
+        row.update(m4_requests=UNKNOWN, m4_evidence=UNKNOWN)
+    plugins = {e["plugin"] for e in by_type["pi.dispatch"]}
+    # Dispatch logs establish use, not installation outside this session.
+    row.update(plugins=sorted(plugins), app_plugin_used=bool(plugins - {"computer"}) if plugins else UNKNOWN,
+               app_plugin_installed=UNKNOWN, rejected_actions=len(by_type["computer.rejected"]))
+
+    expected = fixture(path, browser)
+    text = " ".join(expected.values())
+    # TextEdit may autosave after the session closes. This separate, later
+    # sample cannot substitute for the in-session verification or time a save.
+    draft = path / "Draft.txt"
+    row["disk_match_at_scoring"] = UNKNOWN
+    if expected and not draft.is_symlink() and draft.is_file():
+        row["disk_match_at_scoring"] = (draft.stat().st_size == len(text.encode("utf-8"))
+                                        and draft.read_bytes() == text.encode("utf-8"))
+    observed, calls, replies = set(), {}, {}
+    write_ok = False
+    recovered = False
+    failed = False
+    dispatched = {e["id"]: e["name"] for e in by_type["pi.dispatch"] if e["plugin"] == "computer"}
+    for e in events:
+        if e["type"] == "tool_call":
+            if e["id"] in calls:
+                raise ValueError("duplicate call")
+            calls[e["id"]] = e
+        elif e["type"] == "tool_result" and e["id"] in calls:
+            if e["id"] in replies:
+                raise ValueError("duplicate receipt")
+            replies[e["id"]] = e
+            call, reply = calls[e["id"]], e["result"]
+            if reply.get("ok") is not True:
+                failed = True
+                continue
+            if failed:
+                recovered = True
+            target = reply.get("target")
+            values = [v.get("text") for v in reply.get("elements", [])]
+            if target in expected and expected[target] in values and dispatched.get(e["id"]) == call["name"]:
+                observed.add(target)
+            if call["name"] == "type" and target == "draft":
+                write_ok = (bool(expected) and observed == set(expected)
+                            and dispatched.get(e["id"]) == "type" and call["args"].get("target") == target
+                            and call["args"].get("text") == text and text in values
+                            and reply.get("front") is True)
+
+    successes = [e for e in replies.values() if e["result"].get("ok") is True]
+    row.update(calls=len(calls), failed_calls=len(replies)-len(successes),
+               unanswered_calls=len(calls)-len(replies), successful_calls=len(successes),
+               observed_sources=sorted(observed))
+    if start:
+        t0 = start["ms"]
+        row.update(input_ms=t0, scheduled_speech_ms=t0+1000)
+        for label, e in (("first_call", next(iter(calls.values()), None)),
+                         ("first_receipt", next(iter(successes), None)), ("result", result)):
+            if e:
+                elapsed = e["ms"]-t0
+                row["input_to_"+label+"_ms"] = elapsed
+                row["speech_to_"+label+"_ms"] = elapsed-1000
+                row["end_to_"+label+"_ms"] = round(elapsed-1000-start["duration_ms"], 2)
+
+    writes = [e for e in by_type["action"] if e.get("kind") == "type" and e["state"] == "verified"]
+    read = last("receipt")
+    row["ax_readback"] = bool(len(writes) == 1 and read.get("name") == "readback"
+                              and read.get("target") == "draft" and read.get("front") is True
+                              and writes[0]["ms"] <= read["ms"] <= result.get("ms", -1))
+    valid = (result.get("verified") is True and result.get("source") == "AX"
+             and result.get("harness") == "pi" and plugins == {"computer"}
+             and result.get("browser") is browser and row["ax_readback"] and bool(expected))
+    if replay:
+        valid = valid and result.get("text") == text
+    else:
+        valid = (valid and write_ok and start.get("model") == result.get("model") == MODEL
+                 and done.get("completed") is True and done["stats"]["errors"] == 0)
+    finish = row["finish_reason"] = last("computer.finish").get("reason")
+    reason = last("failure").get("message") or result.get("reason") or ""
+    if re.search("timeout|timed out|超时", reason, re.I):
+        status = "timeout"
+    elif reason == "stopped":
+        status = "stopped"
+    elif reason:
+        status = "failed"
+    elif finish in ("no_progress", "deadline", "call_limit"):
+        reason = finish
+        status = "timeout" if finish == "deadline" else finish
+    elif valid:
+        status = "verified"
+    elif not finish and done.get("completed") is False and done["stats"].get("errors") == 0:
+        # Before explicit timeout reasons, clean incomplete drains were caused
+        # by the call cap, the no-progress deadline or the hard time limit.
+        status = "call_limit" if done.get("calls", 0) >= 12 else "timeout"
+        reason = "inferred from incomplete drain"
+    else:
+        status = "failed" if result or done else "incomplete"
+    row.update(status=status, reason=reason or None,
+               self_recovered=recovered and status == "verified" and row["m4_requests"] == 0,
+               recovered_after_error=recovered and status == "verified")
+
+
+def score(path):
+    path = Path(path)
+    row = dict(trial=path.name, status="incomplete", mode=UNKNOWN, group=UNKNOWN,
+               task=UNKNOWN, m4_requests=UNKNOWN, m4_evidence=UNKNOWN)
+    try:
+        delta = counter_delta(path)
+        if delta != UNKNOWN:
+            row.update(m4_requests=delta, bridge_delta=delta, m4_evidence="bridge_interval")
+        with (path / "events.jsonl").open() as log:
+            events = [json.loads(line) for line in log if line.strip()]
+        outcome(events, row, path)
+    except (OSError, ValueError, TypeError, IndexError, KeyError, AttributeError) as exc:
+        row.update(status="incomplete", reason=type(exc).__name__)
+    return row
+
+
+def summary(rows):
+    def aggregate(items):
+        statuses = Counter(r["status"] for r in items)
+        verified = statuses["verified"]
+        timings = {}
+        for field in ("input_to_first_call_ms", "input_to_first_receipt_ms", "speech_to_first_call_ms",
+                      "speech_to_first_receipt_ms", "end_to_first_call_ms", "end_to_first_receipt_ms",
+                      "end_to_result_ms"):
+            values = [r[field] for r in items if field in r
+                      and (field != "end_to_result_ms" or r["status"] == "verified")]
+            timings[field] = dict(samples=len(values), mean=round(mean(values), 2) if values else None)
+        counts = [r["m4_requests"] for r in items if r["m4_requests"] != UNKNOWN]
+        totals = {field: sum(r.get(field, 0) for r in items)
+                  for field in ("calls", "failed_calls", "unanswered_calls", "rejected_actions",
+                                "self_recovered", "recovered_after_error", "ax_readback")}
+        return dict(trials=len(items), statuses=statuses, verified=verified,
+                    success_rate=verified/len(items), timings=timings, **totals,
+                    disk_matches=sum(r.get("disk_match_at_scoring") is True for r in items),
+                    m4_requests=sum(counts) if len(counts) == len(items) else UNKNOWN,
+                    m4_unknown=len(items)-len(counts),
+                    delegated_trials=sum(n > 0 for n in counts))
+    groups = defaultdict(list)
+    for r in rows:
+        groups[(r["mode"], r["group"], r["task"])].append(r)
+    return dict(trials=len(rows), statuses=Counter(r["status"] for r in rows),
+                groups=[dict(mode=m, group=g, task=t, **aggregate(items)) for (m,g,t), items in groups.items()])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("trials", nargs="+", type=Path)
+    rows = [score(path) for path in parser.parse_args().trials]
+    print(json.dumps(dict(summary=summary(rows), rows=rows), indent=2, ensure_ascii=False))
