@@ -32,16 +32,7 @@
 
 ## FlagOS 软件栈
 
-```mermaid
-flowchart LR
-  A[受控的 Mac 窗口] --> B[ScreenCaptureKit · SCStream]
-  B --> C[VideoToolbox · H.264]
-  C -->|WebRTC 视频轨| D[内网网关]
-  E[原速语音与工具回执] <-->|WebRTC 数据通道| D
-  D <-->|Realtime WebSocket| F[FlagOS 推理服务 · MiniCPM-o 5.5]
-  F -.工具调用经网关返回.-> G[FlagOS Agent Harness · Pi 校验与原生执行]
-  G --> A
-```
+[![FlagDive 的 FlagOS 软件栈。Mac 上的智能体执行框架通过内网网关发送语音、窗口画面和工具结果，MiniCPM-o 5.5 返回工具调用和语音。](docs/assets/architecture.zh-CN.svg)](docs/assets/architecture.zh-CN.svg)
 
 FlagDive Harness 负责会话时序、权限检查、打断与结果核验。Pi Agent Core 只校验和分发模型发出的工具调用。Keynote 与桌面插件分别提供适用于当前任务的原生操作。
 

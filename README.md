@@ -68,20 +68,7 @@ On success, the new directory contains `Deck.key`, `Deck.pptx`, `result.json` an
 
 ## The FlagOS stack
 
-```mermaid
-flowchart LR
-  subgraph Mac["Mac · FlagOS agent harness"]
-    W["Shared app window"] --> C["ScreenCaptureKit + VideoToolbox"]
-    P["Pi Agent Core"] --> T["Native app plugins"]
-    T --> W
-    T --> V["Readback and file checks"]
-  end
-  C -->|WebRTC H.264| G["LAN gateway"]
-  A["Voice input"] -->|PCM| G
-  G <-->|Realtime WebSocket| M["FlagOS inference service · MiniCPM-o 5.5"]
-  G -->|Tool calls| P
-  V -->|Tool results| G
-```
+[![FlagOS stack for FlagDive. The macOS harness sends voice, window video and tool results through the LAN gateway. MiniCPM-o 5.5 returns tool calls and speech.](docs/assets/architecture.svg)](docs/assets/architecture.svg)
 
 - **Foundation model inference.** MiniCPM-o 5.5 processes speech and window frames together. The video track targets 10 FPS. The gateway samples decoded frames against the audio clock and sends them in one-second groups.
 - **Agent harness.** [FlagDive](FlagDive/solo/) owns session timing, window checks, cancellation and verification. [Pi Agent Core](FlagDive/pi/runtime.mjs) validates and dispatches the model's tool calls without starting a second model loop.

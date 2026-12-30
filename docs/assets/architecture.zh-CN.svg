@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="526" viewBox="0 0 1000 526" role="img" aria-labelledby="title desc">
+<title id="title">FlagOS 上的 FlagDive</title>
+<desc id="desc">Mac 将语音、目标窗口和执行结果通过内网网关送入 MiniCPM-o 5.5，接收模型的工具调用，在本机校验、执行并核对结果。</desc>
+<defs>
+  <linearGradient id="model" x2="1" y2="0"><stop stop-color="#16294c"/><stop offset="1" stop-color="#15203b"/></linearGradient>
+  <linearGradient id="signal"><stop stop-color="#486fcc"/><stop offset=".5" stop-color="#9edfff"/><stop offset="1" stop-color="#6b87f8"/></linearGradient>
+  <linearGradient id="mac" x2="1" y2=".3"><stop stop-color="#103137"/><stop offset="1" stop-color="#10242e"/></linearGradient>
+</defs>
+<rect width="1000" height="526" rx="22" fill="#0a1220"/>
+<g font-family="Arial, PingFang SC, sans-serif">
+  <rect x="24" y="24" width="952" height="134" rx="16" fill="url(#model)" stroke="#354f81"/>
+  <g transform="translate(56 65)" stroke="#9fc9ff" fill="none" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="6" y="6" width="40" height="40" rx="8"/><rect x="17" y="17" width="18" height="18" rx="3"/>
+    <path d="M16 0v6m10-6v6m10-6v6M16 46v6m10-6v6m10-6v6M0 16h6m-6 10h6m-6 10h6M46 16h6m-6 10h6m-6 10h6"/>
+  </g>
+  <text x="136" y="79" font-size="20" fill="#a5c9ff" font-weight="600" text-anchor="start">FlagOS  /  基础模型推理服务</text>
+  <text x="136" y="122" font-size="36" fill="#f5f9ff" font-weight="700" text-anchor="start">MiniCPM-o 5.5</text>
+  <path d="M628 88v6 M635 88v6 M642 87v8 M649 87v8 M656 86v10 M663 87v8 M670 88v6 M677 85v12 M684 79v24 M691 77v28 M698 81v20 M705 87v8 M712 86v10 M719 76v30 M726 66v50 M733 67v48 M740 79v24 M747 88v6 M754 82v18 M761 67v48 M768 58v66 M775 66v50 M782 82v18 M789 88v6 M796 78v26 M803 65v52 M810 63v56 M817 74v34 M824 86v10 M831 87v8 M838 79v24 M845 73v36 M852 76v30 M859 83v16 M866 88v6 M873 87v8 M880 84v14 M887 84v14 M894 86v10 M901 88v6 M908 88v6 M915 88v6 M922 88v6" stroke="url(#signal)" stroke-width="4" stroke-linecap="round"/>
+  <path d="M76 312V172" stroke="#82b9ff" stroke-width="3"/>
+  <path d="M68 177l8-15 8 15Z" fill="#82b9ff"/>
+  <path d="M924 158V298" stroke="#51dbc0" stroke-width="3"/>
+  <path d="M916 293l8 15 8-15Z" fill="#51dbc0"/>
+  <text x="105" y="226" font-size="21" fill="#accfff" font-weight="600" text-anchor="start">语音与窗口视频</text>
+  <text x="105" y="254" font-size="18" fill="#b6c5dd" font-weight="500" text-anchor="start">工具执行结果</text>
+  <rect x="359" y="191" width="282" height="88" rx="14" fill="#152031" stroke="#3a4a61"/>
+  <text x="500" y="226" font-size="21" fill="#f1f5fc" font-weight="600" text-anchor="middle">内网网关</text>
+  <text x="500" y="254" font-size="17" fill="#bbcce4" font-weight="400" text-anchor="middle">WebRTC  ↔  Realtime WS</text>
+  <text x="895" y="226" font-size="21" fill="#70e6cb" font-weight="600" text-anchor="end">模型工具调用</text>
+  <text x="895" y="254" font-size="18" fill="#b6c5dd" font-weight="500" text-anchor="end">语音回复</text>
+  <rect x="24" y="312" width="952" height="190" rx="16" fill="url(#mac)" stroke="#245659"/>
+  <text x="56" y="359" font-size="26" fill="#71e5cc" font-weight="700" text-anchor="start">FlagOS  /  智能体执行框架</text>
+  <text x="943" y="359" font-size="20" fill="#b7dcd9" font-weight="500" text-anchor="end">FlagDive  ·  macOS</text>
+  <path d="M56 380H944M352 403V474M650 403V474" fill="none" stroke="#32515a"/>
+  <g fill="none" stroke="#71e5cc" stroke-linejoin="round" stroke-linecap="round" stroke-width="2.2">
+    <rect x="57" y="407" width="26" height="18" rx="3"/><path d="M70 425v5m-7 0h14"/>
+    <path d="M397 405l12 5v7q0 9-12 15-12-6-12-15v-7Z M392 417l4 4 7-8"/>
+    <path d="M681 408h24v20h-24Z M681 414h24m-18 7 4 3 8-7"/>
+  </g>
+  <text x="96" y="427" font-size="22" fill="#f1fcfb" font-weight="600" text-anchor="start">音视频采集</text>
+  <text x="56" y="464" font-size="18" fill="#bbd5d9" font-weight="400" text-anchor="start">ScreenCaptureKit · H.264</text>
+  <text x="423" y="427" font-size="22" fill="#f1fcfb" font-weight="600" text-anchor="start">校验与调度</text>
+  <text x="385" y="464" font-size="18" fill="#bbd5d9" font-weight="400" text-anchor="start">Pi Agent Core</text>
+  <text x="719" y="427" font-size="22" fill="#f1fcfb" font-weight="600" text-anchor="start">执行与核验</text>
+  <text x="681" y="464" font-size="18" fill="#bbd5d9" font-weight="400" text-anchor="start">原生应用插件</text>
+</g>
+</svg>
