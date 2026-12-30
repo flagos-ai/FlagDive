@@ -10,7 +10,7 @@ function ensure(ok,message){if(!ok)throw Error(message)}
 class Realtime {
  constructor({tools,emit,onCall,onClose,onCancel,onAudio,hz=1,transport,scope='desktop'}){
    const allowed=scope==='desktop'?actions:scope==='presentation'?presentation:
-     scope==='live-presentation'?['edit_keynote']:null;
+     scope==='live-presentation'?[...presentation,'edit_keynote']:null;
    ensure(allowed&&(transport?[1,5,10]:[1,5]).includes(hz)&&Array.isArray(tools)&&tools.every(t=>allowed.includes(t.name)),'invalid policy');
    this.argumentLimit=scope==='desktop'?512:12000;
    Object.assign(this,{tools,emit,onCall,onClose,onCancel,onAudio,hz,transport});

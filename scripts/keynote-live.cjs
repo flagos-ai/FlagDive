@@ -33,7 +33,7 @@ async function main(){
   const {values:opt}=parseArgs({options:{
     out:{type:'string'},mic:{type:'boolean'},wav:{type:'string'},interrupt:{type:'string'},
     at:{type:'string',default:'edit.readback'},play:{type:'boolean'},snapshots:{type:'boolean'},
-    reopen:{type:'boolean'},fullscreen:{type:'boolean'}
+    reopen:{type:'boolean'},fullscreen:{type:'boolean'},compose:{type:'boolean'}
   }});
   if(!opt.out||Boolean(opt.mic)===Boolean(opt.wav)||opt.mic&&opt.interrupt||
     !['edit.readback','playback','edit.request'].includes(opt.at))
@@ -136,7 +136,8 @@ async function main(){
   function begin(){
     const gen=turns.id;
     note('turn.start',{generation:gen,pages:host.pages.length});
-    const plugin={...live.livePlugin(host.pages),...live};
+    const plugin={...live.livePlugin(host.pages,{compose:!!opt.compose&&!gen}),...live};
+    note('tools',{declarations:plugin.tools()});
     current=session({host,plugin,pi,gen,signal:turns.current.signal,driver,note,
       source:()=>pending.shift()||Buffer.alloc(640),
       play(delta,generation){
@@ -167,7 +168,7 @@ async function main(){
   }
   let interval,deadline;
   try{
-    note('input',{model,harness:'pi',m4:false,mic:!!opt.mic,
+    note('input',{model,harness:'pi',m4:false,mic:!!opt.mic,compose:!!opt.compose,
       clips:clips.map(b=>({duration_ms:b.length/32,pcm_sha256:createHash('sha256').update(b).digest('hex')}))});
     note('window',await driver.prepare(opt.fullscreen));
     bar=child('VoiceBar',[],line=>{

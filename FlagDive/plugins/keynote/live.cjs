@@ -2,17 +2,25 @@
 const {parseSlides}=require('./slides.cjs');
 const base=require('./index.cjs');
 
-function livePlugin(pages=[]){
+function livePlugin(pages=[],{compose=false}={}){
   const prior=pages.length?'已中断旧操作。当前是第'+pages.length+'页，当前页的已有文字为'+
     JSON.stringify({title:pages.at(-1).title,body:pages.at(-1).body})+'。不要重建已有页面。':'当前是新文稿。';
-  return {...base,scope:'live-presentation',tools:()=>[{
+  const edit={
     name:'edit_keynote',
     description:prior+'按用户最新语音立刻调用，勿口述。新增时每页写成 数字|实际标题|正文，多页一次提交，用分号分隔各页，正文内不用分号。数字版式选1封面、2聚焦、3并列、4流程、5强调、6收尾。只改当前页用 标题|新文字 或 正文|新文字，仅提交变动的字段。需要保存和导出时在末尾加 ;导出。禁止重复写入。',
     parameters:{type:'object',properties:{action:{type:'string',description:'一条或多条操作，分号分隔。单独导出填 导出。'}},required:['action']}
-  }]};
+  };
+  // Reuse the batch declaration for new decks. A resumed edit must never
+  // be able to resubmit the original deck, even after a lost tool receipt.
+  const tools=compose&&!pages.length?base.tools(''):[edit];
+  return {...base,scope:'live-presentation',tools:()=>tools};
 }
 
 function parseEdit(name,args){
+  if(name==='write_and_export_pptx'){
+    const pages=base.parse(name,args);
+    return {edits:pages.map(page=>({kind:'insert',page})),exportFile:true,batch:true};
+  }
   const raw=args?.action;
   if(name!=='edit_keynote'||Object.keys(args||{}).length!==1||typeof raw!=='string'||raw.length>3200||
     /end of listen|<\||[\u0000-\u0009\u000b\u000c\u000e-\u001f]/iu.test(raw))throw Error('无效的讲演操作');
@@ -36,6 +44,7 @@ function parseEdit(name,args){
 // for the current turn. Only native function calls provide replacement data.
 function permit(edit,limits,pages){
   const {edits,exportFile}=edit;
+  if(edit.batch&&pages.length)throw Error('仅空白文稿可整份创建');
   if(limits.field&&edits.some(e=>e.kind!=='replace'||limits.field!==e.key))throw Error('只允许修改指定的文本框');
   if(limits.field&&!edits.length&&!limits.replaced)throw Error('请先完成当前页的修改');
   if(exportFile&&!limits.export)throw Error('尚未确认导出');

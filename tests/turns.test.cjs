@@ -3,7 +3,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {SpeechGate,Generations}=require('../FlagDive/solo/turns.cjs');
 const {Receipts}=require('../FlagDive/solo/receipts.cjs');
-const {parseEdit,permit,perform}=require('../FlagDive/plugins/keynote/live.cjs');
+const {livePlugin,parseEdit,permit,perform}=require('../FlagDive/plugins/keynote/live.cjs');
 
 // One 20 ms, 16 kHz, mono PCM16 packet, generated in memory.
 const silence=Buffer.alloc(640),tone=Buffer.alloc(640);
@@ -15,6 +15,22 @@ function listen(text){
   gate.hypothesis(text,500);
   return gate.limits;
 }
+
+test('a batch requires export consent and is withdrawn on a resumed document',async()=>{
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const start=createRuntime({plugins:[livePlugin([],{compose:true})]});
+  const resume=createRuntime({plugins:[livePlugin([page()],{compose:true})]});
+  const name='write_and_export_pptx',args={slides:'1|X|Y;2|Q|Z'};
+  assert.deepEqual(start.declarations.map(t=>t.name),[name]);
+  assert.deepEqual(livePlugin().tools().map(t=>t.name),['edit_keynote']);
+  assert.deepEqual(resume.declarations.map(t=>t.name),['edit_keynote']);
+  const plan=parseEdit(name,args);
+  assert.equal(plan.edits.length,2);
+  assert.throws(()=>permit(plan,listen('先别导出'),[]));
+  assert.throws(()=>permit(plan,listen('请导出'),[page()]));
+  permit(plan,listen('请导出'),[]);
+  await assert.rejects(resume.dispatch({name,args}),/disabled/);
+});
 
 test('armed speech requires two consecutive hot packets and pauses once at the onset',()=>{
   const pauses=[];
