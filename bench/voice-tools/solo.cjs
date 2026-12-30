@@ -10,6 +10,7 @@ const {Duplex}=require('../../SkyCPM/duplex.cjs');
 const {Realtime}=require('../../SkyCPM/solo/realtime.cjs');
 const {streamNative}=require('../../SkyCPM/solo/native-stream.cjs');
 const {RTCTransport,streamRTC}=require('../../SkyCPM/rtc/transport.cjs');
+const {DocumentTask}=require('../../SkyCPM/solo/task.cjs');
 const {quickTools,QuickActions,EarlyFocus}=require('../../SkyCPM/solo/early.cjs');
 const {guardedTools,GuardedActions,Reminder,statusPCM}=require('../../SkyCPM/solo/guarded.cjs');
 const {tableTools,TableActions}=require('../../SkyCPM/solo/table.cjs');
@@ -53,10 +54,16 @@ const camera=native&&!rtc?new Surface(binary,doc,image):surface;
 let closed=false,stopped=false,log,t0=performance.now(),observer,observation,actions,voice,controller,working;
 let lastReply=0,activated=false,doneTool=false,error,early;
 const clock=()=>Math.round(performance.now()-t0);
-function note(event,data={}){
+const progress=rtc&&table?new DocumentTask(d=>record('task_state',d)):null;
+function record(event,data={}){
  const msg={...data,event,ms:clock()};
  if(log!==undefined)fs.writeSync(log,JSON.stringify(msg)+'\n');
  if(!['frame','audio','vision','frame.flushed','unit.done','image.accepted','capture'].includes(event))console.log(JSON.stringify(msg));
+ return msg;
+}
+function note(event,data={}){
+ const msg=record(event,data);
+ progress?.observe(msg);
 }
 function stop(why){
  if(stopped||closed)return;
@@ -70,17 +77,19 @@ async function finish(stats){
  if(working)await working.catch(()=>{});
  await actions?.close();
  if(observer){
-   fs.writeFileSync(file('stop'),'',{flag:'wx'});
+   try{fs.writeFileSync(file('stop'),'',{flag:'wx'})}
+   catch(e){if(e.code!=='EEXIST')throw e}
    const id=setTimeout(()=>{if(observer.pid&&observer.exitCode===null)observer.kill()},4000);
    await observation;clearTimeout(id);
  }
  let end;
  try{end=proxy()}catch{error||='no proxy count'}
- const summary={...stats,stop_reason:error,model_saved:actions?.saved??false,source_intact:matches(image,original),
+ const summary={...stats,stop_reason:error,task_state:progress?.phase,task_reason:progress?.reason,
+   model_saved:actions?.saved??false,source_intact:matches(image,original),
    m4_requests:end?end[0]-before[0]:null,proxy_errors:end?end[1]-before[1]:null};
  note('finish',summary);
  if(log!==undefined)fs.closeSync(log);
- if(stats.errors||error||summary.m4_requests!==0||!summary.source_intact)process.exitCode=1;
+ if(stats.errors||error||summary.m4_requests!==0||!summary.source_intact||(progress&&progress.phase!=='complete'))process.exitCode=1;
 }
 function start(at,unix){
  t0=at;activated=true;
@@ -100,7 +109,7 @@ function focusEarly(app){
  }).finally(()=>{working=null});
 }
 function onCall(id,name,args){
- if(working||!activated||stopped||clock()>=89000||actions.saved){
+ if(working||!activated||stopped||clock()>=89000||actions.saved||(progress&&!progress.begin(id,name,clock()))){
    voice.respond(id,{ok:false,reason:actions.saved?'already_saved':'busy'});return;
  }
  const owner=controller=new AbortController();owner.id=id;
@@ -134,7 +143,7 @@ process.once('SIGINT',()=>stop('cancelled'));process.once('SIGTERM',()=>stop('ca
    onHypothesis:table?(text,end)=>actions.hypothesis(text,end):guarded?(text,end)=>actions.rowCheck.observe(text,end):undefined,
    enabled:()=>activated&&!working&&!actions.count&&!closed&&!stopped&&clock()<1000+pcm.length/32});
  actions.verifyCaret=rtc;
- actions.canWrite=()=>activated&&(!quick||early.ended)&&clock()>=1000+pcm.length/32;
+ actions.canWrite=()=>activated&&(!quick||early.ended)&&!progress?.terminal&&clock()>=1000+pcm.length/32;
  await actions.open();
  observer=spawn('/usr/bin/python3',['-B',path.join(bench,'watch.py'),dir,'--preroll','1'],{stdio:'ignore'});
  observation=new Promise(resolve=>{observer.once('close',resolve);observer.once('error',resolve)});
@@ -152,12 +161,15 @@ process.once('SIGINT',()=>stop('cancelled'));process.once('SIGTERM',()=>stop('ca
    note(type,d);
    if(table&&type==='text')actions.reply=(actions.reply+d.text).slice(-512);
    if(type==='failure')error=d.message;
-   if(type==='tool.applied'&&actions.saved)doneTool=true;
+   if(type==='tool.applied'&&actions.saved&&(!progress||progress.phase==='complete'))doneTool=true;
    if(type==='ready')play({voice,surface:camera,pcm,start,note,captureHz,shown:f=>actions.shown(f),
        onSpeech:early?(buf,last)=>early.input(buf,last):undefined,
        onSilence:guarded?(buf,elapsed)=>reminder.fill(buf,elapsed,
-         early.ended&&actions.seenSource&&!working&&!actions.written&&!actions.saved&&!stopped):undefined,
+         early.ended&&actions.seenSource&&!working&&!actions.written&&!actions.saved&&!stopped&&!progress?.terminal):undefined,
        finish:n=>{
+         if(fs.existsSync(file('stop'))){stop('cancelled');return true}
+         progress?.tick(clock(),Boolean(working));
+         if(progress?.phase==='failed'&&!working)return true;
          if(n>=90)return true;
          if(working)return false;
          return actions.saved&&doneTool&&clock()-lastReply>=2800;

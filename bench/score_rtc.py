@@ -41,7 +41,10 @@ def measure(path):
     written = next((r["ms"]-offset for r in obs if r.get("event") == "file" and r.get("text") == EXPECTED[task]), None)
     body = (path / "Bench.txt").read_text()
     verified = written is not None and body == EXPECTED[task] and end["model_saved"]
+    if "task_state" in end:
+        verified = verified and end["task_state"] == "complete"
     info = dict(run=path.name, task=task, correct=verified, error=end.get("stop_reason"),
+                task_state=end.get("task_state"), task_reason=end.get("task_reason"),
                 source_s=front/1000 if front is not None else None, m4=end["m4_requests"],
                 write_after_end_s=round((written-clip["duration_ms"])/1000, 4) if verified else None,
                 tools=[x["name"] for x in all_of("tool_call")], reminded=bool(all_of("reminder_start")))
