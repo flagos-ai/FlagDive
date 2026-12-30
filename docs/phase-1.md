@@ -180,3 +180,7 @@ C 三次切换了应用，均回到访达。一次读对了数字并申请输入
 ### #6 · Continuous 10 FPS with bounded recovery
 
 [The next 20 attempts](continuous-comparison.md) passed the exact application and disk check in 3/20 runs (two first-pass and one recovery), all on file extraction. The three-app task still has 0/10. Eight of the 20 attempts hit a server call error before the first valid action. M4 remained off. Validation continues.
+
+### #6 · Scoped controls and independent disk verification
+
+[Thirty B, B+ and C attempts](scoped-comparison.md) produced 3/10, 0/10 and 2/10 timed file matches. A separate later audit found 3/10, 6/10 and 2/10 exact files with verified drafts. On B+ every three-app attempt needed audio replay before its first tool call. The six B+ edits persisted after the timed check. Keep the issue in validation and measure from the write before comparing persistence across profiles. MiniMax M4 stayed off.
