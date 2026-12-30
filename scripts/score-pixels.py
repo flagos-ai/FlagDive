@@ -4,6 +4,7 @@ import argparse
 import hashlib
 from collections import Counter, defaultdict
 import json
+from math import ceil
 from pathlib import Path
 import re
 from statistics import mean
@@ -32,6 +33,33 @@ def expected(path, task):
     (page,) = path.glob("Web-*.html")
     (label,) = re.findall(r">(Note-\d+)</p>", page.read_text())
     return source.name+" "+label
+
+
+def fc_order(events):
+    """Each boundary commits ten slots and every reply, never a future ACK."""
+    frames = units = boundaries = 0
+    waiting = set()
+    for e in events:
+        kind = e["type"]
+        if kind == "frame":
+            if e["index"] != frames or frames // 10 != boundaries:
+                return False
+            frames += 1
+        elif kind == "tool_call":
+            waiting.add(e["id"])
+        elif kind == "tool_result":
+            if e["id"] not in waiting:
+                return False
+            waiting.remove(e["id"])
+        elif kind == "unit.done":
+            if e["index"] != units or units != boundaries or frames != (units+1)*10:
+                return False
+            units += 1
+        elif kind == "fc.boundary":
+            if waiting or e["unit"] != boundaries or units != boundaries+1 or e["accepted"] != frames:
+                return False
+            boundaries += 1
+    return bool(boundaries and not waiting and units == boundaries and frames == units*10)
 
 
 def score(path):
@@ -100,8 +128,43 @@ def score(path):
         next_post_call = next((e for e in tail if e["type"]=="tool_call"), None)
         advanced = any(e["type"]=="input.sent" and call_order[e["id"]]>first_post_ack["_order"]
                        for e in tail)
-        end = start["ms"] + 1000 + start["duration_ms"]
-        delta = lambda e: round(e["ms"]-end, 2)
+        scheduled_end = start["ms"] + 1000 + start["duration_ms"]
+        lockstep = start.get("lockstep", False)
+        end = None if lockstep else scheduled_end
+        if lockstep and types["speech.end"]:
+            # The event marks dispatch of the last 20 ms packet. Count the
+            # final samples but exclude the packet's zero padding.
+            end = types["speech.end"][0]["ms"] + start["duration_ms"] - (ceil(start["duration_ms"]/20)-1)*20
+        ordered = fc_order(events) if lockstep else None
+        def shown_before(s):
+            slot = next((f for f in reversed(frames) if f["_order"] < s["_order"]), None)
+            if not slot or slot["capture_id"] != s.get("shown_id"):
+                return False
+            seen = captures[slot["capture_id"]]
+            local = captures[s["frame_id"]]
+            return (seen.get("stamp") and seen["stamp"] == local.get("stamp") and
+                    seen["epoch"] == local["epoch"] and 0 <= s["ms"]-seen["ms"] <= 1000)
+        # A second input may have opened an unapproved window. Require a
+        # corresponding readback, a delivered frame and a consumed reply too.
+        observations = {e["id"]:e for e in types["input.observed"]}
+        def confirmed(s):
+            key = s["id"]
+            obs = observations.get(key)
+            if not obs or not s["_order"] < obs["_order"] < reply_order.get(key,-1) < ack_order.get(key,-1):
+                return False
+            scope = captures[obs["frame_id"]].get("stamp")
+            return bool(scope and any(s["_order"] < f["_order"] < ack_order[key] and f["app"] == obs["scope"] and
+                        captures[f["capture_id"]]["_order"] > s["_order"] and
+                        captures[f["capture_id"]].get("stamp") == scope for f in useful))
+        first_post = next((s for s in sent if s["id"] in applied), None)
+        second_confirmed = bool(first_post and first_post["id"]==first_post_ack["id"] and confirmed(first_post)
+                                and any(call_order[s["id"]] > first_post_ack["_order"] and confirmed(s) for s in sent))
+        row.update(lockstep=lockstep, fc_ordered=ordered, confirmed_pair=second_confirmed,
+                   speech_pause_ms=round(end-scheduled_end,2) if types["speech.end"] else None,
+                   boundary_wait_ms=sum(e["pause_ms"] for e in types["fc.boundary"]),
+                   early_calls=sum(e["reason"]=="Speaking" for e in types["input.rejected"]),
+                   repeated_clicks=sum(e["reason"]=="Repeated selection" for e in types["input.rejected"]))
+        delta = lambda e: round(e["ms"]-end, 2) if end is not None else None
         changed = next((f for f in useful if sent and f["_order"]>sent[0]["_order"] and f["app"]!="finder"), None)
         opened = any(f["app"]=="source" and any(
             actions[s["id"]]["name"]=="double_click" and submitted[s["id"]]["scope"]=="finder"
@@ -111,7 +174,8 @@ def score(path):
         stale = sum(1 for e in types["input.submit"]
                     if (e["frame_id"] not in captures or not captures[e["frame_id"]].get("stamp")
                         or captures[e["frame_id"]]["app"]!=e["scope"]
-                        or not 0<=e["ms"]-captures[e["frame_id"]]["ms"]<=500))
+                        or not 0<=e["ms"]-captures[e["frame_id"]]["ms"]<=500
+                        or (lockstep and not shown_before(e))))
         row.update(frames=len(frames), accepted=stats["accepted"], masks=len(frames)-len(useful),
                    held=sum(bool(f["held"]) for f in frames), windows=windows, opened=opened,
                    first_send_ms=delta(sent[0]) if sent else None,
@@ -131,6 +195,8 @@ def score(path):
                    finish_requested=done["done"], stop=done["stop"], planner=done["plannerRequests"],
                    failure=(types["failure"] or [{}])[-1].get("message"),
                    age_ms=round(mean(f["age_ms"] for f in useful), 2) if useful else None,
+                   rtp_rate=round(1000*(frames[-1]["received"]-frames[0]["received"])/(frames[-1]["rx_ms"]-frames[0]["rx_ms"]),3)
+                   if len(frames)>1 and "received" in frames[0] and frames[-1]["rx_ms"]>frames[0]["rx_ms"] else None,
                    rate=round(1000*(len(frames)-1)/(frames[-1]["rx_ms"]-frames[0]["rx_ms"]), 3)
                    if len(frames)>1 and frames[-1]["rx_ms"]>frames[0]["rx_ms"] else None)
         answer = expected(path, trial["task"])
@@ -142,6 +208,7 @@ def score(path):
                     and group in ("B","C") and trial["task"]==judge["task"]
                     and (group!="C" or (not types["ax.observe"] and not ax_returns and
                                         all(c["name"]!="observe" for c in calls)))
+                    and (not lockstep or (ordered and aligned and len(types["speech.end"])==1))
                     and (not wire or aligned) and not row["server_errors"] and not row["local_argument_errors"]
                     and not late and not stale and not unconfirmed and len(actions)==len(calls)
                     and len(feedback)==len(calls)==len(types["tool.applied"])
@@ -197,6 +264,7 @@ def summarize(rows):
                  input_ack=sum(bool(r.get("first_input_ack")) for r in samples),
                  continued=sum(bool(r.get("call_after_input")) for r in samples),
                  advanced=sum(bool(r.get("sent_after_input")) for r in samples),
+                 confirmed_pairs=sum(bool(r.get("confirmed_pair")) for r in samples),
                  writes=sum(r.get("writes",0) for r in samples),
                  ax_returns=sum(r.get("ax_returns",0) for r in samples),
                  bridge_delta=sum(r["bridge_delta"] for r in samples)

@@ -113,6 +113,46 @@ class PixelScoreTests(unittest.TestCase):
         self.assertFalse(none["first_input_ack"])
         self.assertFalse(none["call_after_input"])
 
+    def test_fc_boundary_requires_all_slots_and_a_sent_reply_but_not_consumption(self):
+        order = module["fc_order"]
+        unit = [dict(type="frame", index=i) for i in range(10)]
+        unit.extend([dict(type="tool_call", id="a"), dict(type="unit.done", index=0),
+                     dict(type="tool_result", id="a"), dict(type="fc.boundary", unit=0, accepted=10)])
+        self.assertTrue(order(unit))
+        self.assertFalse(order(unit[1:]))
+        self.assertFalse(order(unit[:-2]+unit[-1:]))
+        self.assertFalse(order(unit[:-2]+unit[-2:][::-1]))
+        self.assertFalse(order(unit[:-1]+[dict(type="frame", index=10), unit[-1]]))
+        self.assertFalse(order(unit+[dict(type="tool_call", id="late")]))
+
+    def test_posted_pair_requires_new_frame_and_receipt_to_count_as_confirmed(self):
+        for key, app in (("0","source"),("1","draft")):
+            i = next(i for i,e in enumerate(self.events) if e["type"]=="tool_result" and e["id"]==key)
+            frame = 10 + int(key)
+            self.events[i:i] = [
+                dict(type="capture",id=frame,stamp=app,app=app,ms=self.events[i]["ms"]),
+                dict(type="input.observed",frame_id=frame,scope=app,id=key,ms=self.events[i]["ms"]),
+                dict(type="frame",capture_id=frame,app=app,held=False,rx_ms=frame*10,age_ms=80,ms=self.events[i]["ms"])]
+        self.assertTrue(self.score()["confirmed_pair"])
+        self.events[:] = [e for e in self.events if e.get("capture_id")!=11]
+        row = self.score()
+        self.assertTrue(row["sent_after_input"])
+        self.assertFalse(row["confirmed_pair"])
+
+    def test_paced_input_accounts_for_pauses_and_requires_both_frame_sources(self):
+        self.events[2].update(lockstep=True,duration_ms=455)
+        for i, frame in enumerate(e for e in self.events if e["type"]=="frame"):
+            frame["index"] = i
+        for event in self.events[3:]:
+            event["ms"] += 1800
+        self.events.insert(3,dict(type="speech.end",ms=1800))
+        row = self.score()
+        self.assertEqual(row["speech_pause_ms"],160)
+        self.assertEqual(row["first_send_ms"],2600-1815)
+        self.assertEqual(row["stale"],3)
+        self.assertFalse(row["fc_ordered"])
+        self.assertFalse(row["verified"])
+
     def test_correct_write_without_finish_is_separate_from_session_and_disk(self):
         done=self.events[-2]
         done.update(done=False,stop="stalled")
