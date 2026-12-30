@@ -27,6 +27,7 @@ FlagDive operates existing macOS applications. The current experiments cover mov
 | Task | What happens on the Mac | Evidence |
 | --- | --- | --- |
 | [Cross-app control](docs/computer.md) | Inspect a Finder folder, read an optional local Safari page, and type into a new TextEdit document. | The offline check uses scripted Pi calls. The separate LAN test uses model-selected tools and a neutral video track. |
+| [Live window comparison](docs/pixels.md) | Test low-level pointer and keyboard actions with real window video and recorded speech, with or without AX support. | No transcript or second model. The [first trials](docs/phase-1.md) opened files but stalled before entering text. |
 | [Create a deck](docs/keynote.md) | MiniCPM-o chooses layouts and writes slide text. Keynote creates native objects, saves the original and exports PowerPoint. | Reopen the `.key` file and compare editable PPTX text with the model's request. |
 | [Interrupt an edit](docs/live.md) | A floating voice bar shows audio activity and partial transcription. A new instruction can pause pending writes and revise the current title or body. | Check the changed field, unchanged text and any writes after cancellation. |
 | [Move data between apps](docs/benchmarks.md) | Read a table in Preview or calculate a result in Calculator, then save it in a disposable TextEdit document. | An independent observer checks the file on disk. |

@@ -18,11 +18,21 @@ function declarations(hybrid){
     tool('click','单击画面，左上角为原点。',point),
     tool('double_click','双击坐标处的对象。',point),
     tool('scroll','在指定位置滚动，正数向上，负数向下。',{...point,lines:{type:'integer'}}),
-    tool('key','键盘快捷键。cmd+tab 切换应用，cmd+backtick 切换本应用窗口，cmd+a 全选，backspace 删除，cmd+z 撤销。',{key:{type:'string'}}),
+    tool('switch_app','按 Command+Tab 切到上一应用。steps 取 1 或 2，对应按一次或两次 Tab。',{steps:{type:'integer'}}),
+    tool('next_window','按 Command+反引号切换当前应用的窗口。'),
+    tool('key','按键盘快捷键，cmd+a 全选，backspace 删除，cmd+z 撤销。',{key:{type:'string'}}),
     tool('type','在当前文稿的插入点输入指定文本。',{text:{type:'string'}}),
     tool('finish','确认任务已经完成。'),
     ...(hybrid?[tool('observe','读取当前获准窗口的无障碍元素。')]:[])
   ];
+}
+function lowLevel(name,data){
+  if(name==='next_window')return {action:'key',key:'cmd+backtick'};
+  if(name==='switch_app'){
+    if(![1,2].includes(data.steps))throw Error('Unavailable shortcut');
+    return {action:'key',key:data.steps===2?'cmd+tab+tab':'cmd+tab'};
+  }
+  return {...data,action:name};
 }
 function post(manifest,command,signal){
   return new Promise((accept,reject)=>{
@@ -74,21 +84,32 @@ async function runPixels({manifest,wav,observe,signal,note}){
             if(!current()||!prior||prior.stamp!==frame.stamp)throw Error('Stale observation');
             if(name==='finish'){done=true;return {ok:true}}
             if(name==='observe')return {ok:true,elements:await observe(frame.app)};
-            if(name==='key'&&!['cmd+tab','cmd+backtick','cmd+a','backspace','cmd+z'].includes(data.key))
+            if(name==='key'&&!['cmd+a','backspace','cmd+z'].includes(data.key))
               throw Error('Unavailable shortcut');
             if(voice.samples<16000+pcm.length/2)throw Error('Speaking');
+            const command=lowLevel(name,data);
             note('input.submit',{id,name,frame_id:frame.id,serial:frame.serial,scope:frame.app});
-            await post(manifest,{...data,action:name,stamp:prior.stamp},active);
+            await post(manifest,{...command,stamp:prior.stamp},active);
             active.throwIfAborted();
             const after=performance.now();
             note('input.sent',{id,name});
             // Require a post-action slot acknowledged by the RTC receiver.
-            while(performance.now()-after<2200&&(!current()||frame.captured<after+210))
+            const switching=name==='next_window'||name==='switch_app';
+            const observed=()=>current()&&frame.captured>=after+210&&(!switching||frame.stamp!==prior.stamp);
+            while(performance.now()-after<2200&&!observed())
               await wait(20,null,{signal:active});
-            if(!current()||frame.captured<after+210)throw Error('No post-action video');
+            if(!observed())throw Error('No post-action video');
             note('input.observed',{id,name,frame_id:frame.id,scope:frame.app,serial:frame.serial,
               window_changed:prior.stamp!==frame.stamp});
-            return {ok:true,status:'操作已发出。查看新画面，立即调用下一项工具，完成后调用 finish。'};
+            const receipt={};
+            if(observe){
+              const snapshot=frame;
+              try{
+                const elements=await observe(snapshot.app);
+                if(current()&&snapshot.stamp===frame.stamp)receipt.elements=elements;
+              }catch{note('ax.unavailable',{id})}
+            }
+            return {...receipt,ok:true,status:'操作已发出。查看新画面，立即调用下一项工具，完成后调用 finish。'};
           }});
           last=units;errors=0;reply(result);
         }catch(e){
@@ -111,4 +132,4 @@ async function runPixels({manifest,wav,observe,signal,note}){
     voice.connect();
   });
 }
-module.exports={runPixels,declarations};
+module.exports={runPixels,declarations,lowLevel};

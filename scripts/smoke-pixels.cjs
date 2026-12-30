@@ -19,6 +19,7 @@ async function main(){
   if(!out||!wav||!['B','C'].includes(group)||!['file','excerpt','three'].includes(task))
     throw Error('Use --out NEW_DIR --wav FILE --group B|C --task file|excerpt|three');
   const audio=fs.readFileSync(wav);
+  require('../FlagDive/solo/presentation.cjs').wavPCM(audio);
   process.umask(0o077);fs.mkdirSync(out);
   const root=fs.realpathSync(out),tag=randomBytes(5).toString('hex');
   const draft=path.join(root,'Draft-'+tag+'.txt'),folder=path.join(root,'Inputs-'+tag);
@@ -33,7 +34,7 @@ async function main(){
   lines.splice(randomInt(3),0,'领取码：'+code);
   fs.writeFileSync(source,task==='excerpt'?lines.join('\n'):'Test fixture\n');
   if(task==='three')fs.writeFileSync(page,'<!doctype html><meta charset=utf-8><title>'+title+
-    '</title><p style="margin:180px 60px;font-size:28px">'+label+'</p>');
+    '</title><p style="margin:180px 0 0 340px;font-size:28px">'+label+'</p>');
   const grants=[];
   async function open(kind){
     const t=targets[kind];

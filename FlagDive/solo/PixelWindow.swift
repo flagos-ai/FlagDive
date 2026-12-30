@@ -5,6 +5,8 @@ import ScreenCaptureKit
 import Carbon
 import CryptoKit
 
+nonisolated(unsafe) private var interrupted:sig_atomic_t=0
+
 struct PixelWindow: Equatable {
     struct Grant: Decodable {
         let kind: String
@@ -69,13 +71,13 @@ struct PixelWindow: Equatable {
                 (grant.kind=="draft" && [" — 已编辑"," — Edited"].contains{title.hasSuffix($0) &&
                     grant.titleHash==digest(String(title.dropLast($0.count)))}))
         }
-        guard matches.count==1 else {throw GuardError.wrongDocument}
+        guard matches.count==1, matches[0].kind != "page" || (frame.width>=780 && frame.height>=480) else {throw GuardError.wrongDocument}
         return Self(kind:matches[0].kind,pid:pid,number:id,frame:frame)
     }
     // Fixed privacy margins, independent of file and target positions.
     var region:CGRect {
-        let left:CGFloat=kind=="finder" ? 170 : 0
-        let top:CGFloat=kind=="page" ? 142 : kind=="finder" ? 54 : 38
+        let left:CGFloat=kind=="finder" ? 170 : kind=="page" ? 340 : 0
+        let top:CGFloat=kind=="page" ? 142 : kind=="finder" ? 54 : 26
         return CGRect(x:frame.minX+left,y:frame.minY+top,width:frame.width-left-16,height:frame.height-top-18)
     }
     var stamp:String { Self.digest("\(pid)/\(number)/\(frame)") }
@@ -160,19 +162,33 @@ extension PixelWindow {
         let win=try front(grants)
         guard win.stamp==cmd.stamp else {throw GuardError.wrongDocument}
         guard CGPreflightPostEventAccess() else {throw GuardError.permission}
-        guard
-              !FileManager.default.fileExists(atPath:URL(fileURLWithPath:path).deletingLastPathComponent().appendingPathComponent("stop").path),
-              (SystemInputEvents().idleTime(.all) ?? 0)>0.45 else {throw GuardError.notFocused}
-        func key(_ code:CGKeyCode,_ flags:CGEventFlags=[],_ value:String?=nil,global:Bool=false) throws {
-            guard let down=CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:true),
-                  let up=CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:false) else {throw GuardError.capture}
+        let stop=URL(fileURLWithPath:path).deletingLastPathComponent().appendingPathComponent("stop")
+        func cancelled() -> Bool {interrupted != 0 || FileManager.default.fileExists(atPath:stop.path)}
+        func checkInput() throws {
+            guard !cancelled(),(SystemInputEvents().idleTime(.all) ?? 0)>0.45 else {throw GuardError.notFocused}
+        }
+        try checkInput()
+        guard let source=CGEventSource(stateID:.combinedSessionState),
+              CGEventSource.flagsState(.combinedSessionState)
+                .intersection([.maskCommand,.maskControl,.maskAlternate,.maskShift]).isEmpty
+            else {throw GuardError.notFocused}
+        // A signal can interrupt a chord. Always balance down/up and never
+        // start another key or mouse pair once cancellation is observed.
+        let previous=signal(SIGTERM,{ _ in interrupted=1 })
+        defer {signal(SIGTERM,previous)}
+        func key(_ code:CGKeyCode,_ flags:CGEventFlags=[],_ value:String?=nil) throws {
+            guard !cancelled() else {throw GuardError.changed}
+            guard let down=CGEvent(keyboardEventSource:source,virtualKey:code,keyDown:true),
+                  let up=CGEvent(keyboardEventSource:source,virtualKey:code,keyDown:false) else {throw GuardError.capture}
             for event in [down,up] {
                 event.flags=flags
                 if let value {
                     let units=Array(value.utf16)
                     event.keyboardSetUnicodeString(stringLength:units.count,unicodeString:units)
                 }
-                if global {event.post(tap:.cghidEventTap)} else {event.postToPid(win.pid)}
+                event.timestamp=DispatchTime.now().uptimeNanoseconds
+                event.post(tap:.cghidEventTap)
+                Thread.sleep(forTimeInterval:0.035)
             }
         }
         switch cmd.action {
@@ -180,10 +196,47 @@ extension PixelWindow {
         case "type":
             guard win.kind=="draft",let text=cmd.text,!text.isEmpty,text.utf16.count<=64,
                   !text.unicodeScalars.contains(where:CharacterSet.controlCharacters.contains) else {throw GuardError.changed}
+            guard try front(grants)==win else {throw GuardError.changed}
+            try checkInput()
             try key(0,[],text)
         case "key":
             switch cmd.key {
-            case "cmd+tab":try key(48,.maskCommand,global:true)
+            case "cmd+tab", "cmd+tab+tab":
+                // Only a standard system application-switch shortcut. Never
+                // enumerate or choose an application on behalf of the model.
+                let count=cmd.key=="cmd+tab" ? 1 : 2
+                guard Set(grants.map(\.pid)).count>count,
+                      let command=CGEvent(keyboardEventSource:source,virtualKey:55,keyDown:true),
+                      let release=CGEvent(keyboardEventSource:source,virtualKey:55,keyDown:false)
+                    else {throw GuardError.changed}
+                command.flags = .maskCommand
+                release.flags=[]
+                guard !CGEventSource.keyState(.combinedSessionState,key:55),
+                      !CGEventSource.keyState(.combinedSessionState,key:48) else {throw GuardError.notFocused}
+                try checkInput()
+                func held() -> Bool {
+                    CGEventSource.keyState(.combinedSessionState,key:55) ||
+                    CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand)
+                }
+                func lift() {
+                    // A prebuilt key-up predates the intervening Tab events.
+                    // Give it a fresh Quartz timestamp at the point of posting.
+                    release.timestamp=DispatchTime.now().uptimeNanoseconds
+                    release.flags=[]
+                    release.post(tap:.cghidEventTap)
+                    Thread.sleep(forTimeInterval:0.08)
+                }
+                do {
+                    command.timestamp=DispatchTime.now().uptimeNanoseconds
+                    command.post(tap:.cghidEventTap)
+                    defer {
+                        lift()
+                        if held() {lift()}
+                    }
+                    Thread.sleep(forTimeInterval:0.035)
+                    for _ in 0..<count {try key(48,.maskCommand)}
+                }
+                guard !held() else {throw GuardError.notFocused}
             case "cmd+backtick" where ["source","draft"].contains(win.kind):
                 try key(50,.maskCommand)
             case "cmd+a" where win.kind=="draft":try key(0,.maskCommand)
@@ -198,7 +251,7 @@ extension PixelWindow {
             let point=CGPoint(x:rect.minX+CGFloat(x)*(rect.width-1)/1000,y:rect.minY+CGFloat(y)*(rect.height-1)/1000)
             let hit=CGPoint(x:point.x,y:CGDisplayBounds(CGMainDisplayID()).height-point.y)
             func checkPoint() throws {
-                guard NSWindow.windowNumber(at:hit,belowWindowWithWindowNumber:0)==Int(win.number),
+                guard !cancelled(),NSWindow.windowNumber(at:hit,belowWindowWithWindowNumber:0)==Int(win.number),
                       try front(grants,pinned:win)==win else {throw GuardError.foreignWindow}
             }
             try checkPoint()

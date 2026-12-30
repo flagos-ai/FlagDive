@@ -30,8 +30,10 @@ class PixelScoreTests(unittest.TestCase):
             add("frame", capture_id=i, app=kind, held=False, rx_ms=100*i, age_ms=80)
             add("tool_call", name=action, id=str(i))
             add("pi.dispatch", id=str(i), name=action, plugin="computer")
-            add("input.submit", id=str(i), scope=kind)
+            add("input.submit", id=str(i), scope=kind, frame_id=i)
             add("input.sent", id=str(i))
+            add("tool_result", id=str(i), result=dict(ok=True))
+            add("tool.applied", id=str(i))
         add("computer.done", group="C", stats=dict(frames=3, accepted=3, errors=0),
             done=True, stop="finished", plannerRequests=0)
         add("judge", group="C", verified=True, blocked=False, actual="472031", task="excerpt")
@@ -66,3 +68,22 @@ class PixelScoreTests(unittest.TestCase):
         self.assertFalse(b["verified"])
         (summary,) = module["summarize"]([a,b])
         self.assertEqual((summary["verified"],summary["n"]), (1,2))
+
+    def test_stale_action_and_contaminated_reply_cannot_pass(self):
+        event = next(e for e in self.events if e["type"]=="input.submit")
+        event["ms"] += 501
+        self.assertEqual(self.score()["stale"], 1)
+        self.assertFalse(self.score()["verified"])
+        event["ms"] -= 501
+        next(e for e in self.events if e["type"]=="tool_result")["result"]["elements"] = []
+        self.assertFalse(self.score()["verified"])
+
+    def test_one_missing_ack_and_different_build_are_reported(self):
+        a = self.score()
+        self.assertTrue(a["call_after_first_ack"])
+        self.events.remove(next(e for e in self.events if e["type"]=="tool.applied"))
+        (self.root.parent/"C1.source").write_text("abc  helper\n")
+        b = self.score()
+        self.assertEqual(b["unconfirmed"], 1)
+        self.assertFalse(b["verified"])
+        self.assertEqual(len(module["summarize"]([a,b])), 2)

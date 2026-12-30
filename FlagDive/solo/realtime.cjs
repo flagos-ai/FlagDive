@@ -10,7 +10,7 @@ function ensure(ok,message){if(!ok)throw Error(message)}
 class Realtime {
  constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz=1,transport,scope='desktop'}){
    const allowed=scope==='desktop'?actions:scope==='presentation'?presentation:
-     scope==='pixels'?['click','double_click','type','key','scroll','finish','observe']:
+     scope==='pixels'?['switch_app','next_window','click','double_click','type','key','scroll','finish','observe']:
      scope==='computer'?['observe','focus','readback','click','type','replace','open_text','request_plan']:
      scope==='live-presentation'?[...presentation,'edit_keynote','add_slide','replace_text']:null;
    ensure(allowed&&(transport?[1,5,10]:[1,5]).includes(hz)&&Array.isArray(tools)&&tools.every(t=>allowed.includes(t.name)),'invalid policy');

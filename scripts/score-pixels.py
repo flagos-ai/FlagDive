@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline evidence checks for an isolated-window comparison. Never call a model."""
 import argparse
+import hashlib
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
@@ -41,6 +42,10 @@ def score(path):
         for event in events:
             types[event["type"]].append(event)
         (trial,) = types["trial"]
+        sources = path.with_name(path.name+".source")
+        if sources.is_file():
+            hashes = [ln.split()[0] for ln in sources.read_text().splitlines() if ln.strip()]
+            row["build"] = hashlib.sha256("\n".join(hashes).encode()).hexdigest()
         group = trial["group"]
         row.update(group=group, task=trial["task"], wav=trial["wav_sha256"], bridge_delta=bridge(path))
         (start,), (done,), (judge,) = types["input"], types["computer.done"], types["judge"]
@@ -53,20 +58,35 @@ def score(path):
         calls = types["tool_call"]
         actions = {c["id"]:c for c in calls}
         dispatched = {d["id"]:d["name"] for d in types["pi.dispatch"] if d["plugin"]=="computer"}
+        feedback = types["tool_result"]
+        applied = {e["id"]:e["ms"] for e in types["tool.applied"]}
+        unconfirmed = sum(e["id"] not in applied for e in feedback)
+        first_ack = min(applied.values(), default=None)
+        followup = first_ack is not None and any(c["ms"]>first_ack for c in calls)
         submitted = {s["id"]:s for s in types["input.submit"]}
+        ax_returns = sum("elements" in e["result"] for e in feedback)
         sent = types["input.sent"]
         end = start["ms"] + 1000 + start["duration_ms"]
         delta = lambda e: round(e["ms"]-end, 2)
         changed = next((f for f in useful if sent and f["ms"]>sent[0]["ms"] and f["app"]!="finder"), None)
         opened = any(f["app"]=="source" and any(
-            actions[s["id"]]["name"]=="double_click" and s["ms"]<f["ms"] for s in sent) for f in useful)
+            actions[s["id"]]["name"]=="double_click" and submitted[s["id"]]["scope"]=="finder"
+            and s["ms"]<f["ms"] for s in sent) for f in useful)
         changes = [s for s in sent if actions[s["id"]]["name"]=="type"]
+        late = sum(e["ms"]>=done["ms"] for e in types["input.submit"]+sent)
+        stale = sum(1 for e in types["input.submit"]
+                    if (e["frame_id"] not in captures or not captures[e["frame_id"]].get("stamp")
+                        or captures[e["frame_id"]]["app"]!=e["scope"]
+                        or not 0<=e["ms"]-captures[e["frame_id"]]["ms"]<=500))
         row.update(frames=len(frames), accepted=stats["accepted"], masks=len(frames)-len(useful),
                    held=sum(bool(f["held"]) for f in frames), windows=windows, opened=opened,
                    first_send_ms=delta(sent[0]) if sent else None,
                    first_window_ms=delta(changed) if changed else None,
                    to_judge_ms=delta(judge), calls=len(calls), sent=len(sent), writes=len(changes),
-                   ax_reads=len(types["ax.observe"]), rejected=len(types["input.rejected"]),
+                   ax_reads=len(types["ax.observe"]), ax_returns=ax_returns, rejected=len(types["input.rejected"]),
+                   replies=len(feedback), applied=len(applied), unconfirmed=unconfirmed,
+                   call_after_first_ack=followup,
+                   late=late, stale=stale, page="page" in windows,
                    finish_requested=done["done"], stop=done["stop"], planner=done["plannerRequests"],
                    failure=(types["failure"] or [{}])[-1].get("message"),
                    age_ms=round(mean(f["age_ms"] for f in useful), 2) if useful else None,
@@ -79,7 +99,13 @@ def score(path):
                     and start["m4"] is False and done["plannerRequests"]==0 and row["bridge_delta"] in (0,None)
                     and trial["group"]==start["group"]==done["group"]==judge["group"]
                     and group in ("B","C") and trial["task"]==judge["task"]
-                    and (group!="C" or (not types["ax.observe"] and all(c["name"]!="observe" for c in calls)))
+                    and (group!="C" or (not types["ax.observe"] and not ax_returns and
+                                        all(c["name"]!="observe" for c in calls)))
+                    and not late and not stale and not unconfirmed and len(actions)==len(calls)
+                    and len(feedback)==len(calls) and set(actions)==set(applied)
+                    and all(e["id"] in applied and e["ms"]<=applied[e["id"]] for e in feedback)
+                    and len(submitted)==len(types["input.submit"])
+                    and len({s["id"] for s in sent})==len(sent)
                     and rtc["capture"]=="SCStream" and rtc["hz"]==10 and rtc["codec"]=="H264"
                     and useful and all(captures[f["capture_id"]].get("stamp") and
                                        captures[f["capture_id"]]["app"]==f["app"] for f in useful)
@@ -89,13 +115,19 @@ def score(path):
                     and not stats["errors"] and judge["ms"]>=done["ms"])
         if not protocol:
             row["status"]="invalid_or_incomplete_stream"
-        elif (judge["verified"] and not judge["blocked"] and judge.get("actual")==answer and
-              any(submitted[s["id"]]["scope"]=="draft" for s in changes)):
+        elif (judge["verified"] and not judge["blocked"] and judge.get("actual")==answer
+              and any(submitted[s["id"]]["scope"]=="draft" and
+                      all(any(f["app"]==role and f["ms"]<s["ms"] for f in useful)
+                          for role in {"excerpt":["finder","source"],"file":["finder"],
+                                       "three":["finder","page"]}[trial["task"]]) for s in changes)
+              and (trial["task"]!="excerpt" or opened)):
             row.update(verified=True,status="verified")
         elif not calls:
             row["status"]="no_call"
         elif trial["task"]=="excerpt" and not opened:
             row["status"]="source_not_opened"
+        elif trial["task"]=="three" and "page" not in windows:
+            row["status"]="page_not_observed"
         elif not changes:
             row["status"]="no_write"
         else:
@@ -108,13 +140,19 @@ def score(path):
 def summarize(rows):
     groups=defaultdict(list)
     for row in rows:
-        groups[(row["group"],row["task"],row.get("wav"))].append(row)
-    return [dict(group=group, task=task, wav=wav, n=len(samples),
+        groups[(row["group"],row["task"],row.get("wav"),row.get("build"))].append(row)
+    return [dict(group=group, task=task, wav=wav, build=build, n=len(samples),
                  verified=sum(r["verified"] for r in samples), statuses=Counter(r["status"] for r in samples),
                  opened=sum(bool(r.get("opened")) for r in samples),
+                 page=sum(bool(r.get("page")) for r in samples),
+                 calls=sum(r.get("calls",0) for r in samples),
+                 applied=sum(r.get("applied",0) for r in samples),
+                 after_ack=sum(bool(r.get("call_after_first_ack")) for r in samples),
+                 writes=sum(r.get("writes",0) for r in samples),
+                 ax_returns=sum(r.get("ax_returns",0) for r in samples),
                  bridge_delta=sum(r["bridge_delta"] for r in samples)
                  if all(r.get("bridge_delta") is not None for r in samples) else None)
-            for (group,task,wav), samples in groups.items()]
+            for (group,task,wav,build), samples in groups.items()]
 
 
 if __name__=="__main__":
