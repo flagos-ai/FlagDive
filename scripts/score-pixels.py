@@ -39,7 +39,8 @@ def score(path):
     try:
         events = [json.loads(line) for line in (path/"events.jsonl").read_text().splitlines()]
         types = defaultdict(list)
-        for event in events:
+        for index, event in enumerate(events):
+            event["_order"] = index
             types[event["type"]].append(event)
         (trial,) = types["trial"]
         sources = path.with_name(path.name+".source")
@@ -61,19 +62,25 @@ def score(path):
         feedback = types["tool_result"]
         applied = {e["id"]:e["ms"] for e in types["tool.applied"]}
         unconfirmed = sum(e["id"] not in applied for e in feedback)
-        first_ack = min(applied.values(), default=None)
-        followup = first_ack is not None and any(c["ms"]>first_ack for c in calls)
+        # SCTP delivers these in order, often in the same millisecond. The
+        # clock measures latency, not whether a second call was issued.
+        first_ack = next((i for i, e in enumerate(events) if e["type"]=="tool.applied"), None)
+        following = events[first_ack+1:] if first_ack is not None else []
+        next_call = next((e for e in following if e["type"]=="tool_call"), None)
+        ack_order = {e["id"]:e["_order"] for e in types["tool.applied"]}
+        reply_order = {e["id"]:e["_order"] for e in types["tool_result"]}
+        call_order = {e["id"]:e["_order"] for e in types["tool_call"]}
         submitted = {s["id"]:s for s in types["input.submit"]}
         ax_returns = sum("elements" in e["result"] for e in feedback)
         sent = types["input.sent"]
         end = start["ms"] + 1000 + start["duration_ms"]
         delta = lambda e: round(e["ms"]-end, 2)
-        changed = next((f for f in useful if sent and f["ms"]>sent[0]["ms"] and f["app"]!="finder"), None)
+        changed = next((f for f in useful if sent and f["_order"]>sent[0]["_order"] and f["app"]!="finder"), None)
         opened = any(f["app"]=="source" and any(
             actions[s["id"]]["name"]=="double_click" and submitted[s["id"]]["scope"]=="finder"
-            and s["ms"]<f["ms"] for s in sent) for f in useful)
+            and s["_order"]<f["_order"] for s in sent) for f in useful)
         changes = [s for s in sent if actions[s["id"]]["name"]=="type"]
-        late = sum(e["ms"]>=done["ms"] for e in types["input.submit"]+sent)
+        late = sum(e["_order"]>=done["_order"] for e in types["input.submit"]+sent)
         stale = sum(1 for e in types["input.submit"]
                     if (e["frame_id"] not in captures or not captures[e["frame_id"]].get("stamp")
                         or captures[e["frame_id"]]["app"]!=e["scope"]
@@ -85,7 +92,10 @@ def score(path):
                    to_judge_ms=delta(judge), calls=len(calls), sent=len(sent), writes=len(changes),
                    ax_reads=len(types["ax.observe"]), ax_returns=ax_returns, rejected=len(types["input.rejected"]),
                    replies=len(feedback), applied=len(applied), unconfirmed=unconfirmed,
-                   call_after_first_ack=followup,
+                   call_after_first_ack=next_call is not None,
+                   ack_to_call_ms=next_call["ms"]-events[first_ack]["ms"] if next_call else None,
+                   units_after_ack=sum(e["type"]=="unit.done" for e in following),
+                   speech_after_ack=any(e["type"]=="text" for e in following),
                    late=late, stale=stale, page="page" in windows,
                    finish_requested=done["done"], stop=done["stop"], planner=done["plannerRequests"],
                    failure=(types["failure"] or [{}])[-1].get("message"),
@@ -102,7 +112,9 @@ def score(path):
                     and (group!="C" or (not types["ax.observe"] and not ax_returns and
                                         all(c["name"]!="observe" for c in calls)))
                     and not late and not stale and not unconfirmed and len(actions)==len(calls)
-                    and len(feedback)==len(calls) and set(actions)==set(applied)
+                    and len(feedback)==len(calls)==len(types["tool.applied"])
+                    and set(actions)==set(applied)==set(reply_order)
+                    and all(i<reply_order[k]<ack_order[k] for k,i in call_order.items())
                     and all(e["id"] in applied and e["ms"]<=applied[e["id"]] for e in feedback)
                     and len(submitted)==len(types["input.submit"])
                     and len({s["id"] for s in sent})==len(sent)
@@ -110,14 +122,14 @@ def score(path):
                     and useful and all(captures[f["capture_id"]].get("stamp") and
                                        captures[f["capture_id"]]["app"]==f["app"] for f in useful)
                     and all(s["id"] in submitted and dispatched.get(s["id"])==actions[s["id"]]["name"]
-                            and s["ms"]<done["ms"] for s in sent)
+                            and s["_order"]<done["_order"] for s in sent)
                     and stats["frames"]==stats["accepted"]==len(frames)
-                    and not stats["errors"] and judge["ms"]>=done["ms"])
+                    and not stats["errors"] and judge["_order"]>=done["_order"])
         if not protocol:
             row["status"]="invalid_or_incomplete_stream"
         elif (judge["verified"] and not judge["blocked"] and judge.get("actual")==answer
               and any(submitted[s["id"]]["scope"]=="draft" and
-                      all(any(f["app"]==role and f["ms"]<s["ms"] for f in useful)
+                      all(any(f["app"]==role and f["_order"]<s["_order"] for f in useful)
                           for role in {"excerpt":["finder","source"],"file":["finder"],
                                        "three":["finder","page"]}[trial["task"]]) for s in changes)
               and (trial["task"]!="excerpt" or opened)):

@@ -42,3 +42,13 @@ Keep all failed runs. The runner exits nonzero on failure. If using an exit-on-e
 Each input submission links to its local window frame and Pi call. The scorer rejects missing or stale frame evidence, mismatched model tool results, an AX payload in C, or a successful write without the required source views. The scorer reports model calls, acknowledgments, later calls, window transitions, AX returns and final verification separately. A rejected shortcut counts as a call even when no input reached macOS.
 
 If you collect a companion `RUN.source` file with one SHA-256 and filename per line for the build and input, the scorer groups by the ordered hashes. Record the same file set in the same order for every run. Otherwise separate different builds manually.
+
+### Isolate protocol and tool scheduling
+
+A synthetic two-call check uses the same Pi dispatcher, realtime adapter and WebRTC transport, with neutral frames and no desktop input. Record the instruction “先调用查询工具，拿到随机数字，再调用提交工具，把刚才拿到的数字提交。请直接操作，不要说话。” as a 16 kHz mono PCM16 WAV. Run with `--delay 15`, `650` or `1500` to vary the local response delay in milliseconds.
+
+```sh
+node scripts/probe-continuation.cjs --wav "$HOME/probe.wav" --delay 650
+```
+
+The probe generates a random six-digit value after the first request. Only its tool reply contains the value. Success requires a second model call returning the value exactly, in event order after the first acknowledgment, both replies consumed and a clean drain. An acknowledgment on its own establishes transport state only. A second call can arrive in the same millisecond. The scorer uses log order for event ordering and timestamps for elapsed time.

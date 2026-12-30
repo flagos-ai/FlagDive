@@ -87,3 +87,16 @@ class PixelScoreTests(unittest.TestCase):
         self.assertEqual(b["unconfirmed"], 1)
         self.assertFalse(b["verified"])
         self.assertEqual(len(module["summarize"]([a,b])), 2)
+
+    def test_order_breaks_same_millisecond_ties(self):
+        for e in self.events:
+            e["ms"] = 25
+        result = self.score()
+        self.assertTrue(result["call_after_first_ack"])
+        self.assertEqual(result["ack_to_call_ms"], 0)
+        self.assertTrue(result["verified"])
+        i = next(i for i,e in enumerate(self.events) if e["type"]=="tool.applied")
+        self.events[i-1], self.events[i] = self.events[i], self.events[i-1]
+        self.assertFalse(self.score()["verified"])
+        self.events.insert(i+1, self.events[i].copy())
+        self.assertFalse(self.score()["verified"])
