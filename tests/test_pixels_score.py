@@ -42,6 +42,26 @@ class PixelScoreTests(unittest.TestCase):
         (self.root/"events.jsonl").write_text("\n".join(map(json.dumps,self.events)))
         return module["score"](self.root)
 
+    def test_bad_decision_time_cannot_receive_ranker_credit(self):
+        for e in self.events:
+            if "group" in e:
+                e["group"]="B+"
+        self.events[0]["ranker"]="glide"
+        reply=dict(type="decision.result", id="test", model="glide", choice="review", ms=201)
+        self.events[2:2]=[dict(type="decision.start", id="test", model="glide",
+                               options=["review"], ms=200),reply]
+        for key in ("inference_ms","elapsed_ms"):
+            for bad in (-1, False, "5", None, float("inf"), float("nan")):
+                reply.update(inference_ms=2, elapsed_ms=10)
+                if bad is None:
+                    del reply[key]
+                else:
+                    reply[key]=bad
+                row=self.score()
+                self.assertNotIn("problem",row)
+                self.assertFalse(row["ranker_exercised"])
+                self.assertEqual(row["inference_ms" if key=="inference_ms" else "decision_ms"],[])
+
     def test_correct_window_and_judge_do_not_prove_disk_persistence(self):
         result = self.score()
         self.assertTrue(result["verified"])

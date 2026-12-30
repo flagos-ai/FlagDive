@@ -4,7 +4,7 @@ import argparse
 import hashlib
 from collections import Counter, defaultdict
 import json
-from math import ceil
+from math import ceil, isfinite
 from pathlib import Path
 import re
 from statistics import mean
@@ -171,11 +171,15 @@ def score(path):
         ranker = trial.get("ranker")
         requests, results, misses = (types["decision."+k] for k in ("start", "result", "unavailable"))
         responses = sorted(results+misses, key=lambda e: e["_order"])
+        def valid_time(value):
+            return (type(value) is int or (type(value) is float and isfinite(value))) and value >= 0
+        timings = [(e.get("elapsed_ms"), e.get("inference_ms")) for e in results]
         row.update(ranker=ranker, decision_requests=len(requests), decisions=len(results), decision_errors=len(misses),
-                   decision_ms=[e["elapsed_ms"] for e in results],
-                   inference_ms=[e["inference_ms"] for e in results])
+                   decision_ms=[elapsed for elapsed, _ in timings if valid_time(elapsed)],
+                   inference_ms=[inference for _, inference in timings if valid_time(inference)])
         decisions_ok = (not (requests or responses) if ranker is None else
                         group=="B+" and ranker in ("glide", "bison") and
+                        all(valid_time(elapsed) and valid_time(inference) for elapsed, inference in timings) and
                         len(requests)==len(responses)==len({e["id"] for e in requests}) and
                         all(a["id"]==b["id"] and a["model"]==b["model"]==ranker and
                             a["_order"]<b["_order"] and (b["type"]=="decision.unavailable" or
