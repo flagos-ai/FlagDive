@@ -100,3 +100,15 @@ class PixelScoreTests(unittest.TestCase):
         self.assertFalse(self.score()["verified"])
         self.events.insert(i+1, self.events[i].copy())
         self.assertFalse(self.score()["verified"])
+
+    def test_refused_followup_does_not_count_as_another_post(self):
+        self.assertTrue(self.score()["sent_after_input"])
+        self.events[:] = [e for e in self.events if e["type"]!="input.sent" or e.get("id")=="0"]
+        after = self.score()
+        self.assertTrue(after["call_after_input"])
+        self.assertFalse(after["sent_after_input"])
+        self.events[:] = [e for e in self.events if e["type"]!="input.sent"]
+        none = self.score()
+        self.assertTrue(none["call_after_first_ack"])
+        self.assertFalse(none["first_input_ack"])
+        self.assertFalse(none["call_after_input"])

@@ -24,3 +24,25 @@ test('window and application actions are keyboard equivalents without target sel
   assert.deepEqual(lowLevel('switch_app',{steps:2}),{action:'key',key:'cmd+tab+tab'});
   assert.throws(()=>lowLevel('switch_app',{steps:3}));
 });
+
+test('permission denial cannot be inferred from a damaged or interrupted native reply',()=>{
+  const {deniedBeforeInput}=require('../FlagDive/plugins/computer/pixels.cjs');
+  assert.ok(deniedBeforeInput({code:77},'not-posted\n'));
+  for(const e of [null,{code:1},{code:77,killed:true},{code:77,signal:'SIGTERM'},{code:'ABORT_ERR'}])
+    assert.equal(deniedBeforeInput(e,'not-posted'),false);
+  assert.equal(deniedBeforeInput({code:77},'changed'),false);
+});
+
+test('a receipt reports the last action without revealing a goal or a target',()=>{
+  const {feedback}=require('../FlagDive/plugins/computer/pixels.cjs');
+  const ack=feedback('double_click',true);
+  assert.equal(ack.posted,true);
+  assert.equal(ack.window_changed,true);
+  assert.equal(ack.task,'in_progress');
+  assert.doesNotMatch(JSON.stringify(ack),/elements|领取码|样本|访达|Sample-|\.txt|Safari|AX|brief|transcript|stamp/);
+  const blocked=feedback('type',undefined,undefined,'blocked');
+  assert.equal(blocked.posted,false);
+  assert.equal(blocked.window_changed,undefined);
+  assert.equal(blocked.reason,'blocked');
+  assert.deepEqual(feedback('click',false,[{role:'test'}]).elements,[{role:'test'}]);
+});

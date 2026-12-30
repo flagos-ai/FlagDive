@@ -1,0 +1,76 @@
+'use strict';
+// Run the real Pi dispatch, callback and receipt path. Isolate the wire,
+// audio fixture and macOS child before loading the controller.
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {Realtime}=require('../FlagDive/solo/realtime.cjs');
+const rtc=require('../FlagDive/rtc/transport.cjs');
+const audio=require('../FlagDive/solo/presentation.cjs');
+
+async function setup(t,err,output){
+  const replies=[],commands=[],log=[],start=Promise.withResolvers();
+  let frame;
+  t.mock.method(rtc,'RTCTransport',function(options){frame=options.shown});
+  t.mock.method(audio,'wavPCM',()=>Buffer.alloc(32000));
+  t.mock.method(require('node:child_process'),'execFile',(_,args,_options,cb)=>({
+    stdin:{on(){},end(data){
+      assert.equal(args[0],'--pixel-input');
+      commands.push(JSON.parse(data));
+      queueMicrotask(()=>cb(err,output));
+    }}
+  }));
+  t.mock.method(Realtime.prototype,'connect',function(){
+    this.transport();
+    this.samples=32000;
+    this.state='ready';
+    this.respond=(id,r)=>replies.push({id,r});
+    start.resolve(this);
+  });
+  const path=require.resolve('../FlagDive/plugins/computer/pixels.cjs');
+  delete require.cache[path];
+  const {runPixels}=require(path);
+  const abort=new AbortController();
+  t.after(()=>{delete require.cache[path];abort.abort()});
+  const result=runPixels({manifest:'mock',signal:abort.signal,note:type=>log.push(type)});
+  const voice=await Promise.race([start.promise,result]);
+  const call=(id,name,args={})=>{
+    frame({id,app:'example',stamp:'scope',captured:performance.now()});
+    return voice.onCall(id,name,args);
+  };
+  return {commands,replies,log,voice,call,result};
+}
+
+test('a pre-event policy denial allows a different model call but never replays the input',async t=>{
+  const f=await setup(t,{code:77},'not-posted\n');
+  await f.call('one','key',{key:'cmd+a'});
+  assert.equal(f.replies[0].r.posted,false);
+  assert.equal(f.voice.state,'ready');
+  await f.call('two','finish');
+  assert.equal(f.replies[1].r.ok,true);
+  assert.equal(f.commands.length,1);
+  assert.equal(f.log.filter(type=>type==='pi.dispatch').length,2);
+  assert.ok(!f.log.includes('input.sent'));
+  f.voice.close();
+  assert.equal((await f.result).stats.errors,0);
+});
+
+test('uncertain input closes the session and blocks later writes',async t=>{
+  const f=await setup(t,{code:1},'changed');
+  await f.call('one','type',{text:'first'});
+  assert.equal(f.voice.state,'closed');
+  assert.equal(f.replies.length,0);
+  await f.call('two','type',{text:'second'});
+  assert.equal(f.commands.length,1);
+  assert.equal((await f.result).stats.errors,1);
+});
+
+test('speaking, repeated refusals and a late call never cross the dispatch limit',async t=>{
+  const f=await setup(t,{code:77},'not-posted');
+  f.voice.samples=16000;
+  for(let i=0;i<3;i++)await f.call('early'+i,'type',{text:'too soon'});
+  assert.equal(f.commands.length,0);
+  f.voice.samples=32000;
+  for(let i=0;i<4;i++)await f.call('late'+i,'type',{text:'denied'});
+  assert.equal(f.commands.length,3);
+  assert.equal(f.replies.at(-1).r.ok,false);
+});

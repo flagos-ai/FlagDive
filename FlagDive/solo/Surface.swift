@@ -192,6 +192,7 @@ struct Check {
         #if RTC
         if paths.count==2 && paths[0]=="--pixel-input" {
             do {try PixelWindow.perform(paths[1]);print("{}")}
+            catch is PixelWindow.DeniedBeforeInput {print("not-posted");exit(77)}
             catch {print(error);exit(1)}
             return
         }

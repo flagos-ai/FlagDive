@@ -148,6 +148,9 @@ extension PixelWindow {
 }
 
 extension PixelWindow {
+    // Only report a policy refusal before the first event. Losing focus,
+    // cancellation and partially posted sequences remain terminal.
+    struct DeniedBeforeInput: Error {}
     struct Input: Decodable {
         var stamp:String, action:String
         var x:Int?, y:Int?, lines:Int?, text:String?, key:String?
@@ -195,7 +198,7 @@ extension PixelWindow {
         case "preflight": return
         case "type":
             guard win.kind=="draft",let text=cmd.text,!text.isEmpty,text.utf16.count<=64,
-                  !text.unicodeScalars.contains(where:CharacterSet.controlCharacters.contains) else {throw GuardError.changed}
+                  !text.unicodeScalars.contains(where:CharacterSet.controlCharacters.contains) else {throw DeniedBeforeInput()}
             guard try front(grants)==win else {throw GuardError.changed}
             try checkInput()
             try key(0,[],text)
@@ -205,8 +208,8 @@ extension PixelWindow {
                 // Only a standard system application-switch shortcut. Never
                 // enumerate or choose an application on behalf of the model.
                 let count=cmd.key=="cmd+tab" ? 1 : 2
-                guard Set(grants.map(\.pid)).count>count,
-                      let command=CGEvent(keyboardEventSource:source,virtualKey:55,keyDown:true),
+                guard Set(grants.map(\.pid)).count>count else {throw DeniedBeforeInput()}
+                guard let command=CGEvent(keyboardEventSource:source,virtualKey:55,keyDown:true),
                       let release=CGEvent(keyboardEventSource:source,virtualKey:55,keyDown:false)
                     else {throw GuardError.changed}
                 command.flags = .maskCommand
@@ -242,11 +245,11 @@ extension PixelWindow {
             case "cmd+a" where win.kind=="draft":try key(0,.maskCommand)
             case "backspace" where win.kind=="draft":try key(51)
             case "cmd+z" where win.kind=="draft":try key(6,.maskCommand)
-            default:throw GuardError.changed
+            default:throw DeniedBeforeInput()
             }
         case "click","double_click","scroll":
             guard let x=cmd.x,let y=cmd.y,(0...1000).contains(x),(0...1000).contains(y)
-                else {throw GuardError.changed}
+                else {throw DeniedBeforeInput()}
             let rect=win.region
             let point=CGPoint(x:rect.minX+CGFloat(x)*(rect.width-1)/1000,y:rect.minY+CGFloat(y)*(rect.height-1)/1000)
             let hit=CGPoint(x:point.x,y:CGDisplayBounds(CGMainDisplayID()).height-point.y)

@@ -52,3 +52,13 @@ node scripts/probe-continuation.cjs --wav "$HOME/probe.wav" --delay 650
 ```
 
 The probe generates a random six-digit value after the first request. Only its tool reply contains the value. Success requires a second model call returning the value exactly, in event order after the first acknowledgment, both replies consumed and a clean drain. An acknowledgment on its own establishes transport state only. A second call can arrive in the same millisecond. The scorer uses log order for event ordering and timestamps for elapsed time.
+
+### Following up after desktop actions
+
+The existing Pi and native event paths remain the only dispatch path. The desktop controller keeps streaming frames and audio while it waits for a post-action frame. It allows extra time for a double-click to open a window. A window-switch shortcut requires evidence of a new window. During model narration, the controller can wait up to 1.5 seconds for a unit without more transcript deltas before returning the tool result. This is an experiment with a latency cost. It does not identify the end of playback. Replies describe the submitted action, whether the window changed, the unfinished task and the generic control vocabulary. No target, next action, answer or voice transcript is supplied. B can also attach a fresh AX observation.
+
+An explicit native policy refusal before any input (exit 77 and the exact marker `not-posted`) lets the model choose again. Missing post-action video, focus loss during posting, cancellation or an uncertain event delivery stop the run. Nothing automatically replays a click, shortcut or write. An early call during the recording cannot act or exhaust the three consecutive refusal limit. The overall call and time budgets still apply.
+
+In the scorer, `after_ack` counts runs with another call after any first receipt, including refused actions. `input_ack` counts runs with an acknowledgment for a posted input. Of those, `continued` counts a subsequent model request and `advanced` counts a subsequent request that sent input. That input could target the wrong window. Only the independent judge and required source-view evidence can establish task success.
+
+The [upstream SGLang Omni FC guide](https://github.com/sgl-project/sglang-omni/blob/main/docs/cookbook/minicpm_o_5_5.md) describes a lock-step FC configuration and explicit prompt fields. Check the actual server handshake before using them. Our LAN build accepted native continuous audio/video and automatic tool choice, rejected `instructions`, `sglang.post_audio_instructions` and required tool choice, and advertised no proactive output. Do not infer model reasoning from these flags or a transport acknowledgment.

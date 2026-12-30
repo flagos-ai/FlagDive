@@ -73,6 +73,14 @@ def score(path):
         submitted = {s["id"]:s for s in types["input.submit"]}
         ax_returns = sum("elements" in e["result"] for e in feedback)
         sent = types["input.sent"]
+        # A pre-speech or rejected call may be acknowledged even though no
+        # input reached macOS. Measure progression after a real input too.
+        posted_ids = {e["id"] for e in sent}
+        first_post_ack = next((e for e in types["tool.applied"] if e["id"] in posted_ids), None)
+        tail = events[first_post_ack["_order"]+1:] if first_post_ack else []
+        next_post_call = next((e for e in tail if e["type"]=="tool_call"), None)
+        advanced = any(e["type"]=="input.sent" and call_order[e["id"]]>first_post_ack["_order"]
+                       for e in tail)
         end = start["ms"] + 1000 + start["duration_ms"]
         delta = lambda e: round(e["ms"]-end, 2)
         changed = next((f for f in useful if sent and f["_order"]>sent[0]["_order"] and f["app"]!="finder"), None)
@@ -94,6 +102,9 @@ def score(path):
                    replies=len(feedback), applied=len(applied), unconfirmed=unconfirmed,
                    call_after_first_ack=next_call is not None,
                    ack_to_call_ms=next_call["ms"]-events[first_ack]["ms"] if next_call else None,
+                   first_input_ack=bool(first_post_ack), call_after_input=bool(next_post_call),
+                   sent_after_input=advanced,
+                   denied=sum(e.get("reason")=="Input denied before posting" for e in types["input.rejected"]),
                    units_after_ack=sum(e["type"]=="unit.done" for e in following),
                    speech_after_ack=any(e["type"]=="text" for e in following),
                    late=late, stale=stale, page="page" in windows,
@@ -160,6 +171,9 @@ def summarize(rows):
                  calls=sum(r.get("calls",0) for r in samples),
                  applied=sum(r.get("applied",0) for r in samples),
                  after_ack=sum(bool(r.get("call_after_first_ack")) for r in samples),
+                 input_ack=sum(bool(r.get("first_input_ack")) for r in samples),
+                 continued=sum(bool(r.get("call_after_input")) for r in samples),
+                 advanced=sum(bool(r.get("sent_after_input")) for r in samples),
                  writes=sum(r.get("writes",0) for r in samples),
                  ax_returns=sum(r.get("ax_returns",0) for r in samples),
                  bridge_delta=sum(r["bridge_delta"] for r in samples)
