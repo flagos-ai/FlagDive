@@ -46,3 +46,32 @@ test('a receipt reports the last action without revealing a goal or a target',()
   assert.equal(blocked.reason,'blocked');
   assert.deepEqual(feedback('click',false,[{role:'test'}]).elements,[{role:'test'}]);
 });
+
+test('a mask, a transient window and a held slot cannot satisfy a post-switch check',()=>{
+  const {WindowGuard}=require('../FlagDive/plugins/computer/pixels.cjs');
+  const guard=new WindowGuard();
+  function check(stamp,captured){
+    const frame=stamp?{stamp,captured}:undefined;
+    guard.update(frame);
+    return guard.observed(frame,0,'initial',true,false);
+  }
+  assert.equal(check('initial',340),false);
+  assert.equal(check('flash',360),false);
+  assert.equal(check('flash',480),false);
+  assert.equal(check(undefined),false);
+  assert.equal(check('flash',680),false);
+  assert.equal(check('target',700),false);
+  assert.equal(check('target',700),false);
+  assert.equal(check('target',890),false);
+  assert.equal(check('target',900),true);
+});
+
+test('a native write denial sticks only to that window for this session',()=>{
+  const {WindowGuard}=require('../FlagDive/plugins/computer/pixels.cjs');
+  const guard=new WindowGuard();
+  guard.denied.add('blocked');
+  assert.throws(()=>guard.check('type','blocked'),/denied/);
+  guard.check('next_window','blocked');
+  guard.check('type','another');
+  new WindowGuard().check('type','blocked');
+});

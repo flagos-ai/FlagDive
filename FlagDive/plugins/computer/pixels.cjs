@@ -72,6 +72,23 @@ function post(manifest,command,signal){
   });
 }
 
+// Keep only authorization stamps, never media or text. A masked slot
+// restarts the settling interval. Repeated RTP frames cannot advance it.
+class WindowGuard {
+  denied=new Set();
+  update(frame){
+    if(this.stamp!==frame?.stamp)this.since=frame?.captured;
+    this.stamp=frame?.stamp;
+  }
+  observed(frame,after,prior,switching,opening){
+    if(!frame?.stamp||this.stamp!==frame.stamp||frame.captured-after<210)return false;
+    if(prior!==frame.stamp)return frame.captured-this.since>=200;
+    return !switching&&(!opening||frame.captured-after>=1100);
+  }
+  check(name,stamp){
+    if(name==='type'&&this.denied.has(stamp))throw Error('Previously denied window');
+  }
+}
 async function runPixels({manifest,wav,observe,signal,note}){
   const {createRuntime}=await import('../../pi/runtime.mjs');
   const tools=declarations(!!observe);
@@ -82,15 +99,17 @@ async function runPixels({manifest,wav,observe,signal,note}){
   let frame,lastSpeech=-1,units=0,busy=false,done=false,stop,errors=0,count=0;
   let last=Math.ceil(1+pcm.length/32000);
   const current=()=>frame?.stamp&&performance.now()-frame.captured<500;
+  const guard=new WindowGuard();
+  function shown(f){guard.update(f);frame=f}
   function media(type,data){
-    if(type==='frame'&&data.app==='Mask')frame=undefined;
+    if(type==='frame'&&data.app==='Mask')shown(undefined);
     note(type,data);
   }
   return new Promise(resolveRun=>{
     const abort=()=>voice.close('stopped');
     const voice=new Realtime({scope:'pixels',hz:10,
       tools:tools.map(t=>({...t,parameters:{type:'object',properties:t.parameters.properties,required:t.parameters.required}})),
-      transport:()=>new RTCTransport({binary,doc:manifest,image:'--pixels',note:media,shown:f=>{frame=f}}),
+      transport:()=>new RTCTransport({binary,doc:manifest,image:'--pixels',note:media,shown}),
       emit(type,data){
         if(type==='unit.done')units++;
         if(type==='text')lastSpeech=units;
@@ -120,6 +139,7 @@ async function runPixels({manifest,wav,observe,signal,note}){
               return {ok:true,elements};
             }
             const command=lowLevel(name,data);
+            guard.check(name,prior.stamp);
             note('input.submit',{id,name,frame_id:frame.id,serial:frame.serial,scope:frame.app});
             submitted=true;
             await post(manifest,{...command,stamp:prior.stamp},active);
@@ -128,9 +148,8 @@ async function runPixels({manifest,wav,observe,signal,note}){
             note('input.sent',{id,name});
             // Require a post-action slot acknowledged by the RTC receiver.
             const switching=command.action==='key'&&['cmd+tab','cmd+tab+tab','cmd+backtick'].includes(command.key);
-            const observed=()=>current()&&frame.captured>=after+210&&
-              (frame.stamp!==prior.stamp||(!switching&&frame.captured>=after+(name==='double_click'?1100:210)));
-            while(performance.now()-after<2200&&!observed())
+            const observed=()=>current()&&guard.observed(frame,after,prior.stamp,switching,name==='double_click');
+            while(performance.now()-after<3000&&!observed())
               await wait(20,null,{signal:active});
             if(!observed())throw Error('No post-action video');
             note('input.observed',{id,name,frame_id:frame.id,scope:frame.app,serial:frame.serial,
@@ -138,7 +157,7 @@ async function runPixels({manifest,wav,observe,signal,note}){
             // The duplex model can keep narrating through the result slot.
             // Hold only the reply for a quiet unit. Never pause audio/video.
             const started=performance.now(),stamp=frame.stamp;
-            while(units-lastSpeech<=1&&performance.now()-started<1500)
+            while(stamp!==prior.stamp&&units-lastSpeech<=1&&performance.now()-started<1500)
               await wait(20,null,{signal:active});
             if(!current()||frame.stamp!==stamp)throw Error('No post-action video');
             note('receipt.ready',{id,wait_ms:Math.round(performance.now()-started),quiet:units-lastSpeech>1});
@@ -150,7 +169,7 @@ async function runPixels({manifest,wav,observe,signal,note}){
                 if(current()&&snapshot.stamp===frame.stamp)elements=visible;
               }catch{note('ax.unavailable',{id})}
             }
-            if(!current())throw Error('No post-action video');
+            if(!current()||frame.stamp!==stamp)throw Error('No post-action video');
             return feedback(name,prior.stamp!==frame.stamp,elements);
           }});
           last=Math.max(last,units);errors=0;reply(result);
@@ -158,8 +177,10 @@ async function runPixels({manifest,wav,observe,signal,note}){
           if(e.message!=='Speaking')errors++;
           note('input.rejected',{id,name,reason:e.message});
           if(active.aborted)return;
-          if(submitted&&e.message!=='Input denied before posting')
-            return voice.close('Unverified input');
+          if(submitted){
+            if(e.message!=='Input denied before posting')return voice.close('Unverified input');
+            if(name==='type')guard.denied.add(prior.stamp);
+          }
           last=Math.max(last,units);
           if(e.message==='Speaking')return reply({posted:false,reason:'语音还未结束，听完再操作。'});
           const reason=refusal(name,args)||(name==='type'
@@ -180,4 +201,4 @@ async function runPixels({manifest,wav,observe,signal,note}){
     voice.connect();
   });
 }
-module.exports={runPixels,declarations,lowLevel,feedback,deniedBeforeInput};
+module.exports={runPixels,declarations,lowLevel,feedback,deniedBeforeInput,WindowGuard};

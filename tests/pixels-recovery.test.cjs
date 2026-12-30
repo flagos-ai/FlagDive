@@ -70,7 +70,7 @@ test('speaking, repeated refusals and a late call never cross the dispatch limit
   for(let i=0;i<3;i++)await f.call('early'+i,'type',{text:'too soon'});
   assert.equal(f.commands.length,0);
   f.voice.samples=32000;
-  for(let i=0;i<4;i++)await f.call('late'+i,'type',{text:'denied'});
+  for(let i=0;i<4;i++)await f.call('late'+i,'key',{key:'cmd+a'});
   assert.equal(f.commands.length,3);
   assert.equal(f.replies.at(-1).r.ok,false);
 });
@@ -86,4 +86,13 @@ test('out-of-range coordinates return bounds without a suggested point or a nati
   assert.equal(f.commands.length,1);
   assert.equal(f.commands[0].x,0);
   assert.equal(f.commands[0].y,1000);
+});
+
+test('changing the requested text does not bypass a previous write refusal',async t=>{
+  const f=await setup(t,{code:77},'not-posted');
+  await f.call('one','type',{text:'original'});
+  await f.call('two','type',{text:'changed'});
+  assert.equal(f.commands.length,1);
+  assert.equal(f.replies[1].r.posted,false);
+  assert.equal(f.voice.state,'ready');
 });
