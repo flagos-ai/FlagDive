@@ -230,6 +230,7 @@ test('isolated Omni transport never invents a result ACK or accepts a missing ou
     assert.equal(cfg.sglang.stack_frames,10);
     assert.equal(Boolean(cfg.instructions),omni);
     if(omni){
+      assert.deepEqual(cfg.sglang.sampling,{speak_threshold:0.9});
       const defs=JSON.parse(cfg.sglang.post_audio_instructions.split('<tools>').at(-1).split('</tools>')[0]);
       assert.deepEqual(defs.map(t=>t.function.name),['click']);
     }else assert.equal(cfg.sglang.post_audio_instructions,undefined);
@@ -379,4 +380,33 @@ test('only one empty terminal finish is retired after an applied finish, never a
   assert.equal(events.at(-1),'finish.retired');
   assert.equal(s.calls.size,1);
   assert.throws(()=>s.event({...e,call_id:'again'}),/outside ready/);
+});
+
+test('Omni sends status facts without narratable instructions or an invented verdict',()=>{
+  const messages=[],events=[];
+  const s=new Realtime({omni:true,transport:()=>{},scope:'pixels',hz:10,tools:[],
+    emit:(type,d)=>events.push({type,...d})});
+  s.ws={readyState:1,bufferedAmount:0,send:x=>messages.push(JSON.parse(x))};
+  s.state='ready';
+  for(const facts of [
+    {posted:false,status:'listening'},
+    {posted:false,status:'obstructed'},
+    {posted:true,action:'click',window_changed:false,local_change:false,status:'focused'},
+    {posted:true,action:'type',window_changed:false},
+    {posted:true,action:'click',window_changed:true},
+    {posted:true,action:'click',point:'99,21',window_changed:false,local_change:true},
+    {posted:true,action:'key',status:'save_sent'},
+    {verification:'pending'}
+  ]){
+    const id=String(messages.length);
+    s.calls.set(id,'waiting');
+    assert.ok(s.respond(id,{...facts,request:'do not read',reason:'private detail',text:'hidden'}));
+    const {item}=messages.at(-1);
+    assert.equal(item.call_id,id);
+    const expected=facts.status==='listening'?{posted:false,reason:'语音未结束'}:
+      facts.local_change||facts.status==='save_sent'?{...facts,next:'finish_if_complete'}:facts;
+    assert.deepEqual(JSON.parse(item.output),expected);
+    assert.equal(JSON.stringify(events.at(-1).result),item.output);
+    assert.equal(s.respond(id,facts),false);
+  }
 });

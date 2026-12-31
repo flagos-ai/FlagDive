@@ -308,7 +308,7 @@ test('popup key refusal allows a fresh model proposal without replaying or black
     f.frame({stamp:'editor',serial:400,app:'X11',captured:performance.now()});
     await f.voice.onCall(id,'type',{text:id});
     assert.equal(f.replies.at(-1).r.posted,false);
-    assert.match(f.replies.at(-1).r.reason,/遮挡/);
+    assert.deepEqual(f.replies.at(-1).r,{posted:false,status:'obstructed'});
     assert.equal(f.voice.state,'ready');
   }
   assert.deepEqual(f.commands.map(c=>c.text),['first','second']);
@@ -332,7 +332,8 @@ test('a cancelled early finish prompts a fresh decision after speech without rep
   v.emit('tool_call',{id:'old'});
   await v.onCall('old','finish',{});
   assert.equal(f.replies[0].r.posted,false);
-  v.emit('tool_result',{id:'old'});
+  assert.deepEqual(f.replies[0].r,{posted:false,status:'listening'});
+  v.emit('tool_result',{id:'old',result:f.replies[0].r});
   v.emit('wire',{kind:'response.done',status:'cancelled'});
   v.samples=32000;
   stream.onSpeech(Buffer.alloc(640),true);

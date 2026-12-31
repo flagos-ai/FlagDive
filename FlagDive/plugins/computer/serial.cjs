@@ -94,10 +94,10 @@ class ReceiptWatch {
     this.boundary=null;
     return true;
   }
-  sent(id,frame,generation,revision=0){
+  sent(id,frame,generation,revision=0,review=false){
     const focus=this.focus===id;
     if(frame&&id===this.latest&&!(focus?this.focusUsed:this.used))
-      this.waiting={id,stamp:frame.stamp,epoch:frame.epoch,generation,revision,focus};
+      this.waiting={id,stamp:frame.stamp,epoch:frame.epoch,generation,revision,focus,review};
   }
   applied(id,unit){
     if(this.waiting?.id===id)this.waiting.unit=unit;
@@ -107,7 +107,9 @@ class ReceiptWatch {
     if(!w||w.unit===undefined)return;
     if(!frame||w.generation!==generation||w.revision!==revision||w.stamp!==frame.stamp||w.epoch!==frame.epoch||
         unit-w.unit>7){this.waiting=null;return}
-    if(unit-w.unit<(w.focus?2:3))return;
+    // A visible click effect or save dispatch warrants earlier review.
+    // Share the ordinary reminder budget. Only the model may finish.
+    if(unit-w.unit<(w.focus||w.review?2:3))return;
     if(w.focus)this.focusUsed=true;
     else this.used=true;
     this.waiting=null;

@@ -156,3 +156,15 @@ test('a newer proposal, cancellation or an intervening focus round trip retires 
     assert.equal(w.due(f,3,23,2),undefined);
   }
 });
+
+test('an effect can request earlier review only after consumption, within the existing budget',()=>{
+  const {ReceiptWatch}=require('../FlagDive/plugins/computer/serial.cjs');
+  const w=new ReceiptWatch(),f={stamp:'one',epoch:1};
+  w.proposed('a');w.sent('a',f,1,4,true);
+  assert.equal(w.due(f,1,10,4),undefined);
+  w.applied('a',10);
+  assert.equal(w.due(f,1,11,4),undefined);
+  assert.equal(w.due(f,1,12,4),'a');
+  w.proposed('b');w.sent('b',f,1,4);w.applied('b',12);
+  assert.equal(w.due(f,1,15,4),undefined);
+});

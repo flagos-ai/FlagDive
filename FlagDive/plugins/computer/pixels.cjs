@@ -189,9 +189,10 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   }
   return new Promise(resolveRun=>{
     const abort=()=>voice.close('stopped');
+    const denied=(status,reason)=>omni?{posted:false,status}:{posted:false,reason};
     function refuse(id,name,reason){
       note('input.rejected',{id,name,reason});
-      voice.respond(id,{posted:false,reason:'未执行。请检查最新画面后重新决定，勿重复已执行的操作。'});
+      voice.respond(id,denied('stale','未执行。请检查最新画面后重新决定，勿重复已执行的操作。'));
     }
     if(serialTools)serial=new serialTools.SerialActions({signal:active,note,refuse,
       snapshot:()=>aligned()?frame:null,execute:dispatch});
@@ -217,7 +218,8 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
         if(type==='tool_call')receipts?.proposed(data.id);
         if(serial&&type==='tool_result'){
           last=Math.max(last,units);
-          receipts?.sent(data.id,aligned()?frame:null,serial.generation,viewRevision);
+          receipts?.sent(data.id,aligned()?frame:null,serial.generation,viewRevision,
+            data.result.local_change===true||data.result.status==='save_sent');
         }
         if(type==='tool.applied'){
           last=Math.max(last,units);
@@ -376,11 +378,11 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
           }
           if(continuation&&listening&&name==='open_text')
             return reply({ok:false,posted:false,reason:'文件未打开，正文未读取。请听完指令，若需要正文再重新调用 open_text。'});
-          return reply({posted:false,reason:'正在听指令，结束后再调用。'});
+          return reply(denied('listening','正在听指令，结束后再调用。'));
         }
         if(!serial&&[...voice.calls].some(([other,state])=>other!==id&&pendingResult(state))){
           note('input.rejected',{id,name,reason:'Prior receipt pending'});
-          return reply({posted:false,reason:'上次操作尚未确认，请等待回执。'});
+          return reply(denied('pending','上次操作尚未确认，请等待回执。'));
         }
         // A refused read provides no evidence. Ask once for a fresh decision,
         // never replay a write or force an open if the final request changed.
@@ -493,7 +495,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             }
             if(click&&click.effect!=='window')return linux.clickReceipt(command,click);
             if(review&&command.key==='ctrl+s')return {action:name,posted:true,window_changed:prior.stamp!==stamp,
-              request:'保存快捷键已发送。检查画面，若任务已完成立即调用 finish 请求独立核验，不要重复保存。'};
+              status:'save_sent'};
             if(linux)return linux.receipt(name,prior.stamp!==stamp);
             return feedback(name,prior.stamp!==stamp,elements,undefined,memory.snapshot(stamp),hint);
           }});
@@ -505,21 +507,20 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
           if(active.aborted)return;
           if(plus)return voice.close('Unverified scoped action');
           if(linux&&e.message==='Obstructed input')
-            return reply({posted:false,reason:'窗口前有遮挡，未发送按键。看最新画面，先解除遮挡再操作。'});
+            return reply(denied('obstructed','窗口前有遮挡，未发送按键。看最新画面，先解除遮挡再操作。'));
           if(submitted){
             if(e.message!=='Input denied before posting')return voice.close('Unverified input');
             if(name==='type')guard.denied.add(prior.stamp);
           }
           last=Math.max(last,units);
           if(serial&&e.message==='Input denied before posting')
-            return reply({posted:false,reason:'未执行。当前焦点或权限不允许此操作。请先看画面确认目标窗口，切换焦点后再试。'});
+            return reply(denied('focus_denied','未执行。当前焦点或权限不允许此操作。请先看画面确认目标窗口，切换焦点后再试。'));
           if(serial&&e.message==='Unverified finish')
-            return reply({posted:false,reason:'还没有观察到操作生效。请重新检查画面，继续未完成的任务。'});
+            return reply(denied('unverified','还没有观察到操作生效。请重新检查画面，继续未完成的任务。'));
           if(serial&&e.message==='No preceding edit')
-            return reply({posted:false,reason:'未保存。当前窗口没有已执行的编辑，请先检查输入是否成功。'});
+            return reply(denied('no_edit','未保存。当前窗口没有已执行的编辑，请先检查输入是否成功。'));
           if(review&&['Near miss','Click limit'].includes(e.message))
-            return reply({posted:false,reason:e.message==='Click limit'?'连续点击无效，已停止点击。':
-              locate?'未点击。请重新观察，改用更明确的目标描述。':'未点击。请看清目标在整个屏幕的位置，改用不同的落点，坐标范围0到1000。'});
+            return reply({posted:false,status:e.message==='Click limit'?'click_limit':'near_miss'});
           if(linux)return reply(linux.receipt(name,false,true));
           const reason=['Repeated selection','Repeated route'].includes(e.message)?
             '重复操作被拦截，请重新观察，换用不同操作或位置。':

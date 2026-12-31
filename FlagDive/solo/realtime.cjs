@@ -206,6 +206,7 @@ class Realtime {
  }
  respond(id,result){
    if(this.state!=='ready'||this.calls.get(id)!=='waiting')return false;
+   if(this.omni)result=require('./omni.cjs').receipt(result);
    this.post({type:'conversation.item.create',item:{type:'function_call_output',call_id:id,output:JSON.stringify(result)}});
    // Older Omni deployments lack explicit receipts. This records only
    // local submission. Never synthesize tool.applied or release an active call.

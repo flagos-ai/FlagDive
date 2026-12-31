@@ -53,9 +53,9 @@ class ClickReview {
 }
 function clickReceipt(command,review){
   if(review.effect==='focused')return {action:'click',posted:true,window_changed:false,local_change:false,
-    request:'当前窗口保持键盘焦点，点击处未见变化。核对目标，按原指令继续，不要重复点击。'};
+    status:'focused',request:'当前窗口保持键盘焦点，点击处未见变化。核对目标，按原指令继续，不要重复点击。'};
   if(review.effect==='obstructed')return {action:'click',posted:true,window_changed:review.switched,
-    request:'窗口前出现遮挡，不能确认点击成功。看最新画面，先解除遮挡再操作。'};
+    status:'obstructed',request:'窗口前出现遮挡，不能确认点击成功。看最新画面，先解除遮挡再操作。'};
   // Narrated instructions can consume the next decision slot. A local
   // change is evidence only. The model must still check the selected target.
   const result={action:'click',posted:true,window_changed:false,point:[command.x,command.y].join(','),
