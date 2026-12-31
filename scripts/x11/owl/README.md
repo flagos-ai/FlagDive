@@ -25,6 +25,8 @@ See the [paired engine comparison](engines.md) for timing, failures and raw tria
 
 The [focus recovery follow-up](focus.md) compares the same materials with separate budgets for ordinary and focus receipts.
 
+The [execution stability comparison](stability.md) includes post-switch keyboard focus checks, bounded video jitter and independent verification of task closure.
+
 Use the same pinned weights and benchmark file in a separate GPU process. This path was tested with SGLang 1.0.0 on an H100. Other versions may use different Engine arguments. No SGLang package is required on the desktop.
 
 ```sh
