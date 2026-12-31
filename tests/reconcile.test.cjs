@@ -32,3 +32,27 @@ test('matched runs accept only the two raw input tables',()=>{
     {...pair,source:pair.source.slice(1)}, {...pair,ledger:pair.ledger.split('\n更正')[0]}])
     assert.throws(()=>material(bad),/Invalid paired/);
 });
+
+for(const mode of ['timeout','twice','changed','cancelled','permission']){
+  test('native terminal snapshot recovery: '+mode,async()=>{
+    const {localFrames}=require('../bench/reconcile/report.cjs');
+    let reads=0,attempts=0;
+    const notes=[];
+    const driver={app:'Keynote',
+      async check(){return {window_id:++reads===2&&mode==='changed'?2:1}},
+      async snapshot(){
+        if(++attempts===1||mode==='twice')
+          throw Object.assign(Error('read'),{code:mode==='permission'?'denied':'SNAPSHOT_TIMEOUT'});
+      }};
+    localFrames(driver,()=>{if(attempts&&mode==='cancelled')throw Error('cancel')},k=>notes.push(k));
+    if(mode==='timeout'){
+      await driver.check();
+      assert.equal(driver.mark().id,1);
+      assert.deepEqual(notes,['snapshot.retry']);
+    }else{
+      await assert.rejects(driver.check());
+      assert.equal(driver.mark(),undefined);
+    }
+    assert.equal(attempts,['timeout','twice'].includes(mode)?2:1);
+  });
+}

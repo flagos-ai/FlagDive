@@ -16,6 +16,35 @@ function expected(text,revised=false){
     .map(line=>line.split(',').slice(0,2)).flat().join(',');
 }
 
+// Retry only a timed-out read. Never retry a native edit or an unknown
+// application response. check() already verifies PID, document and foreground.
+function localFrames(driver,guard,note){
+  let mark,serial=0,retried=false;
+  const inspect=driver.check.bind(driver);
+  driver.mark=()=>mark;
+  driver.check=async()=>{
+    mark=undefined;
+    const before=await inspect();
+    guard();
+    try{await driver.snapshot(serial)}
+    catch(e){
+      if(retried||e.code!=='SNAPSHOT_TIMEOUT')throw e;
+      retried=true;
+      guard();
+      const fresh=await inspect();
+      if(fresh.window_id!==before.window_id)throw Error('Changed Keynote target');
+      guard();
+      note('snapshot.retry',{index:serial});
+      await driver.snapshot(serial);
+    }
+    const captured=performance.now();
+    const after=await inspect();
+    if(before.window_id!==after.window_id)throw Error('Changed Keynote target');
+    mark={app:driver.app,captured,id:++serial};
+    return after;
+  };
+}
+
 function terminal(root,note,audit){
   return {...keynote,audit,
     tools(){
@@ -33,19 +62,7 @@ function terminal(root,note,audit){
       await driver.prepare();
       // Keynote is outside the three desktop video grants. Keep it masked
       // remotely. Use local verified SCWindow snapshots for the native queue.
-      let mark,serial=0;
-      const inspect=driver.check.bind(driver);
-      driver.mark=()=>mark;
-      driver.check=async()=>{
-        const before=await inspect();
-        guard();
-        await driver.snapshot(serial++);
-        const captured=performance.now();
-        const after=await inspect();
-        if(before.window_id!==after.window_id)throw Error('Changed Keynote target');
-        mark={app:driver.app,captured,id:serial};
-        return after;
-      };
+      localFrames(driver,guard,note);
       const verified=await keynote.execute({pages,driver,guard,note,visible:async()=>{await driver.check()}});
       guard();
       const reopened=await driver.matches(pages,'reopenClose');
@@ -55,4 +72,4 @@ function terminal(root,note,audit){
       return keynote.receipt(verified);
     }};
 }
-module.exports={sheet,expected,terminal};
+module.exports={sheet,expected,terminal,localFrames};

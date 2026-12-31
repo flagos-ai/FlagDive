@@ -11,6 +11,8 @@ function invoke(program,args,input,signal,timeout=15000){
   return new Promise((resolve,reject)=>{
     signal.throwIfAborted();
     const child=execFile(program,args,{timeout,signal,maxBuffer:6*1024*1024},(err,out,stderr)=>{
+      if(err?.killed&&!signal.aborted&&args.at(-1)==='--snapshot')
+        return reject(Object.assign(Error('Snapshot timed out'),{code:'SNAPSHOT_TIMEOUT'}));
       if(err)return reject(Error((stderr||out||err.message).trim().slice(0,600)));
       try{resolve(JSON.parse(out))}catch{reject(Error('Invalid application reply'))}
     });
