@@ -41,3 +41,11 @@ test('local readback review detects missing, extra, wrong and reordered facts wi
   for(const hint of ['','写编号',s+'改成降序',s+'和相同的',s+'或空格',s+'和预算'])
     assert.equal(review('1',hint),undefined);
 });
+
+test('align unequal sets without selecting or filling missing rows',()=>{
+  const {alignedRows}=require('../FlagDive/plugins/computer/paired-view.cjs');
+  const left='ID,Limit\n3,15\n1,40',right='ID,Now,State\n9,77,Y\n1,6,N';
+  assert.equal(alignedRows(['Sample.txt',left,right]),'ID | Limit | Now | State\n1 | 40 | 6 | N\n3 | 15 | — | —\n9 | — | 77 | Y');
+  for(const bad of [left,right+'\n1,7,Y',right.replace('1,6','4,6'),right.replace('ID','Item'),
+    right.replace('6,N','6,'),right.replace(',Now',',Limit')])assert.equal(alignedRows([left,bad]),undefined);
+});

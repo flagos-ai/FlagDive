@@ -28,7 +28,7 @@ test('feedback retirement requires a matching call ID',()=>{
   assert.equal(f.seen,3);
 });
 
-async function fixture(t,rank,terminal,observations,boundWrite=false,utterance,save=false,formatRepair=false){
+async function fixture(t,rank,terminal,observations,boundWrite=false,utterance,save=false,formatRepair=false,formattingSpeech){
   let now=0,serial=0;
   const state={value:'',app:'web',events:[],log:[]};
   t.mock.method(performance,'now',()=>now);
@@ -43,7 +43,7 @@ async function fixture(t,rank,terminal,observations,boundWrite=false,utterance,s
     web:{scope:'web',app:'browser',path:'/lab/page',pin:{pid:2,number:12}},
     editor:{scope:'editor',app:save?'com.apple.TextEdit':'edit',save,path:'/lab/new',pin:{pid:3,number:13},initial:'',write:true}
   };
-  const plus=await createScoped({root:'/lab',targets,signal:ac.signal,rank,terminal,boundWrite,utterance,formatRepair,note:(k,e)=>state.events.push({k,...e}),
+  const plus=await createScoped({root:'/lab',targets,signal:ac.signal,rank,terminal,boundWrite,utterance,formatRepair,formattingSpeech,note:(k,e)=>state.events.push({k,...e}),
     sample(){
       const app=state.drift?'wrong':state.app;
       const frame={id:now,app,stamp:app,epoch:1,captured:now};
@@ -417,3 +417,19 @@ test('validated multi-line pairs only lose row breaks when the user specified co
   assert.equal(state.events.filter(e=>e.k==='scoped.format').length,1);
   assert.equal(state.log.filter(a=>a==='save').length,1);
 });
+
+for(const spoken of ['写一行数字，用英文逗号隔开','写多行，用英文逗号隔开','写一行，不要用英文逗号','']){
+  test('plain bound file echo only formats an explicit single-line request: '+spoken,async t=>{
+    const {state}=await fixture(t,null,null,null,false,undefined,true,true,()=>spoken);
+    const posted=await state.call('type',{target:'editor',text:'49,2\n35,3'});
+    if(spoken.startsWith('写一行数字')){
+      assert.equal(state.value,'49,2,35,3');
+      assert.equal(state.events.filter(e=>e.k==='scoped.format').length,1);
+      assert.ok(state.log.includes('save'));
+    }else{
+      assert.equal(posted.posted,false);
+      assert.equal(state.value,'');
+      assert.equal(state.log.includes('save'),false);
+    }
+  });
+}

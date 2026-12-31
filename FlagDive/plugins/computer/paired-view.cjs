@@ -62,3 +62,29 @@ function reviewPairs(a,b,spoken,text){
   return {issue,rows:ids.length,columnKnown:columns.length===1,...(issue?{separator:sep}:{})};
 }
 module.exports={table,pairedView,reviewPairs};
+
+// Lossless outer join of two small, unquoted AX tables. No row filters,
+// arithmetic or projection. A dash denotes an absent key, never a zero.
+function alignedRows(values){
+  const parsed=[];
+  for(const value of values){
+    if(!value?.includes('\n'))continue;
+    if(value.length>128)return;
+    const [head,...body]=value.split(/\r?\n/).map(row=>row.split(','));
+    if(head.length<2||head.length>4||!head.every(v=>/^[\p{L}_]{1,16}$/u.test(v))||body.length<2)return;
+    const rows=new Map();
+    for(const [key,...cells] of body){
+      if(!/^\d{1,12}$/.test(key)||rows.has(key)||cells.length!==head.length-1||
+         !cells.every(v=>/^(?:[\p{L}_]{1,16}|-?\d{1,12}(?:\.\d+)?)$/u.test(v)))return;
+      rows.set(key,cells);
+    }
+    parsed.push({key:head[0],names:head.slice(1),rows});
+  }
+  if(parsed.length!==2||parsed[0].key!==parsed[1].key)return;
+  const labels=[parsed[0].key,...parsed.flatMap(t=>t.names)];
+  const keys=new Set(parsed.flatMap(t=>[...t.rows.keys()]));
+  if(keys.size>12||new Set(labels).size!==labels.length||![...keys].some(k=>parsed.every(t=>t.rows.has(k))))return;
+  return [labels,...[...keys].sort((a,b)=>Number(a)-Number(b)).map(k=>
+    [k,...parsed.flatMap(t=>t.rows.get(k)??t.names.map(()=>'—'))])].map(r=>r.join(' | ')).join('\n');
+}
+module.exports.alignedRows=alignedRows;

@@ -300,8 +300,9 @@ def scoped_evidence(types, actions, confirmed, shown_before):
     edits = [e for e in types["input.sent"] if actions[e["id"]]["name"]=="type"]
     marks = types.get("scoped.format", [])
     if marks:
-        if (len(marks)!=1 or not review or not trials[0].get("formatRepair") or
-                not trials[0].get("commitDraft") or len(edits) not in (1,2)):
+        exact = len(trials)==1 and trials[0].get("saveInput") and trials[0]["task"]=="restock"
+        if (len(marks)!=1 or not (exact or (review and trials[0].get("commitDraft"))) or
+                not trials[0].get("formatRepair") or len(edits) not in (1,2)):
             return False
         mark = marks[0]
         key = mark["id"]

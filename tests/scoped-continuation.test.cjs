@@ -22,7 +22,7 @@ async function fixture(t,options={}){
     get revisionReady(){return options.verifiedMismatch},canRead:name=>name==='focus',ack(){},async dispatch(id,name,args){
       actions.push({id,name,args});
       if(options.repair)return {status:'needs_revision',pending:'revise',ok:false};
-      return {ok:true,target:name==='open_text'?'source':args.target,request:'立即调用',version:1,...(options.checkDraft?{comparison:'aligned',pending:'write'}:{})};
+      return {ok:true,target:name==='open_text'?'source':args.target,request:'立即调用',version:1,...(options.checkDraft?{comparison:'aligned',pending:'write'}:options.plain?{pending:'write'}:{})};
     }
   }));
   t.mock.method(Realtime.prototype,'connect',function(){
@@ -35,7 +35,7 @@ async function fixture(t,options={}){
   const key=require.resolve('../FlagDive/plugins/computer/pixels.cjs');
   delete require.cache[key];
   t.after(()=>{ac.abort();delete require.cache[key]});
-  const run=require(key).runPixels({manifest:'mock',scoped:options,signal:ac.signal,recover:!options.cuePCM,cuePCM:options.cuePCM,
+  const run=require(key).runPixels({manifest:'mock',scoped:options,signal:ac.signal,recover:!options.cuePCM&&!options.plain,cuePCM:options.cuePCM,
     note:(type,data)=>events.push({type,...data})});
   const voice=await Promise.race([ready.promise,run]);
   const show=(epoch=1,visible=true)=>{
@@ -303,5 +303,31 @@ for(const mode of ['repair','read','unconfirmed','unknown','moved','late','abort
       assert.equal(f.actions.length,1);
     }
     assert.equal(count('recovery.start'),0);
+  });
+}
+
+for(const mode of ['late-call','quiet','moved','hard-limit']){
+  test('drain waits for the in-flight unit after narration on a read ACK: '+mode,async t=>{
+    const f=await fixture(t,{plain:true});
+    f.end();
+    const advance=n=>{for(let i=0;i<n;i++)f.voice.emit('unit.done',{})};
+    advance(26);
+    f.voice.calls.set('page','waiting');
+    await f.voice.onCall('page','focus',{target:'desk'});
+    f.voice.event({type:'conversation.item.done',item:{...f.posts[0].item,status:'completed'}});
+    advance(16);
+    if(mode!=='quiet')f.voice.emit('text',{response_id:'speaking',text:'computed'});
+    advance(2);
+    if(mode==='moved')f.show(2);
+    assert.equal(f.stream.finish(45),['quiet','moved'].includes(mode));
+    if(mode==='late-call'){
+      await f.call('new');
+      assert.deepEqual(f.actions.map(a=>a.id),['page','new']);
+    }
+    if(mode==='hard-limit'){
+      advance(2);
+      f.voice.emit('text',{response_id:'speaking',text:'still speaking'});
+      assert.equal(f.stream.finish(47),true);
+    }
   });
 }

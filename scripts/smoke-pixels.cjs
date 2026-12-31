@@ -28,10 +28,10 @@ async function main(){
   if(restock&&(group!=='B+'||boundWrite))throw Error('Use plain B+ for restock');
   if(saveInput&&!(report||restock))throw Error('Exact readback save only supports report and restock');
   const reconcile=task==='reconcile';
-  if(materials!==undefined&&!reconcile)throw Error('Paired materials require --task reconcile');
-  const tables=reconcile?require('../bench/reconcile/fixture.cjs').material(
-    materials===undefined?undefined:JSON.parse(fs.readFileSync(materials,'utf8'))):restock?.material();
-  if(formatRepair&&!commitDraft)throw Error("Formatting requires --commitDraft");
+  if(materials!==undefined&&!reconcile&&!restock)throw Error('Paired materials require two sources');
+  const fixture=reconcile?require('../bench/reconcile/fixture.cjs'):restock;
+  const tables=fixture?.material(materials===undefined?undefined:JSON.parse(fs.readFileSync(materials,'utf8')));
+  if(formatRepair&&!commitDraft&&!(restock&&saveInput))throw Error('Formatting needs an audited, single-turn save');
   if(commitDraft&&(!checkDraft||!reconcile))throw Error('Commit requires the checked reconciliation arm');
   if(checkDraft&&!boundWrite)throw Error('Use --checkDraft with --boundWrite');
   if(boundWrite&&(group!=='B+'||report||ranker||direct||(recover&&!(checkDraft&&reconcile))))

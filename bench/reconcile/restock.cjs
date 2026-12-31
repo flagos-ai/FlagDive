@@ -9,7 +9,19 @@ function shuffle(items){
   }
   return items;
 }
-function material(){
+function material(input){
+  if(input!==undefined){
+    if(!input||Object.keys(input).sort().join(',')!=='ledger,source'||
+        typeof input.source!=='string'||typeof input.ledger!=='string'||
+        !/^货号,下限(?:\n[1-9]\d\d,[1-9]\d){4}$/.test(input.source)||
+        !/^货号,库存,状态(?:\n[1-9]\d\d,[1-9]\d,(?:正常|冻结)){6}$/.test(input.ledger))
+      throw Error('Invalid stock material');
+    const ids=text=>new Set(text.split('\n').slice(1).map(line=>line.slice(0,3)));
+    const source=ids(input.source),ledger=ids(input.ledger);
+    if(source.size!==4||ledger.size!==6||![...source].every(key=>ledger.has(key)))
+      throw Error('Invalid stock keys');
+    return input;
+  }
   const keys=new Set();
   while(keys.size<6)keys.add(randomInt(100,1000));
   const rows=[...keys].map((id,i)=>{

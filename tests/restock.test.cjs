@@ -17,3 +17,12 @@ test('synthetic stock remains visible in a single receipt without paired assista
     assert.match(expected(f),/^\d{3},\d{1,2},\d{3},\d{1,2}$/);
   }
 });
+
+test('paired stock accepts only two raw, complete, unique fixture views',()=>{
+  const v=material();
+  assert.deepEqual(material(v),v);
+  const [label,a,b,c,d]=v.source.split('\n');
+  for(const bad of [null,[],{...v,answer:expected(v)},{...v,ledger:v.ledger+'</pre>'},
+    {...v,source:[label,a,b,c,c].join('\n')},{...v,source:[label,a,b,c,d+'a'].join('\n')}])
+    assert.throws(()=>material(bad),/Invalid stock/);
+});
