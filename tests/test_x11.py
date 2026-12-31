@@ -6,6 +6,20 @@ surface = runpy.run_path(str(Path(__file__).parents[1] / "scripts/x11/surface.py
 
 
 class X11GuardTests(unittest.TestCase):
+    def test_fixture_requires_document_not_recovery_prompt(self):
+        check = runpy.run_path(str(Path(__file__).parents[1] / "scripts/x11/fixture.py"))["check_editor"]
+        for title, height, valid in [
+            ("Mousepad", 694, False), ("trial.txt - Mousepad", 135, False),
+            ("~/bench/example/trial.txt - Mousepad", 694, True),
+        ]:
+            check.__globals__["call"] = lambda op, *args: (
+                title if op == "getwindowname" else f"WIDTH=480\nHEIGHT={height}")
+            if valid:
+                check(10)
+            else:
+                with self.assertRaises(RuntimeError):
+                    check(10)
+
     def test_pair_reuses_data_only_and_rejects_injected_fixture_content(self):
         import json
         import tempfile

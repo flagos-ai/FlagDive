@@ -48,9 +48,10 @@ def track(state):
     TRIAL.write_text(json.dumps(state))
 
 
-def launch(state, folder, args, label, x, width):
+def launch(state, folder, args, label, x, width, env=None):
     with (folder/(label+'.log')).open('wb') as log:
-        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                start_new_session=True, env=env)
     state['groups'].append(proc.pid)
     track(state)
     for i in range(60):
@@ -88,6 +89,16 @@ def material(previous=None):
     return cities, codes
 
 
+def check_editor(win):
+    # A recovery dialog can share the editor PID and accept focus.
+    title = call('getwindowname', win)
+    geometry = dict(line.split('=', 1) for line in
+                    call('getwindowgeometry', '--shell', win).splitlines() if '=' in line)
+    if ('trial.txt' not in title or int(geometry['HEIGHT']) < 600
+            or int(geometry['WIDTH']) < 420):
+        raise RuntimeError('expected the blank trial document, not a dialog')
+
+
 def setup(name, task, previous=None):
     if TRIAL.exists() or GRANT.exists() or task not in ('pick','copy'):
         raise ValueError('occupied or invalid task')
@@ -101,7 +112,10 @@ def setup(name, task, previous=None):
     track(state)
     (folder/'material.json').write_text(json.dumps(dict(cities=cities,codes=codes)))
     if task == 'copy':
-        state['write'] = launch(state, folder, ['mousepad','--disable-server', str(folder/'trial.txt')], 'editor',530,480)
+        # Each run gets private autosave data. Leave older recoverable files untouched.
+        env = dict(os.environ, XDG_DATA_HOME=str(folder/'editor-data'), GSETTINGS_BACKEND='memory')
+        state['write'] = launch(state, folder, ['mousepad','--disable-server', str(folder/'trial.txt')],
+                                'editor',530,480,env=env)
     browser = launch(state, folder, ['chromium','--no-first-run','--no-default-browser-check',
                      '--disable-background-networking','--disable-sync','--password-store=basic',
                      '--disable-features=Translate','--lang=en-US','--user-data-dir='+str(folder/'profile'),
@@ -110,6 +124,8 @@ def setup(name, task, previous=None):
     time.sleep(1)
     if int(call('getactivewindow')) != browser:
         raise RuntimeError('unexpected focus')
+    if task == 'copy':
+        check_editor(state['write'])
     track(state)
     screen(folder/'before.png')
     GRANT.write_text(json.dumps(dict(token=secrets.token_hex(16), windows=state['windows'],

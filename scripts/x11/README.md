@@ -17,6 +17,10 @@ node --test tests/x11.test.cjs tests/serial.test.cjs tests/pixels-recovery.test.
 python3 -B -m unittest discover -s tests -p 'test_x11.py'
 ```
 
+## Fixture readiness
+
+Install the current fixture on the guest before starting a batch. Each Mousepad launch gets a per-run data directory and in-memory settings. A PID match alone can select a recovery dialog. Before issuing the grant, the fixture checks for the trial document title and usable editor dimensions. Keep rejected setups separate from model attempts and compare initial screenshots when investigating a difference.
+
 ## Requirements
 
 Use a disposable VM and account. X11 clients share a display and a malicious client can spoof window properties. Never use a personal desktop, real content, a browser profile with credentials or an untrusted page. Keep only the window manager and settings daemon on the test display. Run the fixture as a non-root, unprivileged user named fdtrial with a private home and Xauthority cookie. Use Xorg :0, depth 24, 1024×768 and the US keymap. The reference VM uses Debian 13 amd64, xfwm4 with compositing off, Chromium, Mousepad, fonts-noto-cjk, xdotool, python3-xlib, python3-av with libx264 and python3-pil with XCB. Copy fixture.py and surface.py to /home/fdtrial/bench. The VM must be idle between trials.

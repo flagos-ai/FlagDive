@@ -2,6 +2,10 @@
 
 Phase 1, issues #6 and #8. This is a clock experiment on one deployment, with the normal service left unchanged. [Desktop records](cadence.csv) · [random-code probes](cadence-probe.csv) · [experimental setup](../../deploy/sglang-omni/README.md#isolated-native-unit-experiment) · [separate locator comparison](owl/README.md#paired-10-hz-desktop-results).
 
+## Correction after inspecting initial screenshots
+
+The saved initial images for copy66 at 200 ms and all five 100 ms transfers show the same Mousepad recovery dialog in place of the blank editor. These six attempts remain in the original CSV and the raw totals below. They cannot measure transfer accuracy on the intended starting state. Excluding them leaves 1/4 transfers at 200 ms and **no valid 100 ms transfers**. The selection trials, independent nonce probes and earlier locator comparisons are unaffected. The fixture now isolates editor autosave data and checks the document title and geometry before granting input.
+
 ## Design
 
 - Control at 1000 ms. Separate instance for 500, 200 and 100 ms in order. Same local MiniCPM-o 5.5 weights, FlagScale image, SGLang-Omni revision, FC sampling constraints, receipt protocol and TP2 configuration. Two H100s per service on one host. Each worker has a fixed input clock for its lifetime. Audio stays 16 kHz with 20 ms packets. At 10 FPS the frame stack changes from 10 to 5, 2 and 1. This also changes image packing, the relative amount of audio per unit and the number of opportunities for generation per second. The checkpoint is unchanged.
