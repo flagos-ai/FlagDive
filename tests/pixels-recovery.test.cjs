@@ -272,3 +272,30 @@ test(profile+' serializes burst calls through Pi and never grades its own finish
   f.voice.close();
   assert.equal((await f.result).done,false);
 });
+
+test('a local click miss retires queued edits despite unrelated pixel activity and accepts a new location',async t=>{
+  let now=0,f;
+  t.mock.method(performance,'now',()=>now);
+  t.mock.method(require('node:timers/promises'),'setTimeout',async ms=>{
+    now+=ms;
+    f.frame({stamp:'scope',app:'X11',captured:now,changed:true});
+  });
+  f=await setup(t,null,'{"x":512,"y":384,"effect":"none"}',undefined,
+    {executable:'/mock',profile:'omni',grounding:true});
+  f.voice.samples=40000;
+  const first=f.call('miss','click',{point:'500,500'});
+  f.voice.onCall('edit','type',{text:'old'});
+  await first;
+  assert.equal(f.replies[0].r.local_change,false);
+  assert.equal(f.replies[1].r.posted,false);
+  assert.equal(f.commands.length,1);
+  assert.equal(f.commands[0].verify,true);
+  await f.call('near','click',{point:'502,501'});
+  await f.call('early','finish');
+  assert.equal(f.commands.length,1);
+  assert.ok(!f.log.includes('verification.requested'));
+  await f.call('different','click',{point:'660,500'});
+  assert.deepEqual(f.commands.map(c=>c.x),[500,660]);
+  f.voice.close();
+  await f.result;
+});

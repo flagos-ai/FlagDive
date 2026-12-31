@@ -88,3 +88,23 @@ class X11GuardTests(unittest.TestCase):
             app.check.side_effect = [(1, "current", []), (2, "other", [])]
             with self.assertRaises(PermissionError):
                 app.capture()
+
+    def test_local_change_requires_persistent_contrast_and_clamps_at_edges(self):
+        from PIL import Image
+        patch, changed = surface["patch"], surface["persistent_change"]
+        size = (110, 80)
+        def crop(image):
+            return patch(image.tobytes("raw", "BGRX"), size, 0, 0)
+        blank = Image.new("RGB", size, "white")
+        before = crop(blank)
+        self.assertEqual(before.size, (33, 33))
+        result = blank.copy()
+        result.paste("black", (40, 40, 70, 70))
+        self.assertFalse(changed(before, crop(result), crop(result)))
+        result.paste("blue", (0, 0, 8, 8))
+        self.assertFalse(changed(before, crop(result), before))
+        self.assertTrue(changed(before, crop(result), crop(result)))
+        other = blank.copy()
+        other.paste("blue", (12, 12, 20, 20))
+        self.assertFalse(changed(before, crop(result), crop(other)))
+        self.assertFalse(changed(before, before, before))

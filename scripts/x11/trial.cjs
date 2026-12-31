@@ -12,6 +12,8 @@ async function main(){
   if(!directory||extra.length||!path.isAbsolute(launcher))throw Error('Use trial.cjs ABSOLUTE_LAUNCHER WAV FRESH_OUTPUT');
   const profile=process.env.FLAGDIVE_X11_PROFILE??'legacy';
   if(!['legacy','omni','native76'].includes(profile))throw Error('Unknown X11 profile');
+  const grounding=process.env.FLAGDIVE_X11_GROUNDING==='1';
+  if(grounding&&profile!=='omni')throw Error('Click review requires omni');
   const clock=process.env.FLAGDIVE_X11_CLOCK??(profile!=='legacy'?'aligned':'original');
   if(clock!=='original'&&!(profile!=='legacy'&&clock==='aligned'))throw Error('Unknown X11 clock');
   const wav=fs.readFileSync(audio);
@@ -27,9 +29,9 @@ async function main(){
   function note(type,data){
     fs.writeSync(log,JSON.stringify({...data,type,ms:Math.round(performance.now()-start)})+'\n');
   }
-  note('trial',{model,backend:profile,profile:'linux-vision',hz:10,wav_sha256:createHash('sha256').update(wav).digest('hex')});
+  note('trial',{model,backend:profile,grounding,profile:'linux-vision',hz:10,wav_sha256:createHash('sha256').update(wav).digest('hex')});
   try{
-    const outcome=await runPixels({manifest:'isolated',wav,note,signal:control.signal,x11:{executable:launcher,profile,originalClock:clock==='original'}});
+    const outcome=await runPixels({manifest:'isolated',wav,note,signal:control.signal,x11:{executable:launcher,profile,grounding,originalClock:clock==='original'}});
     // A terminal action and an accepted stream are never a task grade.
     console.log(JSON.stringify(outcome));
   }finally{clearInterval(watcher);fs.closeSync(log)}

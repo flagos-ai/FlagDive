@@ -78,7 +78,7 @@ function post(manifest,command,signal,executable=binary){
     const child=execFile(executable,['--pixel-input',manifest],{timeout:1300,signal},(err,out)=>{
       if(deniedBeforeInput(err,out))reject(Error('Input denied before posting'));
       else if(err)reject(Error('Input not confirmed: '+out.trim().slice(0,32)));
-      else accept();
+      else accept(out);
     });
     child.stdin.on('error',()=>{});
     child.stdin.end(JSON.stringify(command));
@@ -109,6 +109,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   const omni=x11?.profile==='omni',native76=x11?.profile==='native76';
   const pendingResult=state=>state!=='applied'&&state!=='unconfirmed';
   const linux=x11&&require('./x11.cjs');
+  const review=omni&&x11.grounding?new linux.ClickReview():null;
   if(interruption&&(!scoped||recover))throw Error('Invalid interruption profile');
   if(interruption){
     const log=note;
@@ -137,7 +138,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   const listener=(scoped?.checkDraft||scoped?.formatRepair)?new (require('../../intent.cjs').Listener)(
     event=>{if(event==='intent_unavailable')note('review.unavailable',{})},
     resolve(__dirname,'../../../.build/LocalSpeech'),(text,_,final)=>{if(final)spoken=text}):null;
-  let transport,serial,visualChange=false,verification=false;
+  let transport,serial,visualChange=false,verification=false,stopUnit;
   function scopedEvent(type,data){
     if(type==='terminal.submit'&&scoped.terminal)transport.send('{"type":"rtc.terminal"}');
     note(type,data);
@@ -293,7 +294,9 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             }
             stop='stalled';
           }
-          return !!stop&&!busy&&(!pending||n>=deadline+2);
+          // A stream of refusals must not extend a stopped click trial.
+          if(review&&stop)stopUnit??=n;
+          return !!stop&&!busy&&(!pending||n>=deadline+2||(stopUnit!==undefined&&n>=stopUnit+2));
         }}).catch(e=>voice.close(e.message));
       },
       onCall(id,name,args){
@@ -396,7 +399,8 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
               note('verification.requested',{id});
               return {verification:'pending'};
             }
-            const command=linux?linux.command(name,data):lowLevel(name,data);
+            const command=linux?linux.command(name,data,!!review):lowLevel(name,data);
+            review?.check(command,prior);
             serial?.check(command,prior);
             guard.check(name,prior.stamp);
             memory.check(command,prior.stamp);
@@ -414,7 +418,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
               shown_id:shownFrame.id,shown_age_ms:Math.round(performance.now()-shownFrame.captured)});
             visualChange=false;
             submitted=true;
-            await post(manifest,{...command,stamp:prior.stamp,...(linux?{seen:shownFrame.serial}:{})},active,x11?.executable);
+            const output=await post(manifest,{...command,stamp:prior.stamp,...(linux?{seen:shownFrame.serial}:{})},active,x11?.executable);
             active.throwIfAborted();
             const after=performance.now();
             note('input.sent',{id,name});
@@ -433,8 +437,13 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             checkpoint={stamp,epoch};
             const hint=memory.record(name,command,prior.stamp,stamp,elements,data.note);
             note('memory.update',{changed:prior.stamp!==stamp,warning:!!hint,edited:memory.edited});
-            if(serial&&generation===serial.generation)
-              serial.record(command,prior,frame,visualChange);
+            const click=review?.observe(command,frame,prior.stamp!==stamp,output);
+            if(click)note('click.review',{id,...click});
+            if(serial&&generation===serial.generation){
+              serial.record(command,prior,frame,click?click.effect==='local':visualChange);
+              if(click?.effect==='none')serial.invalidate();
+            }
+            if(click&&click.effect!=='window')return linux.clickReceipt(command,click);
             if(linux)return linux.receipt(name,prior.stamp!==stamp);
             return feedback(name,prior.stamp!==stamp,elements,undefined,memory.snapshot(stamp),hint);
           }});
@@ -456,6 +465,9 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             return reply({posted:false,reason:'还没有观察到操作生效。请重新检查画面，继续未完成的任务。'});
           if(serial&&e.message==='No preceding edit')
             return reply({posted:false,reason:'未保存。当前窗口没有已执行的编辑，请先检查输入是否成功。'});
+          if(review&&['Near miss','Click limit'].includes(e.message))
+            return reply({posted:false,reason:e.message==='Click limit'?'连续点击无效，已停止点击。':
+              '未点击。请看清目标在整个屏幕的位置，改用不同的落点，坐标范围0到1000。'});
           if(linux)return reply(linux.receipt(name,false,true));
           const reason=['Repeated selection','Repeated route'].includes(e.message)?
             '重复操作被拦截，请重新观察，换用不同操作或位置。':

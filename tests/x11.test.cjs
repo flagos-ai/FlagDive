@@ -64,3 +64,30 @@ test('channel counters preserve legacy ambiguity, suppressed events and real cal
   assert.deepEqual(stats,{calls:1,invalid:1,ack:1,posted:0,formats:['json','xml'],
     unbound:true,taggedResponses:2,messageOnly:1});
 });
+
+test('reviewed click uses the same full-frame coordinates as the original arm',()=>{
+  for(const point of ['1000,1001','55,1002','2000,0','13.5,90','100 100'])
+    assert.throws(()=>command('click',{point},true),/Unsupported/);
+  assert.deepEqual(command('click',{point:'1000, 0'},true),{action:'click',x:1000,y:0,verify:true});
+  assert.deepEqual(command('click',{point:'320, 570'},true),{action:'click',x:320,y:570,verify:true});
+});
+
+test('click review binds misses to the current surface and limits model corrections',()=>{
+  const {ClickReview,clickReceipt}=require('../FlagDive/plugins/computer/x11.cjs');
+  const review=new ClickReview(),frame={stamp:'a',epoch:1};
+  const c=command('click',{point:'500,500'},true);
+  const report=review.observe(c,frame,false,'{"x":512,"y":384,"effect":"none"}');
+  assert.equal(clickReceipt(c,report).local_change,false);
+  assert.throws(()=>review.check({...c,x:510},frame),/Near miss/);
+  review.check(c,{...frame,epoch:2});
+  review.check(c,{...frame,stamp:'b'});
+  for(const x of [100,200]){
+    review.check({...c,x},frame);
+    review.observe({...c,x},frame,false,JSON.stringify({x,y:384,effect:'none'}));
+  }
+  assert.throws(()=>review.check({...c,x:900},frame),/limit/);
+  review.observe(c,{...frame,stamp:'b'},true,'{"x":512,"y":384,"effect":"window"}');
+  review.check(c,frame);
+  for(const output of ['{}','{"x":512,"y":384,"effect":"window"}','not-json'])
+    assert.throws(()=>review.observe(c,frame,false,output));
+});

@@ -20,6 +20,22 @@ def pixel(value, extent):
     return (value * (extent - 1) + 500) // 1000
 
 
+def patch(data, size, x, y):
+    from PIL import Image
+    image = Image.frombytes("RGB", size, data, "raw", "BGRX")
+    return image.crop((max(0, x-32), max(0, y-32), min(size[0], x+33), min(size[1], y+33)))
+
+
+def persistent_change(before, first, second):
+    # Require a contrast change in both samples at the same nearby pixels.
+    # No target matching, OCR, window contents or colors in the receipt.
+    from PIL import ImageChops
+    def delta(image):
+        r, g, b = ImageChops.difference(before, image).split()
+        return ImageChops.lighter(r, ImageChops.lighter(g, b))
+    return sum(ImageChops.darker(delta(first), delta(second)).histogram()[32:]) >= 32
+
+
 def allowed(command, writable, stamp, seen_at):
     seen = command.get("seen")
     if type(seen) is not int or not 0 <= seen_at - seen <= 500 or command.get("stamp") != stamp:
@@ -143,6 +159,7 @@ class Desktop:
         if not allowed(command, active == self.write, stamp, now()):
             return False
         events = []
+        verify = command["action"] == "click" and command.get("verify") is True
         def chord(*names):
             codes = [self.d.keysym_to_keycode(XK.string_to_keysym(n) if len(n)>1 else ord(n)) for n in names]
             if not all(codes):
@@ -167,6 +184,9 @@ class Desktop:
             if not hit or hit.id != top.id:
                 return False
             events = [(X.MotionNotify, 0), (X.ButtonPress, 1), (X.ButtonRelease, 1)]
+            if verify:
+                size = self.geometry.width, self.geometry.height
+                before = patch(self.capture()[2], size, x, y)
         elif command["action"] == "key":
             key = command["key"]
             if key == "alt+tab":
@@ -190,6 +210,19 @@ class Desktop:
             else:
                 fake_input(self.d, event, code)
         self.d.sync()
+        if verify:
+            samples = []
+            for delay in (0, .09, .10):
+                time.sleep(delay)
+                pointer = self.root.query_pointer()
+                if (pointer.root_x, pointer.root_y) != (x, y):
+                    raise PermissionError("pointer moved")
+                if delay:
+                    _, observed, raw = self.capture()
+                    if observed != stamp:
+                        return dict(x=x, y=y, effect="window")
+                    samples.append(patch(raw, size, x, y))
+            return dict(x=x, y=y, effect="local" if persistent_change(before, *samples) else "none")
         return True
 
 
@@ -200,8 +233,11 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--rtc"]:
         desktop.stream()
     elif sys.argv[1:] == ["--input"]:
-        if not desktop.input(json.loads(sys.stdin.buffer.read(2048))):
+        result = desktop.input(json.loads(sys.stdin.buffer.read(2048)))
+        if not result:
             print("not-posted")
             raise SystemExit(77)
+        if isinstance(result, dict):
+            print(json.dumps(result))
     else:
         raise SystemExit(2)

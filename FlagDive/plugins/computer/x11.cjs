@@ -16,10 +16,11 @@ function tools(){
     tool('finish','只有确认用户要求都完成时才结束。')
   ];
 }
-function command(name,data){
+function command(name,data,grounding=false){
   if(name==='click'&&typeof data.point==='string'){
     const point=/^([0-9]{1,4}), ?([0-9]{1,4})$/.exec(data.point);
-    if(point&&+point[1]<=1000&&+point[2]<=1000)return {action:name,x:+point[1],y:+point[2]};
+    if(point&&+point[1]<=1000&&+point[2]<=1000)
+      return {action:name,x:+point[1],y:+point[2],...(grounding?{verify:true}:{})};
   }
   if(name==='switch_app')return {action:'key',key:'alt+tab'};
   if(name==='key'&&keys.includes(data.key))return {action:name,key:data.key};
@@ -27,8 +28,34 @@ function command(name,data){
     return {action:name,text:data.text};
   throw Error('Unsupported X11 input');
 }
+// A fresh model proposal is required for every correction. Never infer a
+// destination from a window, task, or color. Limit consecutive misses.
+class ClickReview {
+  misses=[];
+  check(command,frame){
+    if(command.action!=='click')return;
+    const misses=this.misses.filter(m=>m.stamp===frame.stamp&&m.epoch===frame.epoch);
+    if(misses.length>=3)throw Error('Click limit');
+    if(misses.some(m=>Math.hypot(command.x-m.x,command.y-m.y)<=20))throw Error('Near miss');
+  }
+  observe(command,frame,switched,raw){
+    if(command.action!=='click'){this.misses=[];return}
+    const {x,y,effect}=JSON.parse(raw);
+    if(!Number.isInteger(x)||!Number.isInteger(y)||!['local','none','window'].includes(effect)||
+       (!switched&&effect==='window'))throw Error('Unconfirmed click');
+    if(switched||effect==='local')this.misses=[];
+    else this.misses.push({x:command.x,y:command.y,stamp:frame.stamp,epoch:frame.epoch});
+    return {x,y,effect:switched?'window':effect};
+  }
+}
+function clickReceipt(command,review){
+  const local=review.effect==='local';
+  return {action:'click',posted:true,window_changed:false,point:[command.x,command.y].join(','),
+    local_change:local,request:local?'附近画面变化。核对高亮文字和目标是否一致，点错立即重新定位单击，正确再结束。':
+      '落点附近没有持续变化。看最新画面，若目标未生效，重新估计目标文字在整张屏幕上的位置，点击文字中心，勿重复。'};
+}
 function receipt(action,changed,denied=false){
   return {action,posted:!denied,window_changed:changed,
     request:denied?'未执行。看当前画面重新选择可用操作。':'查看新画面，任务未完成就立即调用下一步工具，已完成则调用 finish。'};
 }
-module.exports={tools,command,receipt};
+module.exports={tools,command,receipt,ClickReview,clickReceipt};
