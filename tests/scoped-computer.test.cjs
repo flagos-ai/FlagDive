@@ -367,3 +367,19 @@ test('a rejected multiline proposal gives a precise fresh decision request befor
   assert.equal((await state.call('type',{text:'3,41,7,32'})).status,'verified');
   assert.equal(state.log.filter(a=>a==='save').length,1);
 });
+
+test('an invalid repair keeps the draft and asks for the recognized separator without supplying an answer',async t=>{
+  const {state,plus}=await saveFixture(t);
+  await state.call('type',{text:'3,41'});
+  plus.ack('3');
+  const response=await state.call('type',{text:'3,41 7,32'});
+  assert.equal(response.posted,false);
+  assert.equal(response.pending,'revise');
+  assert.match(response.request,/分隔符「,」/);
+  assert.doesNotMatch(response.request,/41|32/);
+  assert.equal(state.value,'3,41');
+  assert.equal(state.log.includes('save'),false);
+  assert.equal((await state.call('type',{text:'3,41,7,32'})).status,'verified');
+  assert.equal(state.log.filter(a=>a==='type').length,2);
+  assert.equal(state.log.filter(a=>a==='save').length,1);
+});

@@ -59,6 +59,6 @@ function reviewPairs(a,b,spoken,text){
     cells.length!==2*ids.length?'count':
     ids.some((id,i)=>cells[2*i]!==id)?'keys':
     !(columns.length?columns:[a,b]).some(t=>ids.every((id,i)=>cells[2*i+1]===t.rows.get(id)))?'values':null);
-  return {issue,rows:ids.length,columnKnown:columns.length===1};
+  return {issue,rows:ids.length,columnKnown:columns.length===1,...(issue?{separator:sep}:{})};
 }
 module.exports={table,pairedView,reviewPairs};

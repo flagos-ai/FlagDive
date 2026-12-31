@@ -188,6 +188,14 @@ async function createScoped({root,targets,note,signal,sample,rank,terminal,direc
     if(repair){
       if(origin!==bound||dest!==bound||name!=='type')throw Error('Destination changed');
       const candidate=reviewPairs(...tables.values(),repair.spoken,data.text);
+      if(persist&&candidate?.issue){
+        const problem={separator:'分隔符不统一',count:'组数错误',keys:'首列有重复、遗漏或顺序错误',values:'数值列不一致'};
+        note('input.rejected',{id,name,reason:'Revision mismatch',issue:candidate.issue});
+        return {ok:false,posted:false,pending:'revise',
+          request:'尚未替换。'+problem[candidate.issue]+'。立即调用 type 提交完整 '+candidate.rows+
+            ' 组。组内和组间都只用分隔符「'+candidate.separator+'」，不要口述。',
+          comparison:pairedView(...tables.values()).text};
+      }
       if(!candidate||candidate.issue||repair.text===data.text)throw Error('Invalid write');
     }
     const key=name+' '+dest;
