@@ -16,12 +16,15 @@ async function fixture(t,options={}){
   t.mock.method(audio,'wavPCM',()=>Buffer.alloc(320000));
   t.mock.method(scoped,'createScoped',async()=>({
     tools:[{name:'type',parameters:{properties:{},required:[]}}],
-    canRead:()=>false,ack(){},async dispatch(id,name,args){actions.push({id,name,args});return {ok:true}}
+    canRead:name=>name==='focus',ack(){},async dispatch(id,name,args){
+      actions.push({id,name,args});
+      return {ok:true,request:'立即调用',version:1};
+    }
   }));
   t.mock.method(Realtime.prototype,'connect',function(){
     this.transport();
     this.state='ready';
-    this.samples=64000;
+    this.samples=160000;
     this.post=packet=>posts.push(packet);
     this.emit('ready',{});
   });
@@ -91,7 +94,7 @@ test('a second early request never replaces the held ID',async t=>{
 test('long waits, prior receipts, ranked and direct controls keep the immediate refusal',async t=>{
   for(const reason of ['long','prior','rank','direct'])await t.test(reason,async t=>{
     const f=await fixture(t,{[reason]:true});
-    if(reason==='long')f.voice.samples=16000;
+    if(reason==='long')f.voice.samples=159680;
     if(reason==='prior')f.voice.calls.set('older','sent');
     await f.call('early');
     assert.equal(f.posts.length,1);
@@ -99,4 +102,16 @@ test('long waits, prior receipts, ranked and direct controls keep the immediate 
     assert.equal(f.posts.length,1);
     assert.equal(f.actions.length,0);
   });
+});
+
+test('an early read keeps evidence but never prompts immediate input during speech',async t=>{
+  const f=await fixture(t);
+  f.voice.samples=64000;
+  f.voice.calls.set('read','waiting');
+  await f.voice.onCall('read','focus',{target:'desk'});
+  const receipt=JSON.parse(f.posts[0].item.output);
+  assert.equal(receipt.version,1);
+  assert.match(receipt.request,/先听完/);
+  assert.doesNotMatch(receipt.request,/立即/);
+  assert.equal(f.events.filter(e=>e.type==='scoped.listening').length,1);
 });
