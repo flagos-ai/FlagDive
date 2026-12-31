@@ -28,7 +28,7 @@ test('feedback retirement requires a matching call ID',()=>{
   assert.equal(f.seen,3);
 });
 
-async function fixture(t,rank,terminal,observations,boundWrite=false,utterance){
+async function fixture(t,rank,terminal,observations,boundWrite=false,utterance,save=false){
   let now=0,serial=0;
   const state={value:'',app:'web',events:[],log:[]};
   t.mock.method(performance,'now',()=>now);
@@ -41,7 +41,7 @@ async function fixture(t,rank,terminal,observations,boundWrite=false,utterance){
   const targets={
     ...(observations?{second:{scope:'second',app:'second',path:'/lab/two',pin:{pid:4,number:14}}}:{}),
     web:{scope:'web',app:'browser',path:'/lab/page',pin:{pid:2,number:12}},
-    editor:{scope:'editor',app:'edit',path:'/lab/new',pin:{pid:3,number:13},initial:'',write:true}
+    editor:{scope:'editor',app:save?'com.apple.TextEdit':'edit',save,path:'/lab/new',pin:{pid:3,number:13},initial:'',write:true}
   };
   const plus=await createScoped({root:'/lab',targets,signal:ac.signal,rank,terminal,boundWrite,utterance,note:(k,e)=>state.events.push({k,...e}),
     sample(){
@@ -50,12 +50,13 @@ async function fixture(t,rank,terminal,observations,boundWrite=false,utterance){
       return {frame,shown:frame};
     },
     session:{close(){},async invoke(_,r){
-      const editable=r.app==='edit',target=editable?'editor':r.app==='second'?'second':'web';
+      const editable=r.app==='edit'||r.app==='com.apple.TextEdit',target=editable?'editor':r.app==='second'?'second':'web';
       state.log.push(r.action);
       if(r.action==='focus')state.app=target;
       if(r.action==='type'&&!state.refuse)state.value=r.text;
       const text=editable?state.value:observations?.[target]??'visible';
-      return {ok:true,...r,text,window:state.changed?'wrong':r.window,front:state.app===target,
+      if(r.action==='save'&&state.saveFailure)throw Error('Uncertain save');
+      return {ok:true,...(r.action==='save'?{pressed:true,saved:true}:{}),...r,text,window:state.changed?'wrong':r.window,front:state.app===target,
         elements:[{id:'x',role:editable?'AXTextArea':'AXStaticText',editable,text}]};
     }}});
   state.call=(n,a)=>plus.dispatch(String(++serial),n,a,'test');
@@ -305,4 +306,48 @@ for(const drift of ['draft','source','focus','cancel'])test('no correction on '+
   if(drift==='cancel')ac.abort();
   await assert.rejects(state.call('type',{text:'3,41,7,32'}));
   assert.equal(state.log.filter(a=>a==='type').length,1);
+});
+
+async function saveFixture(t,transcript='不同的按ID升序写ID和Max用英文逗号'){
+  const data={web:'ID,Min\n7,66\n3,21',second:'ID,Max\n3,41\n7,32'};
+  const f=await fixture(t,null,null,data,true,()=>transcript,true);
+  const {state,plus}=f;
+  await state.call('focus',{target:'web'});plus.ack('1');
+  const pair=await state.call('focus',{target:'second'});plus.ack('2');
+  assert.equal(Object.keys(pair)[0],'pending');
+  assert.equal(pair.pending,'write');
+  assert.equal(pair.request.includes('type'),true);
+  assert.equal(plus.tools.some(t=>t.name==='save'),false);
+  return f;
+}
+
+test('save only the corrected text, through the same Pi dispatch',async t=>{
+  const {state,plus}=await saveFixture(t);
+  assert.equal((await state.call('type',{text:'3,41'})).status,'needs_revision');
+  assert.equal(state.log.includes('save'),false);
+  plus.ack('3');
+  await state.call('type',{text:'3,41,7,32'});
+  assert.equal(state.log.filter(a=>a==='save').length,1);
+  assert.deepEqual(state.events.filter(e=>e.id==='4'&&/^(scoped.review|save\.|scoped.receipt)/.test(e.k)).map(e=>e.k),
+    ['scoped.review','save.submit','save.confirmed','scoped.receipt']);
+  assert.equal(state.events.at(-2).id,'4');
+  assert.equal(plus.written,'4');
+});
+
+test('never actively save an unchecked draft',async t=>{
+  const {state}=await saveFixture(t,'');
+  await state.call('type',{text:'3,41'});
+  assert.equal(state.log.includes('save'),false);
+  assert.equal(state.events.find(e=>e.k==='scoped.review').checked,false);
+});
+
+test('a missing save receipt blocks all retries and later edits',async t=>{
+  const {state,plus}=await saveFixture(t);
+  state.saveFailure=true;
+  await assert.rejects(state.call('type',{text:'3,41,7,32'}));
+  assert.equal(plus.written,undefined);
+  await assert.rejects(state.call('type',{text:'3,41,7,32'}));
+  assert.equal(state.log.filter(a=>a==='save').length,1);
+  assert.equal(state.log.filter(a=>a==='type').length,1);
+  assert.equal(state.events.some(e=>e.k==='save.confirmed'),false);
 });

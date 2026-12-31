@@ -218,7 +218,10 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped,
             // Narration can end just before a formal call. Wait for a quiet
             // interval before closing or replaying, without treating talk as progress.
             const handoff=lastSpeech>=last&&completedMessage>=lastSpeech&&units-completedMessage<4;
-            if(continuation&&((idle<18&&units-lastSpeech<5)||(idle<23&&handoff))){
+            const fast=ackIdle&&scoped.commitDraft;
+            const grace=fast?(idle<10&&units-lastSpeech<3)||(idle<14&&handoff):
+              (idle<18&&units-lastSpeech<5)||(idle<23&&handoff);
+            if(continuation&&grace){
               note('scoped.grace',{unit:units,idle,quiet:units-lastSpeech,handoff});
               return false;
             }

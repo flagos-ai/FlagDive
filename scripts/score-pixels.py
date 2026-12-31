@@ -181,6 +181,26 @@ def audit_notes(events, captures, submitted, actions):
     return True, commits, returns
 
 
+def save_evidence(types, actions, changes, shown_before):
+    """Bind one host save to the reviewed model text before returning its receipt."""
+    submitted, saved = types["save.submit"], types["save.confirmed"]
+    if not submitted and not saved:
+        return True
+    if (len(submitted)!=1 or len(saved)!=1 or not changes or
+            len(types["trial"])!=1 or types["trial"][0].get("commitDraft") is not True):
+        return False
+    start, end, edit = submitted[0], saved[0], changes[-1]
+    key = edit["id"]
+    reviews = [e for e in types["scoped.review"] if e["id"]==key]
+    receipts = [e for e in types["scoped.receipt"] if e["id"]==key]
+    return (len(reviews)==len(receipts)==1 and reviews[0].get("checked") is True
+            and not reviews[0].get("issue") and receipts[0]["status"]=="verified"
+            and start["id"]==end["id"]==key and start["scope"]=="draft" and shown_before(start)
+            and type(end["pressed"]) is bool and edit["ms"]<=start["ms"]<=end["ms"]
+            and edit["_order"]<reviews[0]["_order"]<start["_order"]<end["_order"]<receipts[0]["_order"]
+            and end["sha256"]==hashlib.sha256(actions[key]["args"]["text"].encode()).hexdigest())
+
+
 def scoped_evidence(types, actions, confirmed, shown_before):
     """Correlate the explicit model target, native action and consumed view."""
     bindings = types["scoped.binding"]
@@ -367,6 +387,7 @@ def score(path):
         row["recovery_arm"] = trial.get("recoveryArm")
         row["bound_write"] = trial.get("boundWrite") is True
         row["check_draft"] = trial.get("checkDraft") is True
+        row["commit_draft"] = trial.get("commitDraft") is True
         requests, results, misses = (types["decision."+k] for k in ("start", "result", "unavailable"))
         responses = sorted(results+misses, key=lambda e: e["_order"])
         def valid_time(value):
@@ -579,6 +600,14 @@ def score(path):
                             and s["_order"]<done["_order"] for s in sent)
                     and stats["frames"]==stats["accepted"]==len(frames)
                     and not stats["errors"] and judge["_order"]>=done["_order"])
+        save_ok = save_evidence(types,actions,changes,shown_before)
+        protocol = protocol and save_ok
+        if row["commit_draft"]:
+            protocol = protocol and row["check_draft"] and trial["task"]=="reconcile"
+            if save_ok and types["save.confirmed"]:
+                saved = types["save.confirmed"][0]
+                row.update(save_pressed=saved["pressed"], save_ms=saved["ms"]-changes[-1]["ms"],
+                           speech_to_save_ms=delta(saved))
         if row["check_draft"]:
             protocol = protocol and row["bound_write"] and group=="B+"
         if row["bound_write"]:
@@ -628,6 +657,8 @@ def score(path):
         # Only attribute an outcome to a ranker if decisions actually arrived.
         row["ranker_exercised"] = bool(ranker and results and decisions_ok and not misses)
         row["final_file_verified"] = bool(row["verified"] and row["disk_at_rescore"] and row.get("before_close", True))
+        row["active_save_verified"] = bool(row.get("save_pressed") and row["final_file_verified"]
+                                           and row.get("disk_at_judge") is True)
         row["ranked_file_verified"] = row["ranker_exercised"] and row["final_file_verified"]
         if row["write_window_match"] is not None:
             row["write_window_match"] &= row["verified"]
@@ -639,8 +670,10 @@ def score(path):
 def summarize(rows):
     groups=defaultdict(list)
     for row in rows:
-        groups[(row["group"],row.get("ranker"),row.get("direct",False),row["task"],row.get("wav"),row.get("build"),row.get("revision"),row.get("recovery_arm"),row.get("bound_write",False),row.get("check_draft",False))].append(row)
-    return [dict(group=group, ranker=ranker, direct=direct, task=task, wav=wav, build=build, revision=revision, recovery_arm=recovery_arm, bound_write=bound_write, check_draft=check_draft, n=len(samples),
+        groups[(row["group"],row.get("ranker"),row.get("direct",False),row["task"],row.get("wav"),row.get("build"),row.get("revision"),row.get("recovery_arm"),row.get("bound_write",False),row.get("check_draft",False),row.get("commit_draft",False))].append(row)
+    return [dict(group=group, ranker=ranker, direct=direct, task=task, wav=wav, build=build, revision=revision, recovery_arm=recovery_arm, bound_write=bound_write, check_draft=check_draft, commit_draft=commit_draft, n=len(samples),
+                 active_saves=sum(bool(r.get("active_save_verified")) for r in samples),
+                 corrected_final_file=sum(bool(r.get("corrected") and r.get("final_file_verified")) for r in samples),
                  decisions=sum(r.get("decisions",0) for r in samples),
                  decision_errors=sum(r.get("decision_errors",0) for r in samples),
                  trials_with_decision=sum(bool(r.get("decisions")) for r in samples),
@@ -669,7 +702,7 @@ def summarize(rows):
                  ax_returns=sum(r.get("ax_returns",0) for r in samples),
                  bridge_delta=sum(r["bridge_delta"] for r in samples)
                  if all(r.get("bridge_delta") is not None for r in samples) else None)
-            for (group,ranker,direct,task,wav,build,revision,recovery_arm,bound_write,check_draft), samples in groups.items()]
+            for (group,ranker,direct,task,wav,build,revision,recovery_arm,bound_write,check_draft,commit_draft), samples in groups.items()]
 
 
 if __name__=="__main__":

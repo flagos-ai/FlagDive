@@ -1,4 +1,5 @@
 """The post-session judge and media trace must agree. No model required."""
+import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -429,6 +430,34 @@ class PixelScoreTests(unittest.TestCase):
                   final_file_verified=True,bound_write=True)
         arms=module["summarize"]([base,dict(base,check_draft=True,corrected=True)])
         self.assertEqual({a["check_draft"]:a["first_pass_final_file"] for a in arms},{False:1,True:0})
+
+    def test_save_needs_checked_text_and_pre_receipt_disk_proof(self):
+        events={"trial":[dict(commitDraft=True)],
+                "scoped.review":[dict(id="t",checked=True,_order=2)],
+                "save.submit":[dict(id="t",scope="draft",_order=3,ms=2)],
+                "save.confirmed":[dict(id="t",pressed=True,_order=4,ms=3,sha256=hashlib.sha256(b"value").hexdigest())],
+                "scoped.receipt":[dict(id="t",status="verified",_order=5)]}
+        edits=[dict(id="t",_order=1,ms=1)]
+        actions={"t":dict(args={"text":"value"})}
+        def valid(shown=True):
+            return module["save_evidence"](events,actions,edits,lambda _:shown)
+        self.assertTrue(valid())
+        self.assertFalse(valid(False))
+        for key,prop,value in [("trial","commitDraft",False),("scoped.review","checked",False),
+                               ("save.submit","scope","page"),("save.confirmed","sha256","invalid"),
+                               ("save.confirmed","id","a"),("save.confirmed","_order",6)]:
+            with self.subTest(key=key,prop=prop):
+                old=events[key][0][prop]
+                events[key][0][prop]=value
+                self.assertFalse(valid())
+                events[key][0][prop]=old
+        events["save.confirmed"].clear()
+        self.assertFalse(valid())
+
+    def test_commit_is_a_separate_arm(self):
+        base=dict(group="B+",task="reconcile",verified=False,status="no_write",check_draft=True)
+        arms=module["summarize"]([base,dict(base,commit_draft=True)])
+        self.assertEqual({row["commit_draft"] for row in arms},{True,False})
 
     def test_binding_is_a_separate_comparison_arm(self):
         base=dict(group="B+",task="reconcile",verified=False,status="no_write")

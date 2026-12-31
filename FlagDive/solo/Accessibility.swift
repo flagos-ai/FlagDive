@@ -8,7 +8,7 @@ import Carbon
 private enum Failure: String, Error {
     case request, path, permission, locked, app, document, hidden, ambiguous, stale, focus, denied, readback, busy
 }
-private enum Action: String, Decodable { case observe, focus, click, type, readback, replace }
+private enum Action: String, Decodable { case observe, focus, click, type, readback, replace, save }
 private struct Request: Decodable {
     let action: Action, app: String, path: String
     let pid: Int32?
@@ -306,6 +306,45 @@ private func identity(_ path: String, _ values: [String]) -> String {
         visit(window,"0",0,false,nil,false)
         return result
     }
+    // Only the already named, pinned, host-granted plain text draft.
+    // Resolve TextEdit's own Save item, never send a global shortcut.
+    func save() throws -> Bool {
+        guard req.app=="com.apple.TextEdit", req.pid != nil, req.window != nil,
+              url.pathExtension.lowercased()=="txt", let text=req.text, !text.isEmpty,
+              text.utf16.count<=4096, let bar=element(ax,"AXMenuBar") else { throw Failure.denied }
+        try checkFront()
+        let editors=nodes().filter { $0.edit && $0.data["role"] as? String=="AXTextArea" }
+        guard editors.count==1, editors[0].text==text else { throw Failure.stale }
+        let expected=Data(text.utf8)
+        func bytes() throws -> Data {
+            guard try fixture(CommandLine.arguments[1],req)==url,
+                  let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize, size<=16384
+            else { throw Failure.path }
+            return try Data(contentsOf:url)
+        }
+        if try bytes()==expected { return false }
+        var matches=[AX]()
+        for item in children(bar,limit:16) {
+            guard let menu=children(item,limit:1).first else { continue }
+            for entry in children(menu) where
+                (attr(entry,"AXMenuItemCmdChar") as? String)?.lowercased()=="s" &&
+                attr(entry,"AXMenuItemCmdModifiers") as? Int==0 {
+                matches.append(entry)
+            }
+        }
+        guard matches.count==1, attr(matches[0],"AXEnabled") as? Bool==true,
+              attr(editors[0].e,"AXValue") as? String==text,
+              try bytes().isEmpty else { throw Failure.stale }
+        try checkFront()
+        try requireQuiet()
+        guard AXUIElementPerformAction(matches[0],"AXPress" as CFString) == .success else { throw Failure.denied }
+        for _ in 0..<40 {
+            try checkFront()
+            if try bytes()==expected { return true }
+            RunLoop.main.run(until:Date().addingTimeInterval(0.035))
+        }
+        throw Failure.readback
+    }
     func act(_ node: Node) throws {
         let e=node.e
         guard req.pid != nil, req.window != nil, let win=element(e,"AXWindow"), CFEqual(win,window),
@@ -381,6 +420,7 @@ private func identity(_ path: String, _ values: [String]) -> String {
             guard let id=req.id, let node=target.nodes().first(where:{$0.id==id}) else { throw Failure.stale }
             try target.act(node)
         }
+        let pressed = req.action == .save ? try target.save() : nil
         let final=try Target(req,root)
         guard (target.number.isEmpty || final.number==target.number),CFEqual(final.window,target.window) else { throw Failure.stale }
         if req.action == .focus { try final.checkFront() }
@@ -395,6 +435,12 @@ private func identity(_ path: String, _ values: [String]) -> String {
             info["text"]=String(nodes.map(\.text).filter{!$0.isEmpty}.joined(separator:"\n").prefix(4096))
         }
         if req.action == .type,info["text"] as? String != req.text { throw Failure.readback }
+        if let pressed {
+            try final.checkFront()
+            guard info["text"] as? String == req.text else { throw Failure.readback }
+            info["saved"]=true
+            info["pressed"]=pressed
+        }
         return info
     }
     @MainActor static func main(){

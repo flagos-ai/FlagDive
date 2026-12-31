@@ -110,6 +110,20 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner,
     }
     const {target,id,text,find,prefix,suffix}=data,grant=grants.get(target);
     if(!grant)throw Error('Target unavailable');
+    // Private completion of a checked write, never a model-facing tool.
+    if(name==='save'){
+      const pin=grant.pin;
+      if(!grant.save||!grant.write||!pin?.pid||!pin.number||!text||grant.initial!==text||
+         grant.app!=='com.apple.TextEdit'||uncertain||await checkFront(turns.id)!==target)
+        throw Error('Save not authorized');
+      signal.throwIfAborted();
+      uncertain=true;
+      const saved=await call('save',target,{pid:pin.pid,window:String(pin.number),text},signal);
+      if(!saved.saved||!saved.front||saved.text!==text||typeof saved.pressed!=='boolean')
+        throw Error('Save not confirmed');
+      uncertain=false;
+      return {pressed:saved.pressed};
+    }
     if(name==='focus'||name==='observe'||name==='readback'){
       const restore={grant,pending:false};
       const generation=turns.id;
