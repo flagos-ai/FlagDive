@@ -385,10 +385,10 @@ test('a consumed focus receipt after recovery asks for a new call without postin
   await v.onCall('focus','click',{point:'750,500'});
   v.emit('tool_result',{id:'focus',result:f.replies.at(-1).r});
   advance(2,'editor');
-  assert.deepEqual(markers,[{type:'rtc.remind'}]);
+  assert.deepEqual(markers,[{type:'rtc.retry'}]);
   v.emit('tool.applied',{id:'focus',unit_id:'unit_9'});
   advance(4,'editor');
-  assert.deepEqual(markers,[{type:'rtc.remind'},{type:'rtc.focus'}]);
+  assert.deepEqual(markers,[{type:'rtc.retry'},{type:'rtc.focus'}]);
   assert.deepEqual(f.commands.map(c=>c.action),['click']);
   v.close();await f.result;
 });

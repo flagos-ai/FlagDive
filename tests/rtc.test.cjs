@@ -443,3 +443,35 @@ test('a received finish waits at the last full unit and advances only if still u
     assert.ok(samples.every((time,i)=>!i||time-samples[i-1]>=100));
   }
 });
+
+test('full Omni return window pauses recorded slots, resumes without a burst, and bounds a lost return',async t=>{
+  const file=require.resolve('../FlagDive/rtc/transport.cjs'),cached=require.cache[file];
+  delete require.cache[file];
+  t.after(()=>{require.cache[file]=cached});
+  let now=0,voice,release;
+  t.mock.method(performance,'now',()=>now);
+  t.mock.method(require('node:timers/promises'),'setTimeout',async ms=>{
+    now+=ms;
+    if(now>=release)voice.ws.sent.clear();
+  });
+  const {streamRTC}=require(file);
+  for(release of [1300,Infinity]){
+    now=0;
+    const slots=[],events=[];
+    voice={state:'ready',ws:{sent:new Map()},omni:true,frames:0,hz:10,samples:0,
+      sample(){slots.push(now);this.ws.sent.set(this.frames++,now)},
+      input(){this.samples+=320;return true},emit:(k,d)=>events.push([k,d]),end(){this.state='done'}};
+    const run=streamRTC({voice,pcm:Buffer.alloc(0),start(){},finish:n=>n>=2});
+    if(!isFinite(release)){
+      await assert.rejects(run,/recovery timeout/);
+      assert.equal(slots.length,9);
+      assert.equal(now,1900);
+    }else{
+      await run;
+      assert.deepEqual(events,[['rtc.pacing_resumed',{index:9,pause_ms:400}]]);
+      assert.equal(voice.samples,32000);
+      assert.equal(slots.length,20);
+      assert.ok(slots.every((ms,i)=>i===0||ms-slots[i-1]>=100));
+    }
+  }
+});

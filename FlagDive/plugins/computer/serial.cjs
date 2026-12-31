@@ -18,6 +18,13 @@ class SerialActions {
   constructor({signal,snapshot,note,refuse,execute}){
     Object.assign(this,{signal,snapshot,note,refuse,execute});
   }
+  suspend(){
+    // Retire the backlog without discarding a pending native readback.
+    // Cancellation and changes of scope still invalidate the generation.
+    this.last=undefined;
+    this.observed=this.edited=false;
+    for(const item of this.queue.splice(0))this.refuse(item.id,item.name,'Video suspended');
+  }
   invalidate(){
     this.generation++;
     this.last=undefined;
@@ -94,10 +101,17 @@ class ReceiptWatch {
     this.boundary=null;
     return true;
   }
-  sent(id,frame,generation,revision=0,review=false){
+  sent(id,frame,generation,revision=0,review=false,denied=false){
     const focus=this.focus===id;
-    if(frame&&id===this.latest&&!(focus?this.focusUsed:this.used))
-      this.waiting={id,stamp:frame.stamp,epoch:frame.epoch,generation,revision,focus,review};
+    const retry=denied&&!this.retryUsed;
+    if(frame&&id===this.latest&&(retry||!(focus?this.focusUsed:this.used)))
+      this.waiting={id,stamp:frame.stamp,epoch:frame.epoch,generation,revision,focus,review,retry};
+  }
+  afterSpeech(frame,generation,revision,unit){
+    if(this.retryUsed||!this.latest||!frame)return;
+    this.sent(this.latest,frame,generation,revision,false,true);
+    this.waiting.early=true;
+    this.waiting.unit=unit;
   }
   applied(id,unit){
     if(this.waiting?.id===id)this.waiting.unit=unit;
@@ -109,7 +123,14 @@ class ReceiptWatch {
         unit-w.unit>7){this.waiting=null;return}
     // A visible click effect or save dispatch warrants earlier review.
     // Share the ordinary reminder budget. Only the model may finish.
-    if(unit-w.unit<(w.review?1:w.focus?2:3))return;
+    if(unit-w.unit<(w.early?3:w.retry||w.review?1:w.focus?2:3))return;
+    if(w.retry){
+      this.retryUsed=true;
+      // Keep the normal idle fallback only within its original budget.
+      if(this.used||w.early)this.waiting=null;
+      else {w.retry=false;w.unit=unit}
+      return w.id;
+    }
     if(w.focus)this.focusUsed=true;
     else this.used=true;
     this.waiting=null;

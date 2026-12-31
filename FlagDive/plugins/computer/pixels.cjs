@@ -174,8 +174,8 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   function media(type,data){
     if(type==='rtc.backpressure'){
       shown(undefined);
-      serial?.invalidate();
       viewRevision++;
+      serial?.suspend();
     }
     if(type==='capture'){
       if(data.changed)visualChange=true;
@@ -218,8 +218,10 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
         if(type==='tool_call')receipts?.proposed(data.id);
         if(serial&&type==='tool_result'){
           last=Math.max(last,units);
-          receipts?.sent(data.id,aligned()?frame:null,serial.generation,viewRevision,
-            data.result.local_change===true||data.result.status==='save_sent');
+          const denied=data.result.posted===false&&voice.samples>=16000+pcm.length/2;
+          const observed=aligned()||(denied&&transport?.lagging&&current());
+          receipts?.sent(data.id,observed?frame:null,serial.generation,viewRevision,
+            data.result.local_change===true||data.result.status==='save_sent',denied);
         }
         if(type==='tool.applied'){
           last=Math.max(last,units);
@@ -258,6 +260,10 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
                   pending:[...voice.calls.values()].some(pendingResult)
                 })){
               voice.post({type:'rtc.speech_end'});
+              // A consumed negative receipt can outlive a cancelled reply.
+              // Reconsider only the completed utterance, never its old call.
+              if(early&&voice.calls.get(receipts.latest)==='applied')
+                receipts.afterSpeech(frame,serial.generation,viewRevision,units);
               note('speech.reconsider',{early,units});
             }
             if(interruption?.fill(buf)){last=units;return}
@@ -275,13 +281,14 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
           const pending=[...voice.calls.values()].some(pendingResult);
           const idle=units-last,deadline=replay?.started?recoveryLimit:55;
           stop=verification?'verify':done?'finished':plus?.written&&!pending?'readback':count>=12||early>=20?'limit':errors>=3?'rejections':n>=deadline?'deadline':null;
-          if(voice.canRemind&&!stop&&!pending&&!busy&&!serial.running&&!active.aborted&&
+          if(voice.canRemind&&!transport?.lagging&&!stop&&!pending&&!busy&&!serial.running&&!active.aborted&&
               idle>=1&&n+5<deadline&&voice.state==='ready'){
+            const retry=receipts.waiting?.retry;
             const id=receipts.due(aligned()?frame:null,serial.generation,units,viewRevision);
             if(id){
               const focus=id===receipts.focus;
-              voice.post({type:focus?'rtc.focus':'rtc.remind'});
-              note('receipt.remind',{id,units,idle,focus});
+              voice.post({type:retry?'rtc.retry':focus?'rtc.focus':'rtc.remind'});
+              note(retry?'receipt.retry':'receipt.remind',{id,units,idle,focus});
               last=units;
             }
           }
@@ -332,6 +339,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
         if(!serial)return dispatch(id,name,args);
         // A request heard during speech can never mature into an old write.
         if(voice.samples<16000+pcm.length/2)return dispatch(id,name,args);
+        if(transport?.lagging)return refuse(id,name,'Video suspended');
         return serial.enqueue(id,name,args)?.catch(e=>voice.close(e.message));
       },
       onClose(stats){

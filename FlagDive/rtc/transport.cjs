@@ -57,9 +57,9 @@ class RTCTransport extends EventEmitter {
       const f=this.frames.get(d.capture_id),sent=this.sent.get(d.index);
       const now=performance.now();
       const age=now-f?.captured;
-      if(!f||!sent||sent.t_ms!==d.t_ms||age>(this.lagging?1100:650)||d.rx_age_ms>380)throw Error('late RTC frame');
+      if(!f||!sent||sent.t_ms!==d.t_ms||age>(this.lagging?2200:650)||d.rx_age_ms>380)throw Error('late RTC frame');
       this.sent.delete(d.index);
-      if(this.lagging&&this.sent.size<=1&&age<300&&now-sent.at<300&&f.app!=='Mask'){
+      if(this.lagging&&this.sent.size<=1&&!d.held&&age<300&&now-sent.at<300&&f.app!=='Mask'){
         this.lagging=false;
         this.note('rtc.caught_up',{index:d.index});
       }
@@ -133,7 +133,23 @@ async function streamRTC({voice,pcm,start,finish,onSpeech,onSilence,lockstep=fal
     const left=t0+i*20-performance.now();
     if(left>0)await delay(left);
     if(voice.state!=='ready')return;
-    if(i%(50/voice.hz)===0)voice.sample();
+    if(i%(50/voice.hz)===0){
+      // A full return window must drain before another slot is admitted.
+      // Only recorded Omni can pause PCM. RTP capture stays live. Restart
+      // on the latest frame without skipping PCM or bursting old slots.
+      if(voice.omni&&voice.ws.sent.size>=9){
+        const since=performance.now();
+        while(voice.state==='ready'&&voice.ws.sent.size>1){
+          if(performance.now()-since>=1000)throw Error('RTC recovery timeout');
+          await delay(10);
+        }
+        if(voice.state!=='ready')return;
+        const pause=performance.now()-since;
+        t0=voice.ws.start=t0+pause;
+        voice.emit('rtc.pacing_resumed',{index:voice.frames,pause_ms:Math.round(pause)});
+      }
+      voice.sample();
+    }
     const buf=Buffer.alloc(640),pos=(i-50)*640;
     if(pos>=0&&pos<pcm.length)pcm.copy(buf,0,pos,pos+640);
     if(pos>=pcm.length)onSilence?.(buf,(pos-pcm.length)/32);

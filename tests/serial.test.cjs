@@ -168,3 +168,45 @@ test('an effect can request earlier review only after consumption, within the ex
   w.proposed('b');w.sent('b',f,1,4);w.applied('b',12);
   assert.equal(w.due(f,1,15,4),undefined);
 });
+
+test('consumed denial has one retry, no replay, and leaves one ordinary idle prompt',()=>{
+  const {ReceiptWatch}=require('../FlagDive/plugins/computer/serial.cjs');
+  const w=new ReceiptWatch(),frame={stamp:'editor',epoch:1};
+  w.proposed('blocked');w.sent('blocked',frame,1,3,false,true);
+  assert.equal(w.due(frame,1,12,3),undefined);
+  w.applied('blocked',12);
+  assert.equal(w.due(frame,1,13,3),'blocked');
+  assert.ok(w.retryUsed);
+  assert.equal(w.due(frame,1,15,3),undefined);
+  assert.equal(w.due(frame,1,16,3),'blocked');
+  w.proposed('other');w.sent('other',frame,1,3,false,true);w.applied('other',16);
+  assert.equal(w.due(frame,1,20,3),undefined);
+});
+
+test('early refusal recovery waits for a stable post-speech view, expires on any newer decision',()=>{
+  const {ReceiptWatch}=require('../FlagDive/plugins/computer/serial.cjs');
+  const f={stamp:'test',epoch:4};
+  for(const event of ['cancel','proposal','switch','stable']){
+    const w=new ReceiptWatch();
+    w.proposed('blocked');
+    w.afterSpeech(f,3,2,6);
+    if(event==='proposal')w.proposed('later');
+    assert.equal(w.due(f,3,8,2),undefined);
+    assert.equal(w.due(f,event==='cancel'?4:3,9,event==='switch'?3:2),event==='stable'?'blocked':undefined);
+    assert.equal(w.due(f,3,10,2),undefined);
+  }
+});
+
+test('video suspension retires the queue but permits a confirmed in-flight readback',async()=>{
+  const {s,gate,executed,refused,run}=fixture();
+  s.enqueue('edit','type',{text:'skip'});
+  s.enqueue('save','key',{key:'ctrl+s'});
+  s.suspend();
+  assert.deepEqual(refused,['edit','save']);
+  assert.throws(()=>s.check({action:'finish'},{stamp:'b',epoch:1}),/Unverified/);
+  gate.resolve();await run;
+  assert.deepEqual(executed,['1']);
+  s.check({action:'finish'},{stamp:'b',epoch:1});
+  assert.throws(()=>s.check({action:'finish'},{stamp:'b',epoch:2}),/Unverified/);
+  assert.throws(()=>s.check({key:'ctrl+s'},{stamp:'b',epoch:1}),/edit/);
+});

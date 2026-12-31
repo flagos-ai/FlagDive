@@ -72,12 +72,16 @@ In pick13 a click missed all options, followed by finish. In pick22 an early cal
 The default `legacy` profile still uses the existing gateway on loopback port 51277 and requires explicit item acknowledgments. For `omni`, make the separate native service available on gateway loopback port 51278. Install the checked-out [receiver](../../FlagDive/rtc/peer.py) next to the normal receiver under a distinct name. Use the existing RTC dependencies. For example, from the repository root on the Mac, with the standard gateway directory:
 
 ```sh
-scp -o StrictHostKeyChecking=yes FlagDive/rtc/peer.py "$FLAGDIVE_GATEWAY":.local/share/flagdive-rtc/peer-omni-v3.py
+scp -o StrictHostKeyChecking=yes FlagDive/rtc/peer.py "$FLAGDIVE_GATEWAY":.local/share/flagdive-rtc/peer-omni-v4.py
 ```
 
 Use the existing skycpm-rtc directory instead on older installations. Update both guest Python files before pairing. Start from an idle disposable seat, with no desktop panels or other windows. The profile accepts no arbitrary endpoint. A missing receiver or a failed 10 FPS negotiation stops the attempt.
 
-Keep the earlier v2 receiver for rollback. The v3 Omni receiver accepts one fixed focus reminder independently of the ordinary receipt reminder. A posted click or app switch must have changed the observed window, with a matching consumed receipt. The client waits two completed units at the 1000 ms setting, checks the current view and pending calls, and requests a new decision only if idle. An intervening window change, cancellation, newer proposal or expired receipt retires the request. Neither reminder contains an action, task text or expected result. Look for `receipt.remind` with `focus: true` in the local event log.
+Keep v3 for rollback with the previous client. The v4 Omni receiver accepts one fixed focus reminder independently of the ordinary receipt reminder. A posted click or app switch must have changed the observed window, with a matching consumed receipt. The client waits two completed units at the 1000 ms setting, checks the current view and pending calls, and requests a new decision only if idle. An intervening window change, cancellation, newer proposal or expired receipt retires the request. No reminder supplies an action, task text or expected result. Look for `receipt.remind` with `focus: true` in the local event log.
+
+The v4 receiver also accepts one fixed `rtc.retry` marker per Omni session. After a negative receipt is consumed, a fresh view and an idle unit can trigger a new decision. Early proposals refused during speech first wait for the speech boundary marker and three quiet media seconds. See `receipt.retry`. The client never resends the old arguments. A newer proposal, cancellation or change of scope supersedes the pending check.
+
+During return-channel backpressure, pending inputs are retired, new actions are refused and capture continues. At nine outstanding slots the recorded Omni sender can hold PCM and slot requests for up to one second while old confirmations drain. It resumes at the current image without an audio burst. Only a recent, unmasked, non-repeated slot can re-enable input. Inspect `rtc.backpressure`, `rtc.pacing_resumed` and `rtc.caught_up` independently. A stalled return, unverified write or incomplete drain still fails the trial.
 
 ```sh
 scripts/x11/run.sh copy "$wav" "$out/control"

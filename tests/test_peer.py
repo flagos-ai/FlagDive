@@ -120,6 +120,9 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
                 sent.append(json.loads(payload))
         for omni, marker, count in [
             (True, {"type": "rtc.remind"}, 1),
+            (True, {"type": "rtc.retry"}, 1),
+            (False, {"type": "rtc.retry"}, 0),
+            (True, {"type": "rtc.retry", "text": "arbitrary"}, 0),
             (True, {"type": "rtc.focus"}, 1),
             (False, {"type": "rtc.focus"}, 0),
             (True, {"type": "rtc.focus", "text": "arbitrary"}, 0),
