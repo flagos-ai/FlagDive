@@ -67,15 +67,31 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner,
     // Omit native identifiers and host paths from the model-facing receipt.
     return {target,front:row.front,elements:row.elements,text:row.text};
   }
-  async function checkFront(generation){
+  async function checkSource(generation){
+    turns.guard(generation);
+    const {text,...identity}=sourcePin;
+    const pin=await invoke(root,{...identity,action:'readback'},turns.current.signal);
+    turns.guard(generation);
+    if(!pin.ok||Object.keys(identity).some(k=>identity[k]!==pin[k])||pin.text!==text||
+      (front.target==='source'&&!pin.front))throw Error('Source changed');
+  }
+  async function checkFront(generation,restore){
     turns.guard(generation);
     if(!front||uncertain)throw Error('No verified foreground');
     if(sourcePin){
-      const {text,...identity}=sourcePin;
-      const pin=await invoke(root,{...identity,action:'readback'},turns.current.signal);
-      turns.guard(generation);
-      if(!pin.ok||Object.keys(identity).some(k=>identity[k]!==pin[k])||pin.text!==text||
-        (front.target==='source'&&!pin.front))throw Error('Source changed');
+      try{await checkSource(generation)}
+      catch(e){
+        // Stage Manager shrinks an inactive app to thumbnails. Only a focus
+        // back to a pinned sibling can restore it. Never waive the check for
+        // an edit, a foreground source, or a different app.
+        if(e.message!=='AX hidden'||front.target==='source'||!restore||
+          restore.grant.app!==sourcePin.app||restore.grant.pin?.pid!==sourcePin.pid||
+          !restore.grant.pin.number||restore.grant.path===sourcePin.path||
+          grants.get(front.target)?.app===sourcePin.app)throw e;
+        turns.guard(generation);
+        restore.pending=true;
+        note('source.deferred',{});
+      }
       if(front.target==='source')return front.target;
     }
     const {target,pid,window,elements}=front;
@@ -95,12 +111,20 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner,
     const {target,id,text,find,prefix,suffix}=data,grant=grants.get(target);
     if(!grant)throw Error('Target unavailable');
     if(name==='focus'||name==='observe'||name==='readback'){
+      const restore={grant,pending:false};
+      const generation=turns.id;
       if(name==='focus'){
         // Detect external foreground changes before moving focus ourselves.
-        if(front)await checkFront(turns.id);
+        if(front)await checkFront(generation,restore);
         seen.clear();
       }
-      const row=await call(name,target,{},signal);
+      let row=await call(name,target,{},signal);
+      if(restore.pending){
+        if(!row.front||row.pid!==grant.pin.pid||row.window!==String(grant.pin.number))throw Error('Focus failed');
+        await checkSource(generation);
+        row=await call('readback',target,{pid:row.pid,window:row.window},signal);
+        note('source.revalidated',{});
+      }
       if(name==='focus'&&!row.front)throw Error('Focus failed');
       if((grant.write||grant.replace)&&typeof grant.initial==='string'&&row.text!==grant.initial){
         seen.clear();front=undefined;

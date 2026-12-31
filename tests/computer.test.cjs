@@ -110,3 +110,42 @@ test('focus never reactivates a target after an external foreground switch',asyn
   await assert.rejects(call('2','focus'),/Foreground changed/);
   assert.equal(activated,0);
 });
+
+test('a thumbnail source can be revalidated after sibling focus, never after posting a write',async t=>{
+  const opener=require('../FlagDive/plugins/computer/text-source.cjs');
+  const pin={app:'com.apple.TextEdit',path:'/lab/inputs/source.txt',pid:31,window:'35',text:'original'};
+  t.mock.method(opener,'openText',async()=>({pin,view:{front:true}}));
+  for(const drift of ['none','source','window','destination','permission','unrelated','still-hidden']){
+    const log=[];
+    let thumbnail=false,restored=false;
+    const pc=await createComputer({root:'/lab',targets:{
+      finder:{app:'com.apple.finder',path:'/lab/inputs',openText:['source.txt']},
+      web:{app:'browser',path:'/lab/web'},
+      draft:{app:pin.app,pin:{pid:31,number:36},path:'/lab/draft',write:true,initial:''}
+    },async invoke(_,r){
+      const kind=r.path.split('/').pop();
+      log.push([kind,r.action]);
+      if(r.path===pin.path){
+        if(thumbnail||restored&&drift==='still-hidden')throw Error(drift==='permission'?'AX permission':'AX hidden');
+        return {...pin,ok:true,text:restored&&drift==='source'?'changed':pin.text,front:!restored};
+      }
+      if(kind==='web'&&r.action==='focus')thumbnail=true;
+      if(kind==='draft'&&r.action==='focus'){thumbnail=false;restored=true}
+      const text=kind==='inputs'?'source.txt':kind==='draft'&&r.action==='readback'&&drift==='destination'?'manual':'';
+      return {...r,pid:31,ok:true,window:kind==='draft'&&drift==='window'?'37':'36',front:true,text,
+        elements:[{id:'x',role:'AXRow',text}]};
+    }});
+    let n=0;
+    const call=(name,target,args={})=>pc.dispatch({id:String(++n),name,args:{target,...args},generation:pc.generation,model:'test'});
+    await call('observe','finder');
+    await call('open_text','finder',{id:'x'});
+    await call('focus','web');
+    const pending=call('focus',drift==='unrelated'?'finder':'draft');
+    if(drift==='none'){
+      assert.equal((await pending).text,'');
+      assert.deepEqual(log.slice(-3),[['draft','focus'],['source.txt','readback'],['draft','readback']]);
+    }else await assert.rejects(pending);
+    assert.equal(log.filter(([,action])=>action==='type').length,0);
+    if(['permission','unrelated'].includes(drift))assert.equal(log.filter(([,a])=>a==='focus').length,1);
+  }
+});
