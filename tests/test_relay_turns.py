@@ -38,7 +38,7 @@ class Backend:
 
 class RelayTest(unittest.IsolatedAsyncioTestCase):
     @asynccontextmanager
-    async def relay(self, rotate=True):
+    async def relay(self, rotate=True, *, native76=False, omni=False):
         self.log, self.sockets, self.active = [], [], 0
         self.input, self.output = asyncio.Queue(), asyncio.Queue()
         self.video = SimpleNamespace(at_slot=AsyncMock(return_value={"type": "sglang.input_image.append"}))
@@ -47,7 +47,8 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
 
         @asynccontextmanager
         async def connect(url, **kwargs):
-            self.assertEqual(url, peer.BACKEND)
+            expected = 51276 if native76 else 51278 if omni else 51277
+            self.assertEqual(url, peer.BACKEND.replace(":51277/", f":{expected}/"))
             self.assertEqual(self.active, 0)
             self.active += 1
             ws = Backend(len(self.sockets), self.log)
@@ -62,7 +63,7 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
                 self.log.append(("close", ws.index))
 
         with patch.object(peer, "connect", connect):
-            task = asyncio.create_task(peer.model_sessions(channel, self.input, self.video, pc, rotate))
+            task = asyncio.create_task(peer.model_sessions(channel, self.input, self.video, pc, rotate, omni, native76))
             try:
                 yield task
             finally:
@@ -83,6 +84,12 @@ class RelayTest(unittest.IsolatedAsyncioTestCase):
 
     def post(self, kind, **data):
         self.input.put_nowait(json.dumps({"type": kind, **data}))
+
+    async def test_profile_uses_only_the_selected_loopback_service(self):
+        for profile in ("native76", "omni"):
+            async with self.relay(False, **{profile: True}):
+                await self.expect("session.created", id=0)
+                self.assertEqual(len(self.sockets), 1)
 
     async def test_only_one_live_model_and_fresh_audio_clock_after_rotation(self):
         async with self.relay() as task:

@@ -31,6 +31,6 @@ printf '%s\n' "$id" > "$out/trial-id"
 for file in grade.json before.png after.png material.json; do
     "$FD_GUEST" "sudo -n -Hu fdtrial cat /home/fdtrial/bench/$id/$file" > "$out/$file"
 done
-if [[ ${FLAGDIVE_X11_PROFILE:-legacy} = omni ]]; then
+if [[ ${FLAGDIVE_X11_PROFILE:-legacy} != legacy ]]; then
     node "$here/verify.cjs" "$out"
 fi

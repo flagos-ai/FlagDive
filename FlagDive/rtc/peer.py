@@ -187,16 +187,16 @@ async def download(ws, channel, pc):
     raise ConnectionError("early backend close")
 
 
-async def model_sessions(channel, queue, video, pc, rotate=False, omni=False):
+async def model_sessions(channel, queue, video, pc, rotate=False, omni=False, native76=False):
     """Keep one media track. A turn boundary orders both SCTP directions.
 
     Neither a tool nor a packet from a retired WS can cross the marker.
     The client does not send the next session.update until session.created.
     """
-    backend = BACKEND.replace(":51277/", ":51278/") if omni else BACKEND
+    backend = BACKEND.replace(":51277/", ":51278/" if omni else ":51276/") if (omni or native76) else BACKEND
     turn = 0 if rotate else None
     while True:
-        async with connect(backend, proxy=None, compression=None, open_timeout=5,
+        async with connect(backend, proxy=None, compression=None, open_timeout=10 if native76 else 5,
                            close_timeout=1, max_size=2097152) as ws:
             if rotate:
                 send(channel, dict(type="rtc.turn", turn=turn))
@@ -215,7 +215,7 @@ async def model_sessions(channel, queue, video, pc, rotate=False, omni=False):
                 await asyncio.gather(up, down, return_exceptions=True)
 
 
-async def receive(host, rotate=False, omni=False):
+async def receive(host, rotate=False, omni=False, native76=False):
     reader = await standard_input()
     pc = peer()
     offer = json.loads(await asyncio.wait_for(reader.readline(), 10))
@@ -259,7 +259,7 @@ async def receive(host, rotate=False, omni=False):
             await connected.wait()
             await video.ready.wait()
         tasks += [asyncio.create_task(reader.read(1)), asyncio.create_task(disconnected.wait())]
-        tasks.append(asyncio.create_task(model_sessions(channel, queue, video, pc, rotate, omni)))
+        tasks.append(asyncio.create_task(model_sessions(channel, queue, video, pc, rotate, omni, native76)))
         done, _ = await asyncio.wait(tasks, timeout=110, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             try:
@@ -411,6 +411,8 @@ async def transmit(args):
         if args.omni:
             # A missing experimental gateway must fail closed, never run the control.
             receiver = 'PYTHONPATH=lib python3 -Bu peer-omni-v1.py --receive --omni --host ' + args.host
+        elif args.native76:
+            receiver = 'PYTHONPATH=lib python3 -Bu peer-native76-v1.py --receive --native76 --host ' + args.host
         elif args.turns:
             receiver = ('if [ -f peer-turns-v1.py ]; then PYTHONPATH=lib python3 -Bu peer-turns-v1.py '
                         '--receive --turns --host ' + args.host + '; else ' + receiver + '; fi')
@@ -459,6 +461,7 @@ if __name__ == "__main__":
     profiles = parser.add_mutually_exclusive_group()
     profiles.add_argument("--turns", action="store_true")
     profiles.add_argument("--omni", action="store_true")
+    profiles.add_argument("--native76", action="store_true")
     parser.add_argument("--defer-capture", action="store_true")
     parser.add_argument("--table", action="store_true")
     parser.add_argument("binary", nargs="?")
@@ -466,7 +469,7 @@ if __name__ == "__main__":
     parser.add_argument("image", nargs="?")
     opts = parser.parse_args()
     try:
-        asyncio.run(receive(opts.host, opts.turns, opts.omni) if opts.receive else transmit(opts))
+        asyncio.run(receive(opts.host, opts.turns, opts.omni, opts.native76) if opts.receive else transmit(opts))
     except Exception as exc:
         if opts.send:
             emit(dict(type="rtc.failure", reason=str(exc)[:80] if type(exc) in (ValueError, ConnectionError)

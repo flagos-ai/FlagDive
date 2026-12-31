@@ -11,9 +11,9 @@ async function main(){
   const [launcher,audio,directory,...extra]=process.argv.slice(2);
   if(!directory||extra.length||!path.isAbsolute(launcher))throw Error('Use trial.cjs ABSOLUTE_LAUNCHER WAV FRESH_OUTPUT');
   const profile=process.env.FLAGDIVE_X11_PROFILE??'legacy';
-  if(!['legacy','omni'].includes(profile))throw Error('Unknown X11 profile');
-  const clock=process.env.FLAGDIVE_X11_CLOCK??(profile==='omni'?'aligned':'original');
-  if(clock!=='original'&&!(profile==='omni'&&clock==='aligned'))throw Error('Unknown X11 clock');
+  if(!['legacy','omni','native76'].includes(profile))throw Error('Unknown X11 profile');
+  const clock=process.env.FLAGDIVE_X11_CLOCK??(profile!=='legacy'?'aligned':'original');
+  if(clock!=='original'&&!(profile!=='legacy'&&clock==='aligned'))throw Error('Unknown X11 clock');
   const wav=fs.readFileSync(audio);
   const out=path.resolve(directory);
   fs.mkdirSync(out,{mode:0o700});

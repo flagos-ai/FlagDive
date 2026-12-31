@@ -88,3 +88,18 @@ On Omni, the model can request verification. A visible change is only a reason t
 For older profiles use their independent grade files. Do not count raw tool calls or an accepted request for verification as success. The validator runs outside the decision loop and never sends the answer back to the model.
 
 See the [serial execution and timing results](serial.md) for the matched 51278 runs.
+
+## Native tool receipts on 51276
+
+Use `FLAGDIVE_X11_PROFILE=native76` for a native service on gateway loopback port 51276. This opt-in X11 profile uses the same serial dispatcher, 10 Hz video, aligned recording clock, five function definitions and external verifier as the Omni trials above. It requires explicit consumption events for every submitted tool result. The tested service rejected both `session.instructions` and `session.sglang.post_audio_instructions` during setup. This profile omits both and uses the original audio packet format. No speech or transcript is treated as an action.
+
+Provide your own authorized route to the model on the gateway. Install the matching receiver under a separate filename in the same directory as the default receiver. For example, with the standard directory and the guest launcher configured as above:
+
+```sh
+scp -o StrictHostKeyChecking=yes FlagDive/rtc/peer.py "$FLAGDIVE_GATEWAY":.local/share/flagdive-rtc/peer-native76-v1.py
+FLAGDIVE_X11_PROFILE=native76 FD_PAIR_FROM="$(cat "$out/candidate/trial-id")" \
+  scripts/x11/run.sh copy "$wav" "$out/native76"
+cmp "$out/candidate/material.json" "$out/native76/material.json"
+```
+
+A missing receiver, unavailable service or incompatible session fails the attempt. The client never falls back to an alternate port. Distinguish setup failures before audio input from failures after speech starts. Real-time image acceptance is independent of tool result consumption and final task verification.

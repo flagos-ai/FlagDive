@@ -11,6 +11,7 @@ async function setup(t,err,output,observe,x11){
   const replies=[],commands=[],log=[],start=Promise.withResolvers();
   let frame;
   t.mock.method(rtc,'RTCTransport',function(options){
+    if(x11)assert.equal(options.native76,x11.profile==='native76');
     frame=(f,send=true)=>{
       options.note('capture',{...f,mono_ms:f.captured});
       if(send)options.shown(f);
@@ -242,14 +243,16 @@ test('a result waiting for server consumption refuses rather than queues another
   assert.deepEqual(f.replies.map(e=>e.id),['new','done']);
 });
 
-test('Omni serializes burst calls through Pi and never grades its own finish',async t=>{
+for(const profile of ['omni','native76'])
+test(profile+' serializes burst calls through Pi and never grades its own finish',async t=>{
   let now=0,f;
   t.mock.method(performance,'now',()=>now);
   t.mock.method(require('node:timers/promises'),'setTimeout',async ms=>{
     now+=ms;
     f.frame({stamp:'editor',epoch:1,app:'X11',captured:now,changed:true});
   });
-  f=await setup(t,null,'{}',undefined,{executable:'/mock',profile:'omni'});
+  f=await setup(t,null,'{}',undefined,{executable:'/mock',profile});
+  assert.equal(f.voice.omni,profile==='omni');
   f.voice.samples=32000;
   await f.call('early','type',{text:'premature'});
   assert.equal(f.commands.length,0);

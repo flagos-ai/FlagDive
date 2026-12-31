@@ -106,7 +106,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   const {createRuntime}=await import('../../pi/runtime.mjs');
   if(x11&&(observe||scoped||interruption||cuePCM||recover||!x11.executable))
     throw Error('X11 requires an isolated video-only trial');
-  const omni=x11?.profile==='omni';
+  const omni=x11?.profile==='omni',native76=x11?.profile==='native76';
   const pendingResult=state=>state!=='applied'&&state!=='unconfirmed';
   const linux=x11&&require('./x11.cjs');
   if(interruption&&(!scoped||recover))throw Error('Invalid interruption profile');
@@ -118,10 +118,10 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
       !Buffer.isBuffer(cuePCM)||!cuePCM.length||cuePCM.length>96000))throw Error('Invalid recorded cue');
   const cue=cuePCM&&new RecordedRecovery(cuePCM);
   const recording=wavPCM(wav);
-  const serialTools=omni&&require('./serial.cjs');
-  const lead=omni&&!x11.originalClock?serialTools.leadMs(recording.length):0;
+  const serialTools=(omni||native76)&&require('./serial.cjs');
+  const lead=serialTools&&!x11.originalClock?serialTools.leadMs(recording.length):0;
   const pcm=lead?Buffer.concat([Buffer.alloc(lead*32),recording]):recording;
-  if(omni)note('speech.timing',{prefix_ms:lead,recording_ms:recording.length/32});
+  if(serialTools)note('speech.timing',{prefix_ms:lead,recording_ms:recording.length/32});
   const lifetime=new AbortController(),active=AbortSignal.any([lifetime.signal,signal]);
   const group=scoped?'B+':observe?'B':'C';
   const memory=new ActionMemory(),replay=recover?new RecordedRecovery(pcm):null;
@@ -179,11 +179,11 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
       note('input.rejected',{id,name,reason});
       voice.respond(id,{posted:false,reason:'未执行。请检查最新画面后重新决定，勿重复已执行的操作。'});
     }
-    if(omni)serial=new serialTools.SerialActions({signal:active,note,refuse,
+    if(serialTools)serial=new serialTools.SerialActions({signal:active,note,refuse,
       snapshot:()=>aligned()?frame:null,execute:dispatch});
     const voice=new Realtime({omni,scope:plus?(scoped.terminal?'scoped-presentation':'scoped'):'pixels',hz:10,
       tools:tools.map(t=>({...t,parameters:{type:'object',properties:t.parameters.properties,required:t.parameters.required}})),
-      transport:()=>transport=new RTCTransport({omni,binary:x11?.executable??binary,doc:manifest,image:linux?'--x11':'--pixels',note:media,shown}),
+      transport:()=>transport=new RTCTransport({omni,native76,binary:x11?.executable??binary,doc:manifest,image:linux?'--x11':'--pixels',note:media,shown}),
       emit(type,data){
         if(type==='unit.done')units++;
         if(type==='wire'&&data.kind==='response.done'&&data.status==='cancelled')serial?.invalidate();
@@ -199,7 +199,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
           completedMessage=units;
           speakingResponse=undefined;
         }
-        if(omni&&type==='tool_result')last=Math.max(last,units);
+        if(serial&&type==='tool_result')last=Math.max(last,units);
         if(type==='tool.applied'){
           last=Math.max(last,units);
           plus?.ack(data.id);
@@ -290,7 +290,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
       onClose(stats){
         listener?.close();signal.removeEventListener('abort',abort);lifetime.abort();
         const finish=()=>{
-          const result={group,stats,stop,done,count,plannerRequests:0,...(omni?{verification:'pending'}:{})};
+          const result={group,stats,stop,done,count,plannerRequests:0,...(serial?{verification:'pending'}:{})};
           note('computer.done',result);
           resolveRun(result);
         };
