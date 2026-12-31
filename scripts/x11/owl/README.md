@@ -23,6 +23,8 @@ Forward the loopback ports 51279 and 51280 respectively. Reinstall the current s
 
 See the [paired engine comparison](engines.md) for timing, failures and raw trial data.
 
+The [focus recovery follow-up](focus.md) compares the same materials with separate budgets for ordinary and focus receipts.
+
 Use the same pinned weights and benchmark file in a separate GPU process. This path was tested with SGLang 1.0.0 on an H100. Other versions may use different Engine arguments. No SGLang package is required on the desktop.
 
 ```sh
