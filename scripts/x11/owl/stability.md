@@ -62,3 +62,16 @@ SGLang reached first submission earlier across the seven pairs with posted input
 2. On a new disposable fixture, an operator probe switched to the empty editor, confirmed X11 keyboard ownership and clicked its blank area twice. Both events reported retained focus. No text or save was issued. An offline integration test covers the queued edit and the second focus check.
 3. Ten independent pre-post checks with injected delays of 0–240 ms reached the guest with a valid display grant. XTEST execution was suppressed. Eight passed and two exceeded the 500 ms freshness limit at final validation (519 and 511 ms). This demonstrates a possible failure mode without identifying the original denials. Keep the freshness bound. A useful follow-up is to reduce guest process startup and record separate denial reasons.
 4. Offline tests exercise retirement of a single empty finish after an acknowledged terminal receipt, plus rejection of mutated, malformed, duplicate and repeated late calls. No response is replayed.
+
+## Follow-up on spoken receipts
+
+[Selection trials](stability-closure.csv) pair the original ten selections above with ten separate reruns of the same audio and initial pixels. In primary SGLang pick64 the model spoke the instruction in its click feedback, reported completion aloud and never issued finish. The compact variant preserves the posted status, point and local change flag, removing the prose instruction after a local change. The first pair (pick64) ran with that field deleted by the experiment wrapper. The remaining eight sessions used the equivalent implementation in ee7baee. No cross-application sessions were repeated for this change.
+
+| Worker | Receipt | Verified | Verified + finish | Click echo | Speech guard echo | End (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Transformers | Primary | 5/5 | 5/5 | 0/5 | 1/5 | 7242 |
+| Transformers | Compact | 5/5 | 5/5 | 0/5 | 1/5 | 10380 |
+| SGLang | Primary | 5/5 | 4/5 | 1/5 | 0/5 | 7166 |
+| SGLang | Compact | 5/5 | 5/5 | 0/5 | 3/5 | 11163 |
+
+Echo counts are phrase matches in the output transcript for the beginnings of the local-change instruction and the earlier speaking refusal, respectively. They do not measure all spoken feedback. End is median milliseconds after speech. All ten compact runs explicitly requested verification. Session time increased in both arms. Three of five compact SGLang runs echoed the early refusal, which happens before a local click receipt can have any effect. The data support treating early speech timing separately. Do not combine these ten runs with the primary comparison.
