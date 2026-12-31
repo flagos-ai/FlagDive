@@ -14,8 +14,8 @@ function overlapTools(actions){
   save.description='听完整条指令后，直接传入用户要求的最终纯文本。自动返回文本编辑，替换全文并按 Command S 核验。禁止传入解释、命令或占位符。';
   if(actions?.table&&actions.allowed.includes('Preview')){
     const transfer=tableTools()[0];
-    transfer.description='直接调用此工具把用户指定的表格内容写入文稿并保存。已读取的表格在切窗后仍有效，不用重复切换。';
-    transfer.parameters.properties.row.description='使用 spoken 选择用户明确口述的行，或传完整行号。';
+    transfer.description='按用户口述的行号提取并保存。已读表格切窗后仍有效，工具按原话选列并格式化，自动返回文本编辑、替换全文、按 Command S。切窗本身不会写入。';
+    transfer.parameters.properties.row.description='只填语音里的行号，即首列的字母和数字。不要填编号、其他列的值或整行。';
     return [transfer,focus];
   }
   return [focus,calculate,save];
@@ -26,7 +26,7 @@ class OverlapActions extends TableActions {
   // requested extraction against two observations of the same grant.
   extract(row){
     if(typeof row!=='string'||row.length>64)return;
-    const tag=row==='spoken'&&this.rowCheck.stable?this.rowCheck.tag:rowTag(row);
+    const tag=rowTag(row);
     if(!tag||!this.rowCheck.matches(tag)||this.observations.length!==2)return;
     const [a,b]=this.observations.map(o=>fromCells(o.cells,tag,this.spoken));
     if(a&&JSON.stringify(a)===JSON.stringify(b))return a;
@@ -69,8 +69,8 @@ class OverlapActions extends TableActions {
     if(name==='save_table'){
       if(!this.table||!this.canWrite())return refuse('listening');
       const selected=this.extract(args.row);
-      this.note('table_selection',{origin:args.row==='spoken'?'local_speech':'tool',model_tag:rowTag(args.row),frames:this.observations.map(x=>x.id)});
-      if(!selected)return refuse(this.rowCheck.stable?'check_row_or_use_spoken':'check_row_and_columns');
+      this.note('table_selection',{origin:'tool',model_tag:rowTag(args.row),frames:this.observations.map(x=>x.id)});
+      if(!selected)return refuse('spoken_row_label_required');
       this.note('cells_verified',selected);
       const result=await this.save(selected.text);
       return result.ok?{ok:true,status:'saved',app:'TextEdit'}:refuse('check_text');

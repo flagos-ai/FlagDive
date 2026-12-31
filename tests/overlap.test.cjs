@@ -64,7 +64,7 @@ test('return requires a direct instruction and extraction agrees across both fra
   actions.rowCheck.observe(actions.spoken,100);
   assert.equal(actions.extract('spoken'),undefined);
   actions.rowCheck.observe(actions.spoken,700);
-  assert.equal(actions.extract('spoken').text,'林');
+  assert.equal(actions.extract('P4').text,'林');
   assert.equal(actions.extract('P5'),undefined);
   actions.observations[1].cells[3].text='杨';
   assert.equal(actions.extract('P4'),undefined);
@@ -112,4 +112,13 @@ test('cross-window receipt memory is limited to a successful numeric display',()
   }
   assert.deepEqual(results.map(r=>r.display),['-32.51',undefined,undefined,undefined]);
   assert.ok(results.every(r=>!Object.hasOwn(r,'privateText')));
+});
+test('table transfer exposes a row selector only, never arbitrary editor content',()=>{
+  const tools=overlapTools({table:true,allowed:['Preview','TextEdit']});
+  assert.deepEqual(tools.map(t=>t.name),['save_table','switch_app']);
+  assert.deepEqual(tools[0].parameters.required,['row']);
+  assert.equal(tools[0].parameters.properties.text,undefined);
+  const {actions}=setup();
+  assert.equal(actions.extract('ABC239'),undefined);
+  assert.equal(actions.extract(undefined),undefined);
 });
