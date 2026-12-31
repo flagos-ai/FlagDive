@@ -14,11 +14,14 @@ async function fixture(t,options={}){
   t.mock.method(rtc,'RTCTransport',function(opts){media=opts});
   t.mock.method(rtc,'streamRTC',async opts=>{stream=opts;ready.resolve(opts.voice)});
   t.mock.method(audio,'wavPCM',()=>Buffer.alloc(320000));
+  if(options.checkDraft)t.mock.method(require('../FlagDive/intent.cjs'),'Listener',function(){
+    this.input=this.finish=this.close=()=>{};
+  });
   t.mock.method(scoped,'createScoped',async()=>({
     tools:[{name:'type',parameters:{properties:{},required:[]}}],
     canRead:name=>name==='focus',ack(){},async dispatch(id,name,args){
       actions.push({id,name,args});
-      return {ok:true,target:name==='open_text'?'source':args.target,request:'立即调用',version:1};
+      return {ok:true,target:name==='open_text'?'source':args.target,request:'立即调用',version:1,...(options.checkDraft?{comparison:'aligned',pending:'write'}:{})};
     }
   }));
   t.mock.method(Realtime.prototype,'connect',function(){
@@ -230,3 +233,30 @@ test('a concurrent old message cannot reserve a new action interval',async t=>{
   f.stream.finish(30);
   assert.ok(f.events.some(e=>e.type==='recovery.start'));
 });
+
+for(const mode of ['ack','not consumed','drift','late call']){
+  test('a decision timeout is scoped to the consumed comparison: '+mode,async t=>{
+    const f=await fixture(t,{checkDraft:true});
+    f.end();
+    const advance=n=>{for(let i=0;i<n;i++)f.voice.emit('unit.done',{})};
+    advance(12);
+    f.voice.calls.set('page','waiting');
+    await f.voice.onCall('page','focus',{target:'desk'});
+    if(mode!=='not consumed')f.voice.event({type:'conversation.item.done',item:{...f.posts[0].item,status:'completed'}});
+    advance(5);
+    assert.equal(f.stream.finish(17),false);
+    assert.equal(f.events.some(e=>e.type==='recovery.start'),false);
+    if(mode==='drift')f.show(2);
+    if(mode==='late call')await f.call('new');
+    advance(1);
+    f.stream.finish(18);
+    const starts=f.events.filter(e=>e.type==='recovery.start');
+    assert.deepEqual(starts.map(e=>e.receipt),mode==='ack'?['page']:[]);
+    if(mode==='ack'){
+      await f.call('during-replay');
+      assert.deepEqual(f.actions.map(a=>a.id),['page']);
+      f.show(2);
+      assert.throws(()=>f.stream.onSilence(Buffer.alloc(640)),/Scope changed/);
+    }
+  });
+}

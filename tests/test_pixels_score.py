@@ -372,6 +372,64 @@ class PixelScoreTests(unittest.TestCase):
         events["scoped.binding"].clear()
         self.assertFalse(valid())
 
+    def test_early_replay_needs_the_consumed_comparison_in_the_review_arm(self):
+        from collections import defaultdict
+        events = defaultdict(list, {
+            "trial":[dict(checkDraft=True)], "speech.end":[dict(_order=1)],
+            "tool_result":[dict(id="r",_order=3,result=dict(pending="write",comparison="columns"))],
+            "tool_call":[dict(id="r",_order=2)], "tool.applied":[dict(id="r",_order=4)],
+            "recovery.start":[dict(receipt="r",_order=5,idle=6)],
+            "recovery.end":[dict(_order=6,samples=16000)]})
+        def valid():
+            return module["recovery_order"](events,dict(recover=True,duration_ms=1000))
+        self.assertTrue(valid())
+        events["recovery.start"][0]["idle"]=5
+        self.assertFalse(valid())
+        events["recovery.start"][0]["idle"]=6
+        events["trial"][0]["checkDraft"]=False
+        self.assertFalse(valid())
+        events["trial"][0]["checkDraft"]=True
+        events["tool.applied"][0]["id"]="other"
+        self.assertFalse(valid())
+
+    def test_revision_requires_failed_review_and_new_call_after_ack(self):
+        from collections import defaultdict
+        events = defaultdict(list, {
+            "trial":[dict(boundWrite=True,checkDraft=True,_order=0)],
+            "scoped.binding":[dict(target="textedit",scope="draft",_order=1)],
+            "input":[dict(_order=2)]})
+        calls={}
+        for i, (key,text,state) in enumerate([("a","1","needs_revision"),("b","1,2","verified")]):
+            n=10*i
+            calls[key]=dict(name="type",args=dict(text=text),_order=n+3)
+            events["input.submit"].append(dict(id=key,scope="draft",_order=n+4))
+            events["input.sent"].append(dict(id=key,_order=n+5))
+            events["scoped.review"].append(dict(id=key,checked=True,issue=None if i else "count",
+                                                prior="a" if i else None,_order=n+6))
+            data=dict(id=key,target="textedit",version=i+1,status=state)
+            events["scoped.receipt"].append(dict(**data,_order=n+7))
+            events["tool_result"].append(dict(id=key,_order=n+8,result=dict(
+                **data,pending="revise" if not i else None,elements=[dict(text=text,editable=True)])))
+            events["scoped.ack"].append(dict(id=key,_order=n+9,version=i+1))
+            events["tool.applied"].append(dict(id=key,_order=n+10))
+        def valid():
+            return module["scoped_evidence"](events,calls,lambda _:True,lambda _:True)
+        self.assertTrue(valid())
+        calls["b"]["_order"]=9
+        self.assertFalse(valid())
+        calls["b"]["_order"]=13
+        events["scoped.review"][1]["prior"]="other"
+        self.assertFalse(valid())
+        events["scoped.review"][1]["prior"]="a"
+        events["scoped.review"][0]["issue"]=None
+        self.assertFalse(valid())
+
+    def test_repaired_files_do_not_count_as_first_pass(self):
+        base=dict(group="B+",task="reconcile",verified=True,completed=True,status="verified",
+                  final_file_verified=True,bound_write=True)
+        arms=module["summarize"]([base,dict(base,check_draft=True,corrected=True)])
+        self.assertEqual({a["check_draft"]:a["first_pass_final_file"] for a in arms},{False:1,True:0})
+
     def test_binding_is_a_separate_comparison_arm(self):
         base=dict(group="B+",task="reconcile",verified=False,status="no_write")
         arms=module["summarize"]([base,dict(base,bound_write=True)])

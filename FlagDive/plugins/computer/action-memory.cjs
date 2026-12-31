@@ -69,8 +69,8 @@ class RecordedRecovery {
   started=false;
   constructor(pcm){this.pcm=pcm}
   get playing(){return this.started&&this.offset<this.pcm.length}
-  begin({idle,pending,edited,stable,remaining}){
-    if(this.started||idle<=12||pending||edited||!stable||
+  begin({idle,ackIdle=false,pending,edited,stable,remaining}){
+    if(this.started||idle<(ackIdle?6:13)||pending||edited||!stable||
        remaining<Math.ceil(this.pcm.length/32000)+8)return false;
     this.started=true;
     return true;

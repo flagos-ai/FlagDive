@@ -102,8 +102,18 @@ def recovery_order(types, start):
             len(types["recovery.start"])!=1 or len(types["recovery.end"])!=1):
         return False
     begin, end = types["recovery.start"][0], types["recovery.end"][0]
+    receipt = begin.get("receipt")
+    if receipt:
+        checks = [e for e in types["tool_result"] if e["id"] == receipt]
+        acks = [e for e in types["tool.applied"] if e["id"] == receipt]
+        if not (len(types["trial"]) == 1 and types["trial"][0].get("checkDraft") is True
+                and len(checks) == len(acks) == 1 and checks[0]["result"].get("comparison")
+                and checks[0]["result"].get("pending") == "write"
+                and checks[0]["_order"] < acks[0]["_order"] < begin["_order"]
+                and not any(checks[0]["_order"] < e["_order"] < begin["_order"] for e in types["tool_call"])):
+            return False
     if not (types["speech.end"][0]["_order"] < begin["_order"] < end["_order"]
-            and begin["idle"] > 12 and end["samples"]==round(start["duration_ms"]*16)):
+            and begin["idle"] >= (6 if receipt else 13) and end["samples"]==round(start["duration_ms"]*16)):
         return False
     applied = {e["id"] for e in types["tool.applied"] if e["_order"] < begin["_order"]}
     if any(e["_order"] < begin["_order"] and e["id"] not in applied for e in types["tool_call"]):
@@ -176,6 +186,14 @@ def scoped_evidence(types, actions, confirmed, shown_before):
     bindings = types["scoped.binding"]
     trials = types["trial"]
     bound = len(trials)==1 and trials[0].get("boundWrite") is True
+    review = len(trials)==1 and trials[0].get("checkDraft") is True
+    audits = types["scoped.review"]
+    edits = [e for e in types["input.sent"] if actions[e["id"]]["name"]=="type"]
+    if review:
+        if not bound or len(audits)!=len(edits) or len(edits)>2:
+            return False
+    elif audits or len(edits)>1:
+        return False
     if len(bindings)!=int(bound):
         return False
     if bound and (bindings[0].get("target")!="textedit" or bindings[0].get("scope")!="draft"
@@ -207,7 +225,26 @@ def scoped_evidence(types, actions, confirmed, shown_before):
                     for s in types["input.submit"])):
                 return False
             target = bindings[0]["target"] if bound else args.get("target")
-            if (target!=result["target"] or result["status"]!="verified" or
+            state = "verified"
+            if review:
+                i = edits.index(e)
+                check = audits[i]
+                if (check["id"]!=k or not e["_order"]<check["_order"]<receipts[k]["_order"]
+                        or k not in acks or not any(o["id"]==k for o in offers)):
+                    return False
+                if i:
+                    first = edits[0]["id"]
+                    if (not audits[0].get("issue") or check.get("prior")!=first or not check.get("checked")
+                            or check.get("issue") or args["text"]==actions[first]["args"]["text"]
+                            or applied[first]["_order"]>=actions[k]["_order"]):
+                        return False
+                elif check.get("prior"):
+                    return False
+                if check.get("issue"):
+                    if not check.get("checked") or result.get("pending")!="revise":
+                        return False
+                    state = "needs_revision"
+            if (target!=result["target"] or result["status"]!=state or
                     not any(x["editable"] and x["text"]==args["text"] for x in result["elements"])):
                 return False
     focus = types["scoped.focus.submit"]
@@ -329,6 +366,7 @@ def score(path):
         row["direct"] = trial.get("direct", False)
         row["recovery_arm"] = trial.get("recoveryArm")
         row["bound_write"] = trial.get("boundWrite") is True
+        row["check_draft"] = trial.get("checkDraft") is True
         requests, results, misses = (types["decision."+k] for k in ("start", "result", "unavailable"))
         responses = sorted(results+misses, key=lambda e: e["_order"])
         def valid_time(value):
@@ -488,6 +526,10 @@ def score(path):
             row["revision"] = revision
             row["triggered"] = bool(types["revision.trigger"])
         answer = expected(path, trial["task"], bool(revision))
+        row["first_write_correct"] = bool(changes and actions[changes[0]["id"]].get("args",{}).get("text")==answer)
+        row["reviewed"] = sum(e.get("checked") is True for e in types["scoped.review"])
+        row["corrected"] = bool(row["check_draft"] and len(changes)==2 and not row["first_write_correct"]
+                                and actions[changes[1]["id"]]["args"]["text"]==answer)
         (draft,) = path.glob("Draft-*.txt")
         row["disk_match"] = draft.read_bytes()==answer.encode()
         row["disk_at_rescore"] = row["disk_match"]
@@ -537,8 +579,10 @@ def score(path):
                             and s["_order"]<done["_order"] for s in sent)
                     and stats["frames"]==stats["accepted"]==len(frames)
                     and not stats["errors"] and judge["_order"]>=done["_order"])
+        if row["check_draft"]:
+            protocol = protocol and row["bound_write"] and group=="B+"
         if row["bound_write"]:
-            protocol = protocol and group=="B+" and not ranker and not row["direct"] and not start.get("recover") and trial["task"]!="report"
+            protocol = protocol and group=="B+" and not ranker and not row["direct"] and (not start.get("recover") or (row["check_draft"] and trial["task"]=="reconcile")) and trial["task"]!="report"
         if trial["task"] in ("reconcile","report"):
             cleanup = json.loads((path/"cleanup.json").read_text())
             row.update(intact=judge.get("intact") is True, cleanup=cleanup.get("ok") is True)
@@ -595,8 +639,8 @@ def score(path):
 def summarize(rows):
     groups=defaultdict(list)
     for row in rows:
-        groups[(row["group"],row.get("ranker"),row.get("direct",False),row["task"],row.get("wav"),row.get("build"),row.get("revision"),row.get("recovery_arm"),row.get("bound_write",False))].append(row)
-    return [dict(group=group, ranker=ranker, direct=direct, task=task, wav=wav, build=build, revision=revision, recovery_arm=recovery_arm, bound_write=bound_write, n=len(samples),
+        groups[(row["group"],row.get("ranker"),row.get("direct",False),row["task"],row.get("wav"),row.get("build"),row.get("revision"),row.get("recovery_arm"),row.get("bound_write",False),row.get("check_draft",False))].append(row)
+    return [dict(group=group, ranker=ranker, direct=direct, task=task, wav=wav, build=build, revision=revision, recovery_arm=recovery_arm, bound_write=bound_write, check_draft=check_draft, n=len(samples),
                  decisions=sum(r.get("decisions",0) for r in samples),
                  decision_errors=sum(r.get("decision_errors",0) for r in samples),
                  trials_with_decision=sum(bool(r.get("decisions")) for r in samples),
@@ -607,10 +651,10 @@ def summarize(rows):
                  exact_at_rescore=sum(bool(r.get("final_file_verified")) for r in samples),
                  observed_by_20s=sum(r.get("write_window_match") is True for r in samples),
                  write_windows=sum(r.get("write_window_match") is not None for r in samples),
-                 first_pass=sum(bool(r.get("completed") and not r.get("replayed")) for r in samples),
+                 first_pass=sum(bool(r.get("completed") and not r.get("replayed") and not r.get("corrected")) for r in samples),
                  replayed=sum(bool(r.get("replayed")) for r in samples),
                  recovered=sum(bool(r.get("completed") and r.get("replayed")) for r in samples),
-                 first_pass_final_file=sum(bool(r.get("final_file_verified") and not r.get("replayed")) for r in samples),
+                 first_pass_final_file=sum(bool(r.get("final_file_verified") and not r.get("replayed") and not r.get("corrected")) for r in samples),
                  recovered_final_file=sum(bool(r.get("final_file_verified") and r.get("replayed")) for r in samples),
                  opened=sum(bool(r.get("opened")) for r in samples),
                  page=sum(bool(r.get("page")) for r in samples),
@@ -625,7 +669,7 @@ def summarize(rows):
                  ax_returns=sum(r.get("ax_returns",0) for r in samples),
                  bridge_delta=sum(r["bridge_delta"] for r in samples)
                  if all(r.get("bridge_delta") is not None for r in samples) else None)
-            for (group,ranker,direct,task,wav,build,revision,recovery_arm,bound_write), samples in groups.items()]
+            for (group,ranker,direct,task,wav,build,revision,recovery_arm,bound_write,check_draft), samples in groups.items()]
 
 
 if __name__=="__main__":

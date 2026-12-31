@@ -28,7 +28,7 @@ test('feedback retirement requires a matching call ID',()=>{
   assert.equal(f.seen,3);
 });
 
-async function fixture(t,rank,terminal,observations,boundWrite=false){
+async function fixture(t,rank,terminal,observations,boundWrite=false,utterance){
   let now=0,serial=0;
   const state={value:'',app:'web',events:[],log:[]};
   t.mock.method(performance,'now',()=>now);
@@ -43,7 +43,7 @@ async function fixture(t,rank,terminal,observations,boundWrite=false){
     web:{scope:'web',app:'browser',path:'/lab/page',pin:{pid:2,number:12}},
     editor:{scope:'editor',app:'edit',path:'/lab/new',pin:{pid:3,number:13},initial:'',write:true}
   };
-  const plus=await createScoped({root:'/lab',targets,signal:ac.signal,rank,terminal,boundWrite,note:(k,e)=>state.events.push({k,...e}),
+  const plus=await createScoped({root:'/lab',targets,signal:ac.signal,rank,terminal,boundWrite,utterance,note:(k,e)=>state.events.push({k,...e}),
     sample(){
       const app=state.drift?'wrong':state.app;
       const frame={id:now,app,stamp:app,epoch:1,captured:now};
@@ -264,4 +264,45 @@ test('binding fails closed on missing pins, nonempty or multiple editors',async(
   for(const targets of [{},{a:valid,b:valid},{a:{...valid,pin:null}},{a:{...valid,initial:'old'}}]){
     await assert.rejects(createScoped({targets,boundWrite:true,session:{}}),/one pinned blank/);
   }
+});
+
+async function mismatched(t){
+  const data={web:'ID,Min\n7,66\n3,21',second:'ID,Max\n3,41\n7,32'};
+  const f=await fixture(t,null,null,data,true,()=> '不同的按ID升序写ID和Max用英文逗号');
+  const {state,plus}=f;
+  await state.call('focus',{target:'web'});plus.ack('1');
+  const evidence=await state.call('focus',{target:'second'});plus.ack('2');
+  assert.equal(evidence.pending,'write');
+  const first=await state.call('type',{text:'3,41'});
+  assert.equal(first.status,'needs_revision');
+  assert.equal(plus.written,undefined);
+  assert.equal(state.log.at(-1),'readback');
+  assert.doesNotMatch(first.request,/3,41|7,32/);
+  return {...f,data};
+}
+
+test('repair requires an ACK and a fresh verified proposal, then closes after one change',async t=>{
+  const {state,plus}=await mismatched(t);
+  const good={text:'3,41,7,32'};
+  assert.equal((await state.call('type',good)).posted,false);
+  plus.ack('3');
+  assert.equal((await state.call('focus',{target:'web'})).posted,false);
+  assert.equal((await state.call('type',{text:'3,41,7,66'})).posted,false);
+  assert.equal(state.value,'3,41');
+  const last=await state.call('type',good);
+  assert.equal(last.status,'verified');
+  assert.equal(state.value,good.text);
+  assert.equal(state.events.filter(e=>e.k==='scoped.review').at(-1).prior,'3');
+  await assert.rejects(state.call('type',good),/Unverified input/);
+  assert.equal(state.log.filter(a=>a==='type').length,2);
+});
+for(const drift of ['draft','source','focus','cancel'])test('no correction on '+drift+' drift',async t=>{
+  const {state,plus,data,ac}=await mismatched(t);
+  plus.ack('3');
+  if(drift==='draft')state.value='user change';
+  if(drift==='focus')state.drift=true;
+  if(drift==='source')data.web+='\n8,42';
+  if(drift==='cancel')ac.abort();
+  await assert.rejects(state.call('type',{text:'3,41,7,32'}));
+  assert.equal(state.log.filter(a=>a==='type').length,1);
 });

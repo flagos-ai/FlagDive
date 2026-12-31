@@ -27,3 +27,17 @@ test('suppress ambiguous, malformed, unpaired or over-budget observations',()=>{
   for(const s of [valid,undefined,'Code,B\n1,2\n2,3','ID,B\n1,2\n3,3','ID,B\n1,2\n2,3\n3,4'])
     assert.equal(pairedView(table(valid),table(s)),undefined);
 });
+
+test('local readback review detects missing, extra, wrong and reordered facts without returning a write',()=>{
+  const {reviewPairs}=require('../FlagDive/plugins/computer/paired-view.cjs');
+  const a=table('编号,预算\n1,2\n3,4\n8,6'),b=table('编号,决算\n3,4\n1,5\n8,6\n更正：8,7');
+  const s='不同的按编号从小到大，写编号和决算，用英文逗号隔开';
+  const review=(text,speech=s)=>reviewPairs(a,b,speech,text);
+  assert.deepEqual(review('1,5,8,7'),{issue:null,rows:2,columnKnown:true});
+  for(const [value,issue] of [['1,5','count'],['1,5,3,4,8,7','count'],['1,5\\n8,7','separator'],
+    ['1,5,1,5','keys'],['8,7,1,5','keys'],['1,2,8,6','values']])assert.equal(review(value).issue,issue);
+  assert.deepEqual(review('8 7 1 5','不一致的按编号降序用空格'),{issue:null,rows:2,columnKnown:false});
+  assert.equal(review('3,4',s.replace('不同','相同')).issue,null);
+  for(const hint of ['','写编号',s+'改成降序',s+'和相同的',s+'或空格',s+'和预算'])
+    assert.equal(review('1',hint),undefined);
+});

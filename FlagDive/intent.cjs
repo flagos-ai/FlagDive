@@ -86,7 +86,7 @@ class Listener {
      if(m.event!=='segment')return failed();
      if(this.sent-m.end>1500)return failed();
      if(this.onHypothesis&&typeof m.text==='string'&&Number.isFinite(m.end))
-       this.onHypothesis(state.committed+m.text,m.end);
+       this.onHypothesis(state.committed+m.text,m.end,m.final===true);
      state.update(m);
    });
    for(const b of this.history){if(!this.proc)break;this.write(b)}

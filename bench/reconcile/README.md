@@ -36,11 +36,21 @@ A single authorized file adds a reminder to call a tool before narrating an acti
 
 ### Single-destination control
 
-Add `--boundWrite` to the B+ command to test a shorter tool schema when the host grants exactly one pinned blank editor. This mode is opt-in and incompatible with replay, ranking, the direct profile and the presentation plugin. The model sees the destination in the tool declaration and must issue a formal call with a single text argument. The client attaches the granted alias before Pi validation. A caller cannot override the destination. The scorer checks the pre-input binding against the submitted scope, acknowledged editor and original model-supplied text. Compare this arm separately from explicit target selection.
+Add `--boundWrite` to the B+ command to test a shorter tool schema when the host grants exactly one pinned blank editor. This mode is opt-in and incompatible with ranking, the direct profile and the presentation plugin. The checked arm below can also enable recorded recovery. The model sees the destination in the tool declaration and must issue a formal call with a single text argument. The client attaches the granted alias before Pi validation. A caller cannot override the destination. The scorer checks the pre-input binding against the submitted scope, acknowledged editor and original model-supplied text. Compare this arm separately from explicit target selection.
 
 ### Optional recovery arm
 
 For a separate B+ arm add `--recover` to the paired command. The primary reconciliation profile still disables replay. The scorer separates the assigned arms even when no replay happens. A stalled session can receive the original PCM once after more than 12 idle media units, with no pending tool receipt, no dispatched write and the same authorized foreground. The window is checked throughout replay. A changed target aborts the session. The ordinary 55-unit deadline can extend to at most 90 units only if recovery starts. No tool arguments are replayed. The model must issue a new call. Never parse an assistant message as a tool request.
+
+### Checked draft and receipt timeout
+
+For the checked B+ arm add `--boundWrite --checkDraft`. For a separate recovery-enabled arm also add `--recover`. The same PCM streams to the existing offline macOS recognizer while MiniCPM-o listens. No task text, answer key or extra model enters the realtime session. The recognizer supplies only local constraints for reviewing a draft. The paired read receipt drops redundant history and asks for a formal write. The model still selects the content.
+
+- After native acceptance and a stable video observation, read the pinned editor again. For two supported numeric tables, use finalized Mandarin speech to check the selected equality group, key order, pair count, separator and values against observed rows. Unsupported or ambiguous constraints can skip semantic review. When the requested column is unclear, require consistency with one observed column and log `columnKnown=false`. The independent scorer always requires the precise requested column.
+- A mismatch returns `needs_revision` with the defect category and row count. Authorize at most one replacement after the matching ACK. Require a fresh formal call whose new text passes the check. Revalidate the original observations, foreground, editor identity and prior text before acting. Never replay an edit, turn a spoken reply into an action or fill in the answer locally.
+- In the recovery-enabled arm a consumed comparison requesting a write can trigger a single original PCM replay after six idle media units. A newer call retires that early trigger. The usual narration grace, foreground, pending receipt and no-write guards still apply. Generic recovery retains the older timeout. Report each replay and correction separately from first-pass results. This is a recorded-session experiment only.
+
+The offline scorer checks the ordering of both writes and their acknowledgments and separates checked, bound and recovery-enabled arms. Compare the original model argument, independently checked final bytes and pre-close disk state. Only the post-session scorer or judge can establish benchmark success.
 
 ## Two outputs and a spoken revision
 
