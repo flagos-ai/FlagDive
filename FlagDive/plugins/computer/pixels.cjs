@@ -193,6 +193,12 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped,
           const idle=units-last,deadline=replay?.started?recoveryLimit:55;
           stop=done?'finished':plus?.written&&!pending?'readback':count>=12||early>=20?'limit':errors>=3?'rejections':n>=deadline?'deadline':null;
           if(!stop&&!busy&&!pending&&!replay?.playing&&idle>12){
+            // Narration can end just before a formal call. Wait for a quiet
+            // interval before closing or replaying, without treating talk as progress.
+            if(continuation&&idle<18&&units-lastSpeech<5){
+              note('scoped.grace',{unit:units,idle,quiet:units-lastSpeech});
+              return false;
+            }
             const stable=aligned()&&frame.stamp===checkpoint?.stamp&&frame.epoch===checkpoint.epoch;
             if(replay?.begin({idle,pending,stable,edited:memory.edited||writeAttempted,remaining:recoveryLimit-n})){
               note('recovery.start',{unit:units,idle,speech:lastSpeech>=last,steps:count});

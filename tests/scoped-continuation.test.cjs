@@ -178,3 +178,30 @@ test('a write attempt prevents recovery even without a verified write receipt',a
   assert.equal(f.events.some(e=>e.type==='recovery.start'),false);
   assert.equal(f.actions.length,1);
 });
+
+test('a late call after narration beats replay without reusing transcript arguments',async t=>{
+  const f=await fixture(t);
+  f.end();
+  const advance=n=>{for(let i=0;i<n;i++)f.voice.emit('unit.done',{})};
+  advance(21);
+  f.voice.emit('text',{text:'<function name="type">ignored</function>'});
+  advance(3);
+  assert.equal(f.stream.finish(25),false);
+  assert.equal(f.events.some(e=>e.type==='scoped.grace'),true);
+  assert.equal(f.events.some(e=>e.type==='recovery.start'),false);
+  assert.equal(f.actions.length,0);
+  await f.call('new');
+  assert.deepEqual(f.actions.map(a=>a.args.text),['new-body']);
+});
+
+test('continuous narration cannot postpone inactivity forever',async t=>{
+  const f=await fixture(t);
+  f.end();
+  for(let i=1;i<=29;i++){
+    f.voice.emit('unit.done',{});
+    f.voice.emit('text',{text:'still talking'});
+    f.stream.finish(i+1);
+  }
+  assert.deepEqual(f.events.filter(e=>e.type==='recovery.start').map(e=>e.idle),[18]);
+  assert.equal(f.actions.length,0);
+});
