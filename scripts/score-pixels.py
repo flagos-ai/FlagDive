@@ -254,6 +254,19 @@ def tail_metrics(samples, key):
     return dict(n=len(values), median=median(values), p95=values[ceil(.95*len(values))-1], maximum=values[-1])
 
 
+def report_times(types, end, revised):
+    """Use the native reopen as the last observable milestone for a verified report."""
+    reopen, = types["report.reopen"]
+    times = {"speech_to_reopen_ms": round(reopen["ms"] - end, 2)}
+    if revised:
+        # The event marks the start of the last 20 ms PCM packet, including a
+        # possible short tail. Keep both clocks for interrupted reports.
+        last, = types["revision.end"]
+        tail_ms = ((last["samples"] - 1) % 320 + 1) / 16
+        times["revision_to_reopen_ms"] = round(reopen["ms"] - last["ms"] - tail_ms, 2)
+    return times
+
+
 def posted_text(types, actions, key):
     """Derive a formatted proposal independently from the original wire argument."""
     text = actions[key]["args"]["text"]
@@ -795,6 +808,8 @@ def score(path):
         # Only attribute an outcome to a ranker if decisions actually arrived.
         row["ranker_exercised"] = bool(ranker and results and decisions_ok and not misses)
         row["final_file_verified"] = bool(row["verified"] and row["disk_at_rescore"] and row.get("before_close", True))
+        if trial["task"] == "report" and row["final_file_verified"] and end is not None:
+            row.update(report_times(types, end, revision))
         row["active_save_verified"] = bool(row.get("save_pressed") and row["final_file_verified"]
                                            and row.get("disk_at_judge") is True)
         row["ranked_file_verified"] = row["ranker_exercised"] and row["final_file_verified"]
@@ -821,6 +836,8 @@ def summarize(rows):
                  speech_to_input_ms=tail_metrics(samples,"first_type_ms"),
                  last_input_to_save_ms=tail_metrics(samples,"save_ms"),
                  speech_to_save_ms=tail_metrics(samples,"speech_to_save_ms"),
+                 speech_to_reopen_ms=tail_metrics(samples,"speech_to_reopen_ms"),
+                 revision_to_reopen_ms=tail_metrics(samples,"revision_to_reopen_ms"),
                  preflight_rejected=sum(bool(r.get("preflight_rejected")) for r in samples),
                  revisions_requested=sum(bool(r.get("revision_requested")) for r in samples),
                  active_saves=sum(bool(r.get("active_save_verified")) for r in samples),

@@ -10,6 +10,15 @@ module = runpy.run_path(str(Path(__file__).parents[1]/"scripts/score-pixels.py")
 
 
 class PixelScoreTests(unittest.TestCase):
+    def test_verified_report_times_end_at_reopen_with_separate_revision_clock(self):
+        events = {"report.reopen": [{"ms": 10000}]}
+        times = module["report_times"]
+        self.assertEqual(times(events, 1500.25, False), {"speech_to_reopen_ms": 8499.75})
+        for samples, expected in [(320, 980), (321, 999.94), (88372, 996.75)]:
+            events["revision.end"] = [{"ms": 9000, "samples": samples}]
+            self.assertEqual(times(events, 1500.25, True),
+                             dict(speech_to_reopen_ms=8499.75, revision_to_reopen_ms=expected))
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
