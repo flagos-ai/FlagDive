@@ -7,6 +7,7 @@ import json
 from math import ceil, isfinite
 from pathlib import Path
 import re
+from zipfile import BadZipFile
 from statistics import mean
 
 
@@ -21,13 +22,24 @@ def bridge(path):
     return counts[1]-counts[0] if counts[1]>=counts[0] else None
 
 
-def expected(path, task):
+def expected(path, task, revised=False):
     (source,) = path.glob("Inputs-*/Sample-*.txt")
     if task == "file":
         return source.name
     if task == "excerpt":
         (value,) = re.findall(r"^领取码：([0-9]{6})$", source.read_text(), re.M)
         return value
+    if task == "report":
+        (page,) = path.glob("Web-*.html")
+        (table,) = re.findall(r"<pre[^>]*>([^<]+)</pre>", page.read_text())
+        header, *records = table.splitlines()
+        if header != "单号,金额,状态" or len(records) != 6 or not all(
+                re.fullmatch(r"[1-9][0-9]{2},[1-9][0-9],(通过|待审)", line) for line in records):
+            raise ValueError("invalid sheet")
+        pairs = [line.rsplit(",", 1) for line in records]
+        if len({line[:3] for line in records}) != 6 or sum(state == "通过" for _, state in pairs) != 2:
+            raise ValueError("invalid status distribution")
+        return ",".join(pair for pair, state in pairs if state == ("待审" if revised else "通过"))
     if task == "reconcile":
         (page,) = path.glob("Web-*.html")
         (table,) = re.findall(r"<pre[^>]*>([^<]+)</pre>", page.read_text())
@@ -197,6 +209,48 @@ def scoped_evidence(types, actions, confirmed, shown_before):
                 or not a["_order"]<b["_order"]<c["_order"]<submits[k]["_order"]):
             return False
     return True
+
+
+def report_evidence(path, types, answer, revised, changes, shown_before):
+    """Recheck the export against fixture values, never the writer's proposed text."""
+    if len(changes) != 1 or len(types["terminal.submit"]) != 1:
+        return False
+    command, = types["terminal.submit"]
+    key = command["id"]
+    if len(types["report.draft"]) != 1 or types["report.draft"][0]["sha256"] != hashlib.sha256(answer.encode()).hexdigest():
+        return False
+    if not shown_before(command) or command["scope"] != "draft":
+        return False
+    def order(kind):
+        event, = [e for e in types[kind] if e.get("id") == key]
+        return event["_order"]
+    dispatch, = [e for e in types["pi.dispatch"] if e["id"] == key]
+    reopen, = types["report.reopen"]
+    exported, = types["export.verified"]
+    if (dispatch["plugin"] != "keynote" or dispatch["name"] != "write_and_export_pptx" or
+            not reopen["reopened"] or not (changes[0]["_order"] < order("tool_call") < dispatch["_order"]
+            < command["_order"] < exported["_order"] < reopen["_order"] < order("tool_result") < order("tool.applied"))):
+        return False
+    if revised:
+        trigger, = types["revision.trigger"]
+        start, = types["revision.start"]
+        end, = types["revision.end"]
+        release, = types["revision.release"]
+        view, = [e for e in types["scoped.receipt"] if e["id"] == trigger["id"]]
+        ack, = [e for e in types["tool.applied"] if e["id"] == trigger["id"]]
+        write, = [e for e in types["tool_call"] if e["id"] == changes[0]["id"]]
+        if (view["target"] != "safari" or view["status"] != "observed" or not
+                view["_order"] < ack["_order"] < trigger["_order"] < start["_order"] <
+                end["_order"] < release["_order"] < write["_order"] or end["samples"] <= 0):
+            return False
+    elif types["revision.trigger"] or types["revision.start"]:
+        return False
+    import runpy
+    verify = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                          "FlagDive/plugins/keynote/verify_pptx.py"))["verify"]
+    result = verify((path/"Deck.pptx").read_bytes(), [{"title":"审核结果", "body":answer}])
+    return (result["sha256"] == exported["sha256"] and result["editable_texts"] == 2 and
+            result["extra_texts"] == 0 and (path/"Deck.key").stat().st_size > 0)
 
 
 def score(path):
@@ -369,7 +423,11 @@ def score(path):
                    if len(frames)>1 and "received" in frames[0] and frames[-1]["rx_ms"]>frames[0]["rx_ms"] else None,
                    rate=round(1000*(len(frames)-1)/(frames[-1]["rx_ms"]-frames[0]["rx_ms"]), 3)
                    if len(frames)>1 and frames[-1]["rx_ms"]>frames[0]["rx_ms"] else None)
-        answer = expected(path, trial["task"])
+        revision = trial.get("revision_sha256")
+        if revision:
+            row["revision"] = revision
+            row["triggered"] = bool(types["revision.trigger"])
+        answer = expected(path, trial["task"], bool(revision))
         (draft,) = path.glob("Draft-*.txt")
         row["disk_match"] = draft.read_bytes()==answer.encode()
         row["disk_at_rescore"] = row["disk_match"]
@@ -419,20 +477,26 @@ def score(path):
                             and s["_order"]<done["_order"] for s in sent)
                     and stats["frames"]==stats["accepted"]==len(frames)
                     and not stats["errors"] and judge["_order"]>=done["_order"])
-        if trial["task"] == "reconcile":
+        if trial["task"] in ("reconcile","report"):
             cleanup = json.loads((path/"cleanup.json").read_text())
             row.update(intact=judge.get("intact") is True, cleanup=cleanup.get("ok") is True)
             protocol = (protocol and continuous and row["intact"] and row["cleanup"]
                         and row["bridge_delta"] == 0 and not ranker and not row["direct"]
                         and not start.get("recover") and not replayed and "before_close" in row)
+        deck = True
+        if trial["task"] == "report":
+            protocol = protocol and group == "B+"
+            deck = bool(protocol and judge.get("deckOK") and
+                        report_evidence(path, types, answer, revision, changes, shown_before))
+            row["deck_verified"] = deck
         row["stream_valid"] = bool(protocol)
         if not protocol:
             row["status"]="invalid_or_incomplete_stream"
-        elif (judge["verified"] and not judge["blocked"] and judge.get("actual")==answer
+        elif (deck and judge["verified"] and not judge["blocked"] and judge.get("actual")==answer
               and any(submitted[s["id"]]["scope"]=="draft" and
                       all(any(f["app"]==role and f["_order"]<s["_order"] for f in useful)
                           for role in {"excerpt":["finder","source"],"file":["finder"],
-                                       "three":["finder","page"],"reconcile":["finder","source","page"]}[trial["task"]]) for s in changes)
+                                       "report":["finder","page"],"three":["finder","page"],"reconcile":["finder","source","page"]}[trial["task"]]) for s in changes)
               and (trial["task"] not in ("excerpt","reconcile") or opened)):
             row.update(verified=True,status="verified")
         elif not calls:
@@ -443,6 +507,8 @@ def score(path):
             row["status"]="page_not_observed"
         elif not changes:
             row["status"]="no_write"
+        elif not deck:
+            row["status"]="report_incomplete_or_wrong"
         else:
             row["status"]="unverified_write"
         row["completed"] = row["verified"] and row["disk_match"]
@@ -453,7 +519,7 @@ def score(path):
         row["ranked_file_verified"] = row["ranker_exercised"] and row["final_file_verified"]
         if row["write_window_match"] is not None:
             row["write_window_match"] &= row["verified"]
-    except (OSError,KeyError,TypeError,ValueError,IndexError,AttributeError) as exc:
+    except (OSError,KeyError,TypeError,ValueError,IndexError,AttributeError,BadZipFile) as exc:
         row["problem"]=type(exc).__name__
     return row
 
@@ -461,8 +527,8 @@ def score(path):
 def summarize(rows):
     groups=defaultdict(list)
     for row in rows:
-        groups[(row["group"],row.get("ranker"),row.get("direct",False),row["task"],row.get("wav"),row.get("build"))].append(row)
-    return [dict(group=group, ranker=ranker, direct=direct, task=task, wav=wav, build=build, n=len(samples),
+        groups[(row["group"],row.get("ranker"),row.get("direct",False),row["task"],row.get("wav"),row.get("build"),row.get("revision"))].append(row)
+    return [dict(group=group, ranker=ranker, direct=direct, task=task, wav=wav, build=build, revision=revision, n=len(samples),
                  decisions=sum(r.get("decisions",0) for r in samples),
                  decision_errors=sum(r.get("decision_errors",0) for r in samples),
                  trials_with_decision=sum(bool(r.get("decisions")) for r in samples),
@@ -491,7 +557,7 @@ def summarize(rows):
                  ax_returns=sum(r.get("ax_returns",0) for r in samples),
                  bridge_delta=sum(r["bridge_delta"] for r in samples)
                  if all(r.get("bridge_delta") is not None for r in samples) else None)
-            for (group,ranker,direct,task,wav,build), samples in groups.items()]
+            for (group,ranker,direct,task,wav,build,revision), samples in groups.items()]
 
 
 if __name__=="__main__":

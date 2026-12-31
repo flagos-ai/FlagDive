@@ -120,14 +120,14 @@ on operate(argv)
             my placeContent(dest, layoutKind, heading, detailText, waveStyle)
             return {(count of slides of workDoc) as text} & (object text of every text item of dest)
         end if
-        if verb is "reopen" then
+        if verb is "reopen" or verb is "reopenClose" then
             if modified of workDoc then error "Document changed after save"
             close workDoc
             set workDoc to open (POSIX file filePath)
             if (POSIX path of (file of workDoc as alias)) is not filePath then error "Opened different file"
             if (count of slides of workDoc) is not pageCount then error "Saved page count differs"
         end if
-        if verb is "save" or verb is "observe" or verb is "reopen" then
+        if verb is "save" or verb is "observe" or verb is "reopen" or verb is "reopenClose" then
             if verb is "save" then save workDoc
             set contentsList to {}
             repeat with slideIndex from 1 to pageCount
@@ -145,6 +145,11 @@ on operate(argv)
                     end repeat
                 end if
             end repeat
+            if verb is "reopenClose" then
+                if not frontmost or (front document is not workDoc) or (modified of workDoc) then error "Reopened document changed"
+                if (POSIX path of (file of workDoc as alias)) is not filePath then error "Document moved"
+                close workDoc
+            end if
             return contentsList
         end if
         if verb is "export" then

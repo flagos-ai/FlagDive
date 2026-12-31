@@ -48,7 +48,7 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner,
   if([...grants.values()].some(g=>g.write))add('type','将指定可编辑文本框的内容替换为新文字。',['target','id','text']);
   if([...grants.values()].some(g=>g.replace))add('replace','仅替换目标文本框里唯一的一处文字。find 是原文片段，text 是替换后的新片段。不要重写全文。',['target','id','find','text'],['prefix','suffix']);
   if(planner)tools.push(structuredClone(planner.declaration));
-  const runtime=createRuntime({plugins:[{id:'computer',label:'Computer',tools:()=>profile?.tools??tools}],note});
+  const runtime=createRuntime({plugins:[{id:'computer',label:'Computer',tools:()=>profile?.tools??tools},...(profile?.plugins??[])],note});
   const turns=new Generations(),seen=new Map(),ids=new Set();
   let active,front,sourcePin,uncertain=false;
   async function call(action,target,extra,signal){

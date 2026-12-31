@@ -1,0 +1,41 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {expected,sheet,terminal}=require('../bench/reconcile/report.cjs');
+const {intervention}=require('../bench/reconcile/intervention.cjs');
+const {Realtime}=require('../FlagDive/solo/realtime.cjs');
+
+test('revision only follows an acknowledged visible switch and never plays twice',()=>{
+  const events=[];
+  const change=intervention(Buffer.alloc(750,5),(kind,data)=>events.push({kind,...data}));
+  const slot=()=>Buffer.alloc(640);
+  change.observe('scoped.receipt',{id:'1',target:'finder',status:'observed'});
+  change.observe('tool.applied',{id:'1'});
+  assert.equal(change.fill(slot()),false);
+  change.observe('scoped.receipt',{id:'2',target:'safari',status:'observed'});
+  change.observe('tool.applied',{id:'foreign'});
+  assert.equal(change.holding,false);
+  change.observe('tool.applied',{id:'2'});
+  assert.equal(change.holding,true);
+  const a=slot(),b=slot();
+  change.fill(a);change.fill(b);
+  assert.deepEqual(Buffer.concat([a,b]),Buffer.concat([Buffer.alloc(750,5),Buffer.alloc(530)]));
+  for(let i=0;i<49;i++)change.fill(slot());
+  assert.equal(change.holding,true);
+  change.fill(slot());
+  assert.equal(change.holding,false);
+  change.observe('tool.applied',{id:'2'});
+  assert.equal(change.fill(slot()),false);
+  assert.deepEqual(events.map(e=>e.kind),['revision.trigger','revision.start','revision.end','revision.release']);
+});
+test('only the explicit report profile admits one model-proposed deck',()=>{
+  const plugin=terminal('/lab',()=>{}),tools=plugin.tools();
+  assert.throws(()=>new Realtime({tools,scope:'scoped'}),/invalid policy/);
+  new Realtime({tools,scope:'scoped-presentation'});
+  const name=tools[0].name;
+  assert.throws(()=>plugin.parse(name,{slides:'1|Title|Body;2|Other|Slide'}));
+  assert.equal(plugin.parse(name,{slides:'2|Title|Body'})[0].body,'Body');
+  const table=sheet();
+  assert.equal(expected(table).split(',').length,4);
+  assert.equal(expected(table,true).split(',').length,8);
+  assert.equal(expected('heading\n722,11,通过\n721,88,待审\n245,66,通过'),'722,11,245,66');
+});

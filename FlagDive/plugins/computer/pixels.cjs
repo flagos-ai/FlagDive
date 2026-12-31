@@ -102,8 +102,13 @@ class WindowGuard {
     if(name==='type'&&this.denied.has(stamp))throw Error('Previously denied window');
   }
 }
-async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped}){
+async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped,interruption}){
   const {createRuntime}=await import('../../pi/runtime.mjs');
+  if(interruption&&(!scoped||recover))throw Error('Invalid interruption profile');
+  if(interruption){
+    const log=note;
+    note=(kind,data)=>{log(kind,data);interruption.observe(kind,data)};
+  }
   const pcm=wavPCM(wav);
   const lifetime=new AbortController(),active=AbortSignal.any([lifetime.signal,signal]);
   const group=scoped?'B+':observe?'B':'C';
@@ -119,7 +124,7 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped}
     sample:()=>aligned()?{frame,shown:shownFrame}:undefined});
   // Hold only the negative receipt. Never keep an action or its arguments.
   const continuation=!!(plus&&!scoped.rank&&!scoped.direct);
-  let deferred;
+  let deferred,settled;
   const tools=plus?.tools??declarations();
   const runtime=plus?null:createRuntime({plugins:[{id:'computer',tools:()=>tools}],note});
   async function visible(snapshot,id){
@@ -142,7 +147,7 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped}
   }
   return new Promise(resolveRun=>{
     const abort=()=>voice.close('stopped');
-    const voice=new Realtime({scope:plus?'scoped':'pixels',hz:10,
+    const voice=new Realtime({scope:plus?(scoped.terminal?'scoped-presentation':'scoped'):'pixels',hz:10,
       tools:tools.map(t=>({...t,parameters:{type:'object',properties:t.parameters.properties,required:t.parameters.required}})),
       transport:()=>new RTCTransport({binary,doc:manifest,image:'--pixels',note:media,shown}),
       emit(type,data){
@@ -170,6 +175,7 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped}
             }
           },
           onSilence(buf){
+            if(interruption?.fill(buf)){last=units;return}
             if(!replay?.playing)return;
             if(!current()||frame.stamp!==checkpoint.stamp||frame.epoch!==checkpoint.epoch)
               throw Error('Scope changed during recovery');
@@ -198,6 +204,10 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped}
         const reply=r=>voice.respond(id,r);
         if(active.aborted||voice.state!=='ready'||done||busy||count>=12||errors>=3||stop)
           return reply({ok:false,reason:'操作已暂停'});
+        if(interruption?.holding){
+          note('input.rejected',{id,name,reason:'Revision in progress'});
+          return reply({posted:false,reason:'正在听新的指令。听完后按最新要求重新调用，旧操作已取消。'});
+        }
         const speechEnd=16000+pcm.length/2;
         const listening=voice.samples<speechEnd;
         const readOnly=listening&&voice.samples>=16000&&!count&&plus?.canRead(name,args);
@@ -218,7 +228,7 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped}
           note('input.rejected',{id,name,reason:'Prior receipt pending'});
           return reply({posted:false,reason:'上次操作尚未确认，请等待回执。'});
         }
-        count++;busy=true;
+        count++;busy=true;settled=Promise.withResolvers();
         const prior=frame;
         let submitted=false;
         try{
@@ -293,13 +303,19 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped}
             ? '未写入。请核对当前画面和编辑权限，不要对同一窗口重复输入。'
             : '本次操作未执行。请查看最新画面，更换操作。');
           reply(feedback(name,undefined,undefined,reason,memory.snapshot(frame?.stamp)));
-        }finally{busy=false}
+        }finally{busy=false;settled.resolve()}
       },
       onClose(stats){
         signal.removeEventListener('abort',abort);lifetime.abort();
-        const result={group,stats,stop,done,count,plannerRequests:0};
-        note('computer.done',result);
-        resolveRun(result);
+        // Abort first, then let any native callback retire before the judge
+        // inspects the draft or the cleanup releases its window grants.
+        const finish=()=>{
+          const result={group,stats,stop,done,count,plannerRequests:0};
+          note('computer.done',result);
+          resolveRun(result);
+        };
+        if(busy)settled.promise.then(finish);
+        else finish();
       }
     });
     signal.throwIfAborted();

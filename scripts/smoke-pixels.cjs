@@ -16,14 +16,20 @@ const teardown=path.join(path.dirname(binary),'CloseTrial');
 const digest=value=>createHash('sha256').update(value).digest('hex');
 
 async function main(){
-  const {values:{out,wav,group,task,recover,auditDisk,ranker,decisionSocket,direct}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
-    direct:{type:'boolean'},
+  const {values:{out,wav,revision,group,task,recover,auditDisk,ranker,decisionSocket,direct}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
+    revision:{type:'string'},direct:{type:'boolean'},
     ranker:{type:'string'},decisionSocket:{type:'string'},
     group:{type:'string'},task:{type:'string'},recover:{type:'boolean'},auditDisk:{type:'boolean'}}});
-  if(!out||!wav||!['B','B+','C'].includes(group)||!['file','excerpt','three','reconcile'].includes(task))
-    throw Error('Use --out NEW_DIR --wav FILE --group B|B+|C --task file|excerpt|three|reconcile [--recover] [--auditDisk]');
+  if(!out||!wav||!['B','B+','C'].includes(group)||!['file','excerpt','three','reconcile','report'].includes(task))
+    throw Error('Use --out NEW_DIR --wav FILE --group B|B+|C --task file|excerpt|three|reconcile|report [--recover] [--auditDisk]');
+  const report=task==='report'?require('../bench/reconcile/report.cjs'):null;
+  if(report&&group!=='B+')throw Error('The native presentation profile requires B+');
   const reconcile=task==='reconcile';
-  if(reconcile&&(!auditDisk||ranker||direct||recover))throw Error('Use --auditDisk without recovery or rankers for reconciliation');
+  if((report||reconcile)&&(!auditDisk||ranker||direct||recover))throw Error('Use --auditDisk without recovery or rankers for reconciliation');
+  if(revision!==undefined&&!report)throw Error('Revision audio requires --task report');
+  const update=revision!==undefined?fs.readFileSync(revision):null;
+  const pcm=update&&require('../FlagDive/solo/presentation.cjs').wavPCM(update);
+  if(pcm?.length>320000)throw Error('Revision must be at most ten seconds');
   const audio=fs.readFileSync(wav);
   fs.accessSync(teardown,fs.constants.X_OK);
   if(direct&&(group!=='B+'||ranker!==undefined))throw Error('Use --direct only with unranked B+');
@@ -48,12 +54,13 @@ async function main(){
   if(task==='three')fs.writeFileSync(page,'<!doctype html><meta charset=utf-8><title>'+title+
     '</title><p style="margin:180px 0 0 340px;font-size:28px">'+label+'</p>');
   const tables=reconcile?require('../bench/reconcile/fixture.cjs').material():null;
-  if(tables){
-    fs.writeFileSync(source,tables.source);
+  const sheet=report?.sheet();
+  if(tables||report){
+    if(tables)fs.writeFileSync(source,tables.source);
     fs.writeFileSync(page,'<!doctype html><meta charset=utf-8><title>'+title+
-      '</title><pre style="margin:152px 0 0 340px;font:22px/1.5 monospace">'+tables.ledger+'</pre>');
+      '</title><pre style="margin:152px 0 0 340px;font:22px/1.5 monospace">'+(sheet??tables.ledger)+'</pre>');
   }
-  const original=tables?[source,page].map(file=>digest(fs.readFileSync(file))):null;
+  const original=(tables||report)?[source,page].map(file=>digest(fs.readFileSync(file))):null;
   const grants=[];
   async function open(kind,signal){
     signal.throwIfAborted();
@@ -80,15 +87,18 @@ async function main(){
   async function runTrial(signal){
   const draftGrant=await open('draft',signal);
   if(task==='excerpt'||reconcile)grants.push({kind:'source',pid:draftGrant.pid,titleHash:digest(file)});
-  if(task==='three'||reconcile)await open('page',signal);
+  if(task==='three'||reconcile||report)await open('page',signal);
   await open('finder',signal);
   signal.throwIfAborted();
   fs.writeFileSync(manifest,JSON.stringify(grants),{flag:'wx'});
   const start=performance.now();
   const clock=()=>Math.round(performance.now()-start);
-  let firstWrite;
+  let firstWrite,exported,reopened,draftAudit,released=false;
   const note=(type,data)=>{
     const ms=clock();
+    if(type==='revision.release')released=true;
+    if(report&&type==='export.verified')exported=data;
+    if(report&&type==='report.reopen')reopened=data;
     if(type==='input.sent'&&data.name==='type')firstWrite??=ms;
     fs.appendFileSync(path.join(root,'events.jsonl'),JSON.stringify({type,...data,ms})+'\n');
   };
@@ -101,35 +111,50 @@ async function main(){
     return r;
   }
   {
-    note('trial',{task,group,ranker,direct,wav_sha256:digest(audio)});
+    note('trial',{task,group,ranker,direct,revision_sha256:update?digest(update):undefined,wav_sha256:digest(audio)});
     const observe=group==='B'?async kind=>{
       const row=await read(kind);
       note('ax.observe',{kind});
       return row.elements.filter(e=>e.text||e.editable).map(e=>({role:e.role,text:e.text,editable:e.editable}));
     }:undefined;
     const granted=scope=>({...targets[scope],scope,pin:grants.find(g=>g.kind===scope)});
-    const scoped=group==='B+'?{root,direct,rank:ranker&&require('../FlagDive/plugins/computer/ranker.cjs').createRanker(ranker,decisionSocket,note),targets:{
+    const terminal=report?.terminal(root,note,async()=>{
+      if(firstWrite===undefined)return;
+      const row=await read('draft');
+      draftAudit=row.text;
+      note('report.draft',{sha256:digest(draftAudit)});
+    });
+    const scoped=group==='B+'?{root,direct,terminal,rank:ranker&&require('../FlagDive/plugins/computer/ranker.cjs').createRanker(ranker,decisionSocket,note),targets:{
       finder:{...granted('finder'),...(grants.some(g=>g.kind==='source')?{openText:[file]}:{})},
       ...(grants.some(g=>g.kind==='page')?{safari:granted('page')}:{}),
       textedit:{...granted('draft'),write:true,initial:''}
     }}:undefined;
-    result=await runPixels({manifest,observe,scoped,recover,wav:audio,note,signal});
+    const intervention=pcm&&require('../bench/reconcile/intervention.cjs').intervention(pcm,note);
+
+    result=await runPixels({manifest,interruption:intervention,observe,scoped,recover,wav:audio,note,signal});
   }
   signal.throwIfAborted();
   // No judge values are returned to any model, even on failure.
-  const intact=!tables||[source,page].every((file,i)=>digest(fs.readFileSync(file))===original[i]);
-  const expected=tables?require('../bench/reconcile/fixture.cjs').reconcile(tables.source,tables.ledger):task==='file'?file:task==='three'?file+' '+label:code;
+  const intact=!original||[source,page].every((file,i)=>digest(fs.readFileSync(file))===original[i]);
+  const expected=report?report.expected(sheet,!!update):tables?require('../bench/reconcile/fixture.cjs').reconcile(tables.source,tables.ledger):task==='file'?file:task==='three'?file+' '+label:code;
   let value,blocked=false;
-  try{value=(await read('draft')).text}catch{blocked=true}
-  const judge={group,task,matched:value===expected,blocked,empty:value==='',expected,actual:value,
-    ...(tables?{intact}:{}),verified:intact&&value===expected&&result.stats.errors===0&&!signal.aborted};
+  // Closing Keynote can leave the previous app offstage. For the two-output
+  // profile, audit TextEdit immediately before the model's app transition.
+  try{value=draftAudit??(await read('draft')).text}catch{blocked=true}
+  let deckOK=false;
+  if(report&&exported?.ok&&reopened?.reopened){
+    const slide=reopened.slide;
+    deckOK=slide.title==='审核结果'&&slide.body===expected&&reopened.editable===2&&reopened.extra===0;
+  }
+  const judge={group,task,...(report?{deckOK}:{}),matched:value===expected,blocked,empty:value==='',expected,actual:value,
+    ...(original?{intact}:{}),verified:(!update||released)&&(!report||deckOK)&&intact&&value===expected&&result.stats.errors===0&&!signal.aborted};
   note('judge',judge);console.log(JSON.stringify({...result,...judge}));
   // TextEdit can defer autosave until it loses focus. Measure both states
   // after disconnection and the independent foreground read, in every arm.
   if(auditDisk&&!signal.aborted){
     const matches=()=>fs.readFileSync(draft).equals(Buffer.from(expected));
-    const record={before:matches(),blur:!blocked,ms:Math.round(performance.now()-start)};
-    if(!blocked)execFileSync('/usr/bin/open',['-b',targets.finder.app,folder],{timeout:6000});
+    const record={before:matches(),blur:!blocked&&draftAudit===undefined,ms:Math.round(performance.now()-start)};
+    if(record.blur)execFileSync('/usr/bin/open',['-b',targets.finder.app,folder],{timeout:6000});
     await wait(1500,null,{signal});
     record.after=matches();
     // Preserve the historical score. Add a second metric with the same

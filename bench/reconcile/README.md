@@ -20,3 +20,24 @@ python3 scripts/score-pixels.py "$lab/r1"
 For scored runs, have the lab monitor record actual bridge counters immediately before and after the runner to sibling files `r1.before` and `r1.after` using the [existing format](../../scripts/score-pixels.py). A missing measurement makes the run ineligible for a verified pass. Never synthesize counter values. A nonzero runner exit may indicate a slow autosave. Use `final_file_verified` for the eventual file and report the earlier disk deadlines separately.
 
 The B+ agent has 10 Hz scoped window video, AX and the standard computer tools. No prompt copy, replay, extra decision model, accounting tool or M4. The C profile does not have a generic file opener beyond low-level UI actions. Never mix profiles. The scorer independently reconstructs the answer from the two inputs, requires both windows before writing, checks the foreground readback, original evidence, pre-close and final bytes, cleanup and ordered action receipts. A verified input only confirms what the model typed. It cannot certify the accounting answer. A stopped run, an incomplete stream or an untriggered intervention stays in the denominator.
+
+## Two outputs and a spoken revision
+
+The separate `report` profile gives B+ the existing native Keynote plugin through the same Pi runtime. It is experimental. The model must request the draft write and a one-slide export separately. The host checks the foreground and original draft again before the Keynote transition. The native tool sees only the slide proposal. It never receives the scorer's filter or a copy of the correct output.
+
+Use the setup above and two recordings. Send the first recording only for the control. Use a fresh directory and add `--revision "$lab/change.wav"` for a revision trial.
+
+```sh
+say -v Tingting -r 205 -o "$lab/report.aiff" '请看浏览器里的表格，筛出状态为通过的订单。按表格原顺序，每单写单号和金额，用英文逗号隔开，写成一行数字填入空白文稿。再做一页演示文稿，标题是审核结果，正文照抄刚才那行数字，保存并导出。'
+say -v Tingting -r 205 -o "$lab/change.aiff" '等一下，改成只要待审的订单，通过的不要了，其他要求不变。'
+for name in report change
+do
+  afconvert -f WAVE -d LEI16@16000 -c 1 "$lab/$name.aiff" "$lab/$name.wav"
+done
+node scripts/smoke-pixels.cjs --task report --group B+ --auditDisk --wav "$lab/report.wav" --out "$lab/control"
+node scripts/smoke-pixels.cjs --task report --group B+ --auditDisk --wav "$lab/report.wav" --revision "$lab/change.wav" --out "$lab/change"
+```
+
+- Switching into the Safari sheet and consuming its receipt gates the second recording. A missing trigger is a failed revision. No command is queued during the new speech or the following 1 s guard interval. The profile measures an early filter revision before writing. It does not measure undo, a live microphone or simultaneous hardware playback.
+- The draft is one line of CSV text in a TextEdit `.txt` file. Check both exact saved bytes and the visible draft before the app switch. Independently verify the title, native editable PPTX text, row order and digest. Require the Keynote original to reopen with matching text.
+- The pixel stream is scoped to Finder, Safari and TextEdit. Keynote is checked locally by its native driver with pinned window snapshots. It remains masked for the remote model. A transition taking longer than the existing 2.7 s mask budget can stop the trial. Stop after any unconfirmed native output and inspect it before starting another trial. Never force-close a modified presentation.

@@ -28,7 +28,7 @@ test('feedback retirement requires a matching call ID',()=>{
   assert.equal(f.seen,3);
 });
 
-async function fixture(t,rank){
+async function fixture(t,rank,terminal){
   let now=0,serial=0;
   const state={value:'',app:'web',events:[],log:[]};
   t.mock.method(performance,'now',()=>now);
@@ -42,7 +42,7 @@ async function fixture(t,rank){
     web:{scope:'web',app:'browser',path:'/lab/page',pin:{pid:2,number:12}},
     editor:{scope:'editor',app:'edit',path:'/lab/new',pin:{pid:3,number:13},initial:'',write:true}
   };
-  const plus=await createScoped({root:'/lab',targets,signal:ac.signal,rank,note:(k,e)=>state.events.push({k,...e}),
+  const plus=await createScoped({root:'/lab',targets,signal:ac.signal,rank,terminal,note:(k,e)=>state.events.push({k,...e}),
     sample(){
       const app=state.drift?'wrong':state.app;
       const frame={id:now,app,stamp:app,epoch:1,captured:now};
@@ -162,4 +162,33 @@ test('direct prompting changes descriptions only and cannot combine with a ranke
   assert.ok(direct.every((d,i)=>d.description.length<plain[i].description.length));
   assert.doesNotMatch(JSON.stringify(direct),/private\.md/);
   await assert.rejects(createScoped({targets,direct:true,rank:async()=>{},session:{}}),/cannot use a ranker/);
+});
+
+test('a scoped document write never implicitly starts a second plugin',async t=>{
+  const calls=[];
+  const terminal={...require('../bench/reconcile/report.cjs').terminal('/lab',()=>{}),
+    async run(pages){calls.push(pages);return {ok:true}}};
+  const {state,plus}=await fixture(t,undefined,terminal);
+  const name='write_and_export_pptx';
+  const typed=await state.call('type',{target:'editor',text:'draft text'});
+  assert.equal(typed.status,'verified');
+  assert.equal(plus.written,undefined);
+  assert.equal((await state.call('type',{target:'editor',text:'again'})).posted,false);
+  assert.equal(state.value,'draft text');
+  assert.equal(calls.length,0);
+  assert.equal((await state.call(name,{slides:'2|Title|other text'})).ok,true);
+  assert.equal(calls[0][0].body,'other text');
+  assert.equal(plus.written,'3');
+  assert.deepEqual(state.events.filter(e=>e.k==='pi.dispatch').map(e=>e.plugin),['computer','keynote']);
+  await assert.rejects(state.call(name,{slides:'2|Title|other text'}));
+  assert.equal(calls.length,1);
+});
+test('changed draft prevents a terminal plugin from switching apps',async t=>{
+  const terminal={...require('../bench/reconcile/report.cjs').terminal('/lab',()=>{}),
+    async run(){assert.fail('must not launch')}};
+  const {state}=await fixture(t,undefined,terminal);
+  await state.call('type',{target:'editor',text:'draft text'});
+  state.value='user adjustment';
+  await assert.rejects(state.call('write_and_export_pptx',{slides:'2|Title|Body'}),/Foreground changed/);
+  assert.equal(state.events.some(e=>e.k==='terminal.submit'),false);
 });

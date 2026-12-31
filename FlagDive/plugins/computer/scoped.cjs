@@ -44,8 +44,11 @@ function progress(targets,visited,current,continuation=true){
 
 // Targets are host-granted window aliases, never task steps. No access
 // to the judge, instruction transcript, file contents or an extra planner.
-async function createScoped({root,targets,note,signal,sample,rank,direct=false,session=nativeSession(root)}){
+async function createScoped({root,targets,note,signal,sample,rank,terminal,direct=false,session=nativeSession(root)}){
   if(direct&&rank)throw Error('Direct profile cannot use a ranker');
+  if(terminal&&(rank||direct))throw Error('Use a single unranked controller');
+  const extra=terminal?.tools('')??[];
+  const isTerminal=name=>extra.some(t=>t.name===name);
   const recovery=new Recovery(),feedback=new ActionFeedback(),views=new Map();
   const names=Object.keys(targets);
   const alias=scope=>names.find(k=>targets[k].scope===scope);
@@ -53,7 +56,7 @@ async function createScoped({root,targets,note,signal,sample,rank,direct=false,s
   const canRead=(name,args)=>name==='focus'&&Object.hasOwn(targets,args?.target)&&
     targets[args.target].scope===sample()?.frame.app;
   const tools=declarations(targets,direct,!direct&&!rank);
-  let unsafe=false,written,previous,lastRows=[];
+  let unsafe=false,written,completed,previous,lastRows=[];
   function current(){
     signal.throwIfAborted();
     const pair=sample();
@@ -75,16 +78,32 @@ async function createScoped({root,targets,note,signal,sample,rank,direct=false,s
     const status=written?'verified':posted?'observed':'read';
     const result={ok:!hint,action,front:true,...view,status,history,...feedback.offer(id,action+' '+view.target+' '+status),
       request:hint||(written?'已核对输入，停止操作。':progress(targets,views,view.target,!direct&&!rank))};
+    if(written&&terminal)result.request='当前文稿已核对，禁止重复输入。若用户还有未完成的要求，请调用 '+extra[0].name+'。';
     note('scoped.receipt',{id,version:result.version,status,target:view.target,history:Object.keys(history)});
     return result;
   }
-  const profile={tools,async execute({id,name,data,perform}){
+  const profile={tools,plugins:terminal?[terminal]:[],async execute({id,name,data,perform}){
     const {frame:first}=current();
     const pin=reads.get(id);
     if(pin&&(first.stamp!==pin.stamp||first.epoch!==pin.epoch))throw Error('Foreground changed');
     if(previous&&(first.stamp!==previous.stamp||first.epoch!==previous.epoch))throw Error('Foreground changed');
     const origin=alias(first.app)??(first.app==='source'?'source':null);
     if(!origin)throw Error('Foreground changed');
+    if(isTerminal(name)){
+      // Separate explicit model call, guarded by the last observed foreground.
+      // No answers, draft values or paths are forwarded to the slide writer.
+      if(pin)throw Error('Read-only operation');
+      const plan=terminal.parse(name,data);
+      await terminal.audit?.();
+      await pc.checkFront(pc.generation);
+      const {frame,shown}=check(first);
+      unsafe=true;
+      note('terminal.submit',{id,name,scope:frame.app,frame_id:frame.id,shown_id:shown.id});
+      const result=await terminal.run(plan,signal);
+      signal.throwIfAborted();
+      completed=id;
+      return result;
+    }
     const dest=name==='open_text'?'source':data.target;
     const target=targets[dest];
     if(name==='type'&&(!target?.write||!data.text.length||data.text.length>64||/\p{Cc}/u.test(data.text)))
@@ -175,17 +194,19 @@ async function createScoped({root,targets,note,signal,sample,rank,direct=false,s
   const close=()=>{pc.takeover();session.close()};
   signal.addEventListener('abort',close,{once:true});
   // The endpoint accepts only basic schema fields. Keep the enum in Pi.
-  const wire=structuredClone(tools);
+  const wire=structuredClone([...tools,...extra]);
   for(const tool of wire){
     const fields=tool.parameters.properties;
     if(fields.target)fields.target={type:'string',description:'窗口代号，选择 '+fields.target.enum.join(' 或 ')};
   }
-  return {tools:wire,canRead,get written(){return written},ack(id){
+  return {tools:wire,canRead,get written(){return terminal?completed:written},ack(id){
     const version=feedback.acknowledge(id);
     if(version)note('scoped.ack',{id,version});
   },async dispatch(id,name,args,model,{readOnly=false}={}){
     signal.throwIfAborted();
-    if(written||unsafe)throw Error('Unverified input');
+    if(completed||unsafe||(!terminal&&written))throw Error('Unverified input');
+    if(terminal&&written&&!isTerminal(name))
+      return {posted:false,reason:'文稿已核验，不能重复操作。请按用户要求核对剩余目标。'};
     if(readOnly){
       if(!canRead(name,args))throw Error('Foreground changed');
       reads.set(id,current().frame);
