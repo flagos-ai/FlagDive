@@ -6,6 +6,15 @@ For the follow-up 10 Hz experiment on speech output versus native tool calls, se
 
 For a calibration of the video and pointer paths and the optional 51278 click review, see [visual grounding](grounding.md).
 
+## Offline checks
+
+From the repository root, use the project Node dependencies and a Python environment with the Pillow version pinned in [the RTC requirements](../../FlagDive/rtc/requirements.txt). These tests use synthetic pixels and mocked windows. They require no live display, audio, SSH or model session.
+
+```sh
+node --test tests/x11.test.cjs tests/serial.test.cjs tests/pixels-recovery.test.cjs
+python3 -B -m unittest discover -s tests -p 'test_x11.py'
+```
+
 ## Requirements
 
 Use a disposable VM and account. X11 clients share a display and a malicious client can spoof window properties. Never use a personal desktop, real content, a browser profile with credentials or an untrusted page. Keep only the window manager and settings daemon on the test display. Run the fixture as a non-root, unprivileged user named fdtrial with a private home and Xauthority cookie. Use Xorg :0, depth 24, 1024×768 and the US keymap. The reference VM uses Debian 13 amd64, xfwm4 with compositing off, Chromium, Mousepad, fonts-noto-cjk, xdotool, python3-xlib, python3-av with libx264 and python3-pil with XCB. Copy fixture.py and surface.py to /home/fdtrial/bench. The VM must be idle between trials.
@@ -71,7 +80,7 @@ cmp "$out/control/material.json" "$out/candidate/material.json"
 
 Choose a fresh directory per arm. Reverse the order on subsequent pairs by setting the profile on the first command instead. The guest reuses only the shuffled cities and numbers, validates them and creates a fresh browser profile, editor file, window grant and judge. No previous session, model output or input action is replayed. Use the same task and recording for both arms. Do not publish raw evidence directories.
 
-The Omni profile keeps the X11 video-only Pi policy. The gateway adds event IDs and audio sample positions on the original PCM clock. The client derives the post-audio schema from the same allowed tools and asks the model to wait for results. The native endpoint does not emit explicit item ACKs. A local output submission remains unconfirmed, never a synthetic acknowledgment. The next independent tool proposal still needs the normal speech, input, window, freshness and post-action checks. At drain, at most one zero-duration terminal unit at the exact end of the stream is allowed. It advances neither the sample clock nor the decision count. Score file bytes and final pixels separately from calls and finish events. This compares complete profiles, including prompts and backend behavior.
+The Omni profile keeps the X11 video-only Pi policy. The gateway adds event IDs and audio sample positions on the original PCM clock. The client derives the post-audio schema from the same allowed tools and asks the model to wait for results. The original native endpoint left tool outputs unconfirmed. With the [51278 receipt patch](receipts.md), the client negotiates explicit acceptance and consumption events. A local submission alone cannot prove consumption. The next independent tool proposal still needs the normal speech, input, window, freshness and post-action checks. At drain, at most one zero-duration terminal unit at the exact end of the stream is allowed. It advances neither the sample clock nor the decision count. Score file bytes and final pixels separately from calls and finish events. This compares complete profiles, including prompts and backend behavior.
 
 See the [paired native Omni comparison](paired.md) for real-desktop results and limitations.
 
@@ -109,3 +118,19 @@ A missing receiver, unavailable service or incompatible session fails the attemp
 See the [paired 51276 and 51278 trial results](native76.md) for capability and timing differences.
 
 See [explicit FC receipts on 51278](receipts.md) for the negotiated update, matched measurements and remaining stalls.
+
+## Isolate click review on 51278
+
+Use the same guest and controller revision for both trials below. Set `wav` to the recorded command and `out` to a private parent directory with unused trial names. Both arms use the same input timing, tool schema and popup guard for keyboard input. Only the second enables pointer readback, local pixel comparison and feedback for corrections.
+
+```sh
+FLAGDIVE_X11_PROFILE=omni FLAGDIVE_X11_GROUNDING=0 \
+  scripts/x11/run.sh pick "$wav" "$out/baseline"
+FD_PAIR_FROM="$(cat "$out/baseline/trial-id")" \
+  FLAGDIVE_X11_PROFILE=omni FLAGDIVE_X11_GROUNDING=1 \
+  scripts/x11/run.sh pick "$wav" "$out/review"
+cmp "$out/baseline/material.json" "$out/review/material.json"
+cat "$out/baseline/verification.json" "$out/review/verification.json"
+```
+
+Repeat with `copy`, its own WAV and fresh output paths. Compare `exact` (final selection or file), `verified` (also matched actions and clean transport) and `done` (also a model finish request) separately. This isolates the flag on the current build. The [historical comparison](grounding.md) used different commits for the three arms.
