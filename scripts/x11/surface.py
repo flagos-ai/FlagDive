@@ -1,0 +1,204 @@
+"""Private disposable X11 seat only. Never point this at a shared display."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+
+WIDTH, HEIGHT = 980, 752
+
+
+def now():
+    return time.monotonic_ns() // 1_000_000
+
+
+def pixel(value, extent):
+    if type(value) is not int or not 0 <= value <= 1000:
+        raise ValueError("invalid coordinate")
+    return (value * (extent - 1) + 500) // 1000
+
+
+def allowed(command, writable, stamp, seen_at):
+    seen = command.get("seen")
+    if type(seen) is not int or not 0 <= seen_at - seen <= 500 or command.get("stamp") != stamp:
+        return False
+    action = command.get("action")
+    if action == "click":
+        return all(type(v) is int and 0 <= v <= 1000 for v in (command.get("x"), command.get("y")))
+    if action == "key":
+        return command.get("key") in (["alt+tab"] + (["ctrl+a", "ctrl+z", "ctrl+s", "backspace"] if writable else []))
+    text = command.get("text")
+    return bool(writable and action == "type" and isinstance(text, str) and
+                re.fullmatch(r"[A-Za-z0-9 .,;:_+/-]{1,64}", text))
+
+
+class Desktop:
+    def __init__(self, path):
+        from Xlib import display
+        self.grant = path
+        grant = json.loads(path.read_text())
+        self.token = grant["token"]
+        self.windows = {int(k): v for k, v in grant["windows"].items()}
+        self.write = grant.get("write")
+        self.expires = grant["expires"]
+        self.d = display.Display()
+        self.root = self.d.screen().root
+        self.client = self.d.intern_atom("_NET_CLIENT_LIST_STACKING")
+        self.clients = self.d.intern_atom("_NET_CLIENT_LIST")
+        self.pid = self.d.intern_atom("_NET_WM_PID")
+        self.active = self.d.intern_atom("_NET_ACTIVE_WINDOW")
+        self.geometry = self.root.get_geometry()
+        if not self.windows or self.geometry.depth != 24 or self.write not in [None, *self.windows]:
+            raise ValueError("invalid display grant")
+
+    def check(self):
+        # The display contains only the disposable guest user. Never read a
+        # title, application contents, clipboard, control tree or document.
+        if time.time() >= self.expires or not self.grant.exists():
+            raise PermissionError("expired")
+        focus = self.root.get_full_property(self.active, 0)
+        if not focus or not focus.value:
+            raise PermissionError("unfocused")
+        active = focus.value[0]
+        if active not in self.windows:
+            raise PermissionError("focus")
+        rects = []
+        # xfwm4 may omit the stacking property for a single client. Do
+        # not guess an order for two windows or trust a stale stack.
+        clients = self.root.get_full_property(self.clients, 0)
+        stack = self.root.get_full_property(self.client, 0)
+        if not clients or set(clients.value) != set(self.windows):
+            raise PermissionError("changed client list")
+        if len(clients.value) > 1 and (not stack or set(stack.value) != set(clients.value)):
+            raise PermissionError("unknown stacking order")
+        for wid in (clients.value if len(clients.value) == 1 else stack.value):
+            window = self.d.create_resource_object("window", wid)
+            if window.get_attributes().map_state != 2:
+                continue
+            if wid not in self.windows or window.get_full_property(self.pid, 0).value[0] != self.windows[wid]:
+                raise PermissionError("foreign window")
+            g = window.get_geometry()
+            pos = self.root.translate_coords(window, 0, 0)
+            rects.append((wid, pos.x, pos.y, g.width, g.height))
+        if not any(w == active for w, *_ in rects):
+            raise PermissionError("not mapped")
+        stamp = hashlib.sha256(repr((self.token, active, rects)).encode()).hexdigest()
+        return active, stamp, rects
+
+    def capture(self):
+        from Xlib import X
+        g = self.geometry
+        before = self.check()
+        serial = now()
+        raw = self.root.get_image(0, 0, g.width, g.height, X.ZPixmap, 0xffffffff)
+        if self.check() != before or len(raw.data) != 4*g.width*g.height:
+            raise PermissionError("changed")
+        return serial, before[1], raw.data
+
+    def stream(self):
+        import av
+        from fractions import Fraction
+        enc = av.CodecContext.create("libx264", "w")
+        enc.width, enc.height = WIDTH, HEIGHT
+        enc.pix_fmt = "yuv420p"
+        enc.time_base = Fraction(1, 10)
+        enc.framerate = Fraction(10, 1)
+        enc.options = {"preset": "ultrafast", "tune": "zerolatency", "crf": "18",
+                       "x264-params": "keyint=10:scenecut=0:repeat-headers=1:annexb=1:threads=2"}
+        enc.open()
+        g = self.geometry
+        src = av.VideoFrame(g.width, g.height, "bgr0")
+        previous = None
+        for i, line in enumerate(sys.stdin.buffer):
+            if line != b"next\n":
+                return
+            try:
+                serial, stamp, data = self.capture()
+                # Local evidence only. A blinking caret also changes pixels.
+                digest = hashlib.sha256(data).digest()
+                meta = dict(app="X11", stamp=stamp, serial=serial, epoch=1,
+                            changed=previous is not None and digest != previous)
+                previous = digest
+            except PermissionError:
+                previous = None
+                data = bytes(4*g.width*g.height)
+                meta = dict(mask=True, reason="unverified")
+            src.planes[0].update(data)
+            frame = src.reformat(WIDTH, HEIGHT, format="yuv420p")
+            frame.pts = i
+            packet, = enc.encode(frame)
+            buf = bytes(packet)
+            sys.stdout.buffer.write(json.dumps(dict(meta, bytes=len(buf))).encode()+b"\n"+buf)
+            sys.stdout.buffer.flush()
+
+    def input(self, command):
+        from Xlib import X, XK
+        from Xlib.ext.xtest import fake_input
+        active, stamp, rects = self.check()
+        if not allowed(command, active == self.write, stamp, now()):
+            return False
+        events = []
+        def chord(*names):
+            codes = [self.d.keysym_to_keycode(XK.string_to_keysym(n) if len(n)>1 else ord(n)) for n in names]
+            if not all(codes):
+                raise ValueError("unsupported key")
+            events.extend((X.KeyPress, c) for c in codes)
+            events.extend((X.KeyRelease, c) for c in reversed(codes))
+        if command["action"] == "click":
+            x = pixel(command["x"], self.geometry.width)
+            y = pixel(command["y"], self.geometry.height)
+            target = next((wid for wid, left, top, w, h in reversed(rects)
+                           if left <= x < left+w and top <= y < top+h), None)
+            if target is None:
+                return False
+            top = self.d.create_resource_object("window", target)
+            while True:
+                tree = top.query_tree()
+                if tree.parent.id == self.root.id:
+                    break
+                top = tree.parent
+            # Exclude panel, menu, frame and occluding windows.
+            hit = self.root.translate_coords(self.root, x, y).child
+            if not hit or hit.id != top.id:
+                return False
+            events = [(X.MotionNotify, 0), (X.ButtonPress, 1), (X.ButtonRelease, 1)]
+        elif command["action"] == "key":
+            key = command["key"]
+            if key == "alt+tab":
+                chord("Alt_L", "Tab")
+            elif key == "backspace":
+                chord("BackSpace")
+            else:
+                chord("Control_L", key[-1])
+        else:
+            for c in command["text"]:
+                if c.isupper() or c in "_+:":
+                    chord("Shift_L", {"_":"-", "+":"=", ":":";"}.get(c, c.lower()))
+                else:
+                    chord(c)
+        if (self.root.query_pointer().mask or any(self.d.query_keymap()) or
+                self.check()[1] != stamp or not allowed(command, active == self.write, stamp, now())):
+            return False
+        for event, code in events:
+            if event == X.MotionNotify:
+                fake_input(self.d, event, root=self.root, x=x, y=y)
+            else:
+                fake_input(self.d, event, code)
+        self.d.sync()
+        return True
+
+
+if __name__ == "__main__":
+    if os.geteuid() == 0 or os.environ.get("DISPLAY") != ":0":
+        raise SystemExit("dedicated non-root X11 seat required")
+    desktop = Desktop(Path.home() / "bench" / "grant.json")
+    if sys.argv[1:] == ["--rtc"]:
+        desktop.stream()
+    elif sys.argv[1:] == ["--input"]:
+        if not desktop.input(json.loads(sys.stdin.buffer.read(2048))):
+            print("not-posted")
+            raise SystemExit(77)
+    else:
+        raise SystemExit(2)

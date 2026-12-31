@@ -319,7 +319,8 @@ class Desktop(VideoStreamTrack):
             emit(dict(type="rtc.capture", id=self.count, app=data.get("app", "Mask"),
                       mask_reason=data.get("reason"), stamp=data.get("stamp"),
                       epoch=data.get("epoch", 0), serial=data.get("serial", 0), h264_bytes=size,
-                      capture_ms=round(1000*(time.monotonic()-begin))))
+                      capture_ms=round(1000*(time.monotonic()-begin)),
+                      **({"changed": data["changed"]} if "changed" in data else {})))
             if "vision" in data:
                 emit(dict(type="rtc.vision", **data["vision"]))
             self.count += 1
@@ -419,8 +420,9 @@ async def transmit(args):
             emit(dict(type="rtc.waiting"))
             await authorize_capture(reader)
         await pc.setRemoteDescription(RTCSessionDescription(**answer))
-        emit(dict(type="rtc.negotiated", codec="H264", encoder="VideoToolbox-hw",
-                  hz=HZ, audio="pcm16-sctp", capture="test" if args.test else "SCStream"))
+        x11 = args.image == "--x11"
+        emit(dict(type="rtc.negotiated", codec="H264", encoder="libx264" if x11 else "VideoToolbox-hw",
+                  hz=HZ, audio="pcm16-sctp", capture="test" if args.test else "X11" if x11 else "SCStream"))
         worker = asyncio.create_task(commands(reader, channel, desktop if args.image == "--pixels" else None))
         exit_task = asyncio.create_task(remote.wait())
         finished, _ = await asyncio.wait([worker, failed, exit_task],

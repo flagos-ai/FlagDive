@@ -73,9 +73,9 @@ function feedback(name,changed,elements,reason,memory,hint){
   }
   return result;
 }
-function post(manifest,command,signal){
+function post(manifest,command,signal,executable=binary){
   return new Promise((accept,reject)=>{
-    const child=execFile(binary,['--pixel-input',manifest],{timeout:1300,signal},(err,out)=>{
+    const child=execFile(executable,['--pixel-input',manifest],{timeout:1300,signal},(err,out)=>{
       if(deniedBeforeInput(err,out))reject(Error('Input denied before posting'));
       else if(err)reject(Error('Input not confirmed: '+out.trim().slice(0,32)));
       else accept();
@@ -102,8 +102,11 @@ class WindowGuard {
     if(name==='type'&&this.denied.has(stamp))throw Error('Previously denied window');
   }
 }
-async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,scoped,interruption}){
+async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,scoped,interruption,x11}){
   const {createRuntime}=await import('../../pi/runtime.mjs');
+  if(x11&&(observe||scoped||interruption||cuePCM||recover||!x11.executable))
+    throw Error('X11 requires an isolated video-only trial');
+  const linux=x11&&require('./x11.cjs');
   if(interruption&&(!scoped||recover))throw Error('Invalid interruption profile');
   if(interruption){
     const log=note;
@@ -142,7 +145,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   // The original deadline still applies unless a replay actually starts.
   // Reserve at most one extra utterance plus post-speech processing time.
   const recoveryLimit=continuation&&recover?Math.min(90,55+Math.ceil(pcm.length/32000)+12):55;
-  const tools=plus?.tools??declarations();
+  const tools=plus?.tools??(linux?linux.tools():declarations());
   const runtime=plus?null:createRuntime({plugins:[{id:'computer',tools:()=>tools}],note});
   async function visible(snapshot,id){
     if(!observe)return;
@@ -166,7 +169,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
     const abort=()=>voice.close('stopped');
     const voice=new Realtime({scope:plus?(scoped.terminal?'scoped-presentation':'scoped'):'pixels',hz:10,
       tools:tools.map(t=>({...t,parameters:{type:'object',properties:t.parameters.properties,required:t.parameters.required}})),
-      transport:()=>transport=new RTCTransport({binary,doc:manifest,image:'--pixels',note:media,shown}),
+      transport:()=>transport=new RTCTransport({binary:x11?.executable??binary,doc:manifest,image:linux?'--x11':'--pixels',note:media,shown}),
       emit(type,data){
         if(type==='unit.done')units++;
         if(type==='text'){
@@ -217,7 +220,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             }
           },
           start(){listener?.begin();note('input',{group,model,continuous:true,recover,m4:false,transcript:false,
-            video:'SCStream',duration_ms:pcm.length/32})},finish(n){
+            video:linux?'X11':'SCStream',duration_ms:pcm.length/32})},finish(n){
           const pending=[...voice.calls.values()].some(v=>v!=='applied');
           const idle=units-last,deadline=replay?.started?recoveryLimit:55;
           stop=done?'finished':plus?.written&&!pending?'readback':count>=12||early>=20?'limit':errors>=3?'rejections':n>=deadline?'deadline':null;
@@ -338,10 +341,10 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             if(!prior||!aligned()||prior.stamp!==frame.stamp||prior.epoch!==frame.epoch)
               throw Error('Stale observation');
             if(name==='finish'){done=true;return {ok:true}}
-            const command=lowLevel(name,data);
+            const command=linux?linux.command(name,data):lowLevel(name,data);
             guard.check(name,prior.stamp);
             memory.check(command,prior.stamp);
-            const switching=command.action==='key'&&['cmd+tab','cmd+tab+tab','cmd+backtick'].includes(command.key);
+            const switching=command.action==='key'&&['cmd+tab','cmd+tab+tab','cmd+backtick','alt+tab'].includes(command.key);
             // A direct first switch has no previous action receipt. Read
             // only the authorized foreground view, then recheck the grant.
             if(observe&&switching&&!memory.observations.has(prior.stamp)){
@@ -354,7 +357,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             note('input.submit',{id,name,frame_id:frame.id,serial:frame.serial,scope:frame.app,
               shown_id:shownFrame.id,shown_age_ms:Math.round(performance.now()-shownFrame.captured)});
             submitted=true;
-            await post(manifest,{...command,stamp:prior.stamp},active);
+            await post(manifest,{...command,stamp:prior.stamp,...(linux?{seen:shownFrame.serial}:{})},active,x11?.executable);
             active.throwIfAborted();
             const after=performance.now();
             note('input.sent',{id,name});
@@ -373,6 +376,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             checkpoint={stamp,epoch};
             const hint=memory.record(name,command,prior.stamp,stamp,elements,data.note);
             note('memory.update',{changed:prior.stamp!==stamp,warning:!!hint,edited:memory.edited});
+            if(linux)return linux.receipt(name,prior.stamp!==stamp);
             return feedback(name,prior.stamp!==stamp,elements,undefined,memory.snapshot(stamp),hint);
           }});
           last=Math.max(last,units);errors=0;reply(result);
@@ -386,6 +390,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             if(name==='type')guard.denied.add(prior.stamp);
           }
           last=Math.max(last,units);
+          if(linux)return reply(linux.receipt(name,false,true));
           const reason=['Repeated selection','Repeated route'].includes(e.message)?
             '重复操作被拦截，请重新观察，换用不同操作或位置。':
             refusal(name,args)||(name==='type'

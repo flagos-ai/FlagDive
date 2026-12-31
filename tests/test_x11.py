@@ -1,0 +1,49 @@
+from pathlib import Path
+import runpy
+import unittest
+
+surface = runpy.run_path(str(Path(__file__).parents[1] / "scripts/x11/surface.py"))
+
+
+class X11GuardTests(unittest.TestCase):
+    def test_normalized_bounds(self):
+        pixel = surface["pixel"]
+        self.assertEqual([pixel(x,1024) for x in (0,500,1000)], [0,512,1023])
+        for x in (-1,1001,0.25,True,"5"):
+            with self.assertRaises(ValueError):
+                pixel(x,1024)
+
+    def test_no_stale_or_unbound_input(self):
+        allowed = surface["allowed"]
+        for action in [dict(action="type",text="1234"),dict(action="key",key="ctrl+s")]:
+            c = dict(action,stamp="win",seen=100)
+            self.assertTrue(allowed(c,True,"win",600))
+            for args in [(False,"win",600),(True,"old",101),(True,"win",601),(True,"win",99)]:
+                self.assertFalse(allowed(c,*args))
+        for action in [dict(action="type",text="bad\n"),dict(action="key",key="ctrl+v"),
+                       dict(action="click",x=True,y=7),dict(action="open",path="/")]:
+            self.assertFalse(allowed(dict(action,stamp="win",seen=1),True,"win",100))
+        self.assertTrue(allowed(dict(action="key",key="alt+tab",stamp="win",seen=1),False,"win",100))
+
+    def test_untrusted_window_order(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        app = surface["Desktop"].__new__(surface["Desktop"])
+        app.expires = float("inf")
+        app.grant = Mock()
+        app.windows = {1: 10, 2: 20}
+        app.active, app.client, app.clients = "active", "stack", "clients"
+        props = {"active": SimpleNamespace(value=[1]), "clients": SimpleNamespace(value=[1, 2])}
+        app.root = Mock()
+        app.root.get_full_property.side_effect = lambda k, _: props.get(k)
+        with self.assertRaisesRegex(PermissionError, "stacking"):
+            app.check()
+        props["clients"].value.append(3)
+        with self.assertRaisesRegex(PermissionError, "client list"):
+            app.check()
+        app.windows = {1: 10}
+        props["clients"].value = [1]
+        app.d = Mock()
+        app.d.create_resource_object.return_value.get_attributes.return_value.map_state = 0
+        with self.assertRaisesRegex(PermissionError, "not mapped"):
+            app.check()

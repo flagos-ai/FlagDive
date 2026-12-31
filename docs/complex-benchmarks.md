@@ -1,5 +1,7 @@
 # Complex desktop and voice benchmarks
 
+See the [isolated Linux desktop protocol](../scripts/x11/README.md) for the separate pixel-only diagnostic on an Xorg console.
+
 The two short [continuation tests](bplus-continuation.md) locate failures between a spoken request, a tool receipt and the next action. A correct short edit cannot establish general desktop competence. The following is a selection for Phase 1 evaluation, with no claimed scores on the external suites.
 
 ## Three complementary measurements
