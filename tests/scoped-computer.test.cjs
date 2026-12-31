@@ -433,3 +433,14 @@ for(const spoken of ['写一行数字，用英文逗号隔开','写多行，用�
     }
   });
 }
+
+test('a compact joined read keeps every value and both source orders exactly once',async t=>{
+  const data={web:'ID,Qty\n7,881\n3,444',second:'ID,Max,Flag\n3,112,N\n9,773,Y'};
+  const {state,plus}=await fixture(t,null,null,data,false,undefined,true,true,()=> '写一行，用英文逗号');
+  await state.call('focus',{target:'web'});plus.ack('1');
+  const r=await state.call('focus',{target:'second'});
+  assert.equal(r.aligned,'ID | Qty | Max | Flag\n3 | 444 | 112 | N\n7 | 881 | — | —\n9 | — | 773 | Y');
+  assert.deepEqual(r.order,{web:['7','3'],second:['3','9']});
+  for(const field of ['history','elements','recent'])assert.equal(field in r,false);
+  assert.equal(state.log.includes('type'),false);
+});
