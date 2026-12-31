@@ -80,10 +80,12 @@ class Realtime {
        fmt?.types?.includes(this.transport?'image/jpeg':'image/png')&&fmt.max_stack_frames>=this.hz&&fmt.max_frames_per_unit>=this.hz,
        'incompatible native session or frame rate');
      ensure(s.tools.length===this.tools.length&&this.tools.every(x=>s.tools.some(y=>y.name===x.name)),'tool mismatch');
+     this.receipts=this.omni&&g.tool_result_receipts===true;
+     this.canRemind=this.receipts&&g.supports_text_injection===true;
      this.maxBytes=fmt.max_bytes;
      this.state='ready';this.arm();
      this.emit('ready',{mode:'realtime',model,input_hz:16000,unit_ms:g.native_unit_ms,video_hz:this.hz,
-       format:fmt,handshake_ms:Math.round(performance.now()-this.start)});
+       format:fmt,receipts:this.receipts,handshake_ms:Math.round(performance.now()-this.start)});
      return;
    }
    if(t==='sglang.input_image.accepted'){
@@ -148,8 +150,12 @@ class Realtime {
      ensure(prior,'unknown result id');
      ensure(prior==='sent'||prior==='unconfirmed'||(done&&prior==='received'),'unexpected result receipt');
      if(done)ensure(e.item.status==='completed','tool result not consumed');
+     if(this.receipts){
+       ensure(done?prior==='received'&&/^unit_\d+$/.test(e.sglang?.unit_id):prior==='sent',
+         'invalid receipt order or unit');
+     }
      this.calls.set(id,done?'applied':'received');
-     this.emit(done?'tool.applied':'tool.received',{id});
+     this.emit(done?'tool.applied':'tool.received',{id,...(done&&this.receipts?{unit_id:e.sglang.unit_id}:{})});
    }else if(t==='sglang.input_audio.drained'){
      ensure(this.state==='draining'&&e.consumed_ms===this.samples/16&&e.accepted_end_ms===e.consumed_ms&&
         !e.discarded_ms&&!e.padding_ms&&this.accepted===this.frames&&this.units*16000===this.samples&&
@@ -187,9 +193,9 @@ class Realtime {
  respond(id,result){
    if(this.state!=='ready'||this.calls.get(id)!=='waiting')return false;
    this.post({type:'conversation.item.create',item:{type:'function_call_output',call_id:id,output:JSON.stringify(result)}});
-   // Omni accepts outputs without projecting item ACKs. This records only
+   // Older Omni deployments lack explicit receipts. This records only
    // local submission. Never synthesize tool.applied or release an active call.
-   this.calls.set(id,this.omni?'unconfirmed':'sent');
+   this.calls.set(id,this.omni&&!this.receipts?'unconfirmed':'sent');
    this.emit('tool_result',{id,result});
    return true;
  }

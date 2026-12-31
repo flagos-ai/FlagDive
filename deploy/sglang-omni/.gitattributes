@@ -1,0 +1,2 @@
+# A context line for an empty source line is a single space in unified diffs.
+*.patch whitespace=-blank-at-eol,-blank-at-eof

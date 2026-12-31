@@ -1,0 +1,211 @@
+diff --git a/sglang_omni/models/minicpm_o/duplex_sampler.py b/sglang_omni/models/minicpm_o/duplex_sampler.py
+index 72e516e..ee0cade 100644
+--- a/sglang_omni/models/minicpm_o/duplex_sampler.py
++++ b/sglang_omni/models/minicpm_o/duplex_sampler.py
+@@ -4,6 +4,7 @@
+ from __future__ import annotations
+ 
+ from dataclasses import dataclass, fields, replace
++from functools import lru_cache
+ 
+ import torch
+ import torch.nn.functional as F
+@@ -220,7 +221,10 @@ def fc_draw_token(
+     else:
+         pass
+     if sampling.greedy or sampling.temperature <= 0:
+-        token_id = int(torch.argmax(scores).item())
++        value, index = torch.max(scores, dim=0)
++        token_id = int(torch.where(torch.isfinite(value), index, -1).item())
++        if token_id < 0:
++            raise RuntimeError("No finite FC token under the current grammar")
+     else:
+         # The reference FC sampler applies repetition, top-k/top-p and temperature
+         # only on the sampling path; greedy/argmax returns the raw argmax.
+@@ -266,6 +270,76 @@ def fc_decision_token(
+         )
+ 
+ 
++@lru_cache(maxsize=32)
++def fc_protocol_mask(
++    special: MiniCPMOSpecialTokenIds, phase: str, size: int, device: torch.device
++) -> torch.Tensor:
++    """Mask invalid next symbols under the checkpoint's multi-wrapper FC grammar."""
++    fc = special.fc
++    assert fc is not None
++    if phase in ("start", "closed"):
++        terminator = fc.no_action if phase == "start" else fc.non_spoken_eos
++        mask = torch.ones(size, dtype=torch.bool, device=device)
++        mask[terminator] = mask[fc.think_start] = mask[fc.tool_call_start] = False
++    elif phase in (
++        "think",
++        "tool_empty",
++        "tool",
++        "speaking",
++        "continuing",
++        "speech_text",
++    ):
++        mask = torch.zeros(size, dtype=torch.bool, device=device)
++        ids = [
++            i
++            for i in special.protocol_token_ids() | special.fc_added_ids
++            if 0 <= i < size
++        ]
++        mask[torch.tensor(ids, dtype=torch.long, device=device)] = True
++        if special.fc_vocab_size is not None:
++            mask[special.fc_vocab_size :] = True
++        if phase == "think":
++            mask[fc.think_end] = False
++        elif phase == "tool":
++            mask[fc.tool_call_end] = False
++        elif phase in ("speaking", "continuing", "speech_text"):
++            mask[special.turn_eos] = False
++            if phase == "continuing":
++                mask[special.tts_pad] = False
++            elif phase == "speech_text":
++                mask[special.chunk_eos] = False
++    else:
++        raise ValueError(f"Invalid FC decoder state {phase!r}")
++    return mask
++
++
++def fc_draw_non_spoken(
++    logits: torch.Tensor,
++    state: MiniCPMOThinkerSessionState,
++    special: MiniCPMOSpecialTokenIds,
++    forbidden_index: torch.Tensor | None,
++) -> int:
++    """Advance only on emitted symbols. A budget cut suspends this state across units."""
++    fc = special.fc
++    assert fc is not None
++    phase = state.fc_non_spoken_state
++    mask = fc_protocol_mask(special, phase, logits.shape[-1], logits.device)
++    token = fc_draw_token(
++        logits.masked_fill(mask, -torch.inf), state, forbidden_index=forbidden_index
++    )
++    if token in (fc.no_action, fc.non_spoken_eos):
++        state.fc_non_spoken_state = "start"
++    elif token == fc.think_start:
++        state.fc_non_spoken_state = "think"
++    elif token == fc.tool_call_start:
++        state.fc_non_spoken_state = "tool_empty"
++    elif token in (fc.think_end, fc.tool_call_end):
++        state.fc_non_spoken_state = "closed"
++    elif phase == "tool_empty":
++        state.fc_non_spoken_state = "tool"
++    return token
++
++
+ def fc_sample_step(
+     logits: torch.Tensor,
+     thinker_state: MiniCPMOThinkerSessionState,
+@@ -327,6 +401,20 @@ def fc_sample_step(
+         else:
+             pass
+         if decision_token_id is None:
++            if (
++                sampling.listen_speak_decision_mode == "binary"
++                and sampling.tts_pad_protocol == "revised"
++            ):
++                if thinker_state.fc_spoken_count > 1:
++                    phase = "speech_text"
++                elif thinker_state.is_turn_ended:
++                    phase = "speaking"
++                else:
++                    phase = "continuing"
++                mask = fc_protocol_mask(
++                    special_tokens, phase, logits.shape[-1], logits.device
++                )
++                logits = logits.masked_fill(mask, -torch.inf)
+             token_id = fc_draw_token(
+                 logits,
+                 thinker_state,
+@@ -371,7 +459,10 @@ def fc_sample_step(
+                     special_tokens.ai_spoken_slot_end,
+                     fc.ai_non_spoken_slot_start,
+                 ]
+-            elif thinker_state.fc_spoken_count >= sampling.max_new_tokens_per_unit:
++            elif (
++                sampling.listen_speak_decision_mode == "binary"
++                or thinker_state.fc_spoken_count >= sampling.max_new_tokens_per_unit
++            ):
+                 thinker_state.fc_close_queue = [
+                     special_tokens.chunk_eos,
+                     special_tokens.ai_spoken_slot_end,
+@@ -412,7 +503,9 @@ def fc_sample_step(
+             return emit(token_id, "fc_non_spoken_term")
+         else:
+             pass
+-        token_id = fc_draw_token(logits, thinker_state, forbidden_index=forbidden_index)
++        token_id = fc_draw_non_spoken(
++            logits, thinker_state, special_tokens, forbidden_index
++        )
+         thinker_state.fc_non_spoken_ids.append(token_id)
+         if token_id == fc.ai_non_spoken_slot_end:
+             thinker_state.fc_phase = "done"
+diff --git a/sglang_omni/models/minicpm_o/session_adapters.py b/sglang_omni/models/minicpm_o/session_adapters.py
+index 639a88f..58bb847 100644
+--- a/sglang_omni/models/minicpm_o/session_adapters.py
++++ b/sglang_omni/models/minicpm_o/session_adapters.py
+@@ -333,6 +333,7 @@ class ThinkerAdapter(ARSessionAdapter):
+                 # note (0xtoward): FC has no turn_eos suffix; close the open turn here
+                 # so the next unit listens instead of locking speak.
+                 state.is_turn_ended = True
++                state.fc_non_spoken_state = "start"
+                 state.fc_in_tool_call = False
+                 state.fc_tool_call_buf = []
+             else:
+diff --git a/sglang_omni/models/minicpm_o/special_tokens.py b/sglang_omni/models/minicpm_o/special_tokens.py
+index eec21e0..6f43c6b 100644
+--- a/sglang_omni/models/minicpm_o/special_tokens.py
++++ b/sglang_omni/models/minicpm_o/special_tokens.py
+@@ -149,6 +149,8 @@ class MiniCPMOSpecialTokenIds:
+     # None when the tokenizer has no FC slots; otherwise the FC protocol uses
+     # ai_non_spoken_slot and input_event_slot inside each unit.
+     fc: FcSpecialTokenIds | None = None
++    fc_added_ids: frozenset[int] = frozenset()
++    fc_vocab_size: int | None = None
+ 
+     def protocol_token_ids(self) -> frozenset[int]:
+         """Every special token id the duplex protocol knows, for filtering decoded text."""
+@@ -168,7 +170,8 @@ class MiniCPMOSpecialTokenIds:
+                 pass
+ 
+         for item in fields(self):
+-            add(getattr(self, item.name))
++            if item.name not in ("fc_vocab_size", "fc_added_ids"):
++                add(getattr(self, item.name))
+         return frozenset(ids)
+ 
+ 
+@@ -222,7 +225,17 @@ def resolve_special_token_ids(
+         audio_start,
+         audio_end,
+     ) = resolved
++    added = (
++        tokenizer.get_added_vocab()
++        if fc_tokens and hasattr(tokenizer, "get_added_vocab")
++        else {}
++    )
++    added_ids = frozenset(added.values()) if isinstance(added, dict) else frozenset()
+     return MiniCPMOSpecialTokenIds(
++        fc_added_ids=added_ids,
++        fc_vocab_size=len(tokenizer)
++        if fc_tokens and hasattr(tokenizer, "__len__")
++        else None,
+         unit=unit,
+         unit_end=unit_end,
+         image_start=image_start,
+diff --git a/sglang_omni/models/minicpm_o/thinker_state.py b/sglang_omni/models/minicpm_o/thinker_state.py
+index 893e466..2238b1e 100644
+--- a/sglang_omni/models/minicpm_o/thinker_state.py
++++ b/sglang_omni/models/minicpm_o/thinker_state.py
+@@ -76,6 +76,8 @@ class MiniCPMOThinkerSessionState:
+     fc_close_queue: list[int] = field(default_factory=list)
+     fc_spoken_count: int = 0
+     fc_non_spoken_count: int = 0
++    # Decoder state survives budget cuts. The parser consumes emitted IDs later.
++    fc_non_spoken_state: str = "start"
+     fc_is_speaking: bool = False
+     fc_turn_eos: bool = False
+     fc_spoken_ids: list[int] = field(default_factory=list)

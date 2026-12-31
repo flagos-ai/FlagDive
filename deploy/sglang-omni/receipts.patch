@@ -1,0 +1,243 @@
+--- a/sglang_omni/serve/realtime/output.py
++++ b/sglang_omni/serve/realtime/output.py
+@@ -80,6 +80,13 @@
+ @dataclass(frozen=True)
+ class AudioFinished(ResponseEvent):
+     item_id: str
++
++
++@dataclass(frozen=True)
++class ToolResultReceipt:
++    """No response ownership. A completed unit can consume several results."""
++    call_id: str
++    unit: int | None = None
+ 
+ 
+ @dataclass(frozen=True)
+@@ -167,6 +174,7 @@
+     | UnitDecision
+     | ResponseScreen
+     | AudioFinished
++    | ToolResultReceipt
+     | FunctionCallFinished
+     | ResponseFinished
+     | TurnFailure
+--- a/sglang_omni/serve/realtime/projection.py
++++ b/sglang_omni/serve/realtime/projection.py
+@@ -22,6 +22,7 @@
+     AudioDelta,
+     AudioFinished,
+     FunctionCallFinished,
++    ToolResultReceipt,
+     InputTranscription,
+     OutputEvent,
+     PlaybackControl,
+@@ -121,6 +122,7 @@
+     response: WireResponse
+     response_id: str | None
+     item_id: str
++    item: dict[str, str]
+     output_index: int
+     content_index: int
+     delta: str
+@@ -232,6 +234,20 @@
+         else:
+             pass
+         return server_event
++    elif isinstance(event, ToolResultReceipt):
++        complete = event.unit is not None
++        receipt: ServerEvent = dict(
++            type="conversation.item.done" if complete else "conversation.item.added",
++            item=dict(
++                id=f"result-{event.call_id}",
++                type="function_call_output",
++                status="completed" if complete else "in_progress",
++                call_id=event.call_id,
++            ),
++        )
++        if complete:
++            receipt["sglang"] = dict(unit_id=f"unit_{event.unit}")
++        return receipt
+     elif isinstance(event, FunctionCallFinished):
+         return dict(
+             type="response.function_call_arguments.done",
+--- a/sglang_omni/serve/realtime/schema.py
++++ b/sglang_omni/serve/realtime/schema.py
+@@ -299,6 +299,7 @@
+     supports_truncate: bool
+     supports_cancel: bool
+     supports_resume: bool
++    tool_result_receipts: bool
+     supports_natural_finish: bool
+     supports_priority_output_control: bool
+     supports_tentative_barge_in: bool
+--- a/sglang_omni/serve/realtime/types.py
++++ b/sglang_omni/serve/realtime/types.py
+@@ -125,6 +125,7 @@
+     # The functions the session asks the client to run, which the client may declare as tools.
+     function_names: tuple[str, ...] = ()
+     accepts_client_tools: bool = False
++    tool_result_receipts: bool = False
+     supports_reference_audio: bool = False
+     # Note (Junnan Li): The fields of session.sglang.avatar the deployment's nodes render by.
+     avatar_settings: tuple[AvatarSetting, ...] = ()
+@@ -255,6 +256,8 @@
+             skips_screen_blocks=self.skips_screen_blocks,
+         )
+ 
++        if self.tool_result_receipts:
++            granted["tool_result_receipts"] = True
+         if self.supports_natural_finish:
+             granted["supports_natural_finish"] = True
+         else:
+--- a/sglang_omni/models/minicpm_o/thinker_state.py
++++ b/sglang_omni/models/minicpm_o/thinker_state.py
+@@ -150,6 +150,7 @@
+     unit_index: int = 0
+     # note (bianyutong): The session's count of audio units up to this one, which seeds its sampler noise; unit_index follows the chunk sequence.
+     noise_unit_index: int = 0
++    applied_call_ids: tuple[str, ...] = ()
+     perception_token_ids: list[int] = field(default_factory=list)
+     perception_embedding_spans: list[EmbeddingSpan] = field(default_factory=list)
+     is_turn_ended_at_start: bool = True
+--- a/sglang_omni/models/minicpm_o/session_adapters.py
++++ b/sglang_omni/models/minicpm_o/session_adapters.py
+@@ -87,6 +87,7 @@
+     AudioDelta,
+     AudioFinished,
+     FunctionCallFinished,
++    ToolResultReceipt,
+     OutputEvent,
+     ResponseFinished,
+     ResponseStarted,
+@@ -394,7 +395,11 @@
+                     if isinstance(role, str) and isinstance(text, str):
+                         self.queue_pending_tokens(
+                             state,
+-                            self.encode_injected_text(text, role=role),
++                            self.tokenizer.encode(
++                                sanitize_protocol_text(text),
++                                add_special_tokens=False, split_special_tokens=True,
++                            ) if state.sampling.duplex_protocol == "fc"
++                            else self.encode_injected_text(text, role=role),
+                             is_injection=True,
+                         )
+                     else:
+@@ -948,7 +953,8 @@
+         assert fc is not None, "the FC protocol needs the FC special tokens"
+         events = state.fc_pending_events
+         state.fc_pending_events = []
+-        if not events:
++        injected, state.injected_token_ids = state.injected_token_ids, []
++        if not events and not injected:
+             return []
+         else:
+             pass
+@@ -970,6 +976,8 @@
+                 )
+             )
+             token_ids.extend([fc.tool_response_end, fc.tool_response_event_end])
++        if injected:
++            token_ids.extend([fc.standalone_event_start, *injected, fc.standalone_event_end])
+         token_ids.append(fc.input_event_slot_end)
+         return token_ids
+ 
+@@ -1003,6 +1011,8 @@
+             hears_user = False
+         state.is_listen_held = state.is_listen_held and not hears_user
+         plan_token_ids = list(plan["token_ids"])
++        # Snapshot the exact batch before its input slot is drained.
++        applied = tuple(str(e["call_id"]) for e in state.fc_pending_events)
+         event_token_ids = self.fc_event_token_ids(state)
+         own_token_ids = [
+             *plan_token_ids,
+@@ -1066,6 +1076,7 @@
+             hears_user=hears_user,
+             unit_index=chunk.seq,
+             noise_unit_index=noise_unit_index,
++            applied_call_ids=applied,
+             perception_token_ids=own_token_ids,
+             perception_embedding_spans=plan_embedding_spans(plan, 0),
+             is_turn_ended_at_start=state.is_turn_ended,
+@@ -1386,6 +1397,7 @@
+             hears_user=data.hears_user,
+             delegates=[],
+             tool_calls=tool_calls,
++            applied_call_ids=data.applied_call_ids,
+         )
+         if state.speak_probability is not None:
+             data.stage_payload.data["speak_probability"] = state.speak_probability
+@@ -1577,6 +1589,11 @@
+         reply = self.reply
+         events: list[OutputEvent] = []
+         is_partial = value.get("is_partial_unit", False)
++        if not is_partial:
++            events.extend(
++                ToolResultReceipt(key, output.input_seq)
++                for key in value.get("applied_call_ids", ())
++            )
+         if (
+             reply is not None
+             and reply.is_open
+@@ -1703,6 +1720,7 @@
+     """The coordinator adapter with the client stop, the client truncate, mid-session text injection, and the client's answers to the calls of a native duplex reply."""
+ 
+     output_converter: OutputConverter
++    fc_receipts: bool = False
+     has_pending_injection: bool = False
+     barge_in_detector: BargeInDetector | None = None
+ 
+@@ -1872,6 +1890,10 @@
+             )
+         else:
+             self.output_converter.unanswered_call_ids.remove(call_id)
++        if self.fc_receipts:
++            # Accepted by this session. Only the final unit can confirm consumption.
++            assert self.output_sink is not None
++            await self.output_sink(ToolResultReceipt(call_id))
+         await self.client.control_session(
+             self.session_identity,
+             tool_response_chunk(
+@@ -2026,6 +2048,7 @@
+             limits=session_limits,
+         )
+         if config.sampling.duplex_protocol == "fc":
++            adapter.fc_receipts = True
+             adapter.barge_in_detector = BargeInDetector()
+         else:
+             pass
+@@ -2064,6 +2087,7 @@
+         sampling_parameters=sampling_fields,
+         function_names=(DELEGATE_FUNCTION_NAME,),
+         accepts_client_tools=supports_fc and config.sampling.duplex_protocol == "fc",
++        tool_result_receipts=supports_fc and config.sampling.duplex_protocol == "fc",
+     )
+     limits = runtime_limits_for_pipeline(config)
+ 
+--- a/sglang_omni/models/minicpm_o/native_stages.py
++++ b/sglang_omni/models/minicpm_o/native_stages.py
+@@ -399,6 +399,7 @@
+         eos: bool,
+         is_partial_unit: bool = False,
+         tool_calls: Sequence[dict[str, object]] = (),
++        applied_call_ids: Sequence[str] = (),
+     ) -> None:
+         chunk, context = append.chunk, append.context
+         state = self.states[context.session_identity]
+@@ -427,6 +428,8 @@
+             delegates=delegates,
+             tool_calls=list(tool_calls),
+         )
++        if applied_call_ids:
++            voice_payload["applied_call_ids"] = list(applied_call_ids)
+         if talker_result.get("speak_probability") is not None:
+             # note (MayDomine): Forward the thinker's P(speak) for offline threshold sweeps; absent on the legacy path.
+             voice_payload["speak_probability"] = talker_result["speak_probability"]
+@@ -512,6 +515,7 @@
+                 is_speech_cut=talker_result["is_speech_cut"],
+                 eos=appends[index].chunk.eos,
+                 tool_calls=talker_result.get("tool_calls") or [],
++                applied_call_ids=talker_result.get("applied_call_ids", ()),
+             )
+             appends[index].payload.data = None
+ 

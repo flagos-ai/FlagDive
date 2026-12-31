@@ -136,6 +136,7 @@ class Latest:
 
 async def upload(ws, channel, queue, video, turn=None, omni=False):
     hz = frames = packets = events = 0
+    reminded = False
     while True:
         data = await queue.get()
         if isinstance(data, bytes):
@@ -161,6 +162,13 @@ async def upload(ws, channel, queue, video, turn=None, omni=False):
                       msg["t_ms"] == packets*20 == frames*1000//hz, "slot timing")
                 msg = await video.at_slot(channel, frames, packets*20)
                 frames += 1
+            elif kind == "rtc.remind":
+                check(omni and hz and not reminded and len(msg) == 1, "invalid reminder")
+                reminded = True
+                # A fixed, content-free request for a new decision. No tool arguments.
+                msg = dict(type="conversation.item.create", item=dict(
+                    type="message", role="system", content=[dict(type="input_text",
+                        text="请根据原指令、工具回执和最新画面继续。已执行的动作不要重复。若已完成，调用 finish 核验。")]))
             elif kind == "conversation.item.create":
                 check(msg["item"]["type"] == "function_call_output", "unsupported item")
             else:

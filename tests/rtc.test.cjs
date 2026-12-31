@@ -273,3 +273,29 @@ test('one empty terminal Omni unit advances neither PCM time nor decisions',()=>
   s.event({type:'sglang.input_audio.drained',consumed_ms:2000,accepted_end_ms:2000});
   assert.equal(events.at(-1).units,2);
 });
+
+test('negotiated Omni receipts must be accepted then consumed in a real unit',t=>{
+  const events=[];
+  const s=new Realtime({tools:[],omni:true,scope:'pixels',hz:10,transport:()=>{},
+    emit:(kind,data)=>events.push([kind,data]),onClose(){}});
+  t.after(()=>s.close());
+  s.ws={readyState:1,bufferedAmount:0,send(){},terminate(){}};
+  s.start=performance.now();s.state='configuring';
+  s.event({type:'session.updated',session:{model,tools:[],audio:{input:{format:{rate:16000}},
+    output:{format:{rate:24000}}},sglang:{granted:{native_full_duplex:true,native_unit_ms:1000,
+      supports_text_injection:true,tool_result_receipts:true,
+      input_image_format:{max_stack_frames:10,max_frames_per_unit:10,types:['image/jpeg']}}}}});
+  assert.equal(s.canRemind,true);
+  s.calls.set('x','waiting');s.respond('x',{posted:false});
+  assert.equal(s.calls.get('x'),'sent');
+  const item={call_id:'x',type:'function_call_output'};
+  const added={type:'conversation.item.added',item};
+  const done={type:'conversation.item.done',item:{...item,status:'completed'},sglang:{unit_id:'unit_5'}};
+  assert.throws(()=>s.event(done),/receipt order/);
+  s.event(added);
+  assert.throws(()=>s.event(added),/unexpected result/);
+  assert.throws(()=>s.event({...done,sglang:{}}),/receipt order/);
+  s.event(done);
+  assert.deepEqual(events.at(-1),['tool.applied',{id:'x',unit_id:'unit_5'}]);
+  assert.throws(()=>s.event(done),/unexpected result/);
+});

@@ -68,4 +68,26 @@ class SerialActions {
     }finally{this.running=false;this.queue.length=0}
   }
 }
-module.exports={SerialActions,leadMs};
+// One reminder per trial, tied to the newest call and its observed window.
+// Never retain a proposed action or replay audio, coordinates or text.
+class ReceiptWatch {
+  proposed(id){this.latest=id;this.waiting=null}
+  sent(id,frame,generation){
+    if(!this.used&&frame&&id===this.latest)
+      this.waiting={id,stamp:frame.stamp,epoch:frame.epoch,generation};
+  }
+  applied(id,unit){
+    if(this.waiting?.id===id)this.waiting.unit=unit;
+  }
+  due(frame,generation,unit){
+    const w=this.waiting;
+    if(!w||w.unit===undefined)return;
+    if(!frame||w.generation!==generation||w.stamp!==frame.stamp||w.epoch!==frame.epoch||
+        unit-w.unit>7){this.waiting=null;return}
+    if(unit-w.unit<3)return;
+    this.used=true;
+    this.waiting=null;
+    return w.id;
+  }
+}
+module.exports={SerialActions,leadMs,ReceiptWatch};

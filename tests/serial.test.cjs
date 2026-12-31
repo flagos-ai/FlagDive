@@ -73,3 +73,25 @@ test('the independent judge requires an exact effect after matched posts and obs
   assert.equal(verify([...all,{type:'input.sent',id:'x',name:'type'}],grade).done,false);
   assert.equal(verify([...action('a','click',{}),request,done],{exact:true,selected:[0],target:1}).done,false);
 });
+
+test('only a fresh consumed receipt can trigger one decision reminder',()=>{
+  const {ReceiptWatch}=require('../FlagDive/plugins/computer/serial.cjs');
+  const f={stamp:'window',epoch:0};
+  const watch=new ReceiptWatch();
+  watch.proposed('1');watch.sent('1',f,1);
+  assert.equal(watch.due(f,1,10),undefined);
+  watch.proposed('2');watch.sent('2',f,1);
+  watch.applied('1',11);
+  assert.equal(watch.due(f,1,14),undefined);
+  watch.applied('2',15);
+  assert.equal(watch.due(f,1,17),undefined);
+  assert.equal(watch.due(f,1,18),'2');
+  watch.proposed('3');watch.sent('3',f,1);watch.applied('3',19);
+  assert.equal(watch.due(f,1,22),undefined);
+  for(const args of [[null,1,4],[{...f,epoch:1},1,4],[{...f,stamp:'other'},1,4],[f,2,4],[f,1,10]]){
+    const w=new ReceiptWatch();
+    w.proposed('a');w.sent('a',f,1);w.applied('a',1);
+    assert.equal(w.due(...args),undefined);
+    assert.equal(w.due(f,1,5),undefined);
+  }
+});

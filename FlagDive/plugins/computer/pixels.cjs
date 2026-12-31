@@ -119,6 +119,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   const cue=cuePCM&&new RecordedRecovery(cuePCM);
   const recording=wavPCM(wav);
   const serialTools=(omni||native76)&&require('./serial.cjs');
+  const receipts=omni?new serialTools.ReceiptWatch():null;
   const lead=serialTools&&!x11.originalClock?serialTools.leadMs(recording.length):0;
   const pcm=lead?Buffer.concat([Buffer.alloc(lead*32),recording]):recording;
   if(serialTools)note('speech.timing',{prefix_ms:lead,recording_ms:recording.length/32});
@@ -199,9 +200,14 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
           completedMessage=units;
           speakingResponse=undefined;
         }
-        if(serial&&type==='tool_result')last=Math.max(last,units);
+        if(type==='tool_call')receipts?.proposed(data.id);
+        if(serial&&type==='tool_result'){
+          last=Math.max(last,units);
+          receipts?.sent(data.id,aligned()?frame:null,serial.generation);
+        }
         if(type==='tool.applied'){
           last=Math.max(last,units);
+          if(data.unit_id)receipts?.applied(data.id,Math.max(last,units));
           plus?.ack(data.id);
           if(awaitingWrite?.id===data.id)awaitingWrite.consumed=true;
         }
@@ -240,6 +246,15 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
           const pending=[...voice.calls.values()].some(pendingResult);
           const idle=units-last,deadline=replay?.started?recoveryLimit:55;
           stop=verification?'verify':done?'finished':plus?.written&&!pending?'readback':count>=12||early>=20?'limit':errors>=3?'rejections':n>=deadline?'deadline':null;
+          if(voice.canRemind&&!stop&&!pending&&!busy&&!serial.running&&!active.aborted&&
+              idle>=3&&n+5<deadline&&voice.state==='ready'){
+            const id=receipts.due(aligned()?frame:null,serial.generation,units);
+            if(id){
+              voice.post({type:'rtc.remind'});
+              note('receipt.remind',{id,units,idle});
+              last=units;
+            }
+          }
           // Recorded opt-in arm. A reminder is not a user turn or a tool call.
           // Only a fresh, consumed receipt can arm it. The plugin rechecks
           // every editor/source pin before applying any proposed revision.

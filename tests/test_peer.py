@@ -90,6 +90,27 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             else:
                 self.assertFalse(any("sglang" in x for x in sent))
 
+    async def test_decision_reminder_is_single_use_and_cannot_carry_content(self):
+        class Sink:
+            async def send(self, payload):
+                sent.append(json.loads(payload))
+        for omni, marker, count in [
+            (True, {"type": "rtc.remind"}, 1),
+            (False, {"type": "rtc.remind"}, 0),
+            (True, {"type": "rtc.remind", "text": "arbitrary"}, 0),
+        ]:
+            sent, q = [], asyncio.Queue()
+            q.put_nowait(json.dumps({"type": "session.update", "session": {"sglang": {"stack_frames": 10}}}))
+            for _ in range(2):
+                q.put_nowait(json.dumps(marker))
+            with self.assertRaisesRegex(ValueError, "invalid reminder"):
+                await upload(Sink(), None, q, None, omni=omni)
+            self.assertEqual(len(sent), 1 + count)
+            if count:
+                self.assertEqual(sent[-1]["type"], "conversation.item.create")
+                self.assertEqual(sent[-1]["item"]["role"], "system")
+                self.assertEqual(sent[-1]["item"]["type"], "message")
+
     async def test_skip_slot(self):
         class Sink:
             async def send(self, payload):
