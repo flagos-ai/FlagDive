@@ -49,12 +49,22 @@ def point(text):
     return None
 
 
-def locator(weights, prompt):
+def locator(weights, prompt, sglang=False):
+    if sglang:
+        import os
+        os.environ.update(HF_HUB_OFFLINE='1', SGLANG_VLM_CACHE_SIZE_MB='0')
     import torch
     from transformers import AutoProcessor, Qwen3VLForConditionalGeneration
     processor = AutoProcessor.from_pretrained(weights, local_files_only=True)
-    model = Qwen3VLForConditionalGeneration.from_pretrained(
-        weights, local_files_only=True, dtype=torch.bfloat16, attn_implementation='sdpa').to('cuda').eval()
+    if sglang:
+        from sglang import Engine
+        model = Engine(model_path=str(weights.resolve(strict=True)), trust_remote_code=False,
+                       context_length=8192, max_total_tokens=8192, max_running_requests=1,
+                       mem_fraction_static=0.32, cuda_graph_max_bs_decode=1, disable_radix_cache=True,
+                       attention_backend='triton', sampling_backend='pytorch', log_level='warning')
+    else:
+        model = Qwen3VLForConditionalGeneration.from_pretrained(
+            weights, local_files_only=True, dtype=torch.bfloat16, attn_implementation='sdpa').to('cuda').eval()
 
     @torch.inference_mode()
     def locate(image, description):
@@ -63,6 +73,10 @@ def locator(weights, prompt):
             {'role': 'user', 'content': [{'type': 'image'}, {'type': 'text', 'text': description}]}
         ]
         text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+        if sglang:
+            result = model.generate(prompt=text, image_data=[image],
+                                    sampling_params={'temperature': 0, 'max_new_tokens': 96})
+            return point(result['text'])
         batch = processor(text=[text], images=[image], return_tensors='pt').to('cuda')
         ids = model.generate(**batch, do_sample=False, max_new_tokens=96)
         output = processor.decode(ids[0, batch.input_ids.shape[1]:], skip_special_tokens=True)
@@ -116,6 +130,14 @@ if __name__ == '__main__':
     parser.add_argument('size', choices=['2b', '4b'])
     parser.add_argument('weights', type=Path)
     parser.add_argument('benchmark', type=Path)
+    parser.add_argument('--sglang', action='store_true', help='Run the optional 4B worker on loopback 51282')
     args = parser.parse_args()
-    serve(args.size, {'2b': 51279, '4b': 51280}[args.size],
-          locator(args.weights, official_prompt(args.benchmark)))
+    if args.sglang and args.size != '4b':
+        parser.error('the SGLang comparison requires 4b')
+    locate = locator(args.weights, official_prompt(args.benchmark), args.sglang)
+    if args.sglang:
+        # Compile first-use GPU kernels before advertising readiness. The real
+        # click timeout and fresh image requirements remain unchanged.
+        from PIL import Image
+        locate(Image.new('RGB', (1024, 768), 'white'), 'center of the screen')
+    serve(args.size, 51282 if args.sglang else {'2b': 51279, '4b': 51280}[args.size], locate)

@@ -152,6 +152,28 @@ class X11GuardTests(unittest.TestCase):
 
 
 class OwlBoundaryTests(unittest.TestCase):
+    def test_sglang_uses_one_image_and_strict_parser(self):
+        import os
+        import sys
+        from unittest.mock import Mock, patch
+        locator = runpy.run_path(str(Path(__file__).parents[1] / 'scripts/x11/owl/server.py'))['locator']
+        processor, engine = Mock(), Mock()
+        processor.apply_chat_template.return_value = "rendered"
+        image = object()
+        with patch.dict(os.environ), patch.dict(sys.modules, {
+            "torch": Mock(inference_mode=lambda: lambda fn: fn),
+            "transformers": Mock(AutoProcessor=Mock(from_pretrained=Mock(return_value=processor))),
+            "sglang": Mock(Engine=Mock(return_value=engine)),
+        }):
+            locate = locator(Path.cwd(), "fixed", sglang=True)
+            engine.generate.return_value = {"text": "try 100, 200"}
+            self.assertIsNone(locate(image, "button"))
+            engine.generate.assert_called_once_with(
+                prompt="rendered", image_data=[image],
+                sampling_params={"temperature": 0, "max_new_tokens": 96})
+            self.assertEqual(os.environ["HF_HUB_OFFLINE"], "1")
+            self.assertEqual(os.environ["SGLANG_VLM_CACHE_SIZE_MB"], "0")
+
     def test_no_actions_or_guessed_points_from_grounder(self):
         parse = runpy.run_path(str(Path(__file__).parents[1] / 'scripts/x11/owl/server.py'))['point']
         call = '<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[0,1000]}}</tool_call>'

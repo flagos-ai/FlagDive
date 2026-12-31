@@ -19,6 +19,23 @@ python scripts/x11/owl/server.py 4b /models/GUI-Owl-1.5-4B-Instruct /src/eval_gr
 
 Forward the loopback ports 51279 and 51280 respectively. Reinstall the current surface.py on the isolated guest while idle. The additional fixed relay command is `--snapshot isolated`. A capture requires the same grant and window stamp. The locator response must echo the image identity and size variant. Pi checks cancellation, generation, focus and media freshness again. The guest compares the current pixel digest with the captured one immediately before input and still enforces its 500 ms video check. A blinking UI can cause conservative refusals. No stale point is retried automatically.
 
+## Optional SGLang worker for 4B
+
+Use the same pinned weights and benchmark file in a separate GPU process. This path was tested with SGLang 1.0.0 on an H100. Other versions may use different Engine arguments. No SGLang package is required on the desktop.
+
+```sh
+python scripts/x11/owl/server.py 4b /models/GUI-Owl-1.5-4B-Instruct /src/eval_grounding_benchmarks.py --sglang
+```
+
+The worker runs offline, limits concurrency to one request, disables radix and VLM image caching, and warms up on a synthetic image before listening. Allow time for weight loading and GPU compilation. Forward loopback port 51282 privately. Use the same guest, speech, material and clock as the 4B control below, with a new output directory.
+
+```sh
+FLAGDIVE_X11_PROFILE=omni FLAGDIVE_X11_GROUNDING=1 FLAGDIVE_X11_UNIT_MS=1000 \
+  FLAGDIVE_X11_OWL=4b-sglang scripts/x11/run.sh pick "$WAV" "$OUT/g4-sglang"
+```
+
+The profile selects only the locator. MiniCPM-o continues to make all action decisions. A failed location cannot switch engines, run a cached click or bypass focus and freshness checks. The original `4b` profile still uses Transformers on 51280. Leave `FLAGDIVE_X11_OWL` unset for unaided vision.
+
 ## Paired evaluation
 
 Set FD_GUEST as in the parent guide. Use distinct fresh output directories. The wrapper writes the guest trial ID after revocation so that the next arm can reuse only its randomized material. Do not pass any target to the model other than the recorded speech.

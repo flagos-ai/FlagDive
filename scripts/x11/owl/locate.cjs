@@ -19,9 +19,11 @@ function snapshot(executable,stamp,signal){
 
 // Only a local operator can configure the SSH forward. No model-supplied URL,
 // mouse action, second agent loop, or fallback to the original point.
-function createLocator(size,executable,note,capture=snapshot,request=fetch){
+function createLocator(profile,executable,note,capture=snapshot,request=fetch){
+  const accelerated=profile==='4b-sglang';
+  const size=accelerated?'4b':profile;
   if(!['2b','4b'].includes(size))throw Error('Unknown locator');
-  const url='http://127.0.0.1:'+(size==='2b'?51279:51280)+'/locate';
+  const url='http://127.0.0.1:'+(accelerated?51282:size==='2b'?51279:51280)+'/locate';
   return async({target,stamp,id,signal})=>{
     if(typeof target!=='string'||!target.trim()||target.length>128||/\p{C}|<\|/u.test(target))
       throw Error('Invalid target');

@@ -59,3 +59,23 @@ test('an in-flight response cannot survive cancellation',async()=>{
   });
   await assert.rejects(locate({...input,signal:ctl.signal}),{name:'AbortError'});
 });
+
+test('the accelerated worker uses a fixed local port and never falls back',async()=>{
+  const urls=[];
+  for(const [profile,port] of [['4b',51280],['4b-sglang',51282]]){
+    const locate=createLocator(profile,'/unused',()=>{},capture,async url=>{
+      urls.push(url);
+      return Response.json({...answer,size:'4b'});
+    });
+    assert.equal((await locate(input)).point,'0,1000');
+    assert.equal(urls.at(-1),'http://127.0.0.1:'+port+'/locate');
+  }
+  const fail=createLocator('4b-sglang','/unused',assert.fail,capture,async url=>{
+    urls.push(url);
+    return new Response('',{status:503});
+  });
+  await assert.rejects(fail(input),/Locator failed/);
+  assert.equal(urls.length,3);
+  assert.equal(urls.at(-1),'http://127.0.0.1:51282/locate');
+  assert.throws(()=>createLocator('2b-sglang','',assert.fail),/Unknown/);
+});
