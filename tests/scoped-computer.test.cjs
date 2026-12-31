@@ -351,3 +351,19 @@ test('a missing save receipt blocks all retries and later edits',async t=>{
   assert.equal(state.log.filter(a=>a==='type').length,1);
   assert.equal(state.events.some(e=>e.k==='save.confirmed'),false);
 });
+
+test('a rejected multiline proposal gives a precise fresh decision request before any edit',async t=>{
+  const {state,plus}=await saveFixture(t);
+  for(const sep of ['\n','\\n']){
+    const rejected=await state.call('type',{text:'3,41'+sep+'7,32'});
+    assert.equal(rejected.posted,false);
+    assert.equal(rejected.pending,'revise');
+    assert.match(rejected.request,/type.*2 组/);
+    assert.doesNotMatch(rejected.request,/41|32/);
+    assert.equal(plus.written,undefined);
+    assert.equal(state.log.includes('type'),false);
+    assert.equal(state.log.includes('save'),false);
+  }
+  assert.equal((await state.call('type',{text:'3,41,7,32'})).status,'verified');
+  assert.equal(state.log.filter(a=>a==='save').length,1);
+});

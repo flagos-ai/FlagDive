@@ -8,7 +8,7 @@ from math import ceil, isfinite
 from pathlib import Path
 import re
 from zipfile import BadZipFile
-from statistics import mean
+from statistics import mean, median
 
 
 def bridge(path):
@@ -179,6 +179,29 @@ def audit_notes(events, captures, submitted, actions):
                     return False, commits, returns
                 returns += 1
     return True, commits, returns
+
+
+def after_comparison(events):
+    """First consumed comparison through first new write request, including any replay."""
+    sent = set()
+    start = None
+    for event in events:
+        kind = event["type"]
+        if kind == "scoped.comparison":
+            sent.add(event["id"])
+        elif kind == "tool.applied" and start is None and event["id"] in sent:
+            start = event["ms"]
+        elif kind == "tool_call" and event["name"] == "type" and start is not None:
+            return True, event["ms"]-start
+    return start is not None, None
+
+
+def tail_metrics(samples, key):
+    """Nearest-rank tail, always paired with the number reaching the event."""
+    values = sorted(r[key] for r in samples if r.get(key) is not None)
+    if not values:
+        return dict(n=0)
+    return dict(n=len(values), median=median(values), p95=values[ceil(.95*len(values))-1], maximum=values[-1])
 
 
 def save_evidence(types, actions, changes, shown_before):
@@ -548,6 +571,8 @@ def score(path):
             row["triggered"] = bool(types["revision.trigger"])
         answer = expected(path, trial["task"], bool(revision))
         row["first_write_correct"] = bool(changes and actions[changes[0]["id"]].get("args",{}).get("text")==answer)
+        row["comparison_ack"], row["comparison_to_request_ms"] = after_comparison(events)
+        row["revision_requested"] = any(e.get("issue") for e in types["scoped.review"])
         row["reviewed"] = sum(e.get("checked") is True for e in types["scoped.review"])
         row["corrected"] = bool(row["check_draft"] and len(changes)==2 and not row["first_write_correct"]
                                 and actions[changes[1]["id"]]["args"]["text"]==answer)
@@ -672,6 +697,12 @@ def summarize(rows):
     for row in rows:
         groups[(row["group"],row.get("ranker"),row.get("direct",False),row["task"],row.get("wav"),row.get("build"),row.get("revision"),row.get("recovery_arm"),row.get("bound_write",False),row.get("check_draft",False),row.get("commit_draft",False))].append(row)
     return [dict(group=group, ranker=ranker, direct=direct, task=task, wav=wav, build=build, revision=revision, recovery_arm=recovery_arm, bound_write=bound_write, check_draft=check_draft, commit_draft=commit_draft, n=len(samples),
+                 comparison_acks=sum(bool(r.get("comparison_ack")) for r in samples),
+                 comparison_to_request_ms=tail_metrics(samples,"comparison_to_request_ms"),
+                 speech_to_input_ms=tail_metrics(samples,"first_type_ms"),
+                 last_input_to_save_ms=tail_metrics(samples,"save_ms"),
+                 speech_to_save_ms=tail_metrics(samples,"speech_to_save_ms"),
+                 revisions_requested=sum(bool(r.get("revision_requested")) for r in samples),
                  active_saves=sum(bool(r.get("active_save_verified")) for r in samples),
                  corrected_final_file=sum(bool(r.get("corrected") and r.get("final_file_verified")) for r in samples),
                  decisions=sum(r.get("decisions",0) for r in samples),

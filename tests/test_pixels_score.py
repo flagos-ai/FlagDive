@@ -454,6 +454,19 @@ class PixelScoreTests(unittest.TestCase):
         events["save.confirmed"].clear()
         self.assertFalse(valid())
 
+    def test_comparison_gap_keeps_replay_and_excludes_unreached_actions(self):
+        events=[dict(type="scoped.comparison",id="one"),
+                dict(type="tool.applied",id="other",ms=5)]
+        measure=module["after_comparison"]
+        self.assertEqual(measure(events),(False,None))
+        events.extend([dict(type="tool.applied",id="one",ms=10),
+                       dict(type="recovery.start",ms=100),dict(type="recovery.end",ms=500)])
+        self.assertEqual(measure(events),(True,None))
+        events.extend([dict(type="tool_call",name="type",ms=510),dict(type="tool_call",name="type",ms=600)])
+        self.assertEqual(measure(events),(True,500))
+        rows=[{"delay":i} for i in range(20)]+[{},{"delay":None}]
+        self.assertEqual(module["tail_metrics"](rows,"delay"),dict(n=20,median=9.5,p95=18,maximum=19))
+
     def test_commit_is_a_separate_arm(self):
         base=dict(group="B+",task="reconcile",verified=False,status="no_write",check_draft=True)
         arms=module["summarize"]([base,dict(base,commit_draft=True)])
