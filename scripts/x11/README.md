@@ -105,3 +105,5 @@ cmp "$out/candidate/material.json" "$out/native76/material.json"
 A missing receiver, unavailable service or incompatible session fails the attempt. The client never falls back to an alternate port. Distinguish setup failures before audio input from failures after speech starts. Real-time image acceptance is independent of tool result consumption and final task verification.
 
 See the [paired 51276 and 51278 trial results](native76.md) for capability and timing differences.
+
+See [explicit FC receipts on 51278](receipts.md) for the negotiated update, matched measurements and remaining stalls.
