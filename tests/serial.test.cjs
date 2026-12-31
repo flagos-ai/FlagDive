@@ -126,3 +126,33 @@ test('a new proposal, a changed view or expiration suppresses speech recovery',(
     assert.equal(w.speechDue({...now,sentMs:10500}),event==='quiet');
   }
 });
+
+test('a verified focus change has a separate bounded budget after a refusal reminder',()=>{
+  const {ReceiptWatch}=require('../FlagDive/plugins/computer/serial.cjs');
+  const f={stamp:'source',epoch:1},editor={stamp:'editor',epoch:1};
+  const w=new ReceiptWatch();
+  w.proposed('denied');w.sent('denied',f,2,4);w.applied('denied',14);
+  assert.equal(w.due(f,2,17,4),'denied');
+  w.proposed('focus');w.focused('focus');w.sent('focus',editor,2,5);
+  assert.equal(w.due(editor,2,20,5),undefined);
+  w.applied('focus',20);
+  assert.equal(w.due(editor,2,21,5),undefined);
+  assert.equal(w.due(editor,2,22,5),'focus');
+  assert.equal(w.due(editor,2,23,5),undefined);
+  w.proposed('again');w.focused('again');w.sent('again',f,2,6);w.applied('again',24);
+  assert.equal(w.due(f,2,27,6),undefined);
+});
+
+test('a newer proposal, cancellation or an intervening focus round trip retires the reminder',()=>{
+  const {ReceiptWatch}=require('../FlagDive/plugins/computer/serial.cjs');
+  const f={stamp:'source',epoch:1};
+  for(const change of ['proposal','cancel','return','stale','mask']){
+    const w=new ReceiptWatch();
+    w.proposed('click');w.focused('click');w.sent('click',f,3,2);
+    if(change==='proposal')w.proposed('edit');
+    w.applied('click',20);
+    assert.equal(w.due(change==='mask'?null:f,change==='cancel'?4:3,
+      change==='stale'?28:22,change==='return'?4:2),undefined,change);
+    assert.equal(w.due(f,3,23,2),undefined);
+  }
+});

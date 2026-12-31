@@ -68,10 +68,13 @@ class SerialActions {
     }finally{this.running=false;this.queue.length=0}
   }
 }
-// One reminder per trial, tied to the newest call and its observed window.
-// Never retain a proposed action or replay audio, coordinates or text.
+// Independent single-use budgets for ordinary receipts and observed focus
+// progress. Never retain a proposed action, coordinates, text or audio.
 class ReceiptWatch {
-  proposed(id){this.latest=id;this.waiting=this.boundary=null}
+  proposed(id){this.latest=id;this.waiting=this.boundary=this.focus=null}
+  focused(id){
+    if(id===this.latest)this.focus=id;
+  }
   // A cancelled response retires its commands, not the user's completed
   // utterance. Track only the untouched view and the final PCM position.
   speechEnd(ms,revision,early){
@@ -90,20 +93,22 @@ class ReceiptWatch {
     this.boundary=null;
     return true;
   }
-  sent(id,frame,generation){
-    if(!this.used&&frame&&id===this.latest)
-      this.waiting={id,stamp:frame.stamp,epoch:frame.epoch,generation};
+  sent(id,frame,generation,revision=0){
+    const focus=this.focus===id;
+    if(frame&&id===this.latest&&!(focus?this.focusUsed:this.used))
+      this.waiting={id,stamp:frame.stamp,epoch:frame.epoch,generation,revision,focus};
   }
   applied(id,unit){
     if(this.waiting?.id===id)this.waiting.unit=unit;
   }
-  due(frame,generation,unit){
+  due(frame,generation,unit,revision=0){
     const w=this.waiting;
     if(!w||w.unit===undefined)return;
-    if(!frame||w.generation!==generation||w.stamp!==frame.stamp||w.epoch!==frame.epoch||
+    if(!frame||w.generation!==generation||w.revision!==revision||w.stamp!==frame.stamp||w.epoch!==frame.epoch||
         unit-w.unit>7){this.waiting=null;return}
-    if(unit-w.unit<3)return;
-    this.used=true;
+    if(unit-w.unit<(w.focus?2:3))return;
+    if(w.focus)this.focusUsed=true;
+    else this.used=true;
     this.waiting=null;
     return w.id;
   }

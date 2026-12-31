@@ -120,6 +120,9 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
                 sent.append(json.loads(payload))
         for omni, marker, count in [
             (True, {"type": "rtc.remind"}, 1),
+            (True, {"type": "rtc.focus"}, 1),
+            (False, {"type": "rtc.focus"}, 0),
+            (True, {"type": "rtc.focus", "text": "arbitrary"}, 0),
             (True, {"type": "rtc.speech_end"}, 1),
             (False, {"type": "rtc.speech_end"}, 0),
             (True, {"type": "rtc.speech_end", "text": "arbitrary"}, 0),
@@ -137,6 +140,21 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(sent[-1]["type"], "conversation.item.create")
                 self.assertEqual(sent[-1]["item"]["role"], "system")
                 self.assertEqual(sent[-1]["item"]["type"], "message")
+
+    async def test_focus_marker_after_ordinary_reminder_has_its_own_single_slot(self):
+        sent, q = [], asyncio.Queue()
+
+        class Sink:
+            async def send(self, payload):
+                sent.append(json.loads(payload))
+
+        q.put_nowait(json.dumps({"type": "session.update", "session": {"sglang": {"stack_frames": 10}}}))
+        for marker in ("rtc.remind", "rtc.focus", "rtc.focus"):
+            q.put_nowait(json.dumps({"type": marker}))
+        with self.assertRaisesRegex(ValueError, "invalid reminder"):
+            await upload(Sink(), None, q, None, omni=True)
+        self.assertEqual(len(sent), 3)
+        self.assertNotEqual(sent[1]["item"], sent[2]["item"])
 
     async def test_skip_slot(self):
         class Sink:

@@ -352,3 +352,42 @@ test('a cancelled early finish prompts a fresh decision after speech without rep
   v.close();
   await f.result;
 });
+
+test('a consumed focus receipt after recovery asks for a new call without posting a write',async t=>{
+  let stream,now=0,f;
+  const show=stamp=>f.frame({stamp,epoch:1,app:'X11',captured:now});
+  t.mock.method(rtc,'streamRTC',async callbacks=>{stream=callbacks});
+  t.mock.method(performance,'now',()=>now);
+  t.mock.method(require('node:timers/promises'),'setTimeout',async ms=>{
+    now+=ms;
+    show('editor');
+  });
+  f=await setup(t,null,'{}',undefined,{executable:'/mock',profile:'omni'});
+  const v=f.voice,markers=[];
+  v.post=m=>markers.push(m);
+  v.canRemind=true;
+  v.emit('ready',{});
+  v.samples=40000;
+  let n=0;
+  const advance=(steps,stamp)=>{
+    for(let i=0;i<steps;i++){
+      now+=1000;show(stamp);v.emit('unit.done',{});stream.finish(++n);
+    }
+  };
+  advance(4,'source');
+  v.emit('tool_call',{id:'denied'});
+  await v.onCall('denied','key',{key:'ctrl+s'});
+  v.emit('tool_result',{id:'denied',result:f.replies.at(-1).r});
+  v.emit('tool.applied',{id:'denied',unit_id:'unit_4'});
+  advance(3,'source');
+  v.emit('tool_call',{id:'focus'});
+  await v.onCall('focus','click',{point:'750,500'});
+  v.emit('tool_result',{id:'focus',result:f.replies.at(-1).r});
+  advance(2,'editor');
+  assert.deepEqual(markers,[{type:'rtc.remind'}]);
+  v.emit('tool.applied',{id:'focus',unit_id:'unit_9'});
+  advance(4,'editor');
+  assert.deepEqual(markers,[{type:'rtc.remind'},{type:'rtc.focus'}]);
+  assert.deepEqual(f.commands.map(c=>c.action),['click']);
+  v.close();await f.result;
+});

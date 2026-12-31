@@ -212,7 +212,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
         if(type==='tool_call')receipts?.proposed(data.id);
         if(serial&&type==='tool_result'){
           last=Math.max(last,units);
-          receipts?.sent(data.id,aligned()?frame:null,serial.generation);
+          receipts?.sent(data.id,aligned()?frame:null,serial.generation,viewRevision);
         }
         if(type==='tool.applied'){
           last=Math.max(last,units);
@@ -267,11 +267,12 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
           const idle=units-last,deadline=replay?.started?recoveryLimit:55;
           stop=verification?'verify':done?'finished':plus?.written&&!pending?'readback':count>=12||early>=20?'limit':errors>=3?'rejections':n>=deadline?'deadline':null;
           if(voice.canRemind&&!stop&&!pending&&!busy&&!serial.running&&!active.aborted&&
-              idle>=3&&n+5<deadline&&voice.state==='ready'){
-            const id=receipts.due(aligned()?frame:null,serial.generation,units);
+              idle>=2&&n+5<deadline&&voice.state==='ready'){
+            const id=receipts.due(aligned()?frame:null,serial.generation,units,viewRevision);
             if(id){
-              voice.post({type:'rtc.remind'});
-              note('receipt.remind',{id,units,idle});
+              const focus=id===receipts.focus;
+              voice.post({type:focus?'rtc.focus':'rtc.remind'});
+              note('receipt.remind',{id,units,idle,focus});
               last=units;
             }
           }
@@ -470,6 +471,8 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             if(serial&&generation===serial.generation){
               serial.record(command,prior,frame,click?click.effect==='local':visualChange);
               if(click?.effect==='none'||click?.effect==='obstructed')serial.invalidate();
+              else if(serial.last.switched&&(name==='click'||name==='switch_app'))
+                receipts?.focused(id);
             }
             if(click&&click.effect!=='window')return linux.clickReceipt(command,click);
             if(linux)return linux.receipt(name,prior.stamp!==stamp);

@@ -50,7 +50,7 @@ python3 -m sglang_omni.cli serve --config "$FC_CONFIG" --host 127.0.0.1 \
 
 Set the process environment **before** starting workers. Restart only the experimental instance for 200 or 100 ms. The patch changes the native audio window and retains 35 ms of first-chunk context. It does not retrain the checkpoint or retune speech, token budgets or context limits. Frequency, audio comprehension and FC accuracy can change independently.
 
-Forward the experimental service to loopback port 51281 at the RTC gateway. Install [peer.py](../../FlagDive/rtc/peer.py) as `peer-omni-v2.py` for both Omni profiles. Keep earlier receivers alongside it for rollback. For the [isolated X11 trials](../../scripts/x11/README.md), set:
+Forward the experimental service to loopback port 51281 at the RTC gateway. Install [peer.py](../../FlagDive/rtc/peer.py) as `peer-omni-v3.py` for both Omni profiles. Keep earlier receivers alongside it for rollback. For the [isolated X11 trials](../../scripts/x11/README.md), set:
 
 ```sh
 export FLAGDIVE_X11_PROFILE=omni FLAGDIVE_X11_GROUNDING=1

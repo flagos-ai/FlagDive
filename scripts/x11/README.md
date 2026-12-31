@@ -72,10 +72,12 @@ In pick13 a click missed all options, followed by finish. In pick22 an early cal
 The default `legacy` profile still uses the existing gateway on loopback port 51277 and requires explicit item acknowledgments. For `omni`, make the separate native service available on gateway loopback port 51278. Install the checked-out [receiver](../../FlagDive/rtc/peer.py) next to the normal receiver under a distinct name. Use the existing RTC dependencies. For example, from the repository root on the Mac, with the standard gateway directory:
 
 ```sh
-scp -o StrictHostKeyChecking=yes FlagDive/rtc/peer.py "$FLAGDIVE_GATEWAY":.local/share/flagdive-rtc/peer-omni-v2.py
+scp -o StrictHostKeyChecking=yes FlagDive/rtc/peer.py "$FLAGDIVE_GATEWAY":.local/share/flagdive-rtc/peer-omni-v3.py
 ```
 
 Use the existing skycpm-rtc directory instead on older installations. Update both guest Python files before pairing. Start from an idle disposable seat, with no desktop panels or other windows. The profile accepts no arbitrary endpoint. A missing receiver or a failed 10 FPS negotiation stops the attempt.
+
+Keep the earlier v2 receiver for rollback. The v3 Omni receiver accepts one fixed focus reminder independently of the ordinary receipt reminder. A posted click or app switch must have changed the observed window, with a matching consumed receipt. The client waits two completed units at the 1000 ms setting, checks the current view and pending calls, and requests a new decision only if idle. An intervening window change, cancellation, newer proposal or expired receipt retires the request. Neither reminder contains an action, task text or expected result. Look for `receipt.remind` with `focus: true` in the local event log.
 
 ```sh
 scripts/x11/run.sh copy "$wav" "$out/control"
