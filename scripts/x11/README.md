@@ -2,6 +2,8 @@
 
 This is a local Group C diagnostic for the [complex benchmark tracks](../../docs/complex-benchmarks.md). Keep the official DuplexCUA Web runner, its containers, data, judge and scores separate. The Linux desktop route uses visible Chromium and Mousepad on an Xorg console. It measures real input, tool use and task outcomes independently.
 
+For the follow-up 10 Hz experiment on speech output versus native tool calls, see [channel analysis](channels.md) and the [per-trial comparison](channels.csv).
+
 ## Requirements
 
 Use a disposable VM and account. X11 clients share a display and a malicious client can spoof window properties. Never use a personal desktop, real content, a browser profile with credentials or an untrusted page. Keep only the window manager and settings daemon on the test display. Run the fixture as a non-root, unprivileged user named fdtrial with a private home and Xauthority cookie. Use Xorg :0, depth 24, 1024×768 and the US keymap. The reference VM uses Debian 13 amd64, xfwm4 with compositing off, Chromium, Mousepad, fonts-noto-cjk, xdotool, python3-xlib, python3-av with libx264 and python3-pil with XCB. Copy fixture.py and surface.py to /home/fdtrial/bench. The VM must be idle between trials.
