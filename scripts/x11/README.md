@@ -72,3 +72,17 @@ Choose a fresh directory per arm. Reverse the order on subsequent pairs by setti
 The Omni profile keeps the X11 video-only Pi policy. The gateway adds event IDs and audio sample positions on the original PCM clock. The client derives the post-audio schema from the same allowed tools and asks the model to wait for results. The native endpoint does not emit explicit item ACKs. A local output submission remains unconfirmed, never a synthetic acknowledgment. The next independent tool proposal still needs the normal speech, input, window, freshness and post-action checks. At drain, at most one zero-duration terminal unit at the exact end of the stream is allowed. It advances neither the sample clock nor the decision count. Score file bytes and final pixels separately from calls and finish events. This compares complete profiles, including prompts and backend behavior.
 
 See the [paired native Omni comparison](paired.md) for real-desktop results and limitations.
+
+## Scheduling and grading native Omni trials
+
+The Omni profile now keeps the original WAV and uses its length to place the end of the recorded command away from a one-second media boundary. When the fractional duration is below 150 ms or above 750 ms, it adds 500 ms of silent PCM after the one-second warmup. This is a recorded-input experiment. The controller logs the actual prefix in `speech.timing`. For a control on the original clock, set `FLAGDIVE_X11_CLOCK=original`. Do not add a separate prefix to the input WAV. No command recognized while the user is still speaking can be posted later.
+
+The [serial dispatcher](../../FlagDive/plugins/computer/serial.cjs) allows one Pi execution plus at most three pending proposals for up to 2.2 seconds each. It rechecks the observed window and epoch after each action. Queued coordinates, an extra switch after a focus change and a save with no prior edit are refused. A mask, cancellation or failed predecessor retires dependent calls. The existing X11 authorization and post-action observation still apply. The media stream has no execution barrier.
+
+On Omni, the model can request verification. A visible change is only a reason to check. A local finish reply never asserts task success. After revocation, the wrapper runs [verify.cjs](verify.cjs) against the independent guest grade and action log. Inspect `verification.json` for the following outcomes.
+
+- `exact` scores the final screen or saved bytes even if the transport failed.
+- `verified` also requires the matching physical action, observation, complete frame acceptance and clean controller close.
+- `done` additionally requires a model finish that reached verification. An idle close with a correct file can be verified without being marked done.
+
+For older profiles use their independent grade files. Do not count raw tool calls or an accepted request for verification as success. The validator runs outside the decision loop and never sends the answer back to the model.

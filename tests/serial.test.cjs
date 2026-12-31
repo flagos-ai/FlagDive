@@ -1,0 +1,75 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {leadMs,SerialActions}=require('../FlagDive/plugins/computer/serial.cjs');
+const {verify}=require('../scripts/x11/verify.cjs');
+
+test('recorded endings near the unit boundary move half a unit without trimming',()=>{
+  for(const ms of [2000,2120,2980])assert.equal(leadMs(ms*32),500);
+  for(const ms of [2150,2500,2750])assert.equal(leadMs(ms*32),0);
+});
+
+function fixture(){
+  const gate=Promise.withResolvers(),controller=new AbortController();
+  const a={stamp:'a',epoch:1},b={stamp:'b',epoch:1};
+  const executed=[],refused=[],media={frame:b};
+  const s=new SerialActions({signal:controller.signal,note(){},snapshot:()=>media.frame,
+    refuse:id=>refused.push(id),async execute(id,name,args){
+      executed.push(id);
+      if(id==='1')await gate.promise;
+      const command={action:name,...args};
+      s.check(command,b);
+      s.record(command,id==='1'?a:b,b,true);
+    }});
+  const run=s.enqueue('1','click',{});
+  return {s,media,gate,controller,executed,refused,run};
+}
+test('an observed focus change can precede an ordered edit, save and verification request',async()=>{
+  const {s,gate,executed,refused,run}=fixture();
+  s.enqueue('2','type',{text:'ok'});
+  s.enqueue('3','key',{key:'ctrl+s'});
+  s.enqueue('4','finish',{});
+  s.enqueue('overflow','type',{});
+  assert.deepEqual(executed,['1']);
+  gate.resolve();await run;
+  assert.deepEqual(executed,['1','2','3','4']);
+  assert.deepEqual(refused,['overflow']);
+  assert.throws(()=>s.check({key:'ctrl+s'},{stamp:'b',epoch:1}),/edit/);
+});
+test('cancel, retired proposals, stale windows and old coordinates cannot post',async()=>{
+  for(const reason of ['abort','retired','focus','epoch','click','switch_app','expired']){
+    const {s,media,gate,controller,executed,run}=fixture();
+    s.enqueue('2',['click','switch_app'].includes(reason)?reason:'type',{});
+    if(reason==='abort')controller.abort();
+    if(reason==='retired')s.invalidate();
+    if(reason==='focus')media.frame={stamp:'a',epoch:1};
+    if(reason==='epoch')media.frame={stamp:'b',epoch:2};
+    if(reason==='expired')s.queue[0].at-=3000;
+    gate.resolve();await run;
+    assert.deepEqual(executed,['1'],reason);
+    assert.equal(s.queue.length,0);
+  }
+});
+test('no effect means no local finish and no save without a prior edit',()=>{
+  const s=new SerialActions({});
+  const f={stamp:'a',epoch:0};
+  s.record({action:'click'},f,f,false);
+  assert.throws(()=>s.check({action:'finish'},f),/Unverified/);
+  assert.throws(()=>s.check({action:'key',key:'ctrl+s'},f),/edit/);
+});
+test('the independent judge requires an exact effect after matched posts and observations',()=>{
+  const grade={exact:true,saved:true},request={type:'verification.requested'};
+  const done={type:'computer.done',stats:{errors:0,frames:100,accepted:100}};
+  const action=(id,name,args)=>[
+    {type:'tool_call',id,name,args},{type:'input.sent',id,name},{type:'input.observed',id,name}
+  ];
+  const writes=[...action('a','type',{}),...action('b','key',{key:'ctrl+s'})];
+  const all=[...writes,request,done];
+  assert.deepEqual(verify(all,grade),{requested:true,exact:true,verified:true,done:true});
+  assert.equal(verify(all,{...grade,exact:false}).done,false);
+  assert.equal(verify([...writes,done],grade).done,false);
+  assert.equal(verify([request,done],grade).done,false);
+  assert.equal(verify(all.filter(e=>e.id!=='a'),grade).done,false);
+  assert.equal(verify([...all,{type:'input.sent',id:'x',name:'type'}],grade).done,false);
+  assert.equal(verify([...action('a','click',{}),request,done],{exact:true,selected:[0],target:1}).done,false);
+});

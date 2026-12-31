@@ -12,6 +12,8 @@ async function main(){
   if(!directory||extra.length||!path.isAbsolute(launcher))throw Error('Use trial.cjs ABSOLUTE_LAUNCHER WAV FRESH_OUTPUT');
   const profile=process.env.FLAGDIVE_X11_PROFILE??'legacy';
   if(!['legacy','omni'].includes(profile))throw Error('Unknown X11 profile');
+  const clock=process.env.FLAGDIVE_X11_CLOCK??(profile==='omni'?'aligned':'original');
+  if(clock!=='original'&&!(profile==='omni'&&clock==='aligned'))throw Error('Unknown X11 clock');
   const wav=fs.readFileSync(audio);
   const out=path.resolve(directory);
   fs.mkdirSync(out,{mode:0o700});
@@ -27,7 +29,7 @@ async function main(){
   }
   note('trial',{model,backend:profile,profile:'linux-vision',hz:10,wav_sha256:createHash('sha256').update(wav).digest('hex')});
   try{
-    const outcome=await runPixels({manifest:'isolated',wav,note,signal:control.signal,x11:{executable:launcher,profile}});
+    const outcome=await runPixels({manifest:'isolated',wav,note,signal:control.signal,x11:{executable:launcher,profile,originalClock:clock==='original'}});
     // A terminal action and an accepted stream are never a task grade.
     console.log(JSON.stringify(outcome));
   }finally{clearInterval(watcher);fs.closeSync(log)}

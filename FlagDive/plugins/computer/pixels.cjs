@@ -117,7 +117,11 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   if(cuePCM&&(recover||interruption||!scoped?.commitDraft||!scoped.checkDraft||scoped.rank||scoped.direct||
       !Buffer.isBuffer(cuePCM)||!cuePCM.length||cuePCM.length>96000))throw Error('Invalid recorded cue');
   const cue=cuePCM&&new RecordedRecovery(cuePCM);
-  const pcm=wavPCM(wav);
+  const recording=wavPCM(wav);
+  const serialTools=omni&&require('./serial.cjs');
+  const lead=omni&&!x11.originalClock?serialTools.leadMs(recording.length):0;
+  const pcm=lead?Buffer.concat([Buffer.alloc(lead*32),recording]):recording;
+  if(omni)note('speech.timing',{prefix_ms:lead,recording_ms:recording.length/32});
   const lifetime=new AbortController(),active=AbortSignal.any([lifetime.signal,signal]);
   const group=scoped?'B+':observe?'B':'C';
   const memory=new ActionMemory(),replay=recover?new RecordedRecovery(pcm):null;
@@ -132,7 +136,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   const listener=(scoped?.checkDraft||scoped?.formatRepair)?new (require('../../intent.cjs').Listener)(
     event=>{if(event==='intent_unavailable')note('review.unavailable',{})},
     resolve(__dirname,'../../../.build/LocalSpeech'),(text,_,final)=>{if(final)spoken=text}):null;
-  let transport;
+  let transport,serial,visualChange=false,verification=false;
   function scopedEvent(type,data){
     if(type==='terminal.submit'&&scoped.terminal)transport.send('{"type":"rtc.terminal"}');
     note(type,data);
@@ -161,6 +165,8 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   function shown(f){shownFrame=f}
   function media(type,data){
     if(type==='capture'){
+      if(data.changed)visualChange=true;
+      if(!data.stamp||data.app==='Mask')serial?.invalidate();
       frame=data.stamp&&data.app!=='Mask'?{...data,captured:data.mono_ms}:undefined;
       guard.update(frame);
     }
@@ -169,11 +175,18 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   }
   return new Promise(resolveRun=>{
     const abort=()=>voice.close('stopped');
+    function refuse(id,name,reason){
+      note('input.rejected',{id,name,reason});
+      voice.respond(id,{posted:false,reason:'未执行。请检查最新画面后重新决定，勿重复已执行的操作。'});
+    }
+    if(omni)serial=new serialTools.SerialActions({signal:active,note,refuse,
+      snapshot:()=>aligned()?frame:null,execute:dispatch});
     const voice=new Realtime({omni,scope:plus?(scoped.terminal?'scoped-presentation':'scoped'):'pixels',hz:10,
       tools:tools.map(t=>({...t,parameters:{type:'object',properties:t.parameters.properties,required:t.parameters.required}})),
       transport:()=>transport=new RTCTransport({omni,binary:x11?.executable??binary,doc:manifest,image:linux?'--x11':'--pixels',note:media,shown}),
       emit(type,data){
         if(type==='unit.done')units++;
+        if(type==='wire'&&data.kind==='response.done'&&data.status==='cancelled')serial?.invalidate();
         if(type==='text'){
           lastSpeech=units;
           speakingResponse=data.response_id;
@@ -226,7 +239,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             video:linux?'X11':'SCStream',duration_ms:pcm.length/32})},finish(n){
           const pending=[...voice.calls.values()].some(pendingResult);
           const idle=units-last,deadline=replay?.started?recoveryLimit:55;
-          stop=done?'finished':plus?.written&&!pending?'readback':count>=12||early>=20?'limit':errors>=3?'rejections':n>=deadline?'deadline':null;
+          stop=verification?'verify':done?'finished':plus?.written&&!pending?'readback':count>=12||early>=20?'limit':errors>=3?'rejections':n>=deadline?'deadline':null;
           // Recorded opt-in arm. A reminder is not a user turn or a tool call.
           // Only a fresh, consumed receipt can arm it. The plugin rechecks
           // every editor/source pin before applying any proposed revision.
@@ -268,10 +281,27 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
           return !!stop&&!busy&&(!pending||n>=deadline+2);
         }}).catch(e=>voice.close(e.message));
       },
-      async onCall(id,name,args){
+      onCall(id,name,args){
+        if(!serial)return dispatch(id,name,args);
+        // A request heard during speech can never mature into an old write.
+        if(voice.samples<16000+pcm.length/2)return dispatch(id,name,args);
+        return serial.enqueue(id,name,args)?.catch(e=>voice.close(e.message));
+      },
+      onClose(stats){
+        listener?.close();signal.removeEventListener('abort',abort);lifetime.abort();
+        const finish=()=>{
+          const result={group,stats,stop,done,count,plannerRequests:0,...(omni?{verification:'pending'}:{})};
+          note('computer.done',result);
+          resolveRun(result);
+        };
+        if(busy)settled.promise.then(finish);
+        else finish();
+      }
+    });
+    async function dispatch(id,name,args,generation){
         awaitingWrite=undefined;
         const reply=r=>voice.respond(id,r);
-        if(active.aborted||voice.state!=='ready'||done||busy||count>=12||errors>=3||stop)
+        if(active.aborted||voice.state!=='ready'||done||verification||busy||count>=12||errors>=3||stop)
           return reply({ok:false,reason:'操作已暂停'});
         if(interruption?.holding){
           note('input.rejected',{id,name,reason:'Revision in progress'});
@@ -304,7 +334,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             return reply({ok:false,posted:false,reason:'文件未打开，正文未读取。请听完指令，若需要正文再重新调用 open_text。'});
           return reply({posted:false,reason:'正在听指令，结束后再调用。'});
         }
-        if([...voice.calls].some(([other,state])=>other!==id&&pendingResult(state))){
+        if(!serial&&[...voice.calls].some(([other,state])=>other!==id&&pendingResult(state))){
           note('input.rejected',{id,name,reason:'Prior receipt pending'});
           return reply({posted:false,reason:'上次操作尚未确认，请等待回执。'});
         }
@@ -343,8 +373,16 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
           const result=await runtime.dispatch({id,name,args,model,signal:active,execute:async data=>{
             if(!prior||!aligned()||prior.stamp!==frame.stamp||prior.epoch!==frame.epoch)
               throw Error('Stale observation');
-            if(name==='finish'){done=true;return {ok:true}}
+            if(serial&&generation!==serial.generation)throw Error('Retired action');
+            if(name==='finish'){
+              if(!serial){done=true;return {ok:true}}
+              serial.check({action:name},frame);
+              verification=true;
+              note('verification.requested',{id});
+              return {verification:'pending'};
+            }
             const command=linux?linux.command(name,data):lowLevel(name,data);
+            serial?.check(command,prior);
             guard.check(name,prior.stamp);
             memory.check(command,prior.stamp);
             const switching=command.action==='key'&&['cmd+tab','cmd+tab+tab','cmd+backtick','alt+tab'].includes(command.key);
@@ -359,6 +397,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             }
             note('input.submit',{id,name,frame_id:frame.id,serial:frame.serial,scope:frame.app,
               shown_id:shownFrame.id,shown_age_ms:Math.round(performance.now()-shownFrame.captured)});
+            visualChange=false;
             submitted=true;
             await post(manifest,{...command,stamp:prior.stamp,...(linux?{seen:shownFrame.serial}:{})},active,x11?.executable);
             active.throwIfAborted();
@@ -379,12 +418,15 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             checkpoint={stamp,epoch};
             const hint=memory.record(name,command,prior.stamp,stamp,elements,data.note);
             note('memory.update',{changed:prior.stamp!==stamp,warning:!!hint,edited:memory.edited});
+            if(serial&&generation===serial.generation)
+              serial.record(command,prior,frame,visualChange);
             if(linux)return linux.receipt(name,prior.stamp!==stamp);
             return feedback(name,prior.stamp!==stamp,elements,undefined,memory.snapshot(stamp),hint);
           }});
           last=Math.max(last,units);errors=0;reply(result);
         }catch(e){
           errors++;
+          serial?.invalidate();
           note('input.rejected',{id,name,reason:e.message});
           if(active.aborted)return;
           if(plus)return voice.close('Unverified scoped action');
@@ -393,6 +435,12 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             if(name==='type')guard.denied.add(prior.stamp);
           }
           last=Math.max(last,units);
+          if(serial&&e.message==='Input denied before posting')
+            return reply({posted:false,reason:'未执行。当前焦点或权限不允许此操作。请先看画面确认目标窗口，切换焦点后再试。'});
+          if(serial&&e.message==='Unverified finish')
+            return reply({posted:false,reason:'还没有观察到操作生效。请重新检查画面，继续未完成的任务。'});
+          if(serial&&e.message==='No preceding edit')
+            return reply({posted:false,reason:'未保存。当前窗口没有已执行的编辑，请先检查输入是否成功。'});
           if(linux)return reply(linux.receipt(name,false,true));
           const reason=['Repeated selection','Repeated route'].includes(e.message)?
             '重复操作被拦截，请重新观察，换用不同操作或位置。':
@@ -401,20 +449,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             : '本次操作未执行。请查看最新画面，更换操作。');
           reply(feedback(name,undefined,undefined,reason,memory.snapshot(frame?.stamp)));
         }finally{busy=false;settled.resolve()}
-      },
-      onClose(stats){
-        listener?.close();signal.removeEventListener('abort',abort);lifetime.abort();
-        // Abort first, then let any native callback retire before the judge
-        // inspects the draft or the cleanup releases its window grants.
-        const finish=()=>{
-          const result={group,stats,stop,done,count,plannerRequests:0};
-          note('computer.done',result);
-          resolveRun(result);
-        };
-        if(busy)settled.promise.then(finish);
-        else finish();
-      }
-    });
+    }
     signal.throwIfAborted();
     signal.addEventListener('abort',abort,{once:true});
     voice.connect();

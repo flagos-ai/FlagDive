@@ -7,7 +7,7 @@ const {Realtime}=require('../FlagDive/solo/realtime.cjs');
 const rtc=require('../FlagDive/rtc/transport.cjs');
 const audio=require('../FlagDive/solo/presentation.cjs');
 
-async function setup(t,err,output,observe){
+async function setup(t,err,output,observe,x11){
   const replies=[],commands=[],log=[],start=Promise.withResolvers();
   let frame;
   t.mock.method(rtc,'RTCTransport',function(options){
@@ -36,7 +36,7 @@ async function setup(t,err,output,observe){
   const {runPixels}=require(path);
   const abort=new AbortController();
   t.after(()=>{delete require.cache[path];abort.abort()});
-  const result=runPixels({manifest:'mock',signal:abort.signal,observe,note:type=>log.push(type)});
+  const result=runPixels({manifest:'mock',signal:abort.signal,observe,x11,note:type=>log.push(type)});
   const voice=await Promise.race([start.promise,result]);
   const call=(id,name,args={})=>{
     frame({id,app:'example',stamp:'scope',captured:performance.now()});
@@ -240,4 +240,32 @@ test('a result waiting for server consumption refuses rather than queues another
   f.voice.calls.set('old','applied');
   await f.call('done','finish');
   assert.deepEqual(f.replies.map(e=>e.id),['new','done']);
+});
+
+test('Omni serializes burst calls through Pi and never grades its own finish',async t=>{
+  let now=0,f;
+  t.mock.method(performance,'now',()=>now);
+  t.mock.method(require('node:timers/promises'),'setTimeout',async ms=>{
+    now+=ms;
+    f.frame({stamp:'editor',epoch:1,app:'X11',captured:now,changed:true});
+  });
+  f=await setup(t,null,'{}',undefined,{executable:'/mock',profile:'omni'});
+  f.voice.samples=32000;
+  await f.call('early','type',{text:'premature'});
+  assert.equal(f.commands.length,0);
+  f.voice.samples=40000;
+  f.frame({stamp:'source',epoch:1,app:'X11',captured:now});
+  const pending=f.voice.onCall('activate','click',{point:'300,300'});
+  f.voice.onCall('edit','type',{text:'example'});
+  f.voice.onCall('save','key',{key:'ctrl+s'});
+  f.voice.onCall('verify','finish',{});
+  await pending;
+  assert.deepEqual(f.commands.map(c=>c.action),['click','type','key']);
+  assert.deepEqual(f.commands.map(c=>c.stamp),['source','editor','editor']);
+  assert.deepEqual(f.replies.map(x=>x.id),['early','activate','edit','save','verify']);
+  assert.deepEqual(f.replies.at(-1).r,{verification:'pending'});
+  assert.equal(f.log.filter(t=>t==='pi.dispatch').length,4);
+  assert.equal(f.log.filter(t=>t==='input.resumed').length,3);
+  f.voice.close();
+  assert.equal((await f.result).done,false);
 });
