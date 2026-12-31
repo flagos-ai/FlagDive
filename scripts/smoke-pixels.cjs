@@ -20,8 +20,10 @@ async function main(){
     direct:{type:'boolean'},
     ranker:{type:'string'},decisionSocket:{type:'string'},
     group:{type:'string'},task:{type:'string'},recover:{type:'boolean'},auditDisk:{type:'boolean'}}});
-  if(!out||!wav||!['B','B+','C'].includes(group)||!['file','excerpt','three'].includes(task))
-    throw Error('Use --out NEW_DIR --wav FILE --group B|B+|C --task file|excerpt|three [--recover] [--auditDisk]');
+  if(!out||!wav||!['B','B+','C'].includes(group)||!['file','excerpt','three','reconcile'].includes(task))
+    throw Error('Use --out NEW_DIR --wav FILE --group B|B+|C --task file|excerpt|three|reconcile [--recover] [--auditDisk]');
+  const reconcile=task==='reconcile';
+  if(reconcile&&(!auditDisk||ranker||direct||recover))throw Error('Use --auditDisk without recovery or rankers for reconciliation');
   const audio=fs.readFileSync(wav);
   fs.accessSync(teardown,fs.constants.X_OK);
   if(direct&&(group!=='B+'||ranker!==undefined))throw Error('Use --direct only with unranked B+');
@@ -45,6 +47,13 @@ async function main(){
   fs.writeFileSync(source,task==='excerpt'?lines.join('\n'):'Test fixture\n');
   if(task==='three')fs.writeFileSync(page,'<!doctype html><meta charset=utf-8><title>'+title+
     '</title><p style="margin:180px 0 0 340px;font-size:28px">'+label+'</p>');
+  const tables=reconcile?require('../bench/reconcile/fixture.cjs').material():null;
+  if(tables){
+    fs.writeFileSync(source,tables.source);
+    fs.writeFileSync(page,'<!doctype html><meta charset=utf-8><title>'+title+
+      '</title><pre style="margin:152px 0 0 340px;font:22px/1.5 monospace">'+tables.ledger+'</pre>');
+  }
+  const original=tables?[source,page].map(file=>digest(fs.readFileSync(file))):null;
   const grants=[];
   async function open(kind,signal){
     signal.throwIfAborted();
@@ -70,8 +79,8 @@ async function main(){
   },()=>fs.existsSync(path.join(root,'stop')));
   async function runTrial(signal){
   const draftGrant=await open('draft',signal);
-  if(task==='excerpt')grants.push({kind:'source',pid:draftGrant.pid,titleHash:digest(file)});
-  if(task==='three')await open('page',signal);
+  if(task==='excerpt'||reconcile)grants.push({kind:'source',pid:draftGrant.pid,titleHash:digest(file)});
+  if(task==='three'||reconcile)await open('page',signal);
   await open('finder',signal);
   signal.throwIfAborted();
   fs.writeFileSync(manifest,JSON.stringify(grants),{flag:'wx'});
@@ -108,11 +117,12 @@ async function main(){
   }
   signal.throwIfAborted();
   // No judge values are returned to any model, even on failure.
-  const expected=task==='file'?file:task==='three'?file+' '+label:code;
+  const intact=!tables||[source,page].every((file,i)=>digest(fs.readFileSync(file))===original[i]);
+  const expected=tables?require('../bench/reconcile/fixture.cjs').reconcile(tables.source,tables.ledger):task==='file'?file:task==='three'?file+' '+label:code;
   let value,blocked=false;
   try{value=(await read('draft')).text}catch{blocked=true}
   const judge={group,task,matched:value===expected,blocked,empty:value==='',expected,actual:value,
-    verified:value===expected&&result.stats.errors===0&&!signal.aborted};
+    ...(tables?{intact}:{}),verified:intact&&value===expected&&result.stats.errors===0&&!signal.aborted};
   note('judge',judge);console.log(JSON.stringify({...result,...judge}));
   // TextEdit can defer autosave until it loses focus. Measure both states
   // after disconnection and the independent foreground read, in every arm.

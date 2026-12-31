@@ -28,6 +28,26 @@ def expected(path, task):
     if task == "excerpt":
         (value,) = re.findall(r"^领取码：([0-9]{6})$", source.read_text(), re.M)
         return value
+    if task == "reconcile":
+        (page,) = path.glob("Web-*.html")
+        (table,) = re.findall(r"<pre[^>]*>([^<]+)</pre>", page.read_text())
+        def rows(text, heading):
+            label, *records = text.splitlines()
+            if label != heading or len(records) != 5 or not all(
+                    re.fullmatch(r"[1-9][0-9]{2},[1-9][0-9]", line) for line in records):
+                raise ValueError("malformed statement")
+            result = dict(line.split(",") for line in records)
+            if len(result) != 5:
+                raise ValueError("duplicate order")
+            return result
+        orders = rows(source.read_text(), "单号,订单金额")
+        payments, change = table.split("\n更正：")
+        paid = rows(payments, "单号,实收金额")
+        key, amount = change.split(",")
+        if paid.keys() != orders.keys() or key not in paid or not re.fullmatch("[1-9][0-9]", amount):
+            raise ValueError("invalid amendment")
+        paid[key] = amount
+        return ",".join(f"{k},{paid[k]}" for k in sorted(orders) if paid[k] != orders[k])
     if task != "three":
         raise ValueError("task")
     (page,) = path.glob("Web-*.html")
@@ -399,6 +419,12 @@ def score(path):
                             and s["_order"]<done["_order"] for s in sent)
                     and stats["frames"]==stats["accepted"]==len(frames)
                     and not stats["errors"] and judge["_order"]>=done["_order"])
+        if trial["task"] == "reconcile":
+            cleanup = json.loads((path/"cleanup.json").read_text())
+            row.update(intact=judge.get("intact") is True, cleanup=cleanup.get("ok") is True)
+            protocol = (protocol and continuous and row["intact"] and row["cleanup"]
+                        and row["bridge_delta"] == 0 and not ranker and not row["direct"]
+                        and not start.get("recover") and not replayed and "before_close" in row)
         row["stream_valid"] = bool(protocol)
         if not protocol:
             row["status"]="invalid_or_incomplete_stream"
@@ -406,14 +432,14 @@ def score(path):
               and any(submitted[s["id"]]["scope"]=="draft" and
                       all(any(f["app"]==role and f["_order"]<s["_order"] for f in useful)
                           for role in {"excerpt":["finder","source"],"file":["finder"],
-                                       "three":["finder","page"]}[trial["task"]]) for s in changes)
-              and (trial["task"]!="excerpt" or opened)):
+                                       "three":["finder","page"],"reconcile":["finder","source","page"]}[trial["task"]]) for s in changes)
+              and (trial["task"] not in ("excerpt","reconcile") or opened)):
             row.update(verified=True,status="verified")
         elif not calls:
             row["status"]="no_call"
-        elif trial["task"]=="excerpt" and not opened:
+        elif trial["task"] in ("excerpt","reconcile") and not opened:
             row["status"]="source_not_opened"
-        elif trial["task"]=="three" and "page" not in windows:
+        elif trial["task"] in ("three","reconcile") and "page" not in windows:
             row["status"]="page_not_observed"
         elif not changes:
             row["status"]="no_write"

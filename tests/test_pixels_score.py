@@ -42,6 +42,19 @@ class PixelScoreTests(unittest.TestCase):
         (self.root/"events.jsonl").write_text("\n".join(map(json.dumps,self.events)))
         return module["score"](self.root)
 
+    def test_reconcile_rebuilds_answer_from_both_files(self):
+        source = self.root/"Inputs-new/Sample-1947.txt"
+        source.write_text("单号,订单金额\n340,91\n581,88\n309,67\n773,49\n110,35")
+        page = self.root/"Web-new.html"
+        base = "<pre>单号,实收金额\n110,35\n773,87\n581,88\n340,40\n309,67\n更正："
+        page.write_text(base+"340,91</pre>")
+        self.assertEqual(module["expected"](self.root, "reconcile"), "773,87")
+        page.write_text(base+"110,19</pre>")
+        self.assertEqual(module["expected"](self.root, "reconcile"), "110,19,340,40,773,87")
+        page.write_text(base+"911,93</pre>")
+        with self.assertRaises(ValueError):
+            module["expected"](self.root, "reconcile")
+
     def test_bad_decision_time_cannot_receive_ranker_credit(self):
         for e in self.events:
             if "group" in e:

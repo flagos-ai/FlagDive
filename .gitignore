@@ -45,3 +45,8 @@ __pycache__/
 /bench/fixtures/*
 !/bench/fixtures/Bench.txt
 !/bench/fixtures/spoken.json
+!/bench/reconcile/
+/bench/reconcile/*
+!/bench/reconcile/*.cjs
+!/bench/reconcile/*.md
+!/bench/reconcile/*.csv
