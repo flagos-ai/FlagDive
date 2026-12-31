@@ -117,6 +117,9 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped}
     shownFrame.epoch===frame.epoch&&performance.now()-shownFrame.captured<500;
   const plus=scoped&&await require('./scoped.cjs').createScoped({...scoped,note,signal:active,
     sample:()=>aligned()?{frame,shown:shownFrame}:undefined});
+  // Hold only the negative receipt. Never keep an action or its arguments.
+  const continuation=!!(plus&&!scoped.rank&&!scoped.direct);
+  let deferred;
   const tools=plus?.tools??declarations();
   const runtime=plus?null:createRuntime({plugins:[{id:'computer',tools:()=>tools}],note});
   async function visible(snapshot,id){
@@ -155,6 +158,15 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped}
             if(end){
               if(aligned())checkpoint={stamp:frame.stamp,epoch:frame.epoch};
               note('speech.end',{});
+              if(deferred){
+                const {id,stamp,epoch}=deferred;
+                deferred=undefined;
+                if(active.aborted||voice.state!=='ready')return;
+                if(!aligned()||stamp!==frame.stamp||epoch!==frame.epoch)
+                  return voice.close('Scope changed during speech');
+                note('scoped.resume',{id});
+                voice.respond(id,{ok:false,posted:false,reason:'刚才未执行。语音已结束，请按完整指令立即重新调用工具，不要复述。'});
+              }
             }
           },
           onSilence(buf){
@@ -191,6 +203,13 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped}
         if((listening&&!readOnly)||replay?.playing){
           early++;
           note('input.rejected',{id,name,reason:'Speaking'});
+          if(continuation&&listening&&!deferred&&voice.samples>=16000&&aligned()&&
+              16000+pcm.length/2-voice.samples<=8*16000&&
+              ![...voice.calls].some(([other,state])=>other!==id&&state!=='applied')){
+            deferred={id,stamp:frame.stamp,epoch:frame.epoch};
+            note('scoped.defer',{id});
+            return;
+          }
           return reply({posted:false,reason:'正在听指令，结束后再调用。'});
         }
         if([...voice.calls].some(([other,state])=>other!==id&&state!=='applied')){

@@ -82,6 +82,31 @@ def recovery_order(types, start):
                    for e in types["input.submit"]+types["input.sent"])
 
 
+def deferred_order(types):
+    """A held refusal can only resume as a negative receipt for the same ID."""
+    held, resumed = types["scoped.defer"], types["scoped.resume"]
+    if not held and not resumed:
+        return True
+    if len(held)!=1 or len(resumed)!=1 or len(types["speech.end"])!=1:
+        return False
+    key = held[0].get("id")
+    if not key or resumed[0].get("id")!=key:
+        return False
+    def linked(kind):
+        return [e for e in types[kind] if e.get("id")==key]
+    if any(linked(k) for k in ("pi.dispatch","input.submit","input.sent","input.observed",
+                               "scoped.focus.submit","scoped.focus.sent","scoped.focus.observed")):
+        return False
+    chain = [linked("tool_call"), linked("input.rejected"), held, types["speech.end"],
+             resumed, linked("tool_result"), linked("tool.applied")]
+    if any(len(group)!=1 for group in chain):
+        return False
+    reply = chain[5][0].get("result")
+    return (chain[1][0].get("reason")=="Speaking" and isinstance(reply,dict)
+            and reply.get("posted") is False and reply.get("ok") is False
+            and all(a[0]["_order"] < b[0]["_order"] for a,b in zip(chain,chain[1:])))
+
+
 def audit_notes(events, captures, submitted, actions):
     """Only a model note on a posted and observed switch may enter memory."""
     recent, posted = {}, set()
@@ -293,6 +318,9 @@ def score(path):
                         or ((lockstep or continuous) and not shown_before(e))))
         replayed = bool(types["recovery.start"])
         valid_recovery = recovery_order(types,start)
+        valid_deferred = deferred_order(types) and (not types["scoped.defer"] or
+                         (continuous and group=="B+" and ranker is None and not row["direct"]))
+        row.update(deferred=len(types["scoped.defer"]), deferred_valid=valid_deferred)
         recalled = sum(bool(e["result"].get("memory",{}).get("prior_visible_data")) for e in feedback)
         row.update(continuous=continuous, replayed=replayed, recovery_ordered=valid_recovery,
                    memory_returns=recalled, memory_updates=len(types["memory.update"]),
@@ -353,7 +381,7 @@ def score(path):
                     and decisions_ok and (group!="B+" or (continuous and scoped_ok))
                     and (group!="C" or (not types["ax.observe"] and not ax_returns and not recalled and
                                         all(c["name"]!="observe" for c in calls)))
-                    and notes_ok and valid_recovery and (not continuous or (not lockstep and aligned and
+                    and notes_ok and valid_deferred and valid_recovery and (not continuous or (not lockstep and aligned and
                         len(types["speech.end"])==1 and not types["fc.boundary"] and not stale))
                     and (not lockstep or (ordered and aligned and len(types["speech.end"])==1))
                     and (not wire or aligned) and not row["server_errors"] and not row["local_argument_errors"]
@@ -422,6 +450,8 @@ def summarize(rows):
                  first_pass=sum(bool(r.get("completed") and not r.get("replayed")) for r in samples),
                  replayed=sum(bool(r.get("replayed")) for r in samples),
                  recovered=sum(bool(r.get("completed") and r.get("replayed")) for r in samples),
+                 first_pass_final_file=sum(bool(r.get("final_file_verified") and not r.get("replayed")) for r in samples),
+                 recovered_final_file=sum(bool(r.get("final_file_verified") and r.get("replayed")) for r in samples),
                  opened=sum(bool(r.get("opened")) for r in samples),
                  page=sum(bool(r.get("page")) for r in samples),
                  calls=sum(r.get("calls",0) for r in samples),
