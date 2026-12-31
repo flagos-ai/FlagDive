@@ -34,6 +34,10 @@ In unranked B+, the host now adds a read-only comparison to a receipt when two c
 
 A single authorized file adds a reminder to call a tool before narrating an action. The speech gate is unchanged. During speech only a read of the active grant is eligible. An attempted open or write is rejected, never queued. Track those refusals even when a fresh call succeeds without replay.
 
+### Single-destination control
+
+Add `--boundWrite` to the B+ command to test a shorter tool schema when the host grants exactly one pinned blank editor. This mode is opt-in and incompatible with replay, ranking, the direct profile and the presentation plugin. The model sees the destination in the tool declaration and must issue a formal call with a single text argument. The client attaches the granted alias before Pi validation. A caller cannot override the destination. The scorer checks the pre-input binding against the submitted scope, acknowledged editor and original model-supplied text. Compare this arm separately from explicit target selection.
+
 ### Optional recovery arm
 
 For a separate B+ arm add `--recover` to the paired command. The primary reconciliation profile still disables replay. The scorer separates the assigned arms even when no replay happens. A stalled session can receive the original PCM once after more than 12 idle media units, with no pending tool receipt, no dispatched write and the same authorized foreground. The window is checked throughout replay. A changed target aborts the session. The ordinary 55-unit deadline can extend to at most 90 units only if recovery starts. No tool arguments are replayed. The model must issue a new call. Never parse an assistant message as a tool request.

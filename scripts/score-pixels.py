@@ -173,6 +173,14 @@ def audit_notes(events, captures, submitted, actions):
 
 def scoped_evidence(types, actions, confirmed, shown_before):
     """Correlate the explicit model target, native action and consumed view."""
+    bindings = types["scoped.binding"]
+    trials = types["trial"]
+    bound = len(trials)==1 and trials[0].get("boundWrite") is True
+    if len(bindings)!=int(bound):
+        return False
+    if bound and (bindings[0].get("target")!="textedit" or bindings[0].get("scope")!="draft"
+                  or len(types["input"])!=1 or not trials[0]["_order"]<bindings[0]["_order"]<types["input"][0]["_order"]):
+        return False
     offers = types["scoped.receipt"]
     receipts = {e["id"]:e for e in types["tool_result"]}
     acks = {e["id"]:e for e in types["scoped.ack"]}
@@ -194,7 +202,12 @@ def scoped_evidence(types, actions, confirmed, shown_before):
         if actions[k]["name"]=="type":
             args = actions[k]["args"]
             result = receipts[k]["result"]
-            if (args["target"]!=result["target"] or result["status"]!="verified" or
+            if bound and (set(args)!={"text"} or not any(
+                    s["id"]==k and s["scope"]=="draft" and s["_order"]<e["_order"]
+                    for s in types["input.submit"])):
+                return False
+            target = bindings[0]["target"] if bound else args.get("target")
+            if (target!=result["target"] or result["status"]!="verified" or
                     not any(x["editable"] and x["text"]==args["text"] for x in result["elements"])):
                 return False
     focus = types["scoped.focus.submit"]
@@ -314,6 +327,7 @@ def score(path):
         ranker = trial.get("ranker")
         row["direct"] = trial.get("direct", False)
         row["recovery_arm"] = trial.get("recoveryArm")
+        row["bound_write"] = trial.get("boundWrite") is True
         requests, results, misses = (types["decision."+k] for k in ("start", "result", "unavailable"))
         responses = sorted(results+misses, key=lambda e: e["_order"])
         def valid_time(value):
@@ -522,6 +536,8 @@ def score(path):
                             and s["_order"]<done["_order"] for s in sent)
                     and stats["frames"]==stats["accepted"]==len(frames)
                     and not stats["errors"] and judge["_order"]>=done["_order"])
+        if row["bound_write"]:
+            protocol = protocol and group=="B+" and not ranker and not row["direct"] and not start.get("recover") and trial["task"]!="report"
         if trial["task"] in ("reconcile","report"):
             cleanup = json.loads((path/"cleanup.json").read_text())
             row.update(intact=judge.get("intact") is True, cleanup=cleanup.get("ok") is True)
@@ -578,8 +594,8 @@ def score(path):
 def summarize(rows):
     groups=defaultdict(list)
     for row in rows:
-        groups[(row["group"],row.get("ranker"),row.get("direct",False),row["task"],row.get("wav"),row.get("build"),row.get("revision"),row.get("recovery_arm"))].append(row)
-    return [dict(group=group, ranker=ranker, direct=direct, task=task, wav=wav, build=build, revision=revision, recovery_arm=recovery_arm, n=len(samples),
+        groups[(row["group"],row.get("ranker"),row.get("direct",False),row["task"],row.get("wav"),row.get("build"),row.get("revision"),row.get("recovery_arm"),row.get("bound_write",False))].append(row)
+    return [dict(group=group, ranker=ranker, direct=direct, task=task, wav=wav, build=build, revision=revision, recovery_arm=recovery_arm, bound_write=bound_write, n=len(samples),
                  decisions=sum(r.get("decisions",0) for r in samples),
                  decision_errors=sum(r.get("decision_errors",0) for r in samples),
                  trials_with_decision=sum(bool(r.get("decisions")) for r in samples),
@@ -608,7 +624,7 @@ def summarize(rows):
                  ax_returns=sum(r.get("ax_returns",0) for r in samples),
                  bridge_delta=sum(r["bridge_delta"] for r in samples)
                  if all(r.get("bridge_delta") is not None for r in samples) else None)
-            for (group,ranker,direct,task,wav,build,revision,recovery_arm), samples in groups.items()]
+            for (group,ranker,direct,task,wav,build,revision,recovery_arm,bound_write), samples in groups.items()]
 
 
 if __name__=="__main__":

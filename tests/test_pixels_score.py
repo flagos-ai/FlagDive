@@ -342,6 +342,39 @@ class PixelScoreTests(unittest.TestCase):
         events["scoped.ack"][0]["version"]=2
         self.assertFalse(valid())
 
+    def test_single_target_write_needs_prior_binding_original_argument_and_destination(self):
+        from collections import defaultdict
+        events = defaultdict(list,{
+            "trial":[dict(boundWrite=True,_order=0)],
+            "scoped.binding":[dict(target="textedit",scope="draft",_order=1)],
+            "input":[dict(_order=2)],
+            "input.submit":[dict(id="t",scope="draft",_order=3)],
+            "input.sent":[dict(id="t",_order=4)],
+            "tool_result":[dict(id="t",result=dict(target="textedit",status="verified",
+                elements=[dict(editable=True,text="from call")]),_order=5)]
+        })
+        call={"t":dict(name="type",args={"text":"from call"})}
+        def valid():
+            return module["scoped_evidence"](events,call,lambda e: True,lambda e: True)
+        self.assertTrue(valid())
+        events["input.submit"][0]["scope"]="page"
+        self.assertFalse(valid())
+        events["input.submit"][0]["scope"]="draft"
+        events["scoped.binding"][0]["_order"]=3
+        self.assertFalse(valid())
+        events["scoped.binding"][0]["_order"]=1
+        call["t"]["args"]["text"]="modified"
+        self.assertFalse(valid())
+        call["t"]["args"]={"text":"from call","target":"textedit"}
+        self.assertFalse(valid())
+        events["scoped.binding"].clear()
+        self.assertFalse(valid())
+
+    def test_binding_is_a_separate_comparison_arm(self):
+        base=dict(group="B+",task="reconcile",verified=False,status="no_write")
+        arms=module["summarize"]([base,dict(base,bound_write=True)])
+        self.assertEqual({row["bound_write"] for row in arms},{True,False})
+
     def test_notes_must_come_from_a_model_switch_and_a_real_transition(self):
         events = [
             dict(type="input.sent", id="a"),

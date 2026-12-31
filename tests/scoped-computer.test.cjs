@@ -28,7 +28,7 @@ test('feedback retirement requires a matching call ID',()=>{
   assert.equal(f.seen,3);
 });
 
-async function fixture(t,rank,terminal,observations){
+async function fixture(t,rank,terminal,observations,boundWrite=false){
   let now=0,serial=0;
   const state={value:'',app:'web',events:[],log:[]};
   t.mock.method(performance,'now',()=>now);
@@ -43,7 +43,7 @@ async function fixture(t,rank,terminal,observations){
     web:{scope:'web',app:'browser',path:'/lab/page',pin:{pid:2,number:12}},
     editor:{scope:'editor',app:'edit',path:'/lab/new',pin:{pid:3,number:13},initial:'',write:true}
   };
-  const plus=await createScoped({root:'/lab',targets,signal:ac.signal,rank,terminal,note:(k,e)=>state.events.push({k,...e}),
+  const plus=await createScoped({root:'/lab',targets,signal:ac.signal,rank,terminal,boundWrite,note:(k,e)=>state.events.push({k,...e}),
     sample(){
       const app=state.drift?'wrong':state.app;
       const frame={id:now,app,stamp:app,epoch:1,captured:now};
@@ -242,4 +242,26 @@ test('unranked observation and confirmed write expose distinct task states',asyn
   assert.equal(typed.pending,undefined);
   assert.equal(typed.status,'verified');
   assert.equal(state.log.filter(a=>a==='type').length,1);
+});
+
+test('binding can omit the single pinned blank destination but never supplies the body',async t=>{
+  const {state,plus}=await fixture(t,null,null,null,true);
+  const tool=plus.tools.find(e=>e.name==='type');
+  assert.deepEqual(tool.parameters.required,['text']);
+  assert.deepEqual(Object.keys(tool.parameters.properties),['text']);
+  assert.match(tool.description,/editor/);
+  assert.equal((await state.call('type',{target:'web',text:'wrong'})).posted,false);
+  assert.equal((await state.call('type',{})).posted,false);
+  assert.equal(state.log.length,0);
+  const receipt=await state.call('type',{text:'By model'});
+  assert.equal(receipt.target,'editor');
+  assert.equal(state.value,'By model');
+  assert.equal(state.log.filter(k=>k==='type').length,1);
+});
+
+test('binding fails closed on missing pins, nonempty or multiple editors',async()=>{
+  const valid={write:true,pin:{pid:1,number:1},initial:''};
+  for(const targets of [{},{a:valid,b:valid},{a:{...valid,pin:null}},{a:{...valid,initial:'old'}}]){
+    await assert.rejects(createScoped({targets,boundWrite:true,session:{}}),/one pinned blank/);
+  }
 });
