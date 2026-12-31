@@ -190,3 +190,40 @@ Times condition on reaching the event. The reminder was sent in tail74 and tail5
 
 - negative83–87 at 94b6c7b all made a fresh proposal. Four of five passed after a second refusal. The fifth stopped after the second ACK despite a complete reminder. The four successful replacement calls arrived 2.927–3.032 s after the initial mismatch ACK.
 - negative91–95 used the 1b60487 computer path. Four of five triggered both defects. All four made a fresh proposal, received local delimiter assistance, passed readback at 1.524–1.622 s and saved once. negative91 used escaped row breaks on the initial proposal, so the injector skipped it. That file was exact after formatting but contributes no repair success. This addresses a redundant rejection when the cells are already complete. It cannot infer missing values or force an absent model decision.
+
+## Multi-output reports and inventory decisions
+
+[Per-attempt evidence](../bench/reconcile/workflows.csv) and [reproduction commands](../bench/reconcile/README.md). Local synthetic macOS tasks inspired by multi-output and interruptible computer-use benchmarks. There are no official VM scores here. All trials use Mandarin PCM injection, no transcript in the prompt, MiniCPM-o 5.5, scoped SCStream video over WebRTC at a 10 Hz target, AX observations and Pi. Neither a separate decision service nor M4 took part. This measures an assisted workflow. The first window is Finder. Inputs are local, generated independently of the controller. Each trial gets a fresh folder and a fresh document. No voice replay or retry of the same session.
+
+The model requests the TextEdit change. The host saves only a matching echo of its proposal, including a semantically wrong one. The independent judge reconstructs the result from the source fixtures, checks exact bytes before cleanup and grades the stream. A successful save alone is insufficient. In particular, `speech_to_save_ms` is the first speech end to the draft save, even for a wrong value. A revision trial can have an initial proposal blocked during speech. `first_proposal_exact` compares the very first proposed text to the final target, including blocked calls.
+
+### Report and mid-task change
+
+An observed Safari table contains two approved and four pending orders in random order. Write approved IDs and amounts in source order, then create a one-slide report with the same values. In the change condition, inject a second recording only after the Safari receipt. It changes the filter to pending. Writes are rejected through the new utterance and a one-second guard. The model must make fresh calls to write and to export. This tests a change before the first edit, without undoing committed work. Normal and interrupted trials alternate, with independent random rows.
+
+Keynote is an explicit native plugin. The model supplies the title and body. The local tool pins the AX document, PID and SCWindow, reads the page back, saves, exports, reopens and closes the original. The offline scorer rechecks editable PPTX shapes against the input. Keynote itself is masked on the remote track. The two reopen latencies count only completely verified reports. Both include native execution and verification. The first clock starts at the end of the original utterance, the other at the end of the revision.
+
+Earlier diagnostics p2–p4 had exact drafts and reached the export tool. Nested pixel capture failed before slide insertion in all three. They are retained separately. The new native guard (dd95dd5) uses local window metadata and page readback instead of a concurrent screenshot. Each failed blank was checked against its trial identity and unchanged state before closing. The cleanup field covers the scoped Finder, Safari and TextEdit fixtures. It does not prove a Keynote export.
+
+| Native guard | Task | Exact draft on disk | Full verified output | End of most recent speech to reopen on successes |
+| --- | --- | ---: | ---: | --- |
+| dd95dd5 | Report p5–p8 | 3/4 | 2/4 | 15.036 and 14.178 s |
+| dd95dd5 | Change u2–u4 | 3/3 | 2/3 | 15.209 and 14.044 s |
+| 18a030c | Report p9 | 1/1 | 0/1 | No export request |
+| 18a030c | Change u5–u6 | 2/2 | 2/2 | 15.122 and 15.378 s |
+
+The guard changed during the run. These are diagnostics split by build. The samples cannot establish a benefit from interruption. All five change trials delivered the second recording before the first write. No earlier proposal was posted. The scorer requires the saved draft, PPTX and reopened slide together.
+
+- p6 focused TextEdit first and stopped after the receipt. It never read Safari. p9 read Safari and saved the right numbers, then finished speaking without calling the export tool.
+- u4 failed in native inspection before the first insertion. The evidence does not identify the cause. p8 reached the window deadline. With the blank still open, the focused test window and an existing Keynote window had the same dimensions and x origins two points apart. The old three-point tolerance made both candidates eligible. The old binary returned ambiguous. The new metadata check found one exact match twice and rejected an unfocused document path. The check itself did not edit either document. Both failed test blanks were closed after ID, path, slide count, empty content and modified-state checks.
+- In the two subsequent change trials, the turn guard rejected a premature proposal and a later call completed the revised work. The corrected inspection path did not run in p9 because the model did not request it.
+
+### Two-source inventory
+
+Open the file in Finder, read four minimum quantities and compare them with six shuffled Safari inventory rows. Exclude frozen, unmatched and sufficiently stocked items. Compute shortages and write pairs in increasing ID order. For each index all three arms use byte-matched source contents, web table and voice. Only the host judge knows the answer. No controller computes a difference, chooses rows, orders the result or supplies output digits. The two assisted arms expose generic row alignment and can join complete numeric pairs under an explicit spoken comma constraint.
+
+- stock1–5 used ordinary observations and active save. Zero of five passed. One proposal had correct cells with line breaks and was rejected. Two saved drafts failed the independent check for order or inclusion. One trial never proposed a write. In stock3 the model emitted formal arguments after the session started draining. The acknowledged read was at 29.627 s and the late call at 47.548 s. This is a client timing failure. b335fef adds up to two additional inference units only for a recent active response under a stable read. There is no retry of a posted write.
+- row1–5 used both full observations and aligned rows. Zero of five passed. Four stopped after reading the two sources. One saved a frozen item. The duplicate representation adds context without evidence of a benefit here.
+- join1–5 used the compact receipt from bad339c on the 18a030c build. It includes each aligned cell once and both source orders. Five made a write and saved once. Three first proposals and files were exact, without formatting repair. Their speech-end to confirmed save times were 22.892, 7.932 and 17.921 s in trial order. The other two files both included a frozen item even though the receipt contained its status. One correct write on join3 followed an extended wait for an active response. Neither the prompt nor timing change in isolation has been shown to cause the gain.
+
+The compact arm received 1,860/1,860 frames at 9.996–10.001 Hz, including 109 masked frames. These are transport counters, not decision frequency. Across all 28 workflow rows, including the three earlier diagnostics, the bridge counter deltas, separate decision requests, stale and late desktop submissions were zero. All scoped fixture cleanups passed. Do not pool the different guard or receipt versions as one success rate. The high-level API, scoped desktops and synthetic inputs limit generalization to unfamiliar graphical applications.
