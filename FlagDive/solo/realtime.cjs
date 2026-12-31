@@ -115,8 +115,11 @@ class Realtime {
      }else this.onSpeech?.(e);
    }else if(t==='response.function_call_arguments.done'){
      const id=e.call_id;
-     ensure(this.state==='ready'&&id&&typeof id==='string'&&id.length<240&&!this.calls.has(id)&&
-       this.tools.some(x=>x.name===e.name),'invalid tool call');
+     if(this.transcript)this.emit('call.boundary',{phase:this.state,unit:this.units,declared:this.tools.some(x=>x.name===e.name),duplicate:this.calls.has(id)});
+     ensure(this.state==='ready','invalid tool call: tool call outside ready state: '+this.state);
+     ensure(id&&typeof id==='string'&&id.length<240,'invalid tool call: invalid call id');
+     ensure(!this.calls.has(id),'invalid tool call: duplicate call id');
+     ensure(this.tools.some(x=>x.name===e.name),'invalid tool call: undeclared tool');
      this.calls.set(id,'waiting');
      let args;
      try{if(typeof e.arguments==='string'&&e.arguments.length<=this.argumentLimit)args=JSON.parse(e.arguments)}catch{}

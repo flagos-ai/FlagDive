@@ -125,6 +125,7 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped,
   // Hold only the negative receipt. Never keep an action or its arguments.
   const continuation=!!(plus&&!scoped.rank&&!scoped.direct);
   let deferred,settled,missedRead=false,writeAttempted=false;
+  let speakingResponse,completedMessage=-1;
   // The original deadline still applies unless a replay actually starts.
   // Reserve at most one extra utterance plus post-speech processing time.
   const recoveryLimit=continuation&&recover?Math.min(90,55+Math.ceil(pcm.length/32000)+12):55;
@@ -155,7 +156,18 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped,
       transport:()=>new RTCTransport({binary,doc:manifest,image:'--pixels',note:media,shown}),
       emit(type,data){
         if(type==='unit.done')units++;
-        if(type==='text')lastSpeech=units;
+        if(type==='text'){
+          lastSpeech=units;
+          speakingResponse=data.response_id;
+        }
+        // A response can finish several slots after its last transcript delta.
+        // Only the latest speaker's message may buy time for a separate call.
+        if(type==='wire'&&data.kind==='response.done'&&speakingResponse&&
+            data.response_id===speakingResponse&&data.status==='completed'&&
+            data.output_types?.length===1&&data.output_types[0]==='message'){
+          completedMessage=units;
+          speakingResponse=undefined;
+        }
         if(type==='tool.applied'){
           last=Math.max(last,units);
           plus?.ack(data.id);
@@ -195,8 +207,9 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped,
           if(!stop&&!busy&&!pending&&!replay?.playing&&idle>12){
             // Narration can end just before a formal call. Wait for a quiet
             // interval before closing or replaying, without treating talk as progress.
-            if(continuation&&idle<18&&units-lastSpeech<5){
-              note('scoped.grace',{unit:units,idle,quiet:units-lastSpeech});
+            const handoff=lastSpeech>=last&&completedMessage>=lastSpeech&&units-completedMessage<4;
+            if(continuation&&((idle<18&&units-lastSpeech<5)||(idle<23&&handoff))){
+              note('scoped.grace',{unit:units,idle,quiet:units-lastSpeech,handoff});
               return false;
             }
             const stable=aligned()&&frame.stamp===checkpoint?.stamp&&frame.epoch===checkpoint.epoch;

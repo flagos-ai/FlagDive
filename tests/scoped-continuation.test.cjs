@@ -205,3 +205,28 @@ test('continuous narration cannot postpone inactivity forever',async t=>{
   assert.deepEqual(f.events.filter(e=>e.type==='recovery.start').map(e=>e.idle),[18]);
   assert.equal(f.actions.length,0);
 });
+
+test('a message ending at the 18-unit boundary leaves time for a distinct formal call',async t=>{
+  const f=await fixture(t);
+  f.end();
+  for(let i=0;i<27;i++)f.voice.emit('unit.done',{});
+  f.voice.emit('text',{response_id:'late',text:'working'});
+  for(let i=0;i<2;i++)f.voice.emit('unit.done',{});
+  f.voice.emit('wire',{kind:'response.done',status:'completed',response_id:'late',output_types:['message']});
+  assert.equal(f.stream.finish(30),false);
+  assert.ok(f.events.some(e=>e.type==='scoped.grace'&&e.handoff&&e.idle===18));
+  assert.equal(f.events.some(e=>e.type==='recovery.start'),false);
+  assert.deepEqual(f.actions,[]);
+  await f.call('late-formal');
+  assert.deepEqual(f.actions.map(a=>a.id),['late-formal']);
+});
+
+test('a concurrent old message cannot reserve a new action interval',async t=>{
+  const f=await fixture(t);
+  f.end();
+  for(let i=0;i<29;i++)f.voice.emit('unit.done',{});
+  f.voice.emit('text',{response_id:'latest',text:'speaking'});
+  f.voice.emit('wire',{kind:'response.done',status:'completed',response_id:'old',output_types:['message']});
+  f.stream.finish(30);
+  assert.ok(f.events.some(e=>e.type==='recovery.start'));
+});

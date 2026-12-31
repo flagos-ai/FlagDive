@@ -172,3 +172,20 @@ test('every split of a tool tag is quarantined without promoting a message to an
     }
   }
 });
+
+test('late calls fail closed with a separate cause from unknown tools or reused IDs',()=>{
+  const events=[];
+  const s=new Realtime({scope:'scoped',tools:[{name:'type'}],onCall:()=>assert.fail('blocked call'),
+    emit:(kind,data)=>events.push({kind,...data})});
+  const e={type:'response.function_call_arguments.done',call_id:'1',name:'type',arguments:'{"text":"private"}'};
+  s.state='draining';
+  assert.throws(()=>s.event(e),/outside ready state: draining/);
+  assert.equal(events.at(-1).phase,'draining');
+  assert.equal(events.at(-1).declared,true);
+  s.state='ready';
+  assert.throws(()=>s.event({...e,name:'unknown'}),/undeclared tool/);
+  assert.throws(()=>s.event({...e,call_id:''}),/invalid call id/);
+  s.calls.set('1','applied');
+  assert.throws(()=>s.event(e),/duplicate call id/);
+  assert.doesNotMatch(JSON.stringify(events),/private/);
+});
