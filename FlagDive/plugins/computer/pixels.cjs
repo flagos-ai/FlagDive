@@ -127,7 +127,12 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   const listener=scoped?.checkDraft?new (require('../../intent.cjs').Listener)(
     event=>{if(event==='intent_unavailable')note('review.unavailable',{})},
     resolve(__dirname,'../../../.build/LocalSpeech'),(text,_,final)=>{if(final)spoken=text}):null;
-  const plus=scoped&&await require('./scoped.cjs').createScoped({...scoped,note,signal:active,utterance:listener?()=>spoken:undefined,
+  let transport;
+  function scopedEvent(type,data){
+    if(type==='terminal.submit'&&scoped.terminal)transport.send('{"type":"rtc.terminal"}');
+    note(type,data);
+  }
+  const plus=scoped&&await require('./scoped.cjs').createScoped({...scoped,note:scopedEvent,signal:active,utterance:listener?()=>spoken:undefined,
     sample:()=>aligned()?{frame,shown:shownFrame}:undefined});
   // Hold only the negative receipt. Never keep an action or its arguments.
   const continuation=!!(plus&&!scoped.rank&&!scoped.direct);
@@ -160,7 +165,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
     const abort=()=>voice.close('stopped');
     const voice=new Realtime({scope:plus?(scoped.terminal?'scoped-presentation':'scoped'):'pixels',hz:10,
       tools:tools.map(t=>({...t,parameters:{type:'object',properties:t.parameters.properties,required:t.parameters.required}})),
-      transport:()=>new RTCTransport({binary,doc:manifest,image:'--pixels',note:media,shown}),
+      transport:()=>transport=new RTCTransport({binary,doc:manifest,image:'--pixels',note:media,shown}),
       emit(type,data){
         if(type==='unit.done')units++;
         if(type==='text'){

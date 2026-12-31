@@ -28,7 +28,7 @@ test('feedback retirement requires a matching call ID',()=>{
   assert.equal(f.seen,3);
 });
 
-async function fixture(t,rank,terminal,observations,boundWrite=false,utterance,save=false){
+async function fixture(t,rank,terminal,observations,boundWrite=false,utterance,save=false,formatRepair=false){
   let now=0,serial=0;
   const state={value:'',app:'web',events:[],log:[]};
   t.mock.method(performance,'now',()=>now);
@@ -43,7 +43,7 @@ async function fixture(t,rank,terminal,observations,boundWrite=false,utterance,s
     web:{scope:'web',app:'browser',path:'/lab/page',pin:{pid:2,number:12}},
     editor:{scope:'editor',app:save?'com.apple.TextEdit':'edit',save,path:'/lab/new',pin:{pid:3,number:13},initial:'',write:true}
   };
-  const plus=await createScoped({root:'/lab',targets,signal:ac.signal,rank,terminal,boundWrite,utterance,note:(k,e)=>state.events.push({k,...e}),
+  const plus=await createScoped({root:'/lab',targets,signal:ac.signal,rank,terminal,boundWrite,utterance,formatRepair,note:(k,e)=>state.events.push({k,...e}),
     sample(){
       const app=state.drift?'wrong':state.app;
       const frame={id:now,app,stamp:app,epoch:1,captured:now};
@@ -308,9 +308,9 @@ for(const drift of ['draft','source','focus','cancel'])test('no correction on '+
   assert.equal(state.log.filter(a=>a==='type').length,1);
 });
 
-async function saveFixture(t,transcript='不同的按ID升序写ID和Max用英文逗号'){
+async function saveFixture(t,transcript='不同的按ID升序写ID和Max用英文逗号',formatRepair=false){
   const data={web:'ID,Min\n7,66\n3,21',second:'ID,Max\n3,41\n7,32'};
-  const f=await fixture(t,null,null,data,true,()=>transcript,true);
+  const f=await fixture(t,null,null,data,true,()=>transcript,true,formatRepair);
   const {state,plus}=f;
   await state.call('focus',{target:'web'});plus.ack('1');
   const pair=await state.call('focus',{target:'second'});plus.ack('2');
@@ -381,5 +381,39 @@ test('an invalid repair keeps the draft and asks for the recognized separator wi
   assert.equal(state.log.includes('save'),false);
   assert.equal((await state.call('type',{text:'3,41,7,32'})).status,'verified');
   assert.equal(state.log.filter(a=>a==='type').length,2);
+  assert.equal(state.log.filter(a=>a==='save').length,1);
+});
+
+test('only fresh, value-preserving, checked pair spacing may be formatted',async t=>{
+  const {state,plus}=await saveFixture(t,undefined,true);
+  await state.call('type',{text:'3,41'});
+  plus.ack('3');
+  for(const text of ['3,41 7,99','7,32 3,41','3,41 7','3,41  7,32','3,41 7,32 7,32'])
+    assert.equal((await state.call('type',{text})).posted,false);
+  assert.equal(state.value,'3,41');
+  assert.ok(!state.log.includes('save'));
+  const proposal={text:'3,41 7,32'};
+  assert.equal((await state.call('type',proposal)).status,'verified');
+  assert.equal(proposal.text,'3,41 7,32');
+  assert.equal(state.value,'3,41,7,32');
+  assert.equal(state.events.filter(e=>e.k==='scoped.format').length,1);
+  assert.equal(state.log.filter(a=>a==='save').length,1);
+});
+
+test('a host save on exact echo is distinct from semantic review',async t=>{
+  const {state}=await fixture(t,null,null,null,false,undefined,true);
+  await state.call('type',{target:'editor',text:'unchanged proposal'});
+  assert.equal(state.value,'unchanged proposal');
+  assert.deepEqual(state.events.filter(e=>/^(scoped.echo|scoped.review|save\.)/.test(e.k)).map(e=>e.k),
+    ['scoped.echo','save.submit','save.confirmed']);
+});
+
+test('validated multi-line pairs only lose row breaks when the user specified commas',async t=>{
+  const {state}=await saveFixture(t,undefined,true);
+  assert.equal((await state.call('type',{text:'3,41\\n7,33'})).posted,false);
+  assert.equal(state.log.includes('type'),false);
+  await state.call('type',{text:'3,41\\n7,32'});
+  assert.equal(state.value,'3,41,7,32');
+  assert.equal(state.events.filter(e=>e.k==='scoped.format').length,1);
   assert.equal(state.log.filter(a=>a==='save').length,1);
 });

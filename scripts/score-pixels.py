@@ -29,6 +29,27 @@ def expected(path, task, revised=False):
     if task == "excerpt":
         (value,) = re.findall(r"^领取码：([0-9]{6})$", source.read_text(), re.M)
         return value
+    if task == "restock":
+        (page,) = path.glob("Web-*.html")
+        (table,) = re.findall(r"<pre[^>]*>([^<]+)</pre>", page.read_text())
+        header, *rows = table.splitlines()
+        label, *limits = source.read_text().splitlines()
+        if (header != "货号,库存,状态" or label != "货号,下限" or len(rows)!=6 or len(limits)!=4
+                or not all(re.fullmatch(r"[1-9]\d{2},[1-9]\d,(正常|冻结)", r) for r in rows)
+                or not all(re.fullmatch(r"[1-9]\d{2},[1-9]\d", r) for r in limits)):
+            raise ValueError("invalid inventory")
+        stock = {key:(int(count),state) for key,count,state in (r.split(",") for r in rows)}
+        if len(stock)!=6 or len({line[:3] for line in limits})!=4:
+            raise ValueError("duplicate inventory key")
+        result = []
+        for line in sorted(limits):
+            key, minimum = line.split(",")
+            count, state = stock[key]
+            if state == "正常" and int(minimum)>count:
+                result.extend((key,str(int(minimum)-count)))
+        if len(result)!=4:
+            raise ValueError("invalid shortage count")
+        return ",".join(result)
     if task == "report":
         (page,) = path.glob("Web-*.html")
         (table,) = re.findall(r"<pre[^>]*>([^<]+)</pre>", page.read_text())
@@ -233,24 +254,40 @@ def tail_metrics(samples, key):
     return dict(n=len(values), median=median(values), p95=values[ceil(.95*len(values))-1], maximum=values[-1])
 
 
+def posted_text(types, actions, key):
+    """Derive a formatted proposal independently from the original wire argument."""
+    text = actions[key]["args"]["text"]
+    marks = types.get("scoped.format", [])
+    if not marks or marks[0]["id"] != key:
+        return text
+    if not re.fullmatch(r"[0-9]+,[0-9]+(?:(?: |\r?\n|\\n)[0-9]+,[0-9]+)+", text):
+        raise ValueError("invalid formatted proposal")
+    return ",".join(re.findall(r"[0-9]+", text))
+
+
 def save_evidence(types, actions, changes, shown_before):
     """Bind one host save to the reviewed model text before returning its receipt."""
     submitted, saved = types["save.submit"], types["save.confirmed"]
+    exact = len(types["trial"])==1 and types["trial"][0].get("saveInput") is True
     if not submitted and not saved:
-        return True
+        return not types["scoped.echo"] and not (exact and changes)
     if (len(submitted)!=1 or len(saved)!=1 or not changes or
-            len(types["trial"])!=1 or types["trial"][0].get("commitDraft") is not True):
+            len(types["trial"])!=1 or (not exact and types["trial"][0].get("commitDraft") is not True)):
         return False
     start, end, edit = submitted[0], saved[0], changes[-1]
     key = edit["id"]
     reviews = [e for e in types["scoped.review"] if e["id"]==key]
+    if exact:
+        if reviews or len(types["scoped.echo"])!=1 or types["scoped.echo"][0]["id"]!=key:
+            return False
+        reviews = types["scoped.echo"]
     receipts = [e for e in types["scoped.receipt"] if e["id"]==key]
-    return (len(reviews)==len(receipts)==1 and reviews[0].get("checked") is True
+    return (len(reviews)==len(receipts)==1 and (exact or reviews[0].get("checked") is True)
             and not reviews[0].get("issue") and receipts[0]["status"]=="verified"
             and start["id"]==end["id"]==key and start["scope"]=="draft" and shown_before(start)
             and type(end["pressed"]) is bool and edit["ms"]<=start["ms"]<=end["ms"]
             and edit["_order"]<reviews[0]["_order"]<start["_order"]<end["_order"]<receipts[0]["_order"]
-            and end["sha256"]==hashlib.sha256(actions[key]["args"]["text"].encode()).hexdigest())
+            and end["sha256"]==hashlib.sha256(posted_text(types,actions,key).encode()).hexdigest())
 
 
 def scoped_evidence(types, actions, confirmed, shown_before):
@@ -261,6 +298,18 @@ def scoped_evidence(types, actions, confirmed, shown_before):
     review = len(trials)==1 and trials[0].get("checkDraft") is True
     audits = types["scoped.review"]
     edits = [e for e in types["input.sent"] if actions[e["id"]]["name"]=="type"]
+    marks = types.get("scoped.format", [])
+    if marks:
+        if (len(marks)!=1 or not review or not trials[0].get("formatRepair") or
+                not trials[0].get("commitDraft") or len(edits) not in (1,2)):
+            return False
+        mark = marks[0]
+        key = mark["id"]
+        prior = edits[0]["id"] if len(edits)==2 else None
+        if (mark.get("prior")!=prior or key!=edits[-1]["id"] or mark["kind"]!="pair-separator" or
+                not actions[key]["_order"]<mark["_order"]<edits[-1]["_order"] or
+                mark["rows"]*2!=len(posted_text(types,actions,key).split(","))):
+            return False
     if review:
         if not bound or len(audits)!=len(edits) or len(edits)>2:
             return False
@@ -317,7 +366,7 @@ def scoped_evidence(types, actions, confirmed, shown_before):
                         return False
                     state = "needs_revision"
             if (target!=result["target"] or result["status"]!=state or
-                    not any(x["editable"] and x["text"]==args["text"] for x in result["elements"])):
+                    not any(x["editable"] and x["text"]==posted_text(types,actions,k) for x in result["elements"])):
                 return False
     focus = types["scoped.focus.submit"]
     sent, observed = types["scoped.focus.sent"], types["scoped.focus.observed"]
@@ -443,6 +492,10 @@ def score(path):
         cue = trial.get("cue_sha256")
         if cue is not None:
             row["recovery_arm"] = "ack-cue-" + cue
+        if trial.get("saveInput"):
+            row["recovery_arm"] = "exact-readback-save"
+        row["formatted"] = bool(types["scoped.format"])
+        row["format_arm"] = trial.get("formatRepair") is True
         row["cued"] = bool(types["cue.start"])
         row["bound_write"] = trial.get("boundWrite") is True
         row["check_draft"] = trial.get("checkDraft") is True
@@ -668,8 +721,12 @@ def score(path):
         protocol = protocol and save_ok and cue_order(types, cue)
         if cue is not None:
             protocol = protocol and row["commit_draft"] and not trial.get("recoveryArm") and not start.get("recover") and not replayed
+        if trial.get("saveInput"):
+            protocol = (protocol and trial["task"] in ("restock","report") and group=="B+" and
+                        not row["check_draft"] and not start.get("recover") and not replayed and cue is None)
         if row["commit_draft"]:
             protocol = protocol and row["check_draft"] and trial["task"]=="reconcile"
+        if row["commit_draft"] or trial.get("saveInput"):
             if save_ok and types["save.confirmed"]:
                 saved = types["save.confirmed"][0]
                 row.update(save_pressed=saved["pressed"], save_ms=saved["ms"]-changes[-1]["ms"],
@@ -678,7 +735,7 @@ def score(path):
             protocol = protocol and row["bound_write"] and group=="B+"
         if row["bound_write"]:
             protocol = protocol and group=="B+" and not ranker and not row["direct"] and (not start.get("recover") or (row["check_draft"] and trial["task"]=="reconcile")) and trial["task"]!="report"
-        if trial["task"] in ("reconcile","report"):
+        if trial["task"] in ("reconcile","report","restock"):
             cleanup = json.loads((path/"cleanup.json").read_text())
             row.update(intact=judge.get("intact") is True, cleanup=cleanup.get("ok") is True)
             recovery_arm = (trial["task"]=="reconcile" and group=="B+" and
@@ -689,7 +746,7 @@ def score(path):
                                        for c in calls)
             protocol = (protocol and continuous and row["intact"] and row["cleanup"]
                         and row["bridge_delta"] == 0 and not ranker and not row["direct"]
-                        and (baseline or recovery_arm or cue is not None) and "before_close" in row)
+                        and (baseline or recovery_arm or cue is not None or trial.get("saveInput") is True) and "before_close" in row)
         deck = True
         if trial["task"] == "report":
             protocol = protocol and group == "B+"
@@ -703,14 +760,14 @@ def score(path):
               and any(submitted[s["id"]]["scope"]=="draft" and
                       all(any(f["app"]==role and f["_order"]<s["_order"] for f in useful)
                           for role in {"excerpt":["finder","source"],"file":["finder"],
-                                       "report":["finder","page"],"three":["finder","page"],"reconcile":["finder","source","page"]}[trial["task"]]) for s in changes)
-              and (trial["task"] not in ("excerpt","reconcile") or opened)):
+                                       "restock":["finder","source","page"],"report":["finder","page"],"three":["finder","page"],"reconcile":["finder","source","page"]}[trial["task"]]) for s in changes)
+              and (trial["task"] not in ("excerpt","reconcile","restock") or opened)):
             row.update(verified=True,status="verified")
         elif not calls:
             row["status"]="no_call"
-        elif trial["task"] in ("excerpt","reconcile") and not opened:
+        elif trial["task"] in ("excerpt","reconcile","restock") and not opened:
             row["status"]="source_not_opened"
-        elif trial["task"] in ("three","reconcile") and "page" not in windows:
+        elif trial["task"] in ("three","reconcile","restock") and "page" not in windows:
             row["status"]="page_not_observed"
         elif not changes:
             row["status"]="no_write"
@@ -734,15 +791,15 @@ def score(path):
 
 
 def first_attempt(row):
-    return not (row.get("cued") or row.get("replayed") or row.get("corrected") or row.get("preflight_rejected")
+    return not (row.get("formatted") or row.get("cued") or row.get("replayed") or row.get("corrected") or row.get("preflight_rejected")
                 or (row.get("commit_draft") and row.get("proposals")!=1))
 
 
 def summarize(rows):
     groups=defaultdict(list)
     for row in rows:
-        groups[(row["group"],row.get("ranker"),row.get("direct",False),row["task"],row.get("wav"),row.get("build"),row.get("revision"),row.get("recovery_arm"),row.get("bound_write",False),row.get("check_draft",False),row.get("commit_draft",False))].append(row)
-    return [dict(group=group, ranker=ranker, direct=direct, task=task, wav=wav, build=build, revision=revision, recovery_arm=recovery_arm, bound_write=bound_write, check_draft=check_draft, commit_draft=commit_draft, n=len(samples),
+        groups[(row["group"],row.get("ranker"),row.get("direct",False),row["task"],row.get("wav"),row.get("build"),row.get("revision"),row.get("recovery_arm"),row.get("bound_write",False),row.get("check_draft",False),row.get("commit_draft",False),row.get("format_arm",False))].append(row)
+    return [dict(group=group, ranker=ranker, direct=direct, task=task, wav=wav, build=build, revision=revision, recovery_arm=recovery_arm, bound_write=bound_write, check_draft=check_draft, commit_draft=commit_draft, format_arm=format_arm, formatted=sum(bool(r.get("formatted")) for r in samples), n=len(samples),
                  reminders=sum(bool(r.get("cued")) for r in samples),
                  comparison_acks=sum(bool(r.get("comparison_ack")) for r in samples),
                  comparison_to_request_ms=tail_metrics(samples,"comparison_to_request_ms"),
@@ -781,7 +838,7 @@ def summarize(rows):
                  ax_returns=sum(r.get("ax_returns",0) for r in samples),
                  bridge_delta=sum(r["bridge_delta"] for r in samples)
                  if all(r.get("bridge_delta") is not None for r in samples) else None)
-            for (group,ranker,direct,task,wav,build,revision,recovery_arm,bound_write,check_draft,commit_draft), samples in groups.items()]
+            for (group,ranker,direct,task,wav,build,revision,recovery_arm,bound_write,check_draft,commit_draft,format_arm), samples in groups.items()]
 
 
 if __name__=="__main__":

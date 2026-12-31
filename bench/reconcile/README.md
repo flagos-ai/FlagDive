@@ -100,3 +100,19 @@ afconvert -f WAVE -d LEI16@16000 -c 1 "$lab/ack.aiff" "$lab/ack.wav"
 ```
 
 This is an extra synthetic audio input on the model's PCM channel. It carries no values, user goal, action or new write authority. Count it as assistance whenever even part reaches the channel. It is disabled by default and incompatible with goal replay, microphone input and intervention tracks. Its WAV digest identifies the arm. The one-shot timer starts on the matching consumed comparison (five idle units) or checked mismatch (three units), with brief grace for speech. A fresh call cancels the remainder. The tool still requires unchanged foreground, evidence, editor, draft and a new valid model proposal. Never count the negative controls in the ordinary task denominator.
+
+### Checked formatting and a shorter decision prompt
+
+`--formatRepair` requires `--boundWrite --checkDraft --commitDraft`. This experimental B+ option accepts numeric comma pairs separated by one space, a row break or a literal backslash-n when the spoken delimiter is an ASCII comma. The candidate must pass the existing checks on the observed columns and keys. Only separators may change. The wire proposal remains intact and the scorer reconstructs the exact sequence independently. Track formatted inputs separately from autonomous correction and from first-pass success. If the requested column is ambiguous the independent grader still requires the exact requested column. The flag grants no permission to retry a failed write.
+
+### Cross-application stock allocation and reports
+
+The stock profile uses a file in Finder with four minimum levels and a separate Safari inventory with six rows, including unmatched items and a frozen shortage. It tests a join, exclusion, arithmetic and ordering. All content is synthetic. The three-column inventory cannot use the two-column paired comparison. No transcript, dedicated stock tool or semantic checker is available during the trial.
+
+```sh
+say -v Tingting -r 205 -o "$lab/restock.aiff" '打开访达里的文件，查看每个货号的下限，对照浏览器的库存表。只补状态正常并且库存低于下限的货品。缺多少补多少。按货号从小到大，在空白文稿里写一行，每项写货号和补货数量，所有数字之间用英文逗号隔开，不要写别的。'
+afconvert -f WAVE -d LEI16@16000 -c 1 "$lab/restock.aiff" "$lab/restock.wav"
+node scripts/smoke-pixels.cjs --task restock --group B+ --auditDisk --saveInput --wav "$lab/restock.wav" --out "$lab/stock1"
+```
+
+Use `--saveInput` with restock or the two report commands above to persist model-authored text in the newly created fixture after a second exact TextEdit read. This verifies the transfer only. Wrong proposals may persist and fail the objective grader. In report trials the final Pi invocation for Keynote starts a single 20 s local masking budget. Keynote is never added to the desktop video permissions. The native plugin checks its pinned document, window and local snapshots, export and reopen. No other transition receives that budget. Report the number of masked slots separately.

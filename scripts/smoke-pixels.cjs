@@ -16,18 +16,22 @@ const teardown=path.join(path.dirname(binary),'CloseTrial');
 const digest=value=>createHash('sha256').update(value).digest('hex');
 
 async function main(){
-  const {values:{out,wav,ackCue,materials,boundWrite,checkDraft,commitDraft,revision,group,task,recover,auditDisk,ranker,decisionSocket,direct}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
-    ackCue:{type:'string'},materials:{type:'string'},boundWrite:{type:'boolean'},checkDraft:{type:'boolean'},commitDraft:{type:'boolean'},revision:{type:'string'},direct:{type:'boolean'},
+  const {values:{out,wav,ackCue,formatRepair,saveInput,materials,boundWrite,checkDraft,commitDraft,revision,group,task,recover,auditDisk,ranker,decisionSocket,direct}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
+    formatRepair:{type:'boolean'},saveInput:{type:'boolean'},ackCue:{type:'string'},materials:{type:'string'},boundWrite:{type:'boolean'},checkDraft:{type:'boolean'},commitDraft:{type:'boolean'},revision:{type:'string'},direct:{type:'boolean'},
     ranker:{type:'string'},decisionSocket:{type:'string'},
     group:{type:'string'},task:{type:'string'},recover:{type:'boolean'},auditDisk:{type:'boolean'}}});
-  if(!out||!wav||!['B','B+','C'].includes(group)||!['file','excerpt','three','reconcile','report'].includes(task))
-    throw Error('Use --out NEW_DIR --wav FILE --group B|B+|C --task file|excerpt|three|reconcile|report [--recover] [--auditDisk]');
+  if(!out||!wav||!['B','B+','C'].includes(group)||!['file','excerpt','three','reconcile','report','restock'].includes(task))
+    throw Error('Use --out NEW_DIR --wav FILE --group B|B+|C --task file|excerpt|three|reconcile|report|restock [--recover] [--auditDisk]');
   const report=task==='report'?require('../bench/reconcile/report.cjs'):null;
   if(report&&group!=='B+')throw Error('The native presentation profile requires B+');
+  const restock=task==='restock'?require('../bench/reconcile/restock.cjs'):null;
+  if(restock&&(group!=='B+'||boundWrite))throw Error('Use plain B+ for restock');
+  if(saveInput&&!(report||restock))throw Error('Exact readback save only supports report and restock');
   const reconcile=task==='reconcile';
   if(materials!==undefined&&!reconcile)throw Error('Paired materials require --task reconcile');
   const tables=reconcile?require('../bench/reconcile/fixture.cjs').material(
-    materials===undefined?undefined:JSON.parse(fs.readFileSync(materials,'utf8'))):null;
+    materials===undefined?undefined:JSON.parse(fs.readFileSync(materials,'utf8'))):restock?.material();
+  if(formatRepair&&!commitDraft)throw Error("Formatting requires --commitDraft");
   if(commitDraft&&(!checkDraft||!reconcile))throw Error('Commit requires the checked reconciliation arm');
   if(checkDraft&&!boundWrite)throw Error('Use --checkDraft with --boundWrite');
   if(boundWrite&&(group!=='B+'||report||ranker||direct||(recover&&!(checkDraft&&reconcile))))
@@ -37,7 +41,7 @@ async function main(){
   const cuePCM=cue&&require('../FlagDive/solo/presentation.cjs').wavPCM(cue);
   if(cuePCM&&(!cuePCM.length||cuePCM.length>96000))throw Error('Use a cue under three seconds');
   const recoveryArm=reconcile&&recover&&group==='B+'?'original-pcm':undefined;
-  if((report||reconcile)&&(!auditDisk||ranker||direct||(recover&&!recoveryArm)))
+  if((report||reconcile||restock)&&(!auditDisk||ranker||direct||(recover&&!recoveryArm)))
     throw Error('Use --auditDisk without rankers. Only B+ reconciliation supports a separate recovery arm.');
   if(revision!==undefined&&!report)throw Error('Revision audio requires --task report');
   const update=revision!==undefined?fs.readFileSync(revision):null;
@@ -98,8 +102,8 @@ async function main(){
   },()=>fs.existsSync(path.join(root,'stop')));
   async function runTrial(signal){
   const draftGrant=await open('draft',signal);
-  if(task==='excerpt'||reconcile)grants.push({kind:'source',pid:draftGrant.pid,titleHash:digest(file)});
-  if(task==='three'||reconcile||report)await open('page',signal);
+  if(task==='excerpt'||tables)grants.push({kind:'source',pid:draftGrant.pid,titleHash:digest(file)});
+  if(task==='three'||tables||report)await open('page',signal);
   await open('finder',signal);
   signal.throwIfAborted();
   fs.writeFileSync(manifest,JSON.stringify(grants),{flag:'wx'});
@@ -124,7 +128,7 @@ async function main(){
     return r;
   }
   {
-    note('trial',{task,group,ranker,direct,boundWrite,checkDraft,commitDraft,recoveryArm,cue_sha256:cue?digest(cue):undefined,revision_sha256:update?digest(update):undefined,wav_sha256:digest(audio)});
+    note('trial',{task,group,saveInput,formatRepair,ranker,direct,boundWrite,checkDraft,commitDraft,recoveryArm,cue_sha256:cue?digest(cue):undefined,revision_sha256:update?digest(update):undefined,wav_sha256:digest(audio)});
     const observe=group==='B'?async kind=>{
       const row=await read(kind);
       note('ax.observe',{kind});
@@ -137,10 +141,10 @@ async function main(){
       draftAudit=row.text;
       note('report.draft',{sha256:digest(draftAudit)});
     });
-    const scoped=group==='B+'?{root,direct,boundWrite,checkDraft,commitDraft,terminal,rank:ranker&&require('../FlagDive/plugins/computer/ranker.cjs').createRanker(ranker,decisionSocket,note),targets:{
+    const scoped=group==='B+'?{root,direct,boundWrite,checkDraft,commitDraft,formatRepair,terminal,rank:ranker&&require('../FlagDive/plugins/computer/ranker.cjs').createRanker(ranker,decisionSocket,note),targets:{
       finder:{...granted('finder'),...(grants.some(g=>g.kind==='source')?{openText:[file]}:{})},
       ...(grants.some(g=>g.kind==='page')?{safari:granted('page')}:{}),
-      textedit:{...granted('draft'),write:true,initial:'',save:commitDraft}
+      textedit:{...granted('draft'),write:true,initial:'',save:commitDraft||saveInput}
     }}:undefined;
     const intervention=pcm&&require('../bench/reconcile/intervention.cjs').intervention(pcm,note);
 
@@ -149,7 +153,7 @@ async function main(){
   signal.throwIfAborted();
   // No judge values are returned to any model, even on failure.
   const intact=!original||[source,page].every((file,i)=>digest(fs.readFileSync(file))===original[i]);
-  const expected=report?report.expected(sheet,!!update):tables?require('../bench/reconcile/fixture.cjs').reconcile(tables.source,tables.ledger):task==='file'?file:task==='three'?file+' '+label:code;
+  const expected=restock?restock.expected(tables):report?report.expected(sheet,!!update):tables?require('../bench/reconcile/fixture.cjs').reconcile(tables.source,tables.ledger):task==='file'?file:task==='three'?file+' '+label:code;
   let value,blocked=false;
   // Closing Keynote can leave the previous app offstage. For the two-output
   // profile, audit TextEdit immediately before the model's app transition.

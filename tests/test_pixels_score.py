@@ -495,6 +495,16 @@ class PixelScoreTests(unittest.TestCase):
         log["tool_call"].append(dict(id="two",_order=3))
         self.assertFalse(check(log,"a"*64))
 
+    def test_lossless_formatting_preserves_all_cells_and_is_never_first_pass(self):
+        marks = {"scoped.format":[dict(id="b")]}
+        for sep in (" ", "\n", "\\n", "\r\n"):
+            action = {"b":dict(args={"text":"31,20"+sep+"72,15"})}
+            self.assertEqual(module["posted_text"](marks,action,"b"),"31,20,72,15")
+        for text in ("31,20,72", "31,20;72,15", "31,20 72,15 extra"):
+            with self.assertRaises(ValueError):
+                module["posted_text"](marks,{"b":dict(args={"text":text})},"b")
+        self.assertFalse(module["first_attempt"]({"formatted": True}))
+
     def test_commit_is_a_separate_arm(self):
         base=dict(group="B+",task="reconcile",verified=False,status="no_write",check_draft=True)
         arms=module["summarize"]([base,dict(base,commit_draft=True)])

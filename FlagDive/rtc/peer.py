@@ -277,6 +277,14 @@ class Desktop(VideoStreamTrack):
         self.count = 0
         self.due = None
         self.masked_since = None
+        self.terminal_until = None
+
+    def terminal(self):
+        # One local handoff to a separately pinned native plugin. Never
+        # authorize a new video source or send this marker to the gateway.
+        check(self.terminal_until is None and self.count and self.masked_since is None,
+              "invalid terminal handoff")
+        self.terminal_until = time.monotonic() + 20
 
     async def recv(self):
         try:
@@ -300,7 +308,9 @@ class Desktop(VideoStreamTrack):
             # frame cadence. Only neutral pixels ever pass while unverified.
             if data.get("mask"):
                 self.masked_since = self.masked_since or begin
-                check(begin-self.masked_since < 2.7, "window not verified")
+                check(begin-self.masked_since < 2.7 or
+                      (self.terminal_until is not None and begin < self.terminal_until),
+                      "window not verified")
             else:
                 self.masked_since = None
             packet = av.Packet(raw)
@@ -320,10 +330,13 @@ class Desktop(VideoStreamTrack):
             raise
 
 
-async def commands(reader, channel):
+async def commands(reader, channel, desktop=None):
     while data := await reader.readline():
         obj = json.loads(data)
-        if obj["type"] == "input_audio_buffer.append":
+        if obj["type"] == "rtc.terminal":
+            check(desktop is not None and len(obj) == 1, "unexpected handoff")
+            desktop.terminal()
+        elif obj["type"] == "input_audio_buffer.append":
             send(channel, base64.b64decode(obj["audio"], validate=True))
         else:
             send(channel, data.decode().strip())
@@ -408,7 +421,7 @@ async def transmit(args):
         await pc.setRemoteDescription(RTCSessionDescription(**answer))
         emit(dict(type="rtc.negotiated", codec="H264", encoder="VideoToolbox-hw",
                   hz=HZ, audio="pcm16-sctp", capture="test" if args.test else "SCStream"))
-        worker = asyncio.create_task(commands(reader, channel))
+        worker = asyncio.create_task(commands(reader, channel, desktop if args.image == "--pixels" else None))
         exit_task = asyncio.create_task(remote.wait())
         finished, _ = await asyncio.wait([worker, failed, exit_task],
                                          timeout=110, return_when=asyncio.FIRST_COMPLETED)

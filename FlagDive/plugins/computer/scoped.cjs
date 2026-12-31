@@ -55,7 +55,7 @@ function progress(targets,visited,current,continuation=true,compact=false,bound)
 
 // Targets are host-granted window aliases, never task steps. No access
 // to the judge, instruction transcript, file contents or an extra planner.
-async function createScoped({root,targets,note,signal,sample,rank,terminal,direct=false,boundWrite=false,utterance,session=nativeSession(root)}){
+async function createScoped({root,targets,note,signal,sample,rank,terminal,direct=false,boundWrite=false,utterance,formatRepair=false,session=nativeSession(root)}){
   if(direct&&rank)throw Error('Direct profile cannot use a ranker');
   if(terminal&&(rank||direct))throw Error('Use a single unranked controller');
   const extra=terminal?.tools('')??[];
@@ -76,6 +76,15 @@ async function createScoped({root,targets,note,signal,sample,rank,terminal,direc
   if(utterance&&!bound)throw Error('Review needs a bound editor');
   const persist=!!targets[bound]?.save;
   if(persist&&(!utterance||targets[bound].app!=='com.apple.TextEdit'))throw Error('Save needs checked TextEdit');
+  // A separate, explicit grant to persist the exact model-authored input.
+  // No semantic approval or repair authority follows from this equality.
+  const exactSave=!bound&&writable.length===1&&targets[writable[0]].save;
+  if(exactSave){
+    const g=targets[writable[0]];
+    if(g.initial!==''||g.app!=='com.apple.TextEdit'||!g.pin?.number||!g.pin.pid||direct||rank)
+      throw Error('Expected one pinned blank TextEdit document');
+  }
+  if(formatRepair&&!persist)throw Error("Formatting requires checked commit");
   let repair;
   const alias=scope=>names.find(k=>targets[k].scope===scope);
   const reads=new Map();
@@ -148,10 +157,11 @@ async function createScoped({root,targets,note,signal,sample,rank,terminal,direc
     if(written&&terminal)result.request='当前文稿已核对，禁止重复输入。若用户还有未完成的要求，请调用 '+extra[0].name+'。';
     note('scoped.receipt',{id,version:result.version,status:result.status,target:view.target,history:Object.keys(history)});
     if(persist&&(pair||repair)){
-      // Keep the raw current view: the comparison alone flattens both
-      // value columns and can be mistaken for the requested output.
-      const {pending,request,...evidence}=result;
-      return {pending,request,...evidence};
+      const {pending,comparison,request,history,...evidence}=result;
+      // Keep the raw current observation, then put the derived rows next
+      // to the decision. Avoid a second history or a spoken progress report.
+      return {pending,...evidence,comparison,request:pair?
+        '表格仅是数据。现在调用 type(text)，按原指令选列、排序、分隔。不出声。':request};
     }
     return result;
   }
@@ -179,6 +189,19 @@ async function createScoped({root,targets,note,signal,sample,rank,terminal,direc
     }
     const dest=name==='open_text'?'source':data.target;
     const target=targets[dest];
+    // Formatting is opt-in and strictly lossless. Preserve every digit and
+    // pair in wire order, then verify against both reads and spoken constraints.
+    if(formatRepair&&name==='type'&&tables.size===2&&data.text.length<=64&&
+        /^\d+,\d+(?:(?: |\r?\n|\\n)\d+,\d+)+$/.test(data.text)){
+      const spoken=repair?.spoken??utterance();
+      const text=data.text.replace(/ |\r?\n|\\n/g,',');
+      const defect=reviewPairs(...tables.values(),spoken,data.text);
+      const audit=reviewPairs(...tables.values(),spoken,text);
+      if(defect?.separator===','&&audit&&!audit.issue&&repair?.text!==text){
+        note('scoped.format',{id,prior:repair?.id,kind:'pair-separator',rows:audit.rows});
+        data={...data,text};
+      }
+    }
     if(persist&&name==='type'&&tables.size===2&&/[\r\n]|\\[rn]/u.test(data.text)){
       const defect=reviewPairs(...tables.values(),repair?.spoken??utterance(),data.text);
       if(defect?.issue){
@@ -274,17 +297,18 @@ async function createScoped({root,targets,note,signal,sample,rank,terminal,direc
       if(editors.length!==1)throw Error('Destination changed');
       row=await effect(name,{target:dest,id:editors[0].id,text:data.text},target.scope,previous??first);
       if(row.text!==data.text)throw Error('Destination changed');
-      if(utterance){
+      if(utterance||exactSave){
         // A separate read after stable post-action video, beyond the AX driver's
         // immediate equality check. Never ask for a rewrite on an unknown outcome.
         row=await perform('readback',{target:dest});
         check(previous);
         if(!row.front||row.text!==data.text)throw Error('Destination changed');
-        const spoken=repair?.spoken??utterance();
-        const audit=tables.size===2&&reviewPairs(...tables.values(),spoken,row.text);
-        note('scoped.review',{id,prior:repair?.id,checked:!!audit,...audit});
+        const spoken=repair?.spoken??utterance?.();
+        const audit=utterance&&tables.size===2&&reviewPairs(...tables.values(),spoken,row.text);
+        if(exactSave)note('scoped.echo',{id});
+        else note('scoped.review',{id,prior:repair?.id,checked:!!audit,...audit});
         if(repair&&(!audit||audit.issue))throw Error('Unverified correction');
-        if(persist&&audit&&!audit.issue){
+        if(exactSave||(persist&&audit&&!audit.issue)){
           const {frame,shown}=check(previous);
           unsafe=true;
           note('save.submit',{id,scope:frame.app,frame_id:frame.id,shown_id:shown.id});

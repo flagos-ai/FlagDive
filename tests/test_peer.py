@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 import av
-from FlagDive.rtc.peer import Latest, lan, upload, authorize_capture
+from FlagDive.rtc.peer import Latest, lan, upload, authorize_capture, Desktop, commands
 
 
 class GatewayTest(unittest.IsolatedAsyncioTestCase):
@@ -22,6 +22,27 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         reader.feed_data(b'{"type":"rtc.activate"}\nnext\n')
         await authorize_capture(reader)
         self.assertEqual(await reader.readline(), b"next\n")
+
+    async def test_terminal_handoff_is_local_once_and_needs_an_unmasked_frame(self):
+        desktop = Desktop(None, None, None)
+        with self.assertRaises(ValueError):
+            desktop.terminal()
+        desktop.count = 1
+        desktop.masked_since = time.monotonic()
+        with self.assertRaises(ValueError):
+            desktop.terminal()
+        desktop.masked_since = None
+        async def mark(target):
+            reader = asyncio.StreamReader()
+            reader.feed_data(b'{"type":"rtc.terminal"}\n')
+            reader.feed_eof()
+            await commands(reader, None, target)
+        with self.assertRaises(ValueError):
+            await mark(None)
+        await mark(desktop)
+        self.assertLessEqual(desktop.terminal_until, time.monotonic()+20)
+        with self.assertRaises(ValueError):
+            await mark(desktop)
 
     def test_lan(self):
         self.assertEqual(lan("10.0.0.2"), "10.0.0.2")
