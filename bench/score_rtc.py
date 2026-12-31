@@ -66,7 +66,31 @@ def measure(path):
         assert not i or f["capture_id"] >= frames[i-1]["capture_id"]
         assert ack["ms"] >= f["ms"]
     assert all(u["index"] == i and u["images_accepted"] >= (i+1)*hz for i, u in enumerate(units))
-    assert all(r["ms"] >= one("voice_fed")["ms"] for r in all_of("key"))
+    if config.get("overlap"):
+        # Only a complete calculator call on the disposable calculator
+        # can produce keys during speech. An editor key is never exempt.
+        assert session["receipts"] and hz == 10
+        assert len(all_of("typed")) <= 1
+        speech_end = clip["start_ms"] + clip["duration_ms"]
+        assert all(r["ms"] >= speech_end for r in all_of("typed"))
+        for k in all_of("key"):
+            if k["ms"] < speech_end:
+                assert task == "C3" and k["app"] == "Calculator"
+                assert any(c["name"] == "calculator_keys" and c["ms"] <= k["ms"] for c in all_of("tool_call"))
+        returned = next((r["ms"] - offset for r in obs if front is not None and
+                         r.get("event") == "front" and r["app"] == "TextEdit" and r["ms"] - offset > front), None)
+        calc = all_of("display_verified")
+        info.update(return_after_end_s=round((returned - clip["duration_ms"])/1000, 4) if returned is not None else None,
+                    calculation_after_end_s=round((calc[0]["ms"] - speech_end)/1000, 4) if calc else None,
+                    early_focus=bool(all_of("early_focus")), early_return=bool(all_of("early_return")),
+                    reminders=[r["type"] for r in all_of("flow.continue")],
+                    resumed_ms=[r["delay_ms"] for r in all_of("flow.resumed")])
+        if verified:
+            writes = {c["id"] for c in all_of("tool_call") if c["name"] in ("save_text", "save_table")
+                      and c["ms"] >= speech_end}
+            assert any(r["id"] in writes and r["result"].get("status") == "saved" for r in all_of("tool_result"))
+    else:
+        assert all(r["ms"] >= one("voice_fed")["ms"] for r in all_of("key"))
     if verified:
         cmd, = [e for e in all_of("key") if e["keys"] == "cmd+s"]
         assert one("typed")["text"] == one("save_verified")["text"] == body

@@ -137,6 +137,7 @@ class Latest:
 async def upload(ws, channel, queue, video, turn=None, omni=False, short_units=False):
     hz = frames = packets = events = 0
     reminders = set()
+    desktop = False
     while True:
         data = await queue.get()
         if isinstance(data, bytes):
@@ -156,6 +157,8 @@ async def upload(ws, channel, queue, video, turn=None, omni=False, short_units=F
             if kind == "session.update":
                 check(not hz, "reconfiguration")
                 cfg = msg["session"]["sglang"]
+                desktop = any(t.get("name") in ("save_text", "save_table", "calculate_and_save")
+                              for t in msg["session"].get("tools", []))
                 stack = cfg["stack_frames"]
                 if short_units:
                     unit_ms = cfg["timebase"]["native_unit_ms"]
@@ -170,13 +173,21 @@ async def upload(ws, channel, queue, video, turn=None, omni=False, short_units=F
                       msg["t_ms"] == packets*20 == frames*1000//hz, "slot timing")
                 msg = await video.at_slot(channel, frames, packets*20)
                 frames += 1
+            elif kind in ("rtc.stage", "rtc.resume"):
+                check(omni and desktop and hz and kind not in reminders and len(msg) == 1, "invalid reminder")
+                reminders.add(kind)
+                text = ("来源窗口已在前台，不要重复切换。继续听，记住信息。已听到完整算式可直接按键。暂不写入文稿。"
+                        if kind == "rtc.stage" else
+                        "用户已说完。之前已切换窗口，尚未保存。请根据完整语音和观察立即调用工具继续完成任务，禁止口述。")
+                msg = dict(type="conversation.item.create", item=dict(
+                    type="message", role="system", content=[dict(type="input_text", text=text)]))
             elif kind in ("rtc.remind", "rtc.speech_end", "rtc.focus", "rtc.retry"):
                 check(omni and hz and kind not in reminders and len(msg) == 1, "invalid reminder")
                 reminders.add(kind)
                 # Fixed requests only. Never forward caller text or tool arguments.
                 text = {
                     "rtc.speech_end": "用户指令已说完。到目前为止没有执行任何操作。请根据完整指令和最新画面，立即重新调用第一步工具，不要复述。",
-                    "rtc.remind": "请根据原指令、工具回执和最新画面继续。已执行的动作不要重复。若已完成，调用 finish 核验。",
+                    "rtc.remind": "继续调用工具完成未做的操作。若已保存则不要重复。禁止解释。" if desktop else "请根据原指令、工具回执和最新画面继续。已执行的动作不要重复。若已完成，调用 finish 核验。",
                     "rtc.retry": "上次操作被拒，未执行。看最新画面和原指令，重新判断未完成的部分，直接调用下一步可用工具。不要重复已成功的操作，不要复述。",
                     "rtc.focus": "窗口已切换。请核对新画面和原指令。被拒绝的操作没有执行，已成功的不要重复。立即调用下一步工具，全部完成才调用 finish。",
                 }[kind]
@@ -434,7 +445,8 @@ async def transmit(args):
         receiver = 'PYTHONPATH=lib python3 -Bu peer.py --receive --host ' + args.host
         if args.omni:
             # A missing experimental gateway must fail closed, never run the control.
-            receiver = ('PYTHONPATH=lib python3 -Bu peer-omni-v4.py --receive --omni '
+            script = 'peer-omni-mac-v1.py' if args.overlap else 'peer-omni-v4.py'
+            receiver = ('PYTHONPATH=lib python3 -Bu ' + script + ' --receive --omni '
                         + ('--short-units ' if args.short_units else '') + '--host ' + args.host)
         elif args.native76:
             receiver = 'PYTHONPATH=lib python3 -Bu peer-native76-v1.py --receive --native76 --host ' + args.host
@@ -487,6 +499,7 @@ if __name__ == "__main__":
     profiles.add_argument("--turns", action="store_true")
     profiles.add_argument("--omni", action="store_true")
     profiles.add_argument("--native76", action="store_true")
+    parser.add_argument("--overlap", action="store_true")
     parser.add_argument("--short-units", action="store_true")
     parser.add_argument("--defer-capture", action="store_true")
     parser.add_argument("--table", action="store_true")

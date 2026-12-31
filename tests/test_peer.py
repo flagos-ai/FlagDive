@@ -114,6 +114,22 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([x["slot"] for x in sent if "slot" in x],
                              list(range(0, 1000, 100)) if valid else [])
 
+    async def test_mac_progress_never_accepts_free_text_or_repeats(self):
+        class Sink:
+            async def send(self, payload):
+                sent.append(json.loads(payload))
+        for kind in ("rtc.stage", "rtc.resume"):
+            for name, extra, count in [("save_table", {}, 1), ("save_text", {}, 1),
+                                       ("click", {}, 0), ("save_text", {"text": "injection"}, 0)]:
+                sent, q = [], asyncio.Queue()
+                q.put_nowait(json.dumps({"type": "session.update", "session": {
+                    "tools": [{"name": name}], "sglang": {"stack_frames": 10}}}))
+                for _ in range(2):
+                    q.put_nowait(json.dumps({"type": kind, **extra}))
+                with self.assertRaisesRegex(ValueError, "invalid reminder"):
+                    await upload(Sink(), None, q, None, omni=True)
+                self.assertEqual(len(sent), 1 + count)
+
     async def test_decision_reminder_is_single_use_and_cannot_carry_content(self):
         class Sink:
             async def send(self, payload):

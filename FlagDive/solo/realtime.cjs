@@ -9,21 +9,24 @@ const presentation=['write_and_export_pptx'];
 function ensure(ok,message){if(!ok)throw Error(message)}
 class Realtime {
  constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz=1,transport,unitMs=1000,omni=false,scope='desktop'}){
-   const allowed=scope==='desktop'?actions:scope==='presentation'?presentation:
+   const overlap=scope==='overlap';
+   const allowed=overlap?['switch_app','calculator_keys','save_text','save_table']:scope==='desktop'?actions:scope==='presentation'?presentation:
      scope==='scoped-presentation'?['focus','open_text','type',...presentation]:
      scope==='scoped'?['focus','open_text','type']:
      scope==='pixels'?['switch_app','next_window','click','double_click','type','key','scroll','finish','observe']:
      scope==='computer'?['observe','focus','readback','click','type','replace','open_text','request_plan']:
      scope==='live-presentation'?[...presentation,'edit_keynote','add_slide','replace_text']:null;
    ensure(allowed&&(transport?[1,5,10]:[1,5]).includes(hz)&&Array.isArray(tools)&&tools.every(t=>allowed.includes(t.name)),'invalid policy');
-   ensure(!omni||(scope==='pixels'&&transport&&hz===10),'invalid Omni profile');
+   ensure(!omni||((scope==='pixels'||overlap)&&transport&&hz===10),'invalid Omni profile');
+   ensure(!overlap||(omni&&unitMs===1000),'invalid overlap profile');
+   this.overlap=overlap;
    ensure(unitMs===1000||(omni&&[100,200,500].includes(unitMs)),'invalid unit cadence');
    this.unitMs=unitMs;
    this.stack=hz*unitMs/1000;
    this.omni=omni;
-   this.audit=['pixels','scoped','scoped-presentation'].includes(scope);
-   if(['scoped','pixels'].includes(scope))this.transcript=new (require('./transcript.cjs').Transcript)(['computer',...tools.map(t=>t.name)]);
-   this.argumentLimit=scope==='desktop'?512:scope==='computer'?5000:12000;
+   this.audit=overlap||['pixels','scoped','scoped-presentation'].includes(scope);
+   if(overlap||['scoped','pixels'].includes(scope))this.transcript=new (require('./transcript.cjs').Transcript)(['computer',...tools.map(t=>t.name)]);
+   this.argumentLimit=overlap||scope==='desktop'?512:scope==='computer'?5000:12000;
    Object.assign(this,{tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz,transport});
    this.state='idle';
    this.samples=this.frames=this.accepted=this.units=this.packets=this.outputs=0;
@@ -73,7 +76,7 @@ class Realtime {
      this.state='configuring';
      const session={type:'realtime',sglang:{stack_frames:this.stack},tools:this.tools.map(x=>({...x,type:'function'}))};
      if(this.unitMs!==1000)session.sglang.timebase={native_unit_ms:this.unitMs};
-     if(this.omni)require('./omni.cjs').configureOmni(session);
+     if(this.omni)require('./omni.cjs').configureOmni(session,this.overlap);
      this.post({type:'session.update',event_id:'cfg-1',session});
      return;
    }
@@ -85,6 +88,7 @@ class Realtime {
        'incompatible native session or frame rate');
      ensure(s.tools.length===this.tools.length&&this.tools.every(x=>s.tools.some(y=>y.name===x.name)),'tool mismatch');
      this.receipts=this.omni&&g.tool_result_receipts===true;
+     ensure(!this.overlap||this.receipts,'missing explicit result receipts');
      this.canRemind=this.receipts&&g.supports_text_injection===true;
      this.maxBytes=fmt.max_bytes;
      this.state='ready';this.arm();
@@ -206,7 +210,8 @@ class Realtime {
  }
  respond(id,result){
    if(this.state!=='ready'||this.calls.get(id)!=='waiting')return false;
-   if(this.omni)result=require('./omni.cjs').receipt(result);
+   if(this.overlap)result={ok:result.ok===true,status:result.status??'rejected',app:result.app};
+   else if(this.omni)result=require('./omni.cjs').receipt(result);
    this.post({type:'conversation.item.create',item:{type:'function_call_output',call_id:id,output:JSON.stringify(result)}});
    // Older Omni deployments lack explicit receipts. This records only
    // local submission. Never synthesize tool.applied or release an active call.

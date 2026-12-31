@@ -6,10 +6,11 @@ const {tableTools}=require('../../solo/table.cjs');
 
 // Only the selected desktop profile is advertised. Bind its driver once,
 // so the caller cannot swap the executor on an individual tool request.
-async function createDesktopRuntime({actions,table,guarded,quick,remember,note}){
+async function createDesktopRuntime({actions,table,guarded,quick,remember,note,overlap}){
   const {createRuntime}=await import('../../pi/runtime.mjs');
   const plugin={id:'desktop',label:'Desktop',
-    tools:()=>table?tableTools():guarded?guardedTools():quick?quickTools():definitions(remember)};
+    tools:()=>overlap?require('../../solo/overlap.cjs').overlapTools(actions):
+      table?tableTools():guarded?guardedTools():quick?quickTools():definitions(remember)};
   const runtime=createRuntime({plugins:[plugin],note});
   return {
     declarations:runtime.declarations,
