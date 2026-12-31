@@ -169,3 +169,20 @@ All three injected errors were detected and repaired. The first valid repair req
 In two additional control attempts the first proposal was unsuitable for the intended perturbation. In negative77 a multiline proposal was rejected and the model recovered naturally. In negative78 a single pair could not be reversed. The model omitted two pairs, then proposed spaces between pairs. That correction was refused and the draft stayed wrong. Both skipped injections are included in the control CSV. The dedicated failure message for rejected revisions was added after this batch.
 
 Two follow-up attempts on 43fea6b targeted a missing pair followed by a bad delimiter in the revision. In negative81 the omission was detected, but no repair call arrived. The incorrect draft remained and no active save ran. In negative82 the adapter also substituted spaces between pairs in the first repair proposal. The guard refused it before posting, described the separator and kept the existing draft. The next formal call arrived 2,905 ms after the original mismatch ACK and corrected the file. Both attempts used the same input as negative76. This later build has only the two follow-up trials and regression tests, not a second 20-case evaluation.
+
+## Stressing the tail and the second refusal
+
+[Matched tail inputs](../bench/reconcile/ack-tail.csv) reuse the five largest comparison-ACK to first type gaps in the previous twenty runs, in descending order. All comparisons use identical source rows and audio for each case. Selection on the slow baseline favors regression to the mean. These trials probe mechanisms, not population latency. All use scoped desktop video, Pi, local speech constraints, paired data, a bound editor and checked commit. No M4 or secondary decision model. The ACK gap is a client inter-event interval. Calls can arrive in the same inference unit as the ACK.
+
+| Arm | Correct final files | First raw proposal exact | Median / max ACK to type | Median / max speech end to confirmed disk |
+| --- | ---: | ---: | ---: | ---: |
+| r, 7788080, original replay enabled, unused | 5/5 | 5/5 | 4.010 / 7.134 s (5) | 11.666 / 14.933 s (5) |
+| tail, 94b6c7b, short recorded reminder | 4/5 | 4/5 | 2.178 / 10.167 s (5) | 8.806 / 16.034 s (4) |
+| fast, 1b60487 computer path, terse comparison and checked formatting, no audio recovery | 4/5 | 2/5 | 0.936 / 3.103 s (4) | 8.683 / 10.880 s (4) |
+
+Times condition on reaching the event. The reminder was sent in tail74 and tail56. In tail56 the model submitted all the requested numbers with escaped row breaks. Pi refused the input, the model narrated completion, and the file stayed empty. Keep the reminder off by default. In fast56 and fast59 the editor received the same digits and order with corrected separators. In fast63 all receipts were consumed but the model made no write request. A timeout is a failure even with an intact stream.
+
+[Injected controls](../bench/reconcile/ack-controls.csv) are excluded from task success. Run the same three-discrepancy material in fresh sessions, remove the final pair from a copy of the first well-formed CSV proposal before Pi, then replace between-pair separators in the first well-formed repair with spaces. Preserve the original wire arguments. Require a new formal call after the mismatch ACK, native readback and one exact active save. No user goal, row or value is supplied by the fault injector.
+
+- negative83–87 at 94b6c7b all made a fresh proposal. Four of five passed after a second refusal. The fifth stopped after the second ACK despite a complete reminder. The four successful replacement calls arrived 2.927–3.032 s after the initial mismatch ACK.
+- negative91–95 used the 1b60487 computer path. Four of five triggered both defects. All four made a fresh proposal, received local delimiter assistance, passed readback at 1.524–1.622 s and saved once. negative91 used escaped row breaks on the initial proposal, so the injector skipped it. That file was exact after formatting but contributes no repair success. This addresses a redundant rejection when the cells are already complete. It cannot infer missing values or force an absent model decision.

@@ -1,0 +1,11 @@
+trial,arm,initial_wire_exact,omitted,eligible,detected,fresh,separator_fault,formatted,cue,first_repair_ms,accepted_repair_ms,repair_read_ms,repair_pass,exact_file,frames,accepted,errors,m4,ranker
+negative83,cue,1,1,1,1,1,1,0,0,911,2969,3511,1,1,360,360,0,0,0
+negative84,cue,1,1,1,1,1,1,0,0,910,2927,3524,1,1,360,360,0,0,0
+negative85,cue,1,1,1,1,1,1,0,0,937,3032,3748,1,1,370,370,0,0,0
+negative86,cue,1,1,1,1,1,1,0,0,908,2929,3521,1,1,370,370,0,0,0
+negative87,cue,1,1,1,1,1,1,0,1,902,,,0,0,540,540,0,0,0
+negative91,format,0,0,0,0,0,0,1,0,,,,,1,310,310,0,0,0
+negative92,format,1,1,1,1,1,1,1,0,920,920,1619,1,1,400,400,0,0,0
+negative93,format,1,1,1,1,1,1,1,0,928,928,1524,1,1,340,340,0,0,0
+negative94,format,1,1,1,1,1,1,1,0,909,909,1622,1,1,340,340,0,0,0
+negative95,format,1,1,1,1,1,1,1,0,942,942,1562,1,1,340,340,0,0,0
