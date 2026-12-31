@@ -114,3 +114,21 @@ Times are means from speech end for the attempts reaching each event. The bound 
 r37 and r40 ended with messages after read acknowledgments. r40 exercised the new guard twice but still stalled. r39 passed the r34 material before the extra wait was needed. r43 wrote literal backslash-n separators. r44 received no new response after its last read acknowledgment. Only an earlier mixed response closed. The separate `post_ack_no_new_response` column distinguishes this from a new message-only response. There was no successful live rescue attributable to the guard.
 
 The 15 newer attempts had zero observed transcript-markup events, zero M4 or ranker requests, zero stale or late submissions, intact input artifacts and verified window cleanup. r34 remains a failed stream despite full frame acceptance. Mean delivered rates by new arm were 9.997, 9.994 and 9.992 Hz. The explicit-target and bound arms each passed 3/5. Keep binding opt-in. The small sequential batches cannot establish a change in markup frequency or general task reliability.
+
+### B+ draft review and renewed decisions
+
+Build c226ffc uses `--boundWrite --checkDraft --recover`. This is a combined experiment with a shorter paired read receipt, a single pinned destination, independent local readback checks and bounded recovery. The decision model receives the same Mandarin recording and scoped 10 Hz video plus AX. No reference answer or transcription is supplied to MiniCPM-o. Each run gets fresh windows and an empty document. This compares sequential batches on five matched inputs. It cannot isolate individual effects.
+
+[Draft review evidence](../bench/reconcile/draft-review.csv) separates live attempts from retrospective checks. For the latter we passed the original recording through the local macOS recognizer and reviewed the two observed AX tables and editable draft readback. Of r6–r46, 30 had all three usable observations and a matching foreground readback. The verifier detected four count errors, three key or order errors and two separator errors. None of 21 exact drafts was flagged. These are familiar data, with repeated materials. No desktop actions or new model decisions were made in this diagnostic.
+
+The recognizer did not resolve the exact requested column. An in-session pass therefore checks group membership, order, pair count, separators and consistency with one observed value column. A valid but incorrect choice of column can escape this check. The independent post-session judge still requires the precise corrected values and exact file bytes.
+
+| Matched arm | First exact file | Final exact file | Post-read stalls | Mean ACK to type request | Mean end of speech to posted input | Exact bytes within 20 s of posting |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default r37–r41 | 3/5 | 3/5 | 2/5 | 4.284 s (3) | 11.65 s (3) | 3/5 |
+| Bound r42–r46 | 3/5 | 3/5 | 1/5 | 0.484 s (4) | 7.76 s (4) | 3/5 |
+| Checked r47–r51 | 5/5 | 5/5 | 0/5 | 1.975 s (5) | 10.35 s (5) | 0/5 |
+
+Every new attempt wrote once. No replay or revision was triggered. The observed gain of two exact files cannot be attributed to a recovery action or generalized beyond this sample. The 19 formal calls had 19 consumed receipts. There were no stale actions, late submissions, transcript markup, M4 requests or ranker requests. All five window cleanups passed. Delivery averaged 9.999 Hz with 1,650/1,650 accepted slots, including 110 masked slots.
+
+Event gaps include co-delivery. The median ACK-to-request gap was 14 ms with an 8.920 s outlier during narration on r48. Median speech-end to posted input was 7.37 s. The older means exclude attempts that never posted. Native input and file persistence remain separate. TextEdit autosave was observed 32.85–34.37 s after input on the new runs. All five files matched before cleanup and again afterward, but none met the 20 s window. The reason for the slower autosave is unresolved.
