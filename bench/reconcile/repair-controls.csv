@@ -1,0 +1,8 @@
+trial,mode,build,second_injected,initial_exact,injected,detected,fresh_call,correction_ms,applied,injected_repair_pass,final_file,frames,accepted,errors,m4,ranker
+negative76,omit,7788080,0,1,1,1,1,898,1,1,1,340,340,0,0,0
+negative77,duplicate,7788080,0,0,0,0,0,,0,,1,330,330,0,0,0
+negative78,reverse,7788080,0,0,0,0,0,,0,,0,450,450,0,0,0
+negative79,duplicate,7788080,0,1,1,1,1,2987,1,1,1,390,390,0,0,0
+negative80,reverse,7788080,0,1,1,1,1,897,1,1,1,340,340,0,0,0
+negative81,omit+separator,43fea6b,0,1,1,1,0,,0,0,0,440,440,0,0,0
+negative82,omit+separator,43fea6b,1,1,1,1,1,2905,1,1,1,360,360,0,0,0

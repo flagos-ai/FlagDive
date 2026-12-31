@@ -1,0 +1,5 @@
+trial,rows,status,first_pass,proposals,proposal_correct,preflight,replayed,writes,first_correct,reviewed,issue,column_known,corrected,proposal_fixed,pressed,active_exact,final_exact,disk_20s,ack_to_request_ms,window_ms,input_ms,last_write_to_disk_ms,speech_to_disk_ms,calls,applied,rejected,frames,accepted,masks,fps,age_ms,stale,late,markup,m4,ranker,cleaned,stream_ok
+r52,3,verified,0,1,1,0,1,1,1,1,,0,0,0,1,1,1,1,31042,2611.94,38251.94,477,38728.94,4,4,0,610,610,22,9.998,33.93,0,0,0,0,0,1,1
+r53,3,invalid_or_incomplete_stream,0,2,0,0,0,1,0,1,separator,0,0,0,0,0,0,0,937,2617.94,8272.94,,,5,4,1,314,313,21,10.0,27.45,0,0,0,0,0,1,0
+r54,3,no_write,0,1,0,1,0,0,,0,,,0,0,0,0,0,0,4107,2714.94,,,,4,4,1,440,440,14,10.0,61.02,0,0,0,0,0,1,1
+r55,3,unverified_write,0,1,0,0,0,1,0,1,separator,0,0,0,0,0,0,0,4016,2617.94,11288.94,,,4,4,0,510,510,21,9.999,102.56,0,0,0,0,0,1,1

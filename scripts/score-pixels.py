@@ -398,6 +398,9 @@ def score(path):
         for index, event in enumerate(events):
             event["_order"] = index
             types[event["type"]].append(event)
+        if types["negative.control"] or types["negative.injected"]:
+            row.update(status="excluded_negative_control",final_file_verified=False)
+            return row
         (trial,) = types["trial"]
         row.update(speech_audit(events))
         sources = path.with_name(path.name+".source")
@@ -570,6 +573,9 @@ def score(path):
             row["revision"] = revision
             row["triggered"] = bool(types["revision.trigger"])
         answer = expected(path, trial["task"], bool(revision))
+        row["proposals"] = sum(c["name"]=="type" for c in calls)
+        row["preflight_rejected"] = any(e.get("reason") in ("Invalid write","Multiline proposal","Bound write arguments")
+                                         for e in types["input.rejected"])
         row["first_write_correct"] = bool(changes and actions[changes[0]["id"]].get("args",{}).get("text")==answer)
         row["comparison_ack"], row["comparison_to_request_ms"] = after_comparison(events)
         row["revision_requested"] = any(e.get("issue") for e in types["scoped.review"])
@@ -692,6 +698,11 @@ def score(path):
     return row
 
 
+def first_attempt(row):
+    return not (row.get("replayed") or row.get("corrected") or row.get("preflight_rejected")
+                or (row.get("commit_draft") and row.get("proposals")!=1))
+
+
 def summarize(rows):
     groups=defaultdict(list)
     for row in rows:
@@ -702,6 +713,7 @@ def summarize(rows):
                  speech_to_input_ms=tail_metrics(samples,"first_type_ms"),
                  last_input_to_save_ms=tail_metrics(samples,"save_ms"),
                  speech_to_save_ms=tail_metrics(samples,"speech_to_save_ms"),
+                 preflight_rejected=sum(bool(r.get("preflight_rejected")) for r in samples),
                  revisions_requested=sum(bool(r.get("revision_requested")) for r in samples),
                  active_saves=sum(bool(r.get("active_save_verified")) for r in samples),
                  corrected_final_file=sum(bool(r.get("corrected") and r.get("final_file_verified")) for r in samples),
@@ -715,10 +727,10 @@ def summarize(rows):
                  exact_at_rescore=sum(bool(r.get("final_file_verified")) for r in samples),
                  observed_by_20s=sum(r.get("write_window_match") is True for r in samples),
                  write_windows=sum(r.get("write_window_match") is not None for r in samples),
-                 first_pass=sum(bool(r.get("completed") and not r.get("replayed") and not r.get("corrected")) for r in samples),
+                 first_pass=sum(bool(r.get("completed") and first_attempt(r)) for r in samples),
                  replayed=sum(bool(r.get("replayed")) for r in samples),
                  recovered=sum(bool(r.get("completed") and r.get("replayed")) for r in samples),
-                 first_pass_final_file=sum(bool(r.get("final_file_verified") and not r.get("replayed") and not r.get("corrected")) for r in samples),
+                 first_pass_final_file=sum(bool(r.get("final_file_verified") and first_attempt(r)) for r in samples),
                  recovered_final_file=sum(bool(r.get("final_file_verified") and r.get("replayed")) for r in samples),
                  opened=sum(bool(r.get("opened")) for r in samples),
                  page=sum(bool(r.get("page")) for r in samples),

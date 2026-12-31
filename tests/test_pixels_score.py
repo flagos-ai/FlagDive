@@ -467,6 +467,16 @@ class PixelScoreTests(unittest.TestCase):
         rows=[{"delay":i} for i in range(20)]+[{},{"delay":None}]
         self.assertEqual(module["tail_metrics"](rows,"delay"),dict(n=20,median=9.5,p95=18,maximum=19))
 
+    def test_only_one_unmodified_proposal_can_count_for_first_attempt(self):
+        valid=dict(commit_draft=True,proposals=1,corrected=False,replayed=False)
+        self.assertTrue(module["first_attempt"](valid))
+        for field,value in [("proposals",2),("preflight_rejected",True),("corrected",True),("replayed",True)]:
+            self.assertFalse(module["first_attempt"]({**valid,field:value}))
+        self.events.append(dict(type="negative.control",ms=9999))
+        score=self.score()
+        self.assertEqual(score["status"],"excluded_negative_control")
+        self.assertFalse(score["verified"] or score["final_file_verified"])
+
     def test_commit_is_a_separate_arm(self):
         base=dict(group="B+",task="reconcile",verified=False,status="no_write",check_draft=True)
         arms=module["summarize"]([base,dict(base,commit_draft=True)])

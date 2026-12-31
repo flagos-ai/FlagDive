@@ -132,3 +132,40 @@ The recognizer did not resolve the exact requested column. An in-session pass th
 Every new attempt wrote once. No replay or revision was triggered. The observed gain of two exact files cannot be attributed to a recovery action or generalized beyond this sample. The 19 formal calls had 19 consumed receipts. There were no stale actions, late submissions, transcript markup, M4 requests or ranker requests. All five window cleanups passed. Delivery averaged 9.999 Hz with 1,650/1,650 accepted slots, including 110 masked slots.
 
 Event gaps include co-delivery. The median ACK-to-request gap was 14 ms with an 8.920 s outlier during narration on r48. Median speech-end to posted input was 7.37 s. The older means exclude attempts that never posted. Native input and file persistence remain separate. TextEdit autosave was observed 32.85–34.37 s after input on the new runs. All five files matched before cleanup and again afterward, but none met the 20 s window. The reason for the slower autosave is unresolved.
+
+### Active save on 20 random statements
+
+[Protocol](../bench/reconcile/README.md#checked-drafts-with-active-native-saving) · [Individual trials](../bench/reconcile/active-save.csv) · [Four tuning attempts](../bench/reconcile/save-tuning.csv)
+
+Build 7788080 ran 20 previously unseen pairs fixed before validation. All attempts used the same 19.501 s synthetic Mandarin recording, isolated Finder, Safari and TextEdit windows, scoped live H.264 video, AX, paired-table assistance and local speech constraints. MiniCPM-o 5.5 provided the decisions and Pi dispatched the tools. The host handled verification and the Save command. This is a single repeated instruction with randomized inputs. Neither general desktop reliability nor live microphone performance can be inferred.
+
+| Outcome | One difference | Three differences | Overall |
+| --- | ---: | ---: | ---: |
+| First proposal correct and persisted without retry | 13/13 | 6/7 | 19/20 |
+| Exact file before cleanup and at rescore | 13/13 | 7/7 | 20/20 |
+| Native save verified and persisted within 20 s | 13/13 | 7/7 | 20/20 |
+
+r75 first proposed line escapes, rejected before posting. A new call used the correct separators but the wrong order. An independent AX review requested a revision. A fresh formal call arrived 901 ms after that ACK, rewrote the same editor once and passed review. Only the corrected text was actively saved. No trial replayed audio. As in the earlier sample, local recognition did not resolve the exact value-column name. The independent offline judge required the precise requested amounts.
+
+| Client interval | Mean | Median | P95 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Comparison ACK to first write request | 1.205 s | 0.475 s | 4.043 s | 7.134 s |
+| Speech end to first posted input | 8.588 s | 7.756 s | 11.292 s | 14.441 s |
+| Last posted input to disk confirmation | 0.511 s | 0.504 s | 0.654 s | 0.704 s |
+| Speech end to disk confirmation | 9.235 s | 8.293 s | 13.725 s | 14.933 s |
+
+P95 uses nearest rank. Event gaps include co-delivery, with nine requests arriving within 1 ms of the ACK. Three attempts had transcript output between the ACK and the first write request, including the slowest r74. Earlier r47–r51 had a 1.975 s mean and 8.920 s maximum ACK gap, with a 0.014 s median. The new mean and maximum were lower but the median increased. Different materials, sample sizes and prompt changes preclude a causal estimate. The prior sample had 0/5 files on disk within 20 s and relied on automatic saves.
+
+All 82 tool calls received acknowledgments. The transport accepted 6,290/6,290 slots at a mean 9.997 Hz, including 441 masked and 87 held slots. No stale or late actions, transcript tool markup, M4 requests or auxiliary decision requests were observed. Cleanup and original input integrity checks passed in all 20 sessions.
+
+Separate tuning runs used two other inputs. On dffc184 r52 succeeded after one original recording replay. r53 received a correct revision but lost Safari visibility during revalidation and stopped with an incomplete stream. On 5e68bbb r54 rejected a multiline call with a generic refusal. r55 wrote an extra column with incorrect separators and stalled after review. These failures motivated the pinned background check, current raw observation and precise preflight feedback. All four remain outside the fixed-build validation set.
+
+#### Separate correction controls
+
+[Control attempts](../bench/reconcile/repair-controls.csv) used isolated fresh windows on build 7788080. A test-only adapter kept the original wire event, changed a copy of the first parseable pair list before Pi, and left all later proposals untouched. No answer key was provided. The standard scorer excludes every control session. Correction credit required a bad initial native readback, acknowledgment of the failed review, a fresh call from MiniCPM-o, exactly one correct replacement, a confirmed native save, and exact independent checks before and after teardown.
+
+All three injected errors were detected and repaired. The first valid repair request followed its receipt by 898 ms for an omission, 2,987 ms for a duplicate and 897 ms for a reversed sequence. These are three individual controls on the same three-row material as r56. They do not estimate a population recovery rate.
+
+In two additional control attempts the first proposal was unsuitable for the intended perturbation. In negative77 a multiline proposal was rejected and the model recovered naturally. In negative78 a single pair could not be reversed. The model omitted two pairs, then proposed spaces between pairs. That correction was refused and the draft stayed wrong. Both skipped injections are included in the control CSV. The dedicated failure message for rejected revisions was added after this batch.
+
+Two follow-up attempts on 43fea6b targeted a missing pair followed by a bad delimiter in the revision. In negative81 the omission was detected, but no repair call arrived. The incorrect draft remained and no active save ran. In negative82 the adapter also substituted spaces between pairs in the first repair proposal. The guard refused it before posting, described the separator and kept the existing draft. The next formal call arrived 2,905 ms after the original mismatch ACK and corrected the file. Both attempts used the same input as negative76. This later build has only the two follow-up trials and regression tests, not a second 20-case evaluation.

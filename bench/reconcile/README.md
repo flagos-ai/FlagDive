@@ -72,3 +72,20 @@ node scripts/smoke-pixels.cjs --task report --group B+ --auditDisk --wav "$lab/r
 - Switching into the Safari sheet and consuming its receipt gates the second recording. A missing trigger is a failed revision. No command is queued during the new speech or the following 1 s guard interval. The profile measures an early filter revision before writing. It does not measure undo, a live microphone or simultaneous hardware playback.
 - The draft is one line of CSV text in a TextEdit `.txt` file. Check both exact saved bytes and the visible draft before the app switch. Independently verify the title, native editable PPTX text, row order and digest. Require the Keynote original to reopen with matching text.
 - The pixel stream is scoped to Finder, Safari and TextEdit. Keynote is checked locally by its native driver with pinned window snapshots. It remains masked for the remote model. A transition taking longer than the existing 2.7 s mask budget can stop the trial. Stop after any unconfirmed native output and inspect it before starting another trial. Never force-close a modified presentation.
+
+### Checked drafts with active native saving
+
+On the checked recovery command add `--commitDraft` for the active-save arm. Rebuild the macOS helper with `bash scripts/build-media.sh` first. Use a fresh isolated directory per trial.
+
+```sh
+node scripts/smoke-pixels.cjs --task reconcile --group B+ --auditDisk \
+  --boundWrite --checkDraft --commitDraft --recover \
+  --materials "$lab/input.json" --wav "$lab/order.wav" --out "$lab/active"
+python3 scripts/score-pixels.py "$lab/active"
+```
+
+The host may save the single granted, initially empty TextEdit document after a checked write. This is an execution policy inside the same Pi action. The model does not select a file or send a save shortcut. The native helper validates the app, foreground, PID, window, local document, current text and user inactivity. It invokes the app's unmodified Save menu command, then checks file contents and editor identity again. Equal disk bytes skip the command. A nonempty conflicting file prevents the command. Do not retry a save with unknown outcome. The independent scorer requires a matching disk digest before the tool receipt, exact disk bytes at the judge and before cleanup, and an exact file afterward for active-save credit.
+
+A correction needs a fresh formal call and a matching receipt. Stage Manager can remove an inactive Safari window from the on-screen list. The task-local helper can recheck its content in the background only against the exact AX window it saw in the foreground, with the original URL, process and window number. No input receives that exception. In the commit arm, a recognized multiline format violation asks for a new single-line proposal before any edit. The comparison retains the raw current view to distinguish the two amount columns.
+
+For a consumed comparison in this arm the six-unit replay floor remains. The controller gives recent speech a shorter grace interval and reserves four media units after message completion within the bounded timeout. A new call retires the early timer. This is still a recorded-input benchmark. A microphone must never feed a synthetic replay into the user's session.
