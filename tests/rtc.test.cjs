@@ -216,3 +216,60 @@ test('split JSON tool signatures stay out of speech and cannot trigger a tool',(
   assert.equal(log.find(e=>e.type==='transcript.markup').format,'json');
   assert.doesNotMatch(JSON.stringify(log),/arguments|point/);
 });
+
+test('isolated Omni transport never invents a result ACK or accepts a missing output',()=>{
+  for(const omni of [true,false]){
+    const messages=[],events=[];
+    const s=new Realtime({omni,transport:()=>{},scope:'pixels',hz:10,
+      tools:[{name:'click',description:'Click',parameters:{type:'object'}}],
+      emit:(type,d)=>events.push({type,...d}),onCall(){}});
+    s.ws={readyState:1,bufferedAmount:0,send:x=>messages.push(JSON.parse(x)),close(){}};
+    s.state='connecting';
+    s.event({type:'session.created',session:{model}});
+    const cfg=messages[0].session;
+    assert.equal(cfg.sglang.stack_frames,10);
+    assert.equal(Boolean(cfg.instructions),omni);
+    if(omni){
+      const defs=JSON.parse(cfg.sglang.post_audio_instructions.split('<tools>').at(-1).split('</tools>')[0]);
+      assert.deepEqual(defs.map(t=>t.function.name),['click']);
+    }else assert.equal(cfg.sglang.post_audio_instructions,undefined);
+    s.state='ready';
+    s.event({type:'response.function_call_arguments.done',call_id:'a',name:'click',arguments:'{}'});
+    assert.ok(s.respond('a',{posted:true}));
+    assert.equal(s.respond('a',{posted:true}),false);
+    assert.equal(s.calls.get('a'),omni?'unconfirmed':'sent');
+    assert.equal(events.some(e=>e.type==='tool.applied'),false);
+    s.state='closing';
+    s.calls.set('b','waiting');
+    assert.throws(()=>s.event({type:'session.closed'}),/unapplied/);
+    s.calls.delete('b');
+    if(!omni){
+      assert.throws(()=>s.event({type:'session.closed'}),/unapplied/);
+      s.event({type:'conversation.item.done',item:{type:'function_call_output',call_id:'a',status:'completed'}});
+    }
+    s.event({type:'session.closed'});
+    assert.equal(events.at(-1).unconfirmed,omni?1:0);
+  }
+  assert.throws(()=>new Realtime({tools:[],omni:true,scope:'scoped',hz:10,transport:()=>{}}),/profile/);
+});
+
+test('one empty terminal Omni unit advances neither PCM time nor decisions',()=>{
+  const events=[];
+  const s=new Realtime({omni:true,scope:'pixels',transport:()=>{},hz:10,
+    tools:[],emit:(type,d)=>events.push({type,...d})});
+  const unit=(t_start_ms,duration_ms)=>s.event({type:'sglang.unit.done',
+    sglang:{media_time:{t_start_ms,duration_ms}}});
+  Object.assign(s,{state:'ready',units:2,samples:32000,packets:100,accepted:20,frames:20});
+  assert.throws(()=>unit(2000,0),/clock/);
+  s.state='draining';
+  assert.throws(()=>unit(1000,0),/clock/);
+  assert.throws(()=>unit(2000,20),/clock/);
+  unit(2000,0);
+  assert.equal(events.at(-1).type,'unit.eos');
+  assert.equal(s.units,2);
+  assert.throws(()=>unit(2000,0),/clock/);
+  assert.throws(()=>unit(2000,1000),/clock/);
+  s.post=o=>assert.equal(o.type,'session.close');
+  s.event({type:'sglang.input_audio.drained',consumed_ms:2000,accepted_end_ms:2000});
+  assert.equal(events.at(-1).units,2);
+});

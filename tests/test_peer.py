@@ -57,6 +57,39 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "stalled"):
             await window.at_slot(None, 2, 200)
 
+    async def test_native_packet_clock_and_event_ids(self):
+        class Video:
+            async def at_slot(self, channel, frame, media_ms):
+                return dict(type="sglang.input_image.append", event_id=f"frame-{frame}")
+
+        class Sink:
+            async def send(self, payload):
+                sent.append(json.loads(payload))
+
+        for omni in (True, False):
+            sent = []
+            q = asyncio.Queue()
+            q.put_nowait(json.dumps(dict(type="session.update", event_id="cfg-1",
+                                         session=dict(sglang=dict(stack_frames=10)))))
+            for n in range(2):
+                q.put_nowait(json.dumps(dict(type="rtc.sample", index=n, t_ms=n*100)))
+                for i in range(5):
+                    q.put_nowait(bytes(640))
+            q.put_nowait(json.dumps(dict(type="conversation.item.create",
+                                         item=dict(type="function_call_output"))))
+            q.put_nowait(json.dumps(dict(type="session.close")))
+            q.put_nowait(json.dumps(dict(type="invalid")))
+            with self.assertRaisesRegex(ValueError, "unsupported event"):
+                await upload(Sink(), None, q, Video(), omni=omni)
+            self.assertEqual(sent[0]["event_id"], "cfg-1")
+            self.assertEqual(sent[1]["event_id"], "frame-0")
+            if omni:
+                self.assertEqual(len(set(x["event_id"] for x in sent)), len(sent))
+                self.assertEqual([x["sglang"] for x in sent if "audio" in x],
+                                 [dict(seq=i, t_start_ms=i*20) for i in range(10)])
+            else:
+                self.assertFalse(any("sglang" in x for x in sent))
+
     async def test_skip_slot(self):
         class Sink:
             async def send(self, payload):

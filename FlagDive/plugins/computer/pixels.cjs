@@ -106,6 +106,8 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   const {createRuntime}=await import('../../pi/runtime.mjs');
   if(x11&&(observe||scoped||interruption||cuePCM||recover||!x11.executable))
     throw Error('X11 requires an isolated video-only trial');
+  const omni=x11?.profile==='omni';
+  const pendingResult=state=>state!=='applied'&&state!=='unconfirmed';
   const linux=x11&&require('./x11.cjs');
   if(interruption&&(!scoped||recover))throw Error('Invalid interruption profile');
   if(interruption){
@@ -167,9 +169,9 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   }
   return new Promise(resolveRun=>{
     const abort=()=>voice.close('stopped');
-    const voice=new Realtime({scope:plus?(scoped.terminal?'scoped-presentation':'scoped'):'pixels',hz:10,
+    const voice=new Realtime({omni,scope:plus?(scoped.terminal?'scoped-presentation':'scoped'):'pixels',hz:10,
       tools:tools.map(t=>({...t,parameters:{type:'object',properties:t.parameters.properties,required:t.parameters.required}})),
-      transport:()=>transport=new RTCTransport({binary:x11?.executable??binary,doc:manifest,image:linux?'--x11':'--pixels',note:media,shown}),
+      transport:()=>transport=new RTCTransport({omni,binary:x11?.executable??binary,doc:manifest,image:linux?'--x11':'--pixels',note:media,shown}),
       emit(type,data){
         if(type==='unit.done')units++;
         if(type==='text'){
@@ -184,6 +186,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
           completedMessage=units;
           speakingResponse=undefined;
         }
+        if(omni&&type==='tool_result')last=Math.max(last,units);
         if(type==='tool.applied'){
           last=Math.max(last,units);
           plus?.ack(data.id);
@@ -221,7 +224,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
           },
           start(){listener?.begin();note('input',{group,model,continuous:true,recover,m4:false,transcript:false,
             video:linux?'X11':'SCStream',duration_ms:pcm.length/32})},finish(n){
-          const pending=[...voice.calls.values()].some(v=>v!=='applied');
+          const pending=[...voice.calls.values()].some(pendingResult);
           const idle=units-last,deadline=replay?.started?recoveryLimit:55;
           stop=done?'finished':plus?.written&&!pending?'readback':count>=12||early>=20?'limit':errors>=3?'rejections':n>=deadline?'deadline':null;
           // Recorded opt-in arm. A reminder is not a user turn or a tool call.
@@ -292,7 +295,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
           // Never hold the rejection across multiple 1 s inference units.
           if(continuation&&listening&&!deferred&&voice.samples>=16000&&aligned()&&
               speechEnd-voice.samples<=16000&&
-              ![...voice.calls].some(([other,state])=>other!==id&&state!=='applied')){
+              ![...voice.calls].some(([other,state])=>other!==id&&pendingResult(state))){
             deferred={id,stamp:frame.stamp,epoch:frame.epoch};
             note('scoped.defer',{id});
             return;
@@ -301,7 +304,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             return reply({ok:false,posted:false,reason:'文件未打开，正文未读取。请听完指令，若需要正文再重新调用 open_text。'});
           return reply({posted:false,reason:'正在听指令，结束后再调用。'});
         }
-        if([...voice.calls].some(([other,state])=>other!==id&&state!=='applied')){
+        if([...voice.calls].some(([other,state])=>other!==id&&pendingResult(state))){
           note('input.rejected',{id,name,reason:'Prior receipt pending'});
           return reply({posted:false,reason:'上次操作尚未确认，请等待回执。'});
         }

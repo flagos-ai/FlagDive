@@ -8,7 +8,7 @@ const actions=['switch_app','calculator_keys','save_text','calculate_and_save','
 const presentation=['write_and_export_pptx'];
 function ensure(ok,message){if(!ok)throw Error(message)}
 class Realtime {
- constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz=1,transport,scope='desktop'}){
+ constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz=1,transport,omni=false,scope='desktop'}){
    const allowed=scope==='desktop'?actions:scope==='presentation'?presentation:
      scope==='scoped-presentation'?['focus','open_text','type',...presentation]:
      scope==='scoped'?['focus','open_text','type']:
@@ -16,6 +16,8 @@ class Realtime {
      scope==='computer'?['observe','focus','readback','click','type','replace','open_text','request_plan']:
      scope==='live-presentation'?[...presentation,'edit_keynote','add_slide','replace_text']:null;
    ensure(allowed&&(transport?[1,5,10]:[1,5]).includes(hz)&&Array.isArray(tools)&&tools.every(t=>allowed.includes(t.name)),'invalid policy');
+   ensure(!omni||(scope==='pixels'&&transport&&hz===10),'invalid Omni profile');
+   this.omni=omni;
    this.audit=['pixels','scoped','scoped-presentation'].includes(scope);
    if(['scoped','pixels'].includes(scope))this.transcript=new (require('./transcript.cjs').Transcript)(['computer',...tools.map(t=>t.name)]);
    this.argumentLimit=scope==='desktop'?512:scope==='computer'?5000:12000;
@@ -66,8 +68,9 @@ class Realtime {
    if(this.state==='connecting'){
      ensure(t==='session.created'&&s.model===model,'unexpected service');
      this.state='configuring';
-     this.post({type:'session.update',event_id:'cfg-1',session:{type:'realtime',sglang:{stack_frames:this.hz},
-       tools:this.tools.map(x=>({...x,type:'function'}))}});
+     const session={type:'realtime',sglang:{stack_frames:this.hz},tools:this.tools.map(x=>({...x,type:'function'}))};
+     if(this.omni)require('./omni.cjs').configureOmni(session);
+     this.post({type:'session.update',event_id:'cfg-1',session});
      return;
    }
    if(this.state==='configuring'){
@@ -90,7 +93,14 @@ class Realtime {
      ensure(e.seq===this.packets++&&e.accepted_end_ms===20*this.packets,'audio ack mismatch');
    }else if(t==='sglang.unit.done'){
      const m=e.sglang.media_time;
-     ensure(m.t_start_ms===this.units*1000&&m.duration_ms===1000,'audio clock mismatch');
+     // A separate empty EOS unit can follow the last full PCM unit.
+     if(this.omni&&this.state==='draining'&&m.duration_ms===0&&!this.emptyEnd&&
+         m.t_start_ms===this.samples/16&&this.samples===this.units*16000){
+       this.emptyEnd=true;
+       this.emit('unit.eos',{unit_id:e.unit_id,start_ms:m.t_start_ms});
+       return;
+     }
+     ensure(!this.emptyEnd&&m.t_start_ms===this.units*1000&&m.duration_ms===1000,'audio clock mismatch');
      this.emit('unit.done',{unit_id:e.unit_id,index:this.units++,start_ms:m.t_start_ms,images_accepted:this.accepted});
      if(this.state!=='closed')this.arm();
    }else if(t==='response.output_audio_transcript.delta'){
@@ -136,7 +146,7 @@ class Realtime {
      const done=t==='conversation.item.done';
      const prior=this.calls.get(id);
      ensure(prior,'unknown result id');
-     ensure(prior==='sent'||(done&&prior==='received'),'unexpected result receipt');
+     ensure(prior==='sent'||prior==='unconfirmed'||(done&&prior==='received'),'unexpected result receipt');
      if(done)ensure(e.item.status==='completed','tool result not consumed');
      this.calls.set(id,done?'applied':'received');
      this.emit(done?'tool.applied':'tool.received',{id});
@@ -148,9 +158,11 @@ class Realtime {
      this.state='closing';this.post({type:'session.close'});
    }else if(t==='session.closed'){
      ensure(this.state==='closing','early close');
-     const unapplied=[...this.calls.values()].filter(v=>v!=='applied').length;
-     this.emit('session.done',{samples:this.samples,unapplied});
-     ensure(!unapplied,'unapplied tools');
+     const states=[...this.calls.values()];
+     const unapplied=states.filter(v=>v!=='applied').length;
+     const unconfirmed=states.filter(v=>v==='unconfirmed').length;
+     this.emit('session.done',{samples:this.samples,unapplied,unconfirmed});
+     ensure(unapplied===unconfirmed,'unapplied tools');
      this.state='done';this.ws.close(1000);
    }
  }
@@ -175,7 +187,9 @@ class Realtime {
  respond(id,result){
    if(this.state!=='ready'||this.calls.get(id)!=='waiting')return false;
    this.post({type:'conversation.item.create',item:{type:'function_call_output',call_id:id,output:JSON.stringify(result)}});
-   this.calls.set(id,'sent');
+   // Omni accepts outputs without projecting item ACKs. This records only
+   // local submission. Never synthesize tool.applied or release an active call.
+   this.calls.set(id,this.omni?'unconfirmed':'sent');
    this.emit('tool_result',{id,result});
    return true;
  }

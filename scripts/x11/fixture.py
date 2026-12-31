@@ -72,14 +72,29 @@ def launch(state, folder, args, label, x, width):
     return win
 
 
-def setup(name, task):
+def material(previous=None):
+    if previous is None:
+        rng = secrets.SystemRandom()
+        return rng.sample(CITIES, len(CITIES)), rng.sample(range(10000,100000), len(CITIES))
+    if not re.fullmatch('[a-z][a-z0-9-]{0,39}', previous):
+        raise ValueError('invalid paired trial')
+    data = json.loads((ROOT / previous / 'material.json').read_text())
+    cities, codes = data['cities'], data['codes']
+    if (not isinstance(cities, list) or sorted(cities) != sorted(CITIES)
+            or not isinstance(codes, list) or len(codes) != len(CITIES)
+            or any(type(n) is not int or not 10000 <= n <= 99999 for n in codes)
+            or len(set(codes)) != len(CITIES)):
+        raise ValueError('invalid paired material')
+    return cities, codes
+
+
+def setup(name, task, previous=None):
     if TRIAL.exists() or GRANT.exists() or task not in ('pick','copy'):
         raise ValueError('occupied or invalid task')
     folder = ROOT / name
     folder.mkdir(mode=0o700)
-    cities = list(CITIES)
-    secrets.SystemRandom().shuffle(cities)
-    codes = secrets.SystemRandom().sample(range(10000,100000), len(cities))
+    cities, codes = material(previous)
+    call('mousemove', 4, 4)
     (folder/'source.html').write_text(page(cities,codes,task=='pick'))
     (folder/'trial.txt').write_text('')
     state = dict(name=name, task=task, groups=[], windows={}, write=None)

@@ -49,3 +49,24 @@ The CSV uses one-based rows. An empty field denotes no applicable measurement. T
 Decode rate uses the sum of gateway frame count differences divided by summed first-to-last decode intervals. Held slots re-use a capture. The capture measurement covers a request from the Mac through receipt of a compressed frame. Slot age runs from Mac receipt until the slot report, excluding guest capture and model processing. These times cannot be read as model decision latency. The service acknowledges image receipt, without exposing raw internal generation. In a separate moving-bar probe, 53/53 consecutive raw capture pairs changed, 51 slot reports had 44 distinct JPEG lengths and 50 frames were acknowledged before manual stop. This probe tests delivery only.
 
 In pick13 a click missed all options, followed by finish. In pick22 an early call was rejected while speech was still arriving. After speech the model clicked a gap at normalized (500,425), then clicked (500,265) on a new decision. The selected row first changed 4.726 s after speech. The model described its first click as selecting a different city, which the capture did not corroborate. In copy22 the correct random number occurred inside a type tag in the audio transcript. There was no native call and the file stayed empty. These examples motivate separate diagnostics for invalid calls, transcript leakage, action accuracy and false completion. This sample cannot isolate the effect of any individual change or establish a general success rate.
+
+## Paired X11 trials on two Realtime profiles
+
+The default `legacy` profile still uses the existing gateway on loopback port 51277 and requires explicit item acknowledgments. For `omni`, make the separate native service available on gateway loopback port 51278. Install the checked-out [receiver](../../FlagDive/rtc/peer.py) next to the normal receiver under a distinct name. Use the existing RTC dependencies. For example, from the repository root on the Mac, with the standard gateway directory:
+
+```sh
+scp -o StrictHostKeyChecking=yes FlagDive/rtc/peer.py "$FLAGDIVE_GATEWAY":.local/share/flagdive-rtc/peer-omni-v1.py
+```
+
+Use the existing skycpm-rtc directory instead on older installations. Update both guest Python files before pairing. Start from an idle disposable seat, with no desktop panels or other windows. The profile accepts no arbitrary endpoint. A missing receiver or a failed 10 FPS negotiation stops the attempt.
+
+```sh
+scripts/x11/run.sh copy "$wav" "$out/control"
+FD_PAIR_FROM="$(cat "$out/control/trial-id")" FLAGDIVE_X11_PROFILE=omni \
+  scripts/x11/run.sh copy "$wav" "$out/candidate"
+cmp "$out/control/material.json" "$out/candidate/material.json"
+```
+
+Choose a fresh directory per arm. Reverse the order on subsequent pairs by setting the profile on the first command instead. The guest reuses only the shuffled cities and numbers, validates them and creates a fresh browser profile, editor file, window grant and judge. No previous session, model output or input action is replayed. Use the same task and recording for both arms. Do not publish raw evidence directories.
+
+The Omni profile keeps the X11 video-only Pi policy. The gateway adds event IDs and audio sample positions on the original PCM clock. The client derives the post-audio schema from the same allowed tools and asks the model to wait for results. The native endpoint does not emit explicit item ACKs. A local output submission remains unconfirmed, never a synthetic acknowledgment. The next independent tool proposal still needs the normal speech, input, window, freshness and post-action checks. At drain, at most one zero-duration terminal unit at the exact end of the stream is allowed. It advances neither the sample clock nor the decision count. Score file bytes and final pixels separately from calls and finish events. This compares complete profiles, including prompts and backend behavior.

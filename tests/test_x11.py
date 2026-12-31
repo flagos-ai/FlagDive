@@ -6,6 +6,29 @@ surface = runpy.run_path(str(Path(__file__).parents[1] / "scripts/x11/surface.py
 
 
 class X11GuardTests(unittest.TestCase):
+    def test_pair_reuses_data_only_and_rejects_injected_fixture_content(self):
+        import json
+        import tempfile
+        material = runpy.run_path(str(Path(__file__).parents[1] / "scripts/x11/fixture.py"))["material"]
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            material.__globals__["ROOT"] = root
+            cities, codes = material()
+            trial = root / "copy1"
+            trial.mkdir()
+            path = trial / "material.json"
+            path.write_text(json.dumps(dict(cities=cities, codes=codes)))
+            self.assertEqual(material("copy1"), (cities, codes))
+            with self.assertRaises(ValueError):
+                material("../copy1")
+            for key, entries in (("cities", ["<script>"] * 5), ("codes", ["12345"] * 5),
+                                 ("codes", [10001] * 5)):
+                data = dict(cities=cities, codes=codes)
+                data[key] = entries
+                path.write_text(json.dumps(data))
+                with self.assertRaises(ValueError):
+                    material("copy1")
+
     def test_normalized_bounds(self):
         pixel = surface["pixel"]
         self.assertEqual([pixel(x,1024) for x in (0,500,1000)], [0,512,1023])
