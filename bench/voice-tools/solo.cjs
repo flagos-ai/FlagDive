@@ -75,6 +75,7 @@ function note(event,data={}){
    if(continuation.next)continuation.next.expired=true;
  }
  if(overlap&&event==='frame'&&data.app==='Mask')actions.latest=null;
+ if(overlap&&event==='wire')continuation.response(data);
  if(overlap&&event==='tool_result')continuation.denied=!data.result.ok;
  const msg=record(event,data);
  progress?.observe(msg);

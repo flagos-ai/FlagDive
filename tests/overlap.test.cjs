@@ -86,3 +86,30 @@ test('one dependent waits only for the very same confirmed focus request',()=>{
     assert.equal(c.release(o,f,now),undefined);
   }
 });
+test('a response in progress cannot consume the last reminder budget',()=>{
+  const c=new Continuation(),voice={units:2,canRemind:true,calls:new Map()};
+  const due=()=>c.due(voice,{ended:24000,source:true,fresh:true});
+  assert.equal(due(),'rtc.resume');
+  c.response({kind:'response.created',response_id:'new'});
+  voice.units+=4;
+  c.response({kind:'response.done',response_id:'old'});
+  assert.equal(due(),undefined);
+  c.response({kind:'response.done',response_id:'new'});
+  assert.equal(due(),'rtc.remind');
+  voice.units+=3;
+  assert.equal(due(),undefined);
+});
+
+test('cross-window receipt memory is limited to a successful numeric display',()=>{
+  const voice=new Realtime({scope:'overlap',hz:10,omni:true,transport:()=>{},tools:overlapTools(),emit(){}});
+  voice.state='ready';
+  const results=[];
+  voice.ws={readyState:1,bufferedAmount:0,send:s=>results.push(JSON.parse(JSON.parse(s).item.output))};
+  for(const [ok,display] of [[true,'-32.51'],[false,'87'],[true,'invalid'],[true,'3\n4']]){
+    const id=String(results.length);
+    voice.calls.set(id,'waiting');
+    voice.respond(id,{ok,display,status:'visible',privateText:'editor'});
+  }
+  assert.deepEqual(results.map(r=>r.display),['-32.51',undefined,undefined,undefined]);
+  assert.ok(results.every(r=>!Object.hasOwn(r,'privateText')));
+});

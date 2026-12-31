@@ -60,10 +60,10 @@ class OverlapActions extends TableActions {
       if(!this.allowed.includes(app)||(app==='TextEdit'&&(!this.seenSource||
           (this.allowed.includes('Calculator')&&!this.computed))))return refuse('scope');
       if(this.returned&&app!=='TextEdit'&&state.app==='TextEdit'&&(this.value||this.extract(this.rowCheck.tag)))
-        return {ok:true,status:'source_retained',app:state.app};
+        return {ok:true,status:'source_retained',app:state.app,display:this.value};
       if(state.app!==app)await this.focus(app,true);
       else if(app!=='TextEdit')this.seenSource=true;
-      return {ok:true,status:'visible',app};
+      return {ok:true,status:'visible',app,display:this.value};
     }
     if(!this.seenSource)return refuse('source_not_seen');
     if(name==='save_table'){
@@ -82,7 +82,7 @@ class OverlapActions extends TableActions {
       this.value=verifiedNumber(args.keys,await this.current('Calculator'));
       if(this.value===null)throw Error('unverified calculator display');
       this.note('display_verified',{value:this.value});
-      return {ok:true,status:'calculated',app:state.app};
+      return {ok:true,status:'calculated',app:state.app,display:this.value};
     }
     if(name!=='save_text'||!this.canWrite())return refuse('listening');
     if(this.allowed.includes('Calculator')&&this.value!==args.text)return refuse('check_display');
@@ -91,7 +91,7 @@ class OverlapActions extends TableActions {
   }
 }
 
-// Result-driven, one-shot reminders. No action or text is retained. Let the
+// One-shot reminders carry no action arguments. Let the
 // last speech unit and all preceding receipts reach the model before nudging.
 class Continuation {
   used=new Set();
@@ -113,6 +113,10 @@ class Continuation {
       owner.target===frame?.app&&now-next.now<=1500&&now-frame.captured<450;
     return {...next,valid:!!valid};
   }
+  response({kind,response_id:id}){
+    if(kind==='response.created')this.speaking=id;
+    if(kind==='response.done'&&this.speaking===id)this.speaking=null;
+  }
   due(voice,{busy,ended,source,fresh,terminal}){
     if(!voice.canRemind||busy||terminal||!fresh||voice.units*16000<ended||
        [...voice.calls.values()].some(state=>state!=='applied'))return;
@@ -123,7 +127,7 @@ class Continuation {
     }
     let kind=this.denied?'rtc.retry':source?'rtc.resume':'rtc.speech_end';
     if(this.used.has(kind)){
-      if(voice.units-this.last<3||this.used.has('rtc.remind'))return;
+      if(this.speaking||voice.units-this.last<3||this.used.has('rtc.remind'))return;
       kind='rtc.remind';
     }
     this.last=voice.units;

@@ -210,7 +210,13 @@ class Realtime {
  }
  respond(id,result){
    if(this.state!=='ready'||this.calls.get(id)!=='waiting')return false;
-   if(this.overlap)result={ok:result.ok===true,status:result.status??'rejected',app:result.app};
+   if(this.overlap){
+     // Keep a verified numeric observation across the window switch.
+     // Never forward AX text, table contents, error details or editor data.
+     const display=result.ok===true&&typeof result.display==='string'&&
+       /^-?\d{1,24}(?:\.\d{1,20})?$/.test(result.display)?result.display:undefined;
+     result={ok:result.ok===true,status:result.status??'rejected',app:result.app,display};
+   }
    else if(this.omni)result=require('./omni.cjs').receipt(result);
    this.post({type:'conversation.item.create',item:{type:'function_call_output',call_id:id,output:JSON.stringify(result)}});
    // Older Omni deployments lack explicit receipts. This records only
