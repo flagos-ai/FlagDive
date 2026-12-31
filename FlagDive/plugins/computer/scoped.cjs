@@ -17,7 +17,7 @@ function declarations(targets,direct=false,continuation=!direct){
     ?'。听完指令立即调用工具，不口述计划。每次调用一个工具，读到结果后立即调用下一步，直到写入核验。'
     :'。指令清楚后直接调用，别口述计划。每次调用一个工具，写入前每个回执都需要你继续决策。');
   const start=continuation&&names.some(k=>targets[k].openText?.length===1)
-    ?'操作请求先发起工具调用，不说“好的”或“我先”。当前窗口仅一个文件且需要正文时，直接调用 open_text，id 填 only。':'';
+    ?'等待用户说完，静音或仅看到画面时不要行动。听完后先发起工具调用，再简短回复。文件名不等于正文。':'';
   const tool=(name,desc,properties)=>({name,description:direct?brief[name]+'按语音要求调用工具，不要先说话。':desc+context+start,
     parameters:{type:'object',properties,required:Object.keys(properties),additionalProperties:false}});
   return [
@@ -35,6 +35,11 @@ function progress(targets,visited,current,continuation=true){
   const unseen=Object.keys(targets).filter(k=>!visited.has(k)&&!targets[k].write);
   const choices=[];
   if(targets[current]?.openText&&!visited.has('source'))choices.push('open_text 打开选中的来源');
+  else if(continuation&&!visited.has('source')){
+    // An automatic read of the outgoing folder observes names, never file bodies.
+    const folders=Object.keys(targets).filter(k=>targets[k].openText&&visited.has(k));
+    if(folders.length)choices.push('只看到文件名，尚未读取正文。如需正文，先 focus 回 '+folders.join(' 或 ')+'，再 open_text');
+  }
   if(unseen.length)choices.push('focus 查看未读窗口 '+unseen.join('、'));
   const writable=Object.keys(targets).filter(k=>targets[k].write);
   if(continuation){

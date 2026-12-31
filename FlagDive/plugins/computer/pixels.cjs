@@ -124,7 +124,7 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped,
     sample:()=>aligned()?{frame,shown:shownFrame}:undefined});
   // Hold only the negative receipt. Never keep an action or its arguments.
   const continuation=!!(plus&&!scoped.rank&&!scoped.direct);
-  let deferred,settled;
+  let deferred,settled,missedRead=false;
   const tools=plus?.tools??declarations();
   const runtime=plus?null:createRuntime({plugins:[{id:'computer',tools:()=>tools}],note});
   async function visible(snapshot,id){
@@ -210,9 +210,12 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped,
         }
         const speechEnd=16000+pcm.length/2;
         const listening=voice.samples<speechEnd;
-        const readOnly=listening&&voice.samples>=16000&&!count&&plus?.canRead(name,args);
+        // Unit zero contains only the warm-up silence, even if the local
+        // sample clock has already begun streaming the next unit.
+        const readOnly=listening&&voice.samples>=16000&&(!continuation||units>0)&&!count&&plus?.canRead(name,args);
         if((listening&&!readOnly)||replay?.playing){
           early++;
+          if(continuation&&listening&&name==='open_text')missedRead=true;
           note('input.rejected',{id,name,reason:'Speaking'});
           // Never hold the rejection across multiple 1 s inference units.
           if(continuation&&listening&&!deferred&&voice.samples>=16000&&aligned()&&
@@ -222,11 +225,20 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped,
             note('scoped.defer',{id});
             return;
           }
+          if(continuation&&listening&&name==='open_text')
+            return reply({ok:false,posted:false,reason:'文件未打开，正文未读取。请听完指令，若需要正文再重新调用 open_text。'});
           return reply({posted:false,reason:'正在听指令，结束后再调用。'});
         }
         if([...voice.calls].some(([other,state])=>other!==id&&state!=='applied')){
           note('input.rejected',{id,name,reason:'Prior receipt pending'});
           return reply({posted:false,reason:'上次操作尚未确认，请等待回执。'});
+        }
+        // A refused read provides no evidence. Ask once for a fresh decision,
+        // never replay a write or force an open if the final request changed.
+        if(missedRead&&name==='type'){
+          missedRead=false;
+          note('input.rejected',{id,name,reason:'Unconfirmed read'});
+          return reply({ok:false,posted:false,reason:'未写入。刚才打开文件被拒，只有文件名。若任务需要正文，请先切回文件窗口并打开文件，否则按最终指令重新调用。'});
         }
         count++;busy=true;settled=Promise.withResolvers();
         const prior=frame;
@@ -236,6 +248,7 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped,
             if(readOnly)note('scoped.early_read',{id,name});
             const result=await plus.dispatch(id,name,args,model,{readOnly});
             active.throwIfAborted();
+            if(name==='open_text'&&result.ok&&result.target==='source')missedRead=false;
             if(aligned())checkpoint={stamp:frame.stamp,epoch:frame.epoch};
             last=Math.max(last,units);
             errors=result.reason?errors+1:0;

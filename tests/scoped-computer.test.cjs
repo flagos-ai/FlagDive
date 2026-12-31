@@ -216,3 +216,15 @@ test('single-file affordance does not expose file names or force a call for arbi
   assert.doesNotMatch(describe(['secret.txt']),/secret/);
   assert.doesNotMatch(describe(['secret.txt','second.txt']),/先发起工具调用/);
 });
+
+test('leaving a folder is not evidence that the source was read',()=>{
+  const {progress}=require('../FlagDive/plugins/computer/scoped.cjs');
+  const targets={folder:{openText:['data.txt']},web:{},dest:{write:true}};
+  const seen=new Map([['folder','data.txt'],['web','visible']]);
+  const reminder=progress(targets,seen,'web');
+  assert.match(reminder,/focus 回 folder/);
+  assert.match(reminder,/open_text/);
+  assert.doesNotMatch(reminder,/直接 type|data.txt/);
+  seen.set('source','contents');
+  assert.match(progress(targets,seen,'web'),/直接 type/);
+});

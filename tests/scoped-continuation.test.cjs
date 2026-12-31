@@ -18,7 +18,7 @@ async function fixture(t,options={}){
     tools:[{name:'type',parameters:{properties:{},required:[]}}],
     canRead:name=>name==='focus',ack(){},async dispatch(id,name,args){
       actions.push({id,name,args});
-      return {ok:true,request:'立即调用',version:1};
+      return {ok:true,target:name==='open_text'?'source':args.target,request:'立即调用',version:1};
     }
   }));
   t.mock.method(Realtime.prototype,'connect',function(){
@@ -106,6 +106,7 @@ test('long waits, prior receipts, ranked and direct controls keep the immediate 
 
 test('an early read keeps evidence but never prompts immediate input during speech',async t=>{
   const f=await fixture(t);
+  f.voice.emit('unit.done',{});
   f.voice.samples=64000;
   f.voice.calls.set('read','waiting');
   await f.voice.onCall('read','focus',{target:'desk'});
@@ -115,3 +116,41 @@ test('an early read keeps evidence but never prompts immediate input during spee
   assert.doesNotMatch(receipt.request,/立即/);
   assert.equal(f.events.filter(e=>e.type==='scoped.listening').length,1);
 });
+
+test('the warm-up unit cannot authorize a read even when sample transmission runs ahead',async t=>{
+  const f=await fixture(t);
+  f.voice.samples=22080;
+  f.voice.calls.set('silent','waiting');
+  await f.voice.onCall('silent','focus',{target:'desk'});
+  assert.equal(f.actions.length,0);
+  assert.equal(JSON.parse(f.posts[0].item.output).posted,false);
+});
+
+for(const opened of [false,true]){
+  test('a speech-time open was refused, subsequent observed source: '+opened,async t=>{
+    const f=await fixture(t);
+    const open=async id=>{
+      f.voice.calls.set(id,'waiting');
+      await f.voice.onCall(id,'open_text',{id:'only'});
+    };
+    const acknowledge=()=>f.voice.event({type:'conversation.item.done',item:{...f.posts.at(-1).item,status:'completed'}});
+    f.voice.samples=48000;
+    await open('before');
+    assert.equal(f.actions.length,0);
+    acknowledge();
+    f.end();
+    if(opened){
+      await open('after');
+      acknowledge();
+    }else{
+      await f.call('unconfirmed');
+      assert.equal(f.actions.length,0);
+      const receipt=f.posts.at(-1).item;
+      assert.equal(JSON.parse(receipt.output).posted,false);
+      assert.doesNotMatch(receipt.output,/unconfirmed-body/);
+      acknowledge();
+    }
+    await f.call('independent');
+    assert.deepEqual(f.actions.filter(a=>a.name==='type').map(a=>a.args.text),['independent-body']);
+  });
+}
