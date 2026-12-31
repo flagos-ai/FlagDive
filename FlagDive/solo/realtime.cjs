@@ -17,7 +17,7 @@ class Realtime {
      scope==='live-presentation'?[...presentation,'edit_keynote','add_slide','replace_text']:null;
    ensure(allowed&&(transport?[1,5,10]:[1,5]).includes(hz)&&Array.isArray(tools)&&tools.every(t=>allowed.includes(t.name)),'invalid policy');
    this.audit=['pixels','scoped','scoped-presentation'].includes(scope);
-   if(scope==='scoped')this.transcript=new (require('./transcript.cjs').Transcript)();
+   if(['scoped','pixels'].includes(scope))this.transcript=new (require('./transcript.cjs').Transcript)(['computer',...tools.map(t=>t.name)]);
    this.argumentLimit=scope==='desktop'?512:scope==='computer'?5000:12000;
    Object.assign(this,{tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz,transport});
    this.state='idle';
@@ -95,9 +95,10 @@ class Realtime {
      if(this.state!=='closed')this.arm();
    }else if(t==='response.output_audio_transcript.delta'){
      if(this.transcript){
-       const {text,blocked,first}=this.transcript.push(response,e.delta??'');
-       const ref={response_id:response,item_id:e.item_id,unit:this.units};
-       if(first)this.emit('transcript.markup',ref);
+       const {text,blocked,first,format}=this.transcript.push(response,e.delta??'');
+       const ref={response_id:response,item_id:e.item_id,unit:this.units,event_id:e.event_id,
+         source:t};
+       if(first)this.emit('transcript.markup',{...ref,format});
        if(text)this.onSpeech?.({...e,delta:text});
        // Even a suppressed chunk counts as speech for the idle timer.
        this.emit('text',{...ref,text:text.slice(0,600),suppressed:!!blocked});
@@ -107,6 +108,7 @@ class Realtime {
      }
    }else if(t==='response.output_audio.delta'){
      if(this.outputs++===0)this.emit('first.audio',{});
+     if(this.transcript?.blocked(response))return;
      if(this.onSpeech)this.onSpeech(e);
      else if(this.onAudio&&typeof e.delta==='string'&&e.delta.length<=128000)this.onAudio(e.delta);
    }else if(t==='response.output_audio.done'||t==='response.output_audio_transcript.done'){
@@ -127,7 +129,7 @@ class Realtime {
        if(this.audit)this.emit('argument.rejected',{id,reason:'invalid arguments'});
        this.respond(id,{ok:false,reason:'invalid arguments'});return
      }
-     this.emit('tool_call',{id,name:e.name,args});
+     this.emit('tool_call',{id,name:e.name,args,...(this.audit?{response_id:response}:{})});
      this.onCall(id,e.name,args);
    }else if((t==='conversation.item.added'||t==='conversation.item.done')&&e.item?.type==='function_call_output'){
      const id=e.item.call_id;

@@ -189,3 +189,30 @@ test('late calls fail closed with a separate cause from unknown tools or reused 
   assert.throws(()=>s.event(e),/duplicate call id/);
   assert.doesNotMatch(JSON.stringify(events),/private/);
 });
+
+test('split JSON tool signatures stay out of speech and cannot trigger a tool',()=>{
+  const {Transcript}=require('../FlagDive/solo/transcript.cjs');
+  const signature='{ "name": "computer", "arguments":{"point":[1,2]}}';
+  for(let cut=1;cut<signature.length;cut++){
+    const t=new Transcript(['computer']);
+    const a=t.push('a','前缀'+signature.slice(0,cut));
+    const b=t.push('a',signature.slice(cut));
+    assert.equal(a.text+b.text,'前缀');
+    assert.equal(a.format??b.format,'json');
+    assert.ok(t.blocked('a'));
+    assert.equal(t.push('b','{"name":"person"}').text,'{"name":"person"}');
+    t.end('a');
+    assert.equal(t.blocked('a'),false);
+  }
+  const heard=[],calls=[],log=[];
+  const s=new Realtime({scope:'pixels',tools:[{name:'click'}],onCall:e=>calls.push(e),
+    onSpeech:e=>heard.push(e.delta),emit:(type,e)=>log.push({type,...e})});
+  s.state='ready';
+  s.event({type:'response.output_audio_transcript.delta',response_id:'a',delta:signature});
+  for(const response_id of ['a','b'])
+    s.event({type:'response.output_audio.delta',response_id,delta:'audio-'+response_id});
+  assert.deepEqual(heard,['audio-b']);
+  assert.deepEqual(calls,[]);
+  assert.equal(log.find(e=>e.type==='transcript.markup').format,'json');
+  assert.doesNotMatch(JSON.stringify(log),/arguments|point/);
+});
