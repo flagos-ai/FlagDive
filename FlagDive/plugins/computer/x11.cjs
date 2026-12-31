@@ -56,11 +56,13 @@ function clickReceipt(command,review){
     request:'当前窗口保持键盘焦点，点击处未见变化。核对目标，按原指令继续，不要重复点击。'};
   if(review.effect==='obstructed')return {action:'click',posted:true,window_changed:review.switched,
     request:'窗口前出现遮挡，不能确认点击成功。看最新画面，先解除遮挡再操作。'};
-  const local=review.effect==='local';
-  return {action:'click',posted:true,window_changed:false,point:[command.x,command.y].join(','),
-    local_change:local,request:local?'附近画面变化。核对高亮文字和目标是否一致，点错立即重新定位单击，正确再结束。':
-      command.frame?'没有观察到持续变化。确认目标是否生效，必要时换用更明确的目标描述。':
-      '落点附近没有持续变化。看最新画面，若目标未生效，重新估计目标文字在整张屏幕上的位置，点击文字中心，勿重复。'};
+  // Narrated instructions can consume the next decision slot. A local
+  // change is evidence only. The model must still check the selected target.
+  const result={action:'click',posted:true,window_changed:false,point:[command.x,command.y].join(','),
+    local_change:review.effect==='local'};
+  if(!result.local_change)result.request=command.frame?'没有观察到持续变化。确认目标是否生效，必要时换用更明确的目标描述。':
+      '落点附近没有持续变化。看最新画面，若目标未生效，重新估计目标文字在整张屏幕上的位置，点击文字中心，勿重复。';
+  return result;
 }
 function receipt(action,changed,denied=false){
   return {action,posted:!denied,window_changed:changed,

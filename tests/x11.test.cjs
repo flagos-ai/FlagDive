@@ -103,3 +103,11 @@ test('a popup overrides an apparent successful focus transition',()=>{
   assert.equal(r.window_changed,true);
   assert.match(r.request,/遮挡/);
 });
+
+test('a local click change returns evidence without narration or a completion claim',()=>{
+  const {clickReceipt}=require('../FlagDive/plugins/computer/x11.cjs');
+  const c={x:100,y:200,frame:'sample'};
+  assert.deepEqual(clickReceipt(c,{effect:'local'}),{
+    action:'click',posted:true,window_changed:false,point:'100,200',local_change:true});
+  assert.match(clickReceipt(c,{effect:'none'}).request,/未|没有/);
+});
