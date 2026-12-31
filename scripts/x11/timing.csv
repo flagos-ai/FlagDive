@@ -1,0 +1,11 @@
+lead_ms,paused,requested_finish,pair,profile,target_row,exact,disk,finish,stop,error,calls,cancelled_responses,missing_serials,nonfinish,after_result,posts_after_result,first_gap_ms,early,denied,rejected,posted,exact_type,results,ack,markup,invalid,first_call_ms,first_action_request_ms,first_post_ms,first_change_ms,save_ms,end_ms,submitted,accepted,held,masked,lost,decode_frames,decode_ms,p95_age_ms,m4_delta,planner
+500,0,0,copy62,legacy,2,0,0,0,stalled,0,0,0,,0,0,0,,0,0,0,,0,0,0,0,0,,,,,,14967,270,270,0,0,0,269,26886,54,0,0
+500,2,1,copy62,omni,2,0,0,0,stalled,0,5,0,0,4,2,0,1006,0,2,2,click,1,5,0,0,0,2110,2110,2299,,,18024,300,300,1,0,1,299,29885,65,0,0
+500,0,0,copy63,legacy,3,0,0,0,stalled,0,0,0,,0,0,0,,0,0,0,,0,0,0,0,0,,,,,,15066,270,270,0,0,0,269,26889,60,0,0
+500,1,1,copy63,omni,3,1,1,0,stalled,0,5,0,0,4,3,3,503,0,0,0,click+switch_app+type+save,1,5,0,0,0,1115,1115,1296,2353,4164,18053,300,300,0,0,0,299,29900,52,0,0
+500,0,0,copy64,legacy,3,0,0,0,stalled,0,0,0,,0,0,0,,0,0,0,,0,0,0,0,0,,,,,,14996,270,270,1,0,0,269,26891,95,0,0
+500,1,0,copy64,omni,3,0,0,0,stalled,0,3,0,0,3,1,1,348,0,0,0,click+save,1,3,0,0,0,2125,2125,2289,2351,3208,17034,290,290,0,0,0,289,28890,61,0,0
+500,0,0,copy65,legacy,3,0,0,0,stalled,0,0,0,,0,0,0,,0,0,0,,0,0,0,0,0,,,,,,14969,270,270,0,0,0,269,26877,59,0,0
+500,1,1,copy65,omni,3,1,1,0,stalled,0,4,0,0,3,2,2,371,0,0,0,click+type+save,1,4,0,0,0,1117,1117,1280,1370,3161,17029,290,290,1,0,0,289,28892,31,0,0
+500,0,0,copy66,legacy,3,0,0,0,stalled,0,0,0,,0,0,0,,0,0,0,,0,0,0,0,0,,,,,,14960,270,270,0,0,0,269,26885,44,0,0
+500,1,0,copy66,omni,3,0,0,0,stalled,0,3,0,0,3,1,0,470,0,1,1,click,1,3,0,0,0,2112,2112,2300,,,17027,290,290,0,0,0,289,28892,50,0,0
