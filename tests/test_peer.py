@@ -90,6 +90,30 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             else:
                 self.assertFalse(any("sglang" in x for x in sent))
 
+    async def test_short_units_do_not_reduce_video_clock(self):
+        class Video:
+            async def at_slot(self, channel, frame, media_ms):
+                return dict(type="sglang.input_image.append", slot=media_ms)
+
+        class Sink:
+            async def send(self, payload):
+                sent.append(json.loads(payload))
+
+        for ms, stack in [(500, 5), (200, 2), (100, 1), (500, 10), (100, 5)]:
+            q, sent = asyncio.Queue(), []
+            cfg = dict(stack_frames=stack, timebase=dict(native_unit_ms=ms))
+            q.put_nowait(json.dumps(dict(type="session.update", session=dict(sglang=cfg))))
+            for frame in range(10):
+                q.put_nowait(json.dumps(dict(type="rtc.sample", index=frame, t_ms=frame*100)))
+                for _ in range(5):
+                    q.put_nowait(bytes(640))
+            q.put_nowait(json.dumps(dict(type="invalid")))
+            valid = stack == ms//100
+            with self.assertRaisesRegex(ValueError, "unsupported event" if valid else "short unit stack"):
+                await upload(Sink(), None, q, Video(), omni=True, short_units=True)
+            self.assertEqual([x["slot"] for x in sent if "slot" in x],
+                             list(range(0, 1000, 100)) if valid else [])
+
     async def test_decision_reminder_is_single_use_and_cannot_carry_content(self):
         class Sink:
             async def send(self, payload):

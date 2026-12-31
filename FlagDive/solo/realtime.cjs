@@ -8,7 +8,7 @@ const actions=['switch_app','calculator_keys','save_text','calculate_and_save','
 const presentation=['write_and_export_pptx'];
 function ensure(ok,message){if(!ok)throw Error(message)}
 class Realtime {
- constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz=1,transport,omni=false,scope='desktop'}){
+ constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz=1,transport,unitMs=1000,omni=false,scope='desktop'}){
    const allowed=scope==='desktop'?actions:scope==='presentation'?presentation:
      scope==='scoped-presentation'?['focus','open_text','type',...presentation]:
      scope==='scoped'?['focus','open_text','type']:
@@ -17,6 +17,9 @@ class Realtime {
      scope==='live-presentation'?[...presentation,'edit_keynote','add_slide','replace_text']:null;
    ensure(allowed&&(transport?[1,5,10]:[1,5]).includes(hz)&&Array.isArray(tools)&&tools.every(t=>allowed.includes(t.name)),'invalid policy');
    ensure(!omni||(scope==='pixels'&&transport&&hz===10),'invalid Omni profile');
+   ensure(unitMs===1000||(omni&&[100,200,500].includes(unitMs)),'invalid unit cadence');
+   this.unitMs=unitMs;
+   this.stack=hz*unitMs/1000;
    this.omni=omni;
    this.audit=['pixels','scoped','scoped-presentation'].includes(scope);
    if(['scoped','pixels'].includes(scope))this.transcript=new (require('./transcript.cjs').Transcript)(['computer',...tools.map(t=>t.name)]);
@@ -68,16 +71,17 @@ class Realtime {
    if(this.state==='connecting'){
      ensure(t==='session.created'&&s.model===model,'unexpected service');
      this.state='configuring';
-     const session={type:'realtime',sglang:{stack_frames:this.hz},tools:this.tools.map(x=>({...x,type:'function'}))};
+     const session={type:'realtime',sglang:{stack_frames:this.stack},tools:this.tools.map(x=>({...x,type:'function'}))};
+     if(this.unitMs!==1000)session.sglang.timebase={native_unit_ms:this.unitMs};
      if(this.omni)require('./omni.cjs').configureOmni(session);
      this.post({type:'session.update',event_id:'cfg-1',session});
      return;
    }
    if(this.state==='configuring'){
      const g=s?.sglang?.granted,fmt=g?.input_image_format;
-     ensure(t==='session.updated'&&s.model===model&&g?.native_full_duplex&&g.native_unit_ms===1000&&
+     ensure(t==='session.updated'&&s.model===model&&g?.native_full_duplex&&g.native_unit_ms===this.unitMs&&
        s.audio.input.format.rate===16000&&s.audio.output.format.rate===24000&&
-       fmt?.types?.includes(this.transport?'image/jpeg':'image/png')&&fmt.max_stack_frames>=this.hz&&fmt.max_frames_per_unit>=this.hz,
+       fmt?.types?.includes(this.transport?'image/jpeg':'image/png')&&fmt.max_stack_frames>=this.stack&&fmt.max_frames_per_unit>=this.stack,
        'incompatible native session or frame rate');
      ensure(s.tools.length===this.tools.length&&this.tools.every(x=>s.tools.some(y=>y.name===x.name)),'tool mismatch');
      this.receipts=this.omni&&g.tool_result_receipts===true;
@@ -97,12 +101,12 @@ class Realtime {
      const m=e.sglang.media_time;
      // A separate empty EOS unit can follow the last full PCM unit.
      if(this.omni&&this.state==='draining'&&m.duration_ms===0&&!this.emptyEnd&&
-         m.t_start_ms===this.samples/16&&this.samples===this.units*16000){
+         m.t_start_ms===this.samples/16&&this.samples===this.units*this.unitMs*16){
        this.emptyEnd=true;
        this.emit('unit.eos',{unit_id:e.unit_id,start_ms:m.t_start_ms});
        return;
      }
-     ensure(!this.emptyEnd&&m.t_start_ms===this.units*1000&&m.duration_ms===1000,'audio clock mismatch');
+     ensure(!this.emptyEnd&&m.t_start_ms===this.units*this.unitMs&&m.duration_ms===this.unitMs,'audio clock mismatch');
      this.emit('unit.done',{unit_id:e.unit_id,index:this.units++,start_ms:m.t_start_ms,images_accepted:this.accepted});
      if(this.state!=='closed')this.arm();
    }else if(t==='response.output_audio_transcript.delta'){
@@ -158,7 +162,7 @@ class Realtime {
      this.emit(done?'tool.applied':'tool.received',{id,...(done&&this.receipts?{unit_id:e.sglang.unit_id}:{})});
    }else if(t==='sglang.input_audio.drained'){
      ensure(this.state==='draining'&&e.consumed_ms===this.samples/16&&e.accepted_end_ms===e.consumed_ms&&
-        !e.discarded_ms&&!e.padding_ms&&this.accepted===this.frames&&this.units*16000===this.samples&&
+        !e.discarded_ms&&!e.padding_ms&&this.accepted===this.frames&&this.units*this.unitMs*16===this.samples&&
         this.packets*320===this.samples,'incomplete input drain');
      this.emit('drained',{ms_consumed:e.consumed_ms,frames:this.frames,accepted:this.accepted,units:this.units});
      this.state='closing';this.post({type:'session.close'});

@@ -299,3 +299,42 @@ test('negotiated Omni receipts must be accepted then consumed in a real unit',t=
   assert.deepEqual(events.at(-1),['tool.applied',{id:'x',unit_id:'unit_5'}]);
   assert.throws(()=>s.event(done),/unexpected result/);
 });
+
+for(const unitMs of [500,200,100])test('Omni '+unitMs+' ms keeps 10 FPS and rejects mismatched clocks',t=>{
+  const sent=[],events=[];
+  const s=new Realtime({tools:[],scope:'pixels',hz:10,omni:true,unitMs,transport:()=>{},
+    emit:(kind,data)=>events.push({kind,...data}),onClose(){}});
+  s.ws={readyState:1,bufferedAmount:0,send:x=>sent.push(JSON.parse(x)),terminate(){},close(){}};
+  s.start=performance.now();s.state='connecting';
+  t.after(()=>s.close());
+  s.event({type:'session.created',session:{model}});
+  const cfg=sent.shift().session;
+  assert.equal(cfg.sglang.stack_frames,unitMs/100);
+  assert.equal(cfg.sglang.timebase.native_unit_ms,unitMs);
+  const grant=ms=>({type:'session.updated',session:{model,tools:[],audio:{input:{format:{rate:16000}},
+    output:{format:{rate:24000}}},sglang:{granted:{native_full_duplex:true,native_unit_ms:ms,
+      input_image_format:{max_stack_frames:10,max_frames_per_unit:unitMs/100,max_bytes:524288,types:['image/jpeg']}}}}});
+  assert.throws(()=>s.event(grant(1000)),/incompatible/);
+  s.event(grant(unitMs));
+  const unit=(start,ms)=>({type:'sglang.unit.done',sglang:{media_time:{t_start_ms:start,duration_ms:ms}}});
+  assert.throws(()=>s.event(unit(0,1000)),/clock mismatch/);
+  for(let i=0;i<50;i++){
+    if(i%5===0){s.sample();s.event({type:'sglang.input_image.accepted'})}
+    s.input(Buffer.alloc(640));
+    s.event({type:'sglang.input_audio.accepted',seq:i,accepted_end_ms:(i+1)*20});
+    if(((i+1)*20)%unitMs===0)s.event(unit((i+1)*20-unitMs,unitMs));
+  }
+  assert.equal(s.units,1000/unitMs);
+  assert.equal(s.accepted,10);
+  s.end();
+  s.event(unit(1000,0));
+  s.event({type:'sglang.input_audio.drained',consumed_ms:1000,accepted_end_ms:1000});
+  assert.equal(s.state,'closing');
+  assert.equal(events.find(e=>e.kind==='ready').video_hz,10);
+});
+
+test('short native units are opt-in for Omni at 10 Hz only',()=>{
+  for(const p of [{unitMs:50,omni:true},{unitMs:200},{unitMs:100,omni:true,hz:5}]){
+    assert.throws(()=>new Realtime({tools:[],scope:'pixels',transport:()=>{},hz:10,...p}),/invalid/);
+  }
+});

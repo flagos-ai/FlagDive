@@ -1,0 +1,23 @@
+--- a/sglang_omni/models/minicpm_o/components/streaming_perception.py
++++ b/sglang_omni/models/minicpm_o/components/streaming_perception.py
+@@ -4,6 +4,7 @@
+ from __future__ import annotations
+ 
+ import inspect
++import os
+ from dataclasses import dataclass, field
+ from io import BytesIO
+ from typing import Literal, Protocol, TypedDict
+@@ -23,8 +24,10 @@
+ from sglang_omni.scheduling.speaker_cache import estimate_cache_bytes
+ 
+ SAMPLE_RATE = 16000
+-UNIT_MS = 1000
+-FIRST_CHUNK_MS = 1035
++UNIT_MS = int(os.environ.get("FLAGDIVE_UNIT_MS", "1000"))
++if UNIT_MS not in (1000, 500, 200, 100):
++    raise ValueError("Unsupported experimental unit")
++FIRST_CHUNK_MS = UNIT_MS + 35
+ IMAGE_TOKENS = 64
+ MAX_FRAME_PIXELS = 4096 * 4096
+ # note (CuzMi): The checkpoint's high-refresh input pairs the first frame at the session's slice count with an unsliced stacked frame.

@@ -134,7 +134,7 @@ class Latest:
                     image=base64.b64encode(data).decode(), sglang={"t_ms": media_ms})
 
 
-async def upload(ws, channel, queue, video, turn=None, omni=False):
+async def upload(ws, channel, queue, video, turn=None, omni=False, short_units=False):
     hz = frames = packets = events = 0
     reminded = False
     while True:
@@ -155,8 +155,16 @@ async def upload(ws, channel, queue, video, turn=None, omni=False):
                 return turn + 1
             if kind == "session.update":
                 check(not hz, "reconfiguration")
-                hz = msg["session"]["sglang"]["stack_frames"]
-                check(hz in (1, 5, 10), "stack rate")
+                cfg = msg["session"]["sglang"]
+                stack = cfg["stack_frames"]
+                if short_units:
+                    unit_ms = cfg["timebase"]["native_unit_ms"]
+                    check(omni and unit_ms in (500, 200, 100) and stack * 1000 == HZ * unit_ms,
+                          "short unit stack")
+                    hz = HZ
+                else:
+                    check(stack in (1, 5, 10), "stack rate")
+                    hz = stack
             elif kind == "rtc.sample":
                 check(hz and msg["index"] == frames and
                       msg["t_ms"] == packets*20 == frames*1000//hz, "slot timing")
@@ -195,20 +203,23 @@ async def download(ws, channel, pc):
     raise ConnectionError("early backend close")
 
 
-async def model_sessions(channel, queue, video, pc, rotate=False, omni=False, native76=False):
+async def model_sessions(channel, queue, video, pc, rotate=False, omni=False, native76=False, short_units=False):
     """Keep one media track. A turn boundary orders both SCTP directions.
 
     Neither a tool nor a packet from a retired WS can cross the marker.
     The client does not send the next session.update until session.created.
     """
     backend = BACKEND.replace(":51277/", ":51278/" if omni else ":51276/") if (omni or native76) else BACKEND
+    if short_units:
+        check(omni and not rotate and not native76, "invalid cadence route")
+        backend = BACKEND.replace(":51277/", ":51281/")
     turn = 0 if rotate else None
     while True:
         async with connect(backend, proxy=None, compression=None, open_timeout=10 if native76 else 5,
                            close_timeout=1, max_size=2097152) as ws:
             if rotate:
                 send(channel, dict(type="rtc.turn", turn=turn))
-            up = asyncio.create_task(upload(ws, channel, queue, video, turn, omni))
+            up = asyncio.create_task(upload(ws, channel, queue, video, turn, omni, short_units))
             down = asyncio.create_task(download(ws, channel, pc))
             try:
                 done, _ = await asyncio.wait([up, down], return_when=asyncio.FIRST_COMPLETED)
@@ -223,7 +234,7 @@ async def model_sessions(channel, queue, video, pc, rotate=False, omni=False, na
                 await asyncio.gather(up, down, return_exceptions=True)
 
 
-async def receive(host, rotate=False, omni=False, native76=False):
+async def receive(host, rotate=False, omni=False, native76=False, short_units=False):
     reader = await standard_input()
     pc = peer()
     offer = json.loads(await asyncio.wait_for(reader.readline(), 10))
@@ -267,7 +278,7 @@ async def receive(host, rotate=False, omni=False, native76=False):
             await connected.wait()
             await video.ready.wait()
         tasks += [asyncio.create_task(reader.read(1)), asyncio.create_task(disconnected.wait())]
-        tasks.append(asyncio.create_task(model_sessions(channel, queue, video, pc, rotate, omni, native76)))
+        tasks.append(asyncio.create_task(model_sessions(channel, queue, video, pc, rotate, omni, native76, short_units)))
         done, _ = await asyncio.wait(tasks, timeout=110, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             try:
@@ -416,7 +427,10 @@ async def transmit(args):
 
         await pc.setLocalDescription(await pc.createOffer())
         receiver = 'PYTHONPATH=lib python3 -Bu peer.py --receive --host ' + args.host
-        if args.omni:
+        if args.short_units:
+            receiver = ('PYTHONPATH=lib python3 -Bu peer-cadence-v1.py --receive --omni '
+                        '--short-units --host ' + args.host)
+        elif args.omni:
             # A missing experimental gateway must fail closed, never run the control.
             receiver = 'PYTHONPATH=lib python3 -Bu peer-omni-v1.py --receive --omni --host ' + args.host
         elif args.native76:
@@ -470,14 +484,17 @@ if __name__ == "__main__":
     profiles.add_argument("--turns", action="store_true")
     profiles.add_argument("--omni", action="store_true")
     profiles.add_argument("--native76", action="store_true")
+    parser.add_argument("--short-units", action="store_true")
     parser.add_argument("--defer-capture", action="store_true")
     parser.add_argument("--table", action="store_true")
     parser.add_argument("binary", nargs="?")
     parser.add_argument("doc", nargs="?")
     parser.add_argument("image", nargs="?")
     opts = parser.parse_args()
+    if opts.short_units and not opts.omni:
+        parser.error("short units require --omni")
     try:
-        asyncio.run(receive(opts.host, opts.turns, opts.omni, opts.native76) if opts.receive else transmit(opts))
+        asyncio.run(receive(opts.host, opts.turns, opts.omni, opts.native76, opts.short_units) if opts.receive else transmit(opts))
     except Exception as exc:
         if opts.send:
             emit(dict(type="rtc.failure", reason=str(exc)[:80] if type(exc) in (ValueError, ConnectionError)

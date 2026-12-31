@@ -112,6 +112,8 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   const pendingResult=state=>state!=='applied'&&state!=='unconfirmed';
   const linux=x11&&require('./x11.cjs');
   const review=omni&&x11.grounding?new linux.ClickReview():null;
+  const unitMs=x11?.unitMs??1000;
+  if(unitMs!==1000&&(!review||manifest!=='isolated'))throw Error('Invalid unit scope');
   const locate=x11?.locator;
   if(locate&&(!review||manifest!=='isolated'||typeof locate!=='function'))throw Error('Invalid locator scope');
   if(interruption&&(!scoped||recover))throw Error('Invalid interruption profile');
@@ -132,7 +134,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   const group=scoped?'B+':observe?'B':locate?'C+locator':'C';
   const memory=new ActionMemory(),replay=recover?new RecordedRecovery(pcm):null;
   let shownFrame,checkpoint,lastSpeech=-1,early=0;
-  let frame,viewRevision=0,units=0,busy=false,done=false,stop,errors=0,count=0;
+  let frame,viewRevision=0,finishedUnits=0,units=0,busy=false,done=false,stop,errors=0,count=0;
   let last=Math.ceil(1+pcm.length/32000);
   const current=()=>frame?.stamp&&performance.now()-frame.captured<500;
   const guard=new WindowGuard();
@@ -188,11 +190,12 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
     }
     if(serialTools)serial=new serialTools.SerialActions({signal:active,note,refuse,
       snapshot:()=>aligned()?frame:null,execute:dispatch});
-    const voice=new Realtime({omni,scope:plus?(scoped.terminal?'scoped-presentation':'scoped'):'pixels',hz:10,
+    const voice=new Realtime({omni,unitMs,scope:plus?(scoped.terminal?'scoped-presentation':'scoped'):'pixels',hz:10,
       tools:tools.map(t=>({...t,parameters:{type:'object',properties:t.parameters.properties,required:t.parameters.required}})),
-      transport:()=>transport=new RTCTransport({omni,native76,binary:x11?.executable??binary,doc:manifest,image:linux?'--x11':'--pixels',note:media,shown}),
+      transport:()=>transport=new RTCTransport({omni,native76,shortUnits:unitMs!==1000,binary:x11?.executable??binary,doc:manifest,image:linux?'--x11':'--pixels',note:media,shown}),
       emit(type,data){
-        if(type==='unit.done')units++;
+        // Watchdogs and reminders use elapsed media seconds, not slot counts.
+        if(type==='unit.done')units=++finishedUnits*unitMs/1000;
         if(type==='wire'&&data.kind==='response.done'&&data.status==='cancelled')serial?.invalidate();
         if(type==='text'){
           lastSpeech=units;

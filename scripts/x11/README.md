@@ -136,3 +136,5 @@ cat "$out/baseline/verification.json" "$out/review/verification.json"
 ```
 
 Repeat with `copy`, its own WAV and fresh output paths. Compare `exact` (final selection or file), `verified` (also matched actions and clean transport) and `done` (also a model finish request) separately. This isolates the flag on the current build. The [historical comparison](grounding.md) used different commits for the three arms.
+
+For the optional 10 FPS short-unit comparison, see the [isolated service and gateway instructions](../../deploy/sglang-omni/README.md#isolated-native-unit-experiment). The X11 control keeps its one-second clock by default.
