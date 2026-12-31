@@ -4,6 +4,8 @@ This is a local Group C diagnostic for the [complex benchmark tracks](../../docs
 
 For the follow-up 10 Hz experiment on speech output versus native tool calls, see [channel analysis](channels.md) and the [per-trial comparison](channels.csv).
 
+For a calibration of the video and pointer paths and the optional 51278 click review, see [visual grounding](grounding.md).
+
 ## Requirements
 
 Use a disposable VM and account. X11 clients share a display and a malicious client can spoof window properties. Never use a personal desktop, real content, a browser profile with credentials or an untrusted page. Keep only the window manager and settings daemon on the test display. Run the fixture as a non-root, unprivileged user named fdtrial with a private home and Xauthority cookie. Use Xorg :0, depth 24, 1024×768 and the US keymap. The reference VM uses Debian 13 amd64, xfwm4 with compositing off, Chromium, Mousepad, fonts-noto-cjk, xdotool, python3-xlib, python3-av with libx264 and python3-pil with XCB. Copy fixture.py and surface.py to /home/fdtrial/bench. The VM must be idle between trials.
@@ -31,7 +33,7 @@ Use a fresh output directory. Touch its `stop` file to cancel. Always end the ma
 
 ## Boundaries
 
-The guest checks client identity, foreground, geometry and stacking around capture. X11 BGR pixels become H.264 over the pinned SSH relay to the Mac, then WebRTC to the gateway at 10 Hz. Each model unit accepts up to ten frames. Frames can be held and a stall can abort a trial. The controller sees opaque stamps. No control tree, OCR, DOM, task transcript, clipboard, app API, model fallback or retry audio enters the decision loop. The model receives video, recorded audio and low-level tool receipts. Pi dispatches only native tool calls. XTest posts clicks, Alt+Tab and a limited set of keys. Text and save require focus on the granted editor. A receipt only confirms dispatch. The judge checks selected color on the final screen or exact bytes on disk, allowing a final LF. Neither audio output nor finish establishes success.
+The guest checks client identity, foreground, geometry and stacking around capture. X11 BGR pixels become H.264 over the pinned SSH relay to the Mac, then WebRTC to the gateway at 10 Hz. Each model unit accepts up to ten frames. Frames can be held and a stall can abort a trial. The controller sees opaque stamps. No control tree, OCR, DOM, task transcript, clipboard, app API, model fallback or retry audio enters the decision loop. The model receives video, recorded audio and low-level tool receipts. Pi dispatches only native tool calls. XTest posts clicks, Alt+Tab and a limited set of keys. Text and save require focus on the granted editor. A default click receipt confirms dispatch. Optional review also checks for a change near the pointer or a window transition. The judge checks selected color on the final screen or exact bytes on disk, allowing a final LF. Neither audio output nor finish establishes success.
 
 ## 2026-12-31 console results
 
