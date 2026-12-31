@@ -201,6 +201,9 @@ test('only observed tables get a read-only comparison and new observations inval
   assert.equal((await read('web')).comparison,undefined);
   const paired=await read('second');
   assert.equal(paired.history.web,data.web);
+  assert.equal(Object.keys(paired).at(-1),'request');
+  assert.match(paired.request,/尚未写入.*type.*editor/);
+  assert.doesNotMatch(paired.request,/Min|Max|21|41/);
   assert.equal(paired.elements[0].text,data.second);
   assert.match(paired.comparison,/不同 1 行\n3 \| 21 \| 41/);
   data.web='ID,Min\n7,66\n3,21\n'+'9'.repeat(140);

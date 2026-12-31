@@ -95,16 +95,15 @@ async function createScoped({root,targets,note,signal,sample,rank,terminal,direc
   function receipt(id,action,view,posted,hint){
     const history=Object.fromEntries([...views].filter(([k,v])=>k!==view.target&&v));
     const status=written?'verified':posted?'observed':'read';
-    const result={ok:!hint,action,front:true,...view,status,history,...feedback.offer(id,action+' '+view.target+' '+status),
-      request:hint||(written?'已核对输入，停止操作。':progress(targets,views,view.target,!direct&&!rank))};
-    if(!written&&!hint&&tables?.size===2&&tables.has(view.target)){
-      const pair=pairedView(...tables.values());
-      if(pair){
-        result.comparison=pair.text;
-        result.request='以上为按首列对齐的全部数据，已应用明确标记的更正。按语音选择分组和列，逐行核对数量与顺序，直接调用工具，勿口述。';
-        note('scoped.comparison',{id,rows:pair.rows,updates:pair.updated});
-      }
+    const result={ok:!hint,action,front:true,...view,status,history,...feedback.offer(id,action+' '+view.target+' '+status)};
+    const pair=!written&&!hint&&tables?.size===2&&tables.has(view.target)&&pairedView(...tables.values());
+    if(pair){
+      result.comparison=pair.text;
+      note('scoped.comparison',{id,rows:pair.rows,updates:pair.updated});
     }
+    // Observation data must not replace or follow the next-action affordance.
+    const guidance=pair?'已按首列对齐并应用更正，尚未写入。按语音选择分组和列，核对数量与顺序。':'';
+    result.request=hint||(written?'已核对输入，停止操作。':guidance+progress(targets,views,view.target,!direct&&!rank));
     if(written&&terminal)result.request='当前文稿已核对，禁止重复输入。若用户还有未完成的要求，请调用 '+extra[0].name+'。';
     note('scoped.receipt',{id,version:result.version,status,target:view.target,history:Object.keys(history)});
     return result;
