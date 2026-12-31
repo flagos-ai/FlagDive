@@ -37,3 +37,19 @@ Repeat with copy and its own WAV. Always report no-click trials. For the origina
 ## Isolating frame stacking
 
 With the controller RTC Python dependencies and a local 51278 forward, run `python scripts/x11/owl/stack_probe.py circle.wav` or append a list of isolated initial PNGs after the matching WAV. Each fresh conversation uses the same tool descriptions, instructions, audio clock and static JPEG, with either one image or ten identical images per one-second unit. No input is dispatched. It runs faster than wall time. Unit indexes and frame counts are diagnostic, not interactive latency measurements. The page test uses resized PNGs without H.264, a moving desktop or the live gateway.
+
+## Paired 10 Hz desktop results
+
+[Thirty trial records](trials.csv) from a24d575 cover five selections in Chromium and five transfers of a visible code to Mousepad per arm. The earlier unaided C run provides the control. G2 and G4 alternate on the same materials, WAVs and desktop layout. All three use 1000 ms units on the same receipt-enabled endpoint. The user task is prerecorded Mandarin without a transcript. There is no AX, DOM, OCR, action planner, M4 traffic or manual intervention within a scored run. The executor checks the foreground and authorizes writes only in the granted editor.
+
+| Arm | First posted hit / trials | Hit / trials with clicks | Selection | Transfer | Verified total | First submit | Save submit on successful transfers |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| C | 3/10 | 3/10 | 0/5 | 4/5 | 4/10 | 2.103 s | 7.110 s |
+| G2 | 7/10 | 7/7 | 3/5 | 3/5 | 6/10 | 2.500 s | 3.873 s |
+| G4 | 10/10 | 10/10 | 5/5 | 5/5 | 10/10 | 2.519 s | 3.900 s |
+
+Times are medians from speech end. First submit counts an input only if it was posted. The independent judge verifies the selected row from final pixels, or a posted edit and save followed by exact file contents. Save submit measures the command, excluding disk-check delay. For a selection, goal_ms is the first on-target click in a successful run. A hit on transfer means the first click landed in the editor, including any later task failure. Empty cells indicate missing events. Coordinates are read back in display pixels. The controller never gets the judge's geometry.
+
+- At 9.99–10.01 decoded FPS, C, G2 and G4 consumed 44/44, 27/27 and 30/30 tool results. G2 returned 8/9 points inside the intended region. One landed on window chrome and was denied. A second guard refusal, a call during speech, and a transfer that stalled after focus account for the other three G2 failures. One G2 trial and one control ended with an error and count as failures.
+- Per-location median model / snapshot-to-response times were 798 / 1299 ms for G2 and 978 / 1426 ms for G4. The latter includes the private network and snapshot. Neither includes subsequent pointer dispatch. The successful transfers can include several native calls emitted together before an acknowledgment. They do not prove receipt-dependent reasoning.
+- Four earlier control setup failures before full speech, a missing gateway configuration during locator setup and a disconnected gateway before any audio on one G2 attempt were excluded. The latter was restarted on the same material with separate logs. All completed speech trials count. The two locator arms change the click schema and receive a new full-size screenshot. These small paired results cannot isolate model size, establish performance on unseen applications or imply a change to the default C path.
