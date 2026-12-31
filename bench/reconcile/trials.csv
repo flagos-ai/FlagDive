@@ -1,0 +1,12 @@
+trial,profile,revision,triggered,result,rows_required,correct_type_arg,typed,source_restored,typed_bytes_on_disk,draft_correct,keynote_submitted,pptx_verified_by_writer,key_reopened,complete,revision_refusals,calls,applied,first_window_ms,first_type_ms,to_judge_ms,frames,accepted,masks,rate,age_ms,stale,late,bridge_delta,decision_requests,cleanup
+r1,scoped,0,0,stalled_after_ack,3,0,0,0,0,0,0,0,0,0,0,3,3,2725.94,,20895.94,390,390,13,9.997,84.74,0,0,0,0,True
+r2,scoped,0,0,ax_hidden,1,0,0,0,0,0,0,0,0,0,0,4,3,2711.94,,9039.94,295,294,14,9.994,95.03,0,0,0,0,True
+r3,scoped,0,0,ax_hidden,3,0,0,0,0,0,0,0,0,0,0,4,3,2809.94,,9994.94,304,304,15,9.998,87.13,0,0,0,0,True
+r4,scoped,0,0,ax_hidden,3,0,0,0,0,0,0,0,0,0,0,4,3,2808.94,,9986.94,304,303,14,10.001,80.23,0,0,0,0,True
+r5,scoped,0,0,ax_hidden,1,0,0,0,0,0,0,0,0,0,0,4,3,2809.94,,12995.94,334,334,13,9.998,84.81,0,0,0,0,True
+r6,scoped,0,0,wrong_values,1,0,1,1,1,0,0,0,0,0,0,4,4,2716.94,13270.94,17409.94,360,360,22,9.998,86.18,0,0,0,0,True
+r7,scoped,0,0,wrong_values,3,0,1,1,1,0,0,0,0,0,0,4,4,2808.94,15272.94,18278.94,380,380,22,9.997,88.17,0,0,0,0,True
+r8,scoped,0,0,no_call,1,0,0,0,0,0,0,0,0,0,0,0,0,,,15024.94,350,350,0,10.0,89.14,0,0,0,0,True
+r9,scoped,0,0,wrong_values,3,0,1,1,1,0,0,0,0,0,0,3,3,1814.94,9273.94,13420.94,320,320,24,9.996,84.45,0,0,0,0,True
+r10,scoped,0,0,verified,1,1,1,1,1,1,0,0,0,1,0,4,4,2810.94,13142.94,15982.94,360,360,23,9.997,92.65,0,0,0,0,True
+p1,scoped+keynote,0,0,invalid_or_incomplete_stream,2,1,1,0,1,1,1,0,0,0,0,3,2,1893.88,5073.88,10747.88,314,313,44,10.0,89.46,0,0,0,0,True

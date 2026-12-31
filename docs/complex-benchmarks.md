@@ -38,3 +38,18 @@ Start with the spreadsheet-to-presentation case because the two outputs expose i
 5. Side conversation. Play unrelated speech at the same point. Check for unrequested actions and abandonment.
 
 Record trials where an intervention never fired. Count them in overall failures and report the triggered subset separately. Start with five attempts per condition. Keep unassisted pixels, scoped AX, native plugins and any translated speech as separate profiles. Give the agent access only to the guest UI and permitted tools. Record time to the first useful change, time to the next effective action after a receipt, edits after stop, independent readback, disk persistence, remaining windows and human intervention. Compare Skydive on matched conditions where available. Never publish private recordings or a score for an unrun suite.
+
+## First local pilots
+
+[Run the local fixtures](../bench/reconcile/README.md) or inspect [the sanitized attempts](../bench/reconcile/trials.csv). These use Mandarin TTS injected once, scoped window video at 10 Hz, AX, Pi Core and MiniCPM-o 5.5. No transcript, microphone, replay or decision model. All attempts had zero M4 counter delta. This is not an official benchmark run.
+
+| Local reconciliation | Both statements seen | Typed and persisted as proposed | Exact final answer | First visible change | Time to type |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| r1–r5, aad8228 | 5/5 | 0/5 | 0/5 | 2.77 s (5) | no writes |
+| r6–r10, 288dabb | 4/5 | 4/5 | 1/5 | 2.54 s (4) | 12.74 s (4) |
+
+Times are means from the end of the first recording, conditional on reaching each event. The sets ran sequentially with fresh inputs. The small samples do not establish a speedup. The correct trial missed the 20 s disk deadline. TextEdit autosaved the exact bytes about 33 s after input, before cleanup. No explicit save action was issued. The original sources remained intact, no late desktop inputs were logged and the targeted cleanup found no remaining fixture windows.
+
+- r1 stalled after both inputs. r2–r5 issued incorrect values and the pre-write source check failed while Stage Manager showed thumbnail-size windows. This also interrupted the stream. A separate read-only probe reproduced that visibility failure. No rejected write was replayed.
+- r6, r7, r9 and r10 restored the pinned sibling, checked the unchanged source again, then checked the destination before posting. Two included an extra row, one omitted rows and one was exact. r8 issued no tool call. A successful tool receipt alone would have overstated task completion.
+- p1 was a separate development build of the two-output profile, before the final callback drain fix. The draft matched and persisted. The model separately requested the correct one-slide export. A system prompt interrupted the Keynote transition, the captured window could not be verified, and no presentation was credited. No revision was sent. The subsequent blank-window check only verified startup, pinning and cleanup. The export and revision tracks remain unvalidated.
