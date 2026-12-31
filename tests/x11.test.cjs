@@ -91,3 +91,15 @@ test('click review binds misses to the current surface and limits model correcti
   for(const output of ['{}','{"x":512,"y":384,"effect":"window"}','not-json'])
     assert.throws(()=>review.observe(c,frame,false,output));
 });
+
+test('a popup overrides an apparent successful focus transition',()=>{
+  const {ClickReview,clickReceipt}=require('../FlagDive/plugins/computer/x11.cjs');
+  const review=new ClickReview(),command={action:'click',x:100,y:250};
+  const result=review.observe(command,{stamp:'editor',epoch:0},true,
+    '{"x":102,"y":192,"effect":"obstructed"}');
+  assert.equal(result.effect,'obstructed');
+  const r=clickReceipt(command,result);
+  assert.equal(r.posted,true);
+  assert.equal(r.window_changed,true);
+  assert.match(r.request,/遮挡/);
+});

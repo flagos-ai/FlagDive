@@ -299,3 +299,20 @@ test('a local click miss retires queued edits despite unrelated pixel activity a
   f.voice.close();
   await f.result;
 });
+
+test('popup key refusal allows a fresh model proposal without replaying or blacklisting the editor',async t=>{
+  const f=await setup(t,{code:77},'not-posted:obstructed\n',undefined,
+    {executable:'/mock',profile:'omni',grounding:true});
+  f.voice.samples=40000;
+  for(const id of ['first','second']){
+    f.frame({stamp:'editor',serial:400,app:'X11',captured:performance.now()});
+    await f.voice.onCall(id,'type',{text:id});
+    assert.equal(f.replies.at(-1).r.posted,false);
+    assert.match(f.replies.at(-1).r.reason,/遮挡/);
+    assert.equal(f.voice.state,'ready');
+  }
+  assert.deepEqual(f.commands.map(c=>c.text),['first','second']);
+  assert.ok(!f.log.includes('input.sent'));
+  f.voice.close();
+  await f.result;
+});

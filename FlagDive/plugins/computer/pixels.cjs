@@ -76,7 +76,9 @@ function feedback(name,changed,elements,reason,memory,hint){
 function post(manifest,command,signal,executable=binary){
   return new Promise((accept,reject)=>{
     const child=execFile(executable,['--pixel-input',manifest],{timeout:1300,signal},(err,out)=>{
-      if(deniedBeforeInput(err,out))reject(Error('Input denied before posting'));
+      if(command.seen!==undefined&&err?.code===77&&!err.signal&&!err.killed&&out.trim()==='not-posted:obstructed')
+        reject(Error('Obstructed input'));
+      else if(deniedBeforeInput(err,out))reject(Error('Input denied before posting'));
       else if(err)reject(Error('Input not confirmed: '+out.trim().slice(0,32)));
       else accept(out);
     });
@@ -441,7 +443,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             if(click)note('click.review',{id,...click});
             if(serial&&generation===serial.generation){
               serial.record(command,prior,frame,click?click.effect==='local':visualChange);
-              if(click?.effect==='none')serial.invalidate();
+              if(click?.effect==='none'||click?.effect==='obstructed')serial.invalidate();
             }
             if(click&&click.effect!=='window')return linux.clickReceipt(command,click);
             if(linux)return linux.receipt(name,prior.stamp!==stamp);
@@ -454,6 +456,8 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
           note('input.rejected',{id,name,reason:e.message});
           if(active.aborted)return;
           if(plus)return voice.close('Unverified scoped action');
+          if(linux&&e.message==='Obstructed input')
+            return reply({posted:false,reason:'窗口前有遮挡，未发送按键。看最新画面，先解除遮挡再操作。'});
           if(submitted){
             if(e.message!=='Input denied before posting')return voice.close('Unverified input');
             if(name==='type')guard.denied.add(prior.stamp);

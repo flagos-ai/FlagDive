@@ -41,14 +41,17 @@ class ClickReview {
   observe(command,frame,switched,raw){
     if(command.action!=='click'){this.misses=[];return}
     const {x,y,effect}=JSON.parse(raw);
-    if(!Number.isInteger(x)||!Number.isInteger(y)||!['local','none','window'].includes(effect)||
+    if(!Number.isInteger(x)||!Number.isInteger(y)||!['local','none','window','obstructed'].includes(effect)||
        (!switched&&effect==='window'))throw Error('Unconfirmed click');
+    if(effect==='obstructed')return {x,y,effect,switched};
     if(switched||effect==='local')this.misses=[];
     else this.misses.push({x:command.x,y:command.y,stamp:frame.stamp,epoch:frame.epoch});
     return {x,y,effect:switched?'window':effect};
   }
 }
 function clickReceipt(command,review){
+  if(review.effect==='obstructed')return {action:'click',posted:true,window_changed:review.switched,
+    request:'窗口前出现遮挡，不能确认点击成功。看最新画面，先解除遮挡再操作。'};
   const local=review.effect==='local';
   return {action:'click',posted:true,window_changed:false,point:[command.x,command.y].join(','),
     local_change:local,request:local?'附近画面变化。核对高亮文字和目标是否一致，点错立即重新定位单击，正确再结束。':

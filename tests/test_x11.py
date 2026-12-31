@@ -108,3 +108,30 @@ class X11GuardTests(unittest.TestCase):
         other.paste("blue", (12, 12, 20, 20))
         self.assertFalse(changed(before, crop(result), crop(other)))
         self.assertFalse(changed(before, before, before))
+
+    def test_popup_guard_ignores_unmapped_offscreen_and_lower_windows(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        app = surface["Desktop"].__new__(surface["Desktop"])
+        top, menu = Mock(id=10), Mock(id=11)
+        app.geometry = SimpleNamespace(width=1024, height=768)
+        app.window_frame = Mock(return_value=top)
+        app.root = Mock()
+        stack = app.root.query_tree.return_value
+        stack.children = [top, menu]
+        flags = menu.get_attributes.return_value
+        flags.win_class, flags.map_state, flags.override_redirect = 1, 2, True
+        g = menu.get_geometry.return_value
+        g.x, g.y, g.width, g.height = 710, 81, 200, 240
+        self.assertTrue(app.obstructed(10))
+        flags.map_state = 0
+        self.assertFalse(app.obstructed(10))
+        flags.map_state = 2
+        g.x = -300
+        self.assertFalse(app.obstructed(10))
+        g.x = 710
+        stack.children = [menu, top]
+        self.assertFalse(app.obstructed(10))
+        stack.children = []
+        with self.assertRaises(PermissionError):
+            app.obstructed(10)

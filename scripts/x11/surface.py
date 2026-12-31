@@ -152,6 +152,29 @@ class Desktop:
             sys.stdout.buffer.write(json.dumps(dict(meta, bytes=len(buf))).encode()+b"\n"+buf)
             sys.stdout.buffer.flush()
 
+    def window_frame(self, wid):
+        top = self.d.create_resource_object("window", wid)
+        while True:
+            tree = top.query_tree()
+            if tree.parent.id == self.root.id:
+                return top
+            top = tree.parent
+
+    def obstructed(self, wid):
+        # The WM client list omits override-redirect popups. A menu can
+        # own keyboard input while the granted editor remains active.
+        top = self.window_frame(wid)
+        for child in reversed(self.root.query_tree().children):
+            if child.id == top.id:
+                return False
+            a = child.get_attributes()
+            if a.map_state == 2 and a.override_redirect and a.win_class == 1:
+                g = child.get_geometry()
+                if (g.x < self.geometry.width and g.y < self.geometry.height and
+                        g.x + g.width > 0 and g.y + g.height > 0):
+                    return True
+        raise PermissionError("missing window frame")
+
     def input(self, command):
         from Xlib import X, XK
         from Xlib.ext.xtest import fake_input
@@ -173,12 +196,7 @@ class Desktop:
                            if left <= x < left+w and top <= y < top+h), None)
             if target is None:
                 return False
-            top = self.d.create_resource_object("window", target)
-            while True:
-                tree = top.query_tree()
-                if tree.parent.id == self.root.id:
-                    break
-                top = tree.parent
+            top = self.window_frame(target)
             # Exclude panel, menu, frame and occluding windows.
             hit = self.root.translate_coords(self.root, x, y).child
             if not hit or hit.id != top.id:
@@ -201,6 +219,8 @@ class Desktop:
                     chord("Shift_L", {"_":"-", "+":"=", ":":";"}.get(c, c.lower()))
                 else:
                     chord(c)
+        if command["action"] != "click" and self.obstructed(active):
+            return "obstructed"
         if (self.root.query_pointer().mask or any(self.d.query_keymap()) or
                 self.check()[1] != stamp or not allowed(command, active == self.write, stamp, now())):
             return False
@@ -219,6 +239,8 @@ class Desktop:
                     raise PermissionError("pointer moved")
                 if delay:
                     _, observed, raw = self.capture()
+                    if self.obstructed(self.check()[0]):
+                        return dict(x=x, y=y, effect="obstructed")
                     if observed != stamp:
                         return dict(x=x, y=y, effect="window")
                     samples.append(patch(raw, size, x, y))
@@ -234,6 +256,9 @@ if __name__ == "__main__":
         desktop.stream()
     elif sys.argv[1:] == ["--input"]:
         result = desktop.input(json.loads(sys.stdin.buffer.read(2048)))
+        if result == "obstructed":
+            print("not-posted:obstructed")
+            raise SystemExit(77)
         if not result:
             print("not-posted")
             raise SystemExit(77)
