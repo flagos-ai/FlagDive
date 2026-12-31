@@ -112,6 +112,8 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   const pendingResult=state=>state!=='applied'&&state!=='unconfirmed';
   const linux=x11&&require('./x11.cjs');
   const review=omni&&x11.grounding?new linux.ClickReview():null;
+  const locate=x11?.locator;
+  if(locate&&(!review||manifest!=='isolated'||typeof locate!=='function'))throw Error('Invalid locator scope');
   if(interruption&&(!scoped||recover))throw Error('Invalid interruption profile');
   if(interruption){
     const log=note;
@@ -127,10 +129,10 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   const pcm=lead?Buffer.concat([Buffer.alloc(lead*32),recording]):recording;
   if(serialTools)note('speech.timing',{prefix_ms:lead,recording_ms:recording.length/32});
   const lifetime=new AbortController(),active=AbortSignal.any([lifetime.signal,signal]);
-  const group=scoped?'B+':observe?'B':'C';
+  const group=scoped?'B+':observe?'B':locate?'C+locator':'C';
   const memory=new ActionMemory(),replay=recover?new RecordedRecovery(pcm):null;
   let shownFrame,checkpoint,lastSpeech=-1,early=0;
-  let frame,units=0,busy=false,done=false,stop,errors=0,count=0;
+  let frame,viewRevision=0,units=0,busy=false,done=false,stop,errors=0,count=0;
   let last=Math.ceil(1+pcm.length/32000);
   const current=()=>frame?.stamp&&performance.now()-frame.captured<500;
   const guard=new WindowGuard();
@@ -155,7 +157,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   // The original deadline still applies unless a replay actually starts.
   // Reserve at most one extra utterance plus post-speech processing time.
   const recoveryLimit=continuation&&recover?Math.min(90,55+Math.ceil(pcm.length/32000)+12):55;
-  const tools=plus?.tools??(linux?linux.tools():declarations());
+  const tools=plus?.tools??(linux?linux.tools(!!locate):declarations());
   const runtime=plus?null:createRuntime({plugins:[{id:'computer',tools:()=>tools}],note});
   async function visible(snapshot,id){
     if(!observe)return;
@@ -170,6 +172,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   function media(type,data){
     if(type==='capture'){
       if(data.changed)visualChange=true;
+      if(frame?.stamp!==data.stamp||frame?.epoch!==data.epoch)viewRevision++;
       if(!data.stamp||data.app==='Mask')serial?.invalidate();
       frame=data.stamp&&data.app!=='Mask'?{...data,captured:data.mono_ms}:undefined;
       guard.update(frame);
@@ -366,7 +369,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
           return reply({ok:false,posted:false,reason:'未写入。刚才打开文件被拒，只有文件名。若任务需要正文，请先切回文件窗口并打开文件，否则按最终指令重新调用。'});
         }
         count++;busy=true;settled=Promise.withResolvers();
-        const prior=frame;
+        const prior=frame,revision=viewRevision;
         let submitted=false;
         try{
           if(plus){
@@ -401,7 +404,16 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
               note('verification.requested',{id});
               return {verification:'pending'};
             }
-            const command=linux?linux.command(name,data,!!review):lowLevel(name,data);
+            const located=locate&&name==='click'?
+              await locate({target:data.target,stamp:prior.stamp,id,signal:active}):null;
+            if(locate&&name==='click'){
+              active.throwIfAborted();
+              if(stop||done||voice.state!=='ready'||generation!==serial.generation||revision!==viewRevision||!aligned()||
+                 prior.stamp!==frame.stamp||prior.epoch!==frame.epoch)throw Error('Stale localization');
+              if(!located||!/^[a-f0-9]{64}$/.test(located.frame))throw Error('No visual target');
+            }
+            const command=linux?linux.command(name,located||data,!!review):lowLevel(name,data);
+            if(located)command.frame=located.frame;
             review?.check(command,prior);
             serial?.check(command,prior);
             guard.check(name,prior.stamp);
@@ -471,7 +483,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             return reply({posted:false,reason:'未保存。当前窗口没有已执行的编辑，请先检查输入是否成功。'});
           if(review&&['Near miss','Click limit'].includes(e.message))
             return reply({posted:false,reason:e.message==='Click limit'?'连续点击无效，已停止点击。':
-              '未点击。请看清目标在整个屏幕的位置，改用不同的落点，坐标范围0到1000。'});
+              locate?'未点击。请重新观察，改用更明确的目标描述。':'未点击。请看清目标在整个屏幕的位置，改用不同的落点，坐标范围0到1000。'});
           if(linux)return reply(linux.receipt(name,false,true));
           const reason=['Repeated selection','Repeated route'].includes(e.message)?
             '重复操作被拦截，请重新观察，换用不同操作或位置。':

@@ -116,6 +116,18 @@ class Desktop:
             raise PermissionError("changed")
         return serial, before[1], data
 
+    def snapshot(self, stamp):
+        import base64
+        from io import BytesIO
+        from PIL import Image
+        _, current, data = self.capture()
+        if current != stamp:
+            raise PermissionError("changed")
+        buf = BytesIO()
+        size = self.geometry.width, self.geometry.height
+        Image.frombytes("RGB", size, data, "raw", "BGRX").save(buf, "PNG", compress_level=1)
+        return dict(frame=hashlib.sha256(data).hexdigest(), png=base64.b64encode(buf.getvalue()).decode())
+
     def stream(self):
         import av
         from fractions import Fraction
@@ -221,6 +233,11 @@ class Desktop:
                     chord(c)
         if command["action"] != "click" and self.obstructed(active):
             return "obstructed"
+        # The locator may take longer than a frame. Bind the result to the
+        # exact pixels as well as the fresh video grant checked below.
+        if "frame" in command and (command["action"] != "click" or
+                                   hashlib.sha256(self.capture()[2]).hexdigest() != command["frame"]):
+            return False
         if (self.root.query_pointer().mask or any(self.d.query_keymap()) or
                 self.check()[1] != stamp or not allowed(command, active == self.write, stamp, now())):
             return False
@@ -254,6 +271,8 @@ if __name__ == "__main__":
     desktop = Desktop(Path.home() / "bench" / "grant.json")
     if sys.argv[1:] == ["--rtc"]:
         desktop.stream()
+    elif sys.argv[1:] == ["--snapshot"]:
+        print(json.dumps(desktop.snapshot(sys.stdin.read(65))))
     elif sys.argv[1:] == ["--input"]:
         result = desktop.input(json.loads(sys.stdin.buffer.read(2048)))
         if result == "obstructed":

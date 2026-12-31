@@ -14,6 +14,8 @@ async function main(){
   if(!['legacy','omni','native76'].includes(profile))throw Error('Unknown X11 profile');
   const grounding=process.env.FLAGDIVE_X11_GROUNDING==='1';
   if(grounding&&profile!=='omni')throw Error('Click review requires omni');
+  const size=process.env.FLAGDIVE_X11_OWL;
+  if(size&&(!grounding||!['2b','4b'].includes(size)))throw Error('OWL needs click review and size 2b or 4b');
   const clock=process.env.FLAGDIVE_X11_CLOCK??(profile!=='legacy'?'aligned':'original');
   if(clock!=='original'&&!(profile!=='legacy'&&clock==='aligned'))throw Error('Unknown X11 clock');
   const wav=fs.readFileSync(audio);
@@ -29,9 +31,10 @@ async function main(){
   function note(type,data){
     fs.writeSync(log,JSON.stringify({...data,type,ms:Math.round(performance.now()-start)})+'\n');
   }
-  note('trial',{model,backend:profile,grounding,profile:'linux-vision',hz:10,wav_sha256:createHash('sha256').update(wav).digest('hex')});
+  const locator=size?require('./owl/locate.cjs').createLocator(size,launcher,note):undefined;
+  note('trial',{model,locator:size,backend:profile,grounding,profile:'linux-vision',hz:10,wav_sha256:createHash('sha256').update(wav).digest('hex')});
   try{
-    const outcome=await runPixels({manifest:'isolated',wav,note,signal:control.signal,x11:{executable:launcher,profile,grounding,originalClock:clock==='original'}});
+    const outcome=await runPixels({manifest:'isolated',wav,note,signal:control.signal,x11:{executable:launcher,locator,profile,grounding,originalClock:clock==='original'}});
     // A terminal action and an accepted stream are never a task grade.
     console.log(JSON.stringify(outcome));
   }finally{clearInterval(watcher);fs.closeSync(log)}

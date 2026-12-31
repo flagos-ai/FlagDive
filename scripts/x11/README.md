@@ -6,6 +6,8 @@ For the follow-up 10 Hz experiment on speech output versus native tool calls, se
 
 For a calibration of the video and pointer paths and the optional 51278 click review, see [visual grounding](grounding.md).
 
+For optional single-image localization and the 1 vs 10 frame probe, see the [GUI-Owl experiment](owl/README.md). Its separately labeled results do not count toward unaided C.
+
 ## Offline checks
 
 From the repository root, use the project Node dependencies and a Python environment with the Pillow version pinned in [the RTC requirements](../../FlagDive/rtc/requirements.txt). These tests use synthetic pixels and mocked windows. They require no live display, audio, SSH or model session.

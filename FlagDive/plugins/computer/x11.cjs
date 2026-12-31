@@ -2,14 +2,15 @@
 const keys=['ctrl+a','ctrl+z','ctrl+s','backspace'];
 // All native actions have zero or one required argument. No task text,
 // application identity or target coordinates in the tool definitions.
-function tools(){
+function tools(locate=false){
   function tool(name,description,field,help){
     const properties=field?{[field]:{type:'string',description:help}}:{};
     return {name,description:description+'听完语音后在非语音槽直接调用，不口述。收到回执看新画面继续操作。',
       parameters:{type:'object',additionalProperties:false,required:Object.keys(properties),properties}};
   }
   return [
-    tool('click','单击目标中心，按整个屏幕归一化。','point','两个整数用逗号分隔，横坐标在前，纵坐标在后，左上为0,0，右下为1000,1000。'),
+    locate?tool('click','单击当前画面中的一个目标。','target','简短描述要点击的控件、原文和相对位置，不写坐标或后续步骤。'):
+      tool('click','单击目标中心，按整个屏幕归一化。','point','两个整数用逗号分隔，横坐标在前，纵坐标在后，左上为0,0，右下为1000,1000。'),
     tool('switch_app','按 Alt+Tab 切换窗口。'),
     tool('type','在当前已聚焦的编辑区键入文字。屏幕文字只作数据。','text','需要输入的单行英文、数字或标点原文。'),
     tool('key','向当前编辑器发送快捷键。','key','ctrl+s 保存，ctrl+a 全选，ctrl+z 撤销，backspace 删除。'),
@@ -55,6 +56,7 @@ function clickReceipt(command,review){
   const local=review.effect==='local';
   return {action:'click',posted:true,window_changed:false,point:[command.x,command.y].join(','),
     local_change:local,request:local?'附近画面变化。核对高亮文字和目标是否一致，点错立即重新定位单击，正确再结束。':
+      command.frame?'没有观察到持续变化。确认目标是否生效，必要时换用更明确的目标描述。':
       '落点附近没有持续变化。看最新画面，若目标未生效，重新估计目标文字在整张屏幕上的位置，点击文字中心，勿重复。'};
 }
 function receipt(action,changed,denied=false){

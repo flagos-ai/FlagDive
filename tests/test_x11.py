@@ -135,3 +135,28 @@ class X11GuardTests(unittest.TestCase):
         stack.children = []
         with self.assertRaises(PermissionError):
             app.obstructed(10)
+
+
+class OwlBoundaryTests(unittest.TestCase):
+    def test_no_actions_or_guessed_points_from_grounder(self):
+        parse = runpy.run_path(str(Path(__file__).parents[1] / 'scripts/x11/owl/server.py'))['point']
+        call = '<tool_call>{"name":"computer_use","arguments":{"action":"left_click","coordinate":[0,1000]}}</tool_call>'
+        self.assertEqual(parse(call), [0, 1000])
+        self.assertEqual(parse(call.replace('left_click', 'mouse_move')), [0, 1000])
+        for bad in [call + call, '0,1000', 'I think ' + call, call.replace('left_click', 'type'),
+                    call.replace('0,1000', '1,1001'), call.replace('0,1000', 'false,3'),
+                    call.replace('"coordinate"', '"key":"x","coordinate"'),
+                    call.replace('"action"', '"action":"type","action"')]:
+            self.assertIsNone(parse(bad))
+
+    def test_snapshot_is_grant_bound(self):
+        from types import SimpleNamespace
+        import base64
+        import hashlib
+        data = bytes(4 * 3 * 4)
+        desk = SimpleNamespace(geometry=SimpleNamespace(width=4, height=3), capture=lambda: (1, 'w', data))
+        snapshot = surface['Desktop'].snapshot
+        self.assertRaises(PermissionError, snapshot, desk, 'other')
+        result = snapshot(desk, 'w')
+        self.assertEqual(result['frame'], hashlib.sha256(data).hexdigest())
+        self.assertTrue(base64.b64decode(result['png']).startswith(b'\x89PNG'))
