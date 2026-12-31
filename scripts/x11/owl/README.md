@@ -38,6 +38,8 @@ Repeat with copy and its own WAV. Always report no-click trials. For the origina
 
 With the controller RTC Python dependencies and a local 51278 forward, run `python scripts/x11/owl/stack_probe.py circle.wav` or append a list of isolated initial PNGs after the matching WAV. Each fresh conversation uses the same tool descriptions, instructions, audio clock and static JPEG, with either one image or ten identical images per one-second unit. No input is dispatched. It runs faster than wall time. Unit indexes and frame counts are diagnostic, not interactive latency measurements. The page test uses resized PNGs without H.264, a moving desktop or the live gateway.
 
+For the [speech-end recovery and cadence comparison](speech-end.md), both clocks use GUI-Owl 4B and share the same authority checks.
+
 ## Paired 10 Hz desktop results
 
 [Thirty trial records](trials.csv) from a24d575 cover five selections in Chromium and five transfers of a visible code to Mousepad per arm. The earlier unaided C run provides the control. G2 and G4 alternate on the same materials, WAVs and desktop layout. All three use 1000 ms units on the same receipt-enabled endpoint. The user task is prerecorded Mandarin without a transcript. There is no AX, DOM, OCR, action planner, M4 traffic or manual intervention within a scored run. The executor checks the foreground and authorizes writes only in the granted editor.
