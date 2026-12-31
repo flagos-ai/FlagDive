@@ -86,3 +86,5 @@ On Omni, the model can request verification. A visible change is only a reason t
 - `done` additionally requires a model finish that reached verification. An idle close with a correct file can be verified without being marked done.
 
 For older profiles use their independent grade files. Do not count raw tool calls or an accepted request for verification as success. The validator runs outside the decision loop and never sends the answer back to the model.
+
+See the [serial execution and timing results](serial.md) for the matched 51278 runs.
