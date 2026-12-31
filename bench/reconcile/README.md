@@ -21,6 +21,19 @@ For scored runs, have the lab monitor record actual bridge counters immediately 
 
 The B+ agent has 10 Hz scoped window video, AX and the standard computer tools. No prompt copy, replay, extra decision model, accounting tool or M4. The C profile does not have a generic file opener beyond low-level UI actions. Never mix profiles. The scorer independently reconstructs the answer from the two inputs, requires both windows before writing, checks the foreground readback, original evidence, pre-close and final bytes, cleanup and ordered action receipts. A verified input only confirms what the model typed. It cannot certify the accounting answer. A stopped run, an incomplete stream or an untriggered intervention stays in the denominator.
 
+## Paired inputs and the B+ observation profile
+
+Use the same private material file and WAV for each arm. Omit `--materials` for fresh draws. A new trial always opens new windows with new names and an empty destination. The material option accepts only synthetic source and ledger strings with the fixture's exact syntax. It never loads an earlier event log or output document.
+
+```sh
+node -e "console.log(JSON.stringify(require('./bench/reconcile/fixture.cjs').material()))" > "$lab/input.json"
+node scripts/smoke-pixels.cjs --task reconcile --group B+ --auditDisk --materials "$lab/input.json" --wav "$lab/order.wav" --out "$lab/paired"
+```
+
+In unranked B+, the host now adds a read-only comparison to a receipt when two compatible small numeric tables have been observed. Both must be single AX values of at most 128 characters, with two columns, a common ID header, distinct value headers and identical ID sets. A single explicit correction per ID is supported. Duplicate base IDs, unmarked overrides, extra columns, missing keys or unsafe values disable the comparison. Raw observations remain available. The view includes **all** rows, grouped by equality with both values, sorted within each group. It does not select a group, choose a value column, construct the output string, or dispatch an action. MiniCPM-o still supplies every write argument. Count this as local data processing assistance, separate from raw AX or pixels alone.
+
+A single authorized file adds a reminder to call a tool before narrating an action. The speech gate is unchanged. During speech only a read of the active grant is eligible. An attempted open or write is rejected, never queued. Track those refusals even when a fresh call succeeds without replay.
+
 ## Two outputs and a spoken revision
 
 The separate `report` profile gives B+ the existing native Keynote plugin through the same Pi runtime. It is experimental. The model must request the draft write and a one-slide export separately. The host checks the foreground and original draft again before the Keynote transition. The native tool sees only the slide proposal. It never receives the scorer's filter or a copy of the correct output.

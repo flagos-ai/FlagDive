@@ -9,7 +9,17 @@ function shuffle(input){
   }
   return rows;
 }
-function material(){
+function material(pair){
+  // Only data from the two synthetic inputs may be reused. Never accept HTML,
+  // previous model output, judge metadata or extra fields from an old run.
+  if(pair!==undefined){
+    if(!pair||Object.keys(pair).sort().join(',')!=='ledger,source'||
+       typeof pair.source!=='string'||typeof pair.ledger!=='string'||
+       !/^单号,订单金额(?:\n\d{3},\d{2}){5}$/.test(pair.source)||
+       !/^单号,实收金额(?:\n\d{3},\d{2}){5}\n更正：\d{3},\d{2}$/.test(pair.ledger))
+      throw Error('Invalid paired inputs');
+    return {source:pair.source,ledger:pair.ledger};
+  }
   const ids=new Set(),prices=new Set();
   while(ids.size<5)ids.add(randomInt(100,1000));
   while(prices.size<8)prices.add(randomInt(10,100));

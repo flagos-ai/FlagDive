@@ -28,7 +28,7 @@ test('feedback retirement requires a matching call ID',()=>{
   assert.equal(f.seen,3);
 });
 
-async function fixture(t,rank,terminal){
+async function fixture(t,rank,terminal,observations){
   let now=0,serial=0;
   const state={value:'',app:'web',events:[],log:[]};
   t.mock.method(performance,'now',()=>now);
@@ -39,6 +39,7 @@ async function fixture(t,rank,terminal){
   const ac=new AbortController();
   t.after(()=>{ac.abort();delete require.cache[key]});
   const targets={
+    ...(observations?{second:{scope:'second',app:'second',path:'/lab/two',pin:{pid:4,number:14}}}:{}),
     web:{scope:'web',app:'browser',path:'/lab/page',pin:{pid:2,number:12}},
     editor:{scope:'editor',app:'edit',path:'/lab/new',pin:{pid:3,number:13},initial:'',write:true}
   };
@@ -49,11 +50,11 @@ async function fixture(t,rank,terminal){
       return {frame,shown:frame};
     },
     session:{close(){},async invoke(_,r){
-      const editable=r.app==='edit',target=editable?'editor':'web';
+      const editable=r.app==='edit',target=editable?'editor':r.app==='second'?'second':'web';
       state.log.push(r.action);
       if(r.action==='focus')state.app=target;
       if(r.action==='type'&&!state.refuse)state.value=r.text;
-      const text=editable?state.value:'visible';
+      const text=editable?state.value:observations?.[target]??'visible';
       return {ok:true,...r,text,window:state.changed?'wrong':r.window,front:state.app===target,
         elements:[{id:'x',role:editable?'AXTextArea':'AXStaticText',editable,text}]};
     }}});
@@ -191,4 +192,27 @@ test('changed draft prevents a terminal plugin from switching apps',async t=>{
   state.value='user adjustment';
   await assert.rejects(state.call('write_and_export_pptx',{slides:'2|Title|Body'}),/Foreground changed/);
   assert.equal(state.events.some(e=>e.k==='terminal.submit'),false);
+});
+
+test('only observed tables get a read-only comparison and new observations invalidate it',async t=>{
+  const data={web:'ID,Min\n7,66\n3,21',second:'ID,Max\n3,41\n7,66'};
+  const {state}=await fixture(t,null,null,data);
+  const read=target=>state.call('focus',{target});
+  assert.equal((await read('web')).comparison,undefined);
+  const paired=await read('second');
+  assert.equal(paired.history.web,data.web);
+  assert.equal(paired.elements[0].text,data.second);
+  assert.match(paired.comparison,/不同 1 行\n3 \| 21 \| 41/);
+  data.web='ID,Min\n7,66\n3,21\n'+'9'.repeat(140);
+  assert.equal((await read('web')).comparison,undefined);
+  assert.equal(state.log.includes('type'),false);
+  assert.equal(state.events.filter(e=>e.k==='scoped.comparison').length,1);
+});
+
+test('single-file affordance does not expose file names or force a call for arbitrary windows',()=>{
+  const {declarations}=require('../FlagDive/plugins/computer/scoped.cjs');
+  const describe=files=>JSON.stringify(declarations({folder:{openText:files}}));
+  assert.match(describe(['secret.txt']),/先发起工具调用/);
+  assert.doesNotMatch(describe(['secret.txt']),/secret/);
+  assert.doesNotMatch(describe(['secret.txt','second.txt']),/先发起工具调用/);
 });

@@ -16,8 +16,8 @@ const teardown=path.join(path.dirname(binary),'CloseTrial');
 const digest=value=>createHash('sha256').update(value).digest('hex');
 
 async function main(){
-  const {values:{out,wav,revision,group,task,recover,auditDisk,ranker,decisionSocket,direct}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
-    revision:{type:'string'},direct:{type:'boolean'},
+  const {values:{out,wav,materials,revision,group,task,recover,auditDisk,ranker,decisionSocket,direct}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
+    materials:{type:'string'},revision:{type:'string'},direct:{type:'boolean'},
     ranker:{type:'string'},decisionSocket:{type:'string'},
     group:{type:'string'},task:{type:'string'},recover:{type:'boolean'},auditDisk:{type:'boolean'}}});
   if(!out||!wav||!['B','B+','C'].includes(group)||!['file','excerpt','three','reconcile','report'].includes(task))
@@ -25,6 +25,9 @@ async function main(){
   const report=task==='report'?require('../bench/reconcile/report.cjs'):null;
   if(report&&group!=='B+')throw Error('The native presentation profile requires B+');
   const reconcile=task==='reconcile';
+  if(materials!==undefined&&!reconcile)throw Error('Paired materials require --task reconcile');
+  const tables=reconcile?require('../bench/reconcile/fixture.cjs').material(
+    materials===undefined?undefined:JSON.parse(fs.readFileSync(materials,'utf8'))):null;
   if((report||reconcile)&&(!auditDisk||ranker||direct||recover))throw Error('Use --auditDisk without recovery or rankers for reconciliation');
   if(revision!==undefined&&!report)throw Error('Revision audio requires --task report');
   const update=revision!==undefined?fs.readFileSync(revision):null;
@@ -53,7 +56,6 @@ async function main(){
   fs.writeFileSync(source,task==='excerpt'?lines.join('\n'):'Test fixture\n');
   if(task==='three')fs.writeFileSync(page,'<!doctype html><meta charset=utf-8><title>'+title+
     '</title><p style="margin:180px 0 0 340px;font-size:28px">'+label+'</p>');
-  const tables=reconcile?require('../bench/reconcile/fixture.cjs').material():null;
   const sheet=report?.sheet();
   if(tables||report){
     if(tables)fs.writeFileSync(source,tables.source);

@@ -1,5 +1,6 @@
 'use strict';
 const {setTimeout:wait}=require('node:timers/promises');
+const {table,pairedView}=require('./paired-view.cjs');
 const {createComputer}=require('./index.cjs');
 const {nativeSession}=require('./native-session.cjs');
 const {Recovery,ActionFeedback}=require('../../../third_party/desktop-feedback/history.cjs');
@@ -15,7 +16,9 @@ function declarations(targets,direct=false,continuation=!direct){
   const context='窗口已打开：'+names.join('、')+(continuation
     ?'。听完指令立即调用工具，不口述计划。每次调用一个工具，读到结果后立即调用下一步，直到写入核验。'
     :'。指令清楚后直接调用，别口述计划。每次调用一个工具，写入前每个回执都需要你继续决策。');
-  const tool=(name,desc,properties)=>({name,description:direct?brief[name]+'按语音要求调用工具，不要先说话。':desc+context,
+  const start=continuation&&names.some(k=>targets[k].openText?.length===1)
+    ?'操作请求先发起工具调用，不说“好的”或“我先”。当前窗口仅一个文件且需要正文时，直接调用 open_text，id 填 only。':'';
+  const tool=(name,desc,properties)=>({name,description:direct?brief[name]+'按语音要求调用工具，不要先说话。':desc+context+start,
     parameters:{type:'object',properties,required:Object.keys(properties),additionalProperties:false}});
   return [
     tool('focus','切换到指定窗口并观察内容，同时保留当前画面信息。',{target:{type:'string',enum:names}}),
@@ -50,6 +53,7 @@ async function createScoped({root,targets,note,signal,sample,rank,terminal,direc
   const extra=terminal?.tools('')??[];
   const isTerminal=name=>extra.some(t=>t.name===name);
   const recovery=new Recovery(),feedback=new ActionFeedback(),views=new Map();
+  const tables=!direct&&!rank&&!terminal?new Map():null;
   const names=Object.keys(targets);
   const alias=scope=>names.find(k=>targets[k].scope===scope);
   const reads=new Map();
@@ -70,7 +74,17 @@ async function createScoped({root,targets,note,signal,sample,rank,terminal,direc
     const view={target,elements};
     views.delete(target);
     views.set(target,elements.map(e=>e.text).join(' ').slice(0,128));
-    if(views.size>4)views.delete(views.keys().next().value);
+    if(views.size>4){
+      const oldest=views.keys().next().value;
+      views.delete(oldest);
+      tables?.delete(oldest);
+    }
+    if(tables&&!targets[target]?.write){
+      const content=row.elements.filter(e=>e.text);
+      const parsed=content.length===1&&['AXStaticText','AXTextArea'].includes(content[0].role)&&table(content[0].text);
+      if(parsed)tables.set(target,parsed);
+      else tables.delete(target);
+    }
     return view;
   }
   function receipt(id,action,view,posted,hint){
@@ -78,6 +92,14 @@ async function createScoped({root,targets,note,signal,sample,rank,terminal,direc
     const status=written?'verified':posted?'observed':'read';
     const result={ok:!hint,action,front:true,...view,status,history,...feedback.offer(id,action+' '+view.target+' '+status),
       request:hint||(written?'已核对输入，停止操作。':progress(targets,views,view.target,!direct&&!rank))};
+    if(!written&&!hint&&tables?.size===2&&tables.has(view.target)){
+      const pair=pairedView(...tables.values());
+      if(pair){
+        result.comparison=pair.text;
+        result.request='以上为按首列对齐的全部数据，已应用明确标记的更正。按语音选择分组和列，逐行核对数量与顺序，直接调用工具，勿口述。';
+        note('scoped.comparison',{id,rows:pair.rows,updates:pair.updated});
+      }
+    }
     if(written&&terminal)result.request='当前文稿已核对，禁止重复输入。若用户还有未完成的要求，请调用 '+extra[0].name+'。';
     note('scoped.receipt',{id,version:result.version,status,target:view.target,history:Object.keys(history)});
     return result;

@@ -24,3 +24,11 @@ test('random fixtures always require a meaningful amendment and fit the live obs
     assert.ok(result.length<64);
   }
 });
+
+test('matched runs accept only the two raw input tables',()=>{
+  const pair=material();
+  assert.deepEqual(material(JSON.parse(JSON.stringify(pair))),pair);
+  for(const bad of [null,{}, {...pair,output:'past answer'}, {...pair,ledger:pair.ledger+'</pre>'},
+    {...pair,source:pair.source.slice(1)}, {...pair,ledger:pair.ledger.split('\n更正')[0]}])
+    assert.throws(()=>material(bad),/Invalid paired/);
+});
