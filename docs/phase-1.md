@@ -184,3 +184,11 @@ C 三次切换了应用，均回到访达。一次读对了数字并申请输入
 ### #6 · Scoped controls and independent disk verification
 
 [Thirty B, B+ and C attempts](scoped-comparison.md) produced 3/10, 0/10 and 2/10 timed file matches. A separate later audit found 3/10, 6/10 and 2/10 exact files with verified drafts. On B+ every three-app attempt needed audio replay before its first tool call. The six B+ edits persisted after the timed check. Keep the issue in validation and measure from the write before comparing persistence across profiles. MiniMax M4 stayed off.
+
+### #6 · Continue after speech and verify each receipt
+
+The [unranked B+ comparison](bplus-continuation.md) separates successful first passes from replay-assisted completion, outright failures and the independent confirmation without replay. Keep #6 in Validation. A session with no first call cannot benefit from receipt changes. Continue tracking no-call, early refusal, service rejection and no further action after acknowledgement separately.
+
+### #8 and #17 · Beyond short handoffs
+
+Keep the short tests for fault isolation. The [complex benchmark selection](complex-benchmarks.md) covers end products across multiple Mac applications, mid-task correction and stop requests, and long desktop workflows. Report original public tasks, local adaptations and Skydive comparisons separately. The external suites have not been run in this experiment.
