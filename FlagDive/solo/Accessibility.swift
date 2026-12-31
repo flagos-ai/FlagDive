@@ -410,28 +410,46 @@ private func identity(_ path: String, _ values: [String]) -> String {
 }
 
 @main private struct Accessibility {
+    // One opaque handle retained only in this trial's native AX session.
+    // A background Safari window may leave the CG list under Stage Manager.
+    // Only a read may match the exact previously foregrounded AX window.
+    @MainActor static var page: (pid:Int32, number:String, url:URL, window:AX)?
     @MainActor static func run(_ input:Data) throws -> JSON {
         let root=CommandLine.arguments[1]
         guard input.count<=65536 else { throw Failure.request }
         let req=try JSONDecoder().decode(Request.self,from:input)
-        let target=try Target(req,root,beforeFocus:req.action == .focus)
+        let recheck = req.action == .readback && req.app=="com.apple.Safari" &&
+            req.pid != nil && req.window != nil && page != nil
+        let target=try Target(req,root,beforeFocus:req.action == .focus || recheck)
         if req.action == .focus { try target.focus() }
         if req.action == .click || req.action == .type || req.action == .replace {
             guard let id=req.id, let node=target.nodes().first(where:{$0.id==id}) else { throw Failure.stale }
             try target.act(node)
         }
         let pressed = req.action == .save ? try target.save() : nil
-        let final=try Target(req,root)
+        let final=try Target(req,root,beforeFocus:recheck)
+        var number=final.number
+        if recheck {
+            guard let pin=page, pin.pid==req.pid, pin.number==req.window,
+                  pin.url==final.url, CFEqual(pin.window,final.window) else { throw Failure.stale }
+            if number.isEmpty {
+                guard !final.front else { throw Failure.hidden }
+                number=pin.number
+            }
+        }
         guard (target.number.isEmpty || final.number==target.number),CFEqual(final.window,target.window) else { throw Failure.stale }
         if req.action == .focus { try final.checkFront() }
         let nodes=final.nodes()
         guard matchesDocument(final.window,req,final.url) else { throw Failure.stale }
         var info:JSON=["ok":true,"app":req.app,"path":req.path,"pid":final.app.processIdentifier,
-                       "window":final.number,"front":final.front,"elements":nodes.map(\.data)]
+                       "window":number,"front":final.front,"elements":nodes.map(\.data)]
         let editors=nodes.filter{$0.data["role"] as? String=="AXTextArea"}
         if editors.count==1 { info["text"]=editors[0].text }
         if req.app=="com.apple.Safari" {
             guard nodes.contains(where:{$0.data["role"] as? String=="AXWebArea"}) else { throw Failure.document }
+            if final.front && !final.number.isEmpty {
+                page=(final.app.processIdentifier,final.number,final.url,final.window)
+            }
             info["text"]=String(nodes.map(\.text).filter{!$0.isEmpty}.joined(separator:"\n").prefix(4096))
         }
         if req.action == .type,info["text"] as? String != req.text { throw Failure.readback }
