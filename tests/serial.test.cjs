@@ -163,8 +163,8 @@ test('an effect can request earlier review only after consumption, within the ex
   w.proposed('a');w.sent('a',f,1,4,true);
   assert.equal(w.due(f,1,10,4),undefined);
   w.applied('a',10);
-  assert.equal(w.due(f,1,11,4),undefined);
-  assert.equal(w.due(f,1,12,4),'a');
+  assert.equal(w.due(f,1,10,4),undefined);
+  assert.equal(w.due(f,1,11,4),'a');
   w.proposed('b');w.sent('b',f,1,4);w.applied('b',12);
   assert.equal(w.due(f,1,15,4),undefined);
 });

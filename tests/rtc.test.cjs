@@ -230,7 +230,7 @@ test('isolated Omni transport never invents a result ACK or accepts a missing ou
     assert.equal(cfg.sglang.stack_frames,10);
     assert.equal(Boolean(cfg.instructions),omni);
     if(omni){
-      assert.deepEqual(cfg.sglang.sampling,{speak_threshold:0.9});
+      assert.equal(cfg.sglang.sampling,undefined);
       const defs=JSON.parse(cfg.sglang.post_audio_instructions.split('<tools>').at(-1).split('</tools>')[0]);
       assert.deepEqual(defs.map(t=>t.function.name),['click']);
     }else assert.equal(cfg.sglang.post_audio_instructions,undefined);
@@ -391,6 +391,7 @@ test('Omni sends status facts without narratable instructions or an invented ver
   for(const facts of [
     {posted:false,status:'listening'},
     {posted:false,status:'obstructed'},
+    {posted:false,status:'no_edit'},
     {posted:true,action:'click',window_changed:false,local_change:false,status:'focused'},
     {posted:true,action:'type',window_changed:false},
     {posted:true,action:'click',window_changed:true},
@@ -404,9 +405,41 @@ test('Omni sends status facts without narratable instructions or an invented ver
     const {item}=messages.at(-1);
     assert.equal(item.call_id,id);
     const expected=facts.status==='listening'?{posted:false,reason:'语音未结束'}:
+      facts.status==='no_edit'?{posted:false,reason:'未输入，无法保存'}:
       facts.local_change||facts.status==='save_sent'?{...facts,next:'finish_if_complete'}:facts;
     assert.deepEqual(JSON.parse(item.output),expected);
     assert.equal(JSON.stringify(events.at(-1).result),item.output);
     assert.equal(s.respond(id,facts),false);
+  }
+});
+
+test('a received finish waits at the last full unit and advances only if still unconsumed',async t=>{
+  const file=require.resolve('../FlagDive/rtc/transport.cjs');
+  const cached=require.cache[file];
+  delete require.cache[file];
+  t.after(()=>{require.cache[file]=cached});
+  let now=0,voice,consume;
+  t.mock.method(performance,'now',()=>now);
+  t.mock.method(require('node:timers/promises'),'setTimeout',async ms=>{
+    now+=ms;
+    if(now>=1250&&voice.units===0)voice.units=1;
+    if(now>=2300)voice.units=2;
+    if(voice.units===consume)voice.calls.set('finish','applied');
+  });
+  const {streamRTC}=require(file);
+  for(consume of [1,2]){
+    now=0;
+    const samples=[],gates=[];
+    voice={state:'ready',ws:{},units:0,hz:10,samples:0,calls:new Map([['finish','received']]),
+      input(){this.samples+=320;return true},sample(){samples.push(now)},
+      emit(type){gates.push(type)},end(){this.state='done'}};
+    await streamRTC({voice,pcm:Buffer.alloc(0),start(){},
+      terminalPending:()=>voice.calls.get('finish')==='received',
+      finish:()=>voice.calls.get('finish')==='applied'});
+    assert.equal(voice.state,'done');
+    assert.equal(samples.length,10*consume);
+    assert.equal(voice.samples,16000*consume);
+    assert.deepEqual(gates,Array(consume).fill('fc.terminal'));
+    assert.ok(samples.every((time,i)=>!i||time-samples[i-1]>=100));
   }
 });

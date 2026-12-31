@@ -230,6 +230,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
         }
         if(type!=='image.accepted')note(type,data);
         if(type==='ready')streamRTC({voice,pcm,
+          terminalPending:()=>omni&&unitMs===1000&&verification&&voice.calls.get(verification)==='received',
           onSpeech(buf,end){
             listener?.input(buf);
             if(end)listener?.finish();
@@ -275,7 +276,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
           const idle=units-last,deadline=replay?.started?recoveryLimit:55;
           stop=verification?'verify':done?'finished':plus?.written&&!pending?'readback':count>=12||early>=20?'limit':errors>=3?'rejections':n>=deadline?'deadline':null;
           if(voice.canRemind&&!stop&&!pending&&!busy&&!serial.running&&!active.aborted&&
-              idle>=2&&n+5<deadline&&voice.state==='ready'){
+              idle>=1&&n+5<deadline&&voice.state==='ready'){
             const id=receipts.due(aligned()?frame:null,serial.generation,units,viewRevision);
             if(id){
               const focus=id===receipts.focus;

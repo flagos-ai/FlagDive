@@ -109,7 +109,7 @@ class ReceiptWatch {
         unit-w.unit>7){this.waiting=null;return}
     // A visible click effect or save dispatch warrants earlier review.
     // Share the ordinary reminder budget. Only the model may finish.
-    if(unit-w.unit<(w.focus||w.review?2:3))return;
+    if(unit-w.unit<(w.review?1:w.focus?2:3))return;
     if(w.focus)this.focusUsed=true;
     else this.used=true;
     this.waiting=null;

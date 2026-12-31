@@ -113,17 +113,20 @@ async function waitForUnit(voice,n){
 
 // Keep PCM on a 20 ms clock within a unit. Never catch up by bursting
 // buffered frames after a barrier. Live input keeps the continuous clock.
-async function streamRTC({voice,pcm,start,finish,onSpeech,onSilence,lockstep=false}){
+async function streamRTC({voice,pcm,start,finish,onSpeech,onSilence,lockstep=false,terminalPending}){
   let t0=voice.ws.start=performance.now();
   start(t0,Date.now());
   for(let i=0;voice.state==='ready';i++){
     if(i%50===0){
-      if(lockstep&&i){
+      // Once the server accepts the final result, let the last complete
+      // unit consume it before allocating another second of silence. If
+      // that unit missed the receipt, finish() still requires another unit.
+      if(i&&(lockstep||terminalPending?.())){
         await waitForUnit(voice,i/50);
         if(voice.state!=='ready')return;
         const pause=Math.max(0,performance.now()-t0-i*20);
         t0=voice.ws.start=t0+pause;
-        voice.emit('fc.boundary',{unit:i/50-1,pause_ms:Math.round(pause),accepted:voice.accepted});
+        voice.emit(lockstep?'fc.boundary':'fc.terminal',{unit:i/50-1,pause_ms:Math.round(pause),accepted:voice.accepted});
       }
       if(finish(i/50))break;
     }
