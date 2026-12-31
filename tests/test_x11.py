@@ -6,6 +6,26 @@ surface = runpy.run_path(str(Path(__file__).parents[1] / "scripts/x11/surface.py
 
 
 class X11GuardTests(unittest.TestCase):
+    def test_keyboard_focus_requires_mapped_descendant_of_current_grant(self):
+        from unittest.mock import Mock
+        app = surface["Desktop"].__new__(surface["Desktop"])
+        app.root, app.d, app.write = Mock(id=1), Mock(), 2
+        client, child = Mock(id=2), Mock(id=3)
+        for window in (client, child):
+            window.get_attributes.return_value.map_state = 2
+        child.query_tree.return_value.parent = client
+        client.query_tree.return_value.parent = app.root
+        focus = app.d.get_input_focus.return_value
+        focus.focus = child
+        self.assertTrue(app.owns_keyboard(2))
+        self.assertFalse(app.owns_keyboard(3))
+        child.get_attributes.return_value.map_state = 0
+        self.assertFalse(app.owns_keyboard(2))
+        for target in (app.root, 0, 1):
+            focus.focus = target
+            self.assertFalse(app.owns_keyboard(2))
+
+
     def test_fixture_requires_document_not_recovery_prompt(self):
         check = runpy.run_path(str(Path(__file__).parents[1] / "scripts/x11/fixture.py"))["check_editor"]
         for title, height, valid in [

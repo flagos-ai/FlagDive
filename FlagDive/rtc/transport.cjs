@@ -15,7 +15,7 @@ class RTCTransport extends EventEmitter {
     this.readyState=0;
     this.frames=new Map();
     this.sent=new Map();
-    Object.assign(this,{note,shown,observed});
+    Object.assign(this,{note,shown,observed,omni});
     const env=path.join(homedir(),'Library/Caches/FlagDive/rtc-venv/bin/python');
     const legacy=path.join(homedir(),'Library/Caches/SkyCPM/rtc-venv/bin/python');
     const {existsSync}=require('node:fs');
@@ -56,11 +56,17 @@ class RTCTransport extends EventEmitter {
     }else if(type==='rtc.slot'){
       const f=this.frames.get(d.capture_id),sent=this.sent.get(d.index);
       const now=performance.now();
-      if(!f||!sent||sent.t_ms!==d.t_ms||now-f.captured>650||d.rx_age_ms>380)throw Error('late RTC frame');
+      const age=now-f?.captured;
+      if(!f||!sent||sent.t_ms!==d.t_ms||age>(this.lagging?1100:650)||d.rx_age_ms>380)throw Error('late RTC frame');
       this.sent.delete(d.index);
+      if(this.lagging&&this.sent.size<=1&&age<300&&now-sent.at<300&&f.app!=='Mask'){
+        this.lagging=false;
+        this.note('rtc.caught_up',{index:d.index});
+      }
       this.note('frame',{...d,app:f.app,width:980,height:752,skew_ms:sent.skew,
+          ...(this.lagging?{retired:true}:{}),
           age_ms:Math.round(now-f.captured),slot_rtt_ms:Math.round(now-sent.at)});
-      if(f.app!=='Mask')this.shown(f);
+      if(!this.lagging&&f.app!=='Mask')this.shown(f);
     }else if(type==='rtc.negotiated'||type==='rtc.rtp'){
       this.note(type,d);
     }else{
@@ -73,7 +79,13 @@ class RTCTransport extends EventEmitter {
     const e=JSON.parse(line);
     if(e.type==='rtc.sample'){
       const at=performance.now(),skew=Math.round(at-this.start-e.t_ms);
-      if(skew>350||this.sent.size>4)throw Error('RTC pacing stalled');
+      if(skew>350||this.sent.size>(this.omni?8:4))throw Error('RTC pacing stalled');
+      // Allow bounded jitter on the return channel while keeping the PCM
+      // and RTP clocks running. Delayed acknowledgments never unlock input.
+      if(this.sent.size>4&&!this.lagging){
+        this.lagging=true;
+        this.note('rtc.backpressure',{index:e.index,outstanding:this.sent.size});
+      }
       this.sent.set(e.index,{at,skew,t_ms:e.t_ms});
     }
     this.child.stdin.write(line+'\n');

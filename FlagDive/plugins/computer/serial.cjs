@@ -20,6 +20,7 @@ class SerialActions {
   }
   invalidate(){
     this.generation++;
+    this.last=undefined;
     this.observed=false;
     this.edited=false;
   }
@@ -56,7 +57,7 @@ class SerialActions {
           // straight back after a preceding click already changed focus.
           const safe=name==='finish'||name==='type'||(name==='key'&&args.key==='ctrl+s')||
             (name==='switch_app'&&this.last?.command.action==='click'&&!this.last.switched);
-          if(generation!==this.generation||age>2200||!same||!safe){
+          if(generation!==this.generation||age>2200||!same||!safe||(this.last?.focusOnly&&name!=='type')){
             this.invalidate();
             this.refuse(id,name,'Stale dependent action');
             continue;

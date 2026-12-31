@@ -134,6 +134,16 @@ class Realtime {
    }else if(t==='response.function_call_arguments.done'){
      const id=e.call_id;
      if(this.transcript)this.emit('call.boundary',{phase:this.state,unit:this.units,declared:this.tools.some(x=>x.name===e.name),duplicate:this.calls.has(id)});
+     // The final in-flight unit may emit a second empty finish. Retire
+     // exactly one after the first finish was consumed. Never dispatch it
+     // or fabricate a receipt. Mutations and malformed calls still fail.
+     if(this.state==='draining'&&this.sealedFinish&&e.name==='finish'&&
+        typeof id==='string'&&id.length>0&&id.length<240&&!this.calls.has(id)&&
+        typeof e.arguments==='string'&&e.arguments.length<=64&&/^\s*\{\s*\}\s*$/.test(e.arguments)){
+       this.emit('finish.retired',{id,prior:this.sealedFinish});
+       this.sealedFinish=null;
+       return;
+     }
      ensure(this.state==='ready','invalid tool call: tool call outside ready state: '+this.state);
      ensure(id&&typeof id==='string'&&id.length<240,'invalid tool call: invalid call id');
      ensure(!this.calls.has(id),'invalid tool call: duplicate call id');
@@ -202,6 +212,10 @@ class Realtime {
    this.calls.set(id,this.omni&&!this.receipts?'unconfirmed':'sent');
    this.emit('tool_result',{id,result});
    return true;
+ }
+ sealFinish(id){
+   if(this.omni&&this.receipts&&this.state==='ready'&&this.calls.get(id)==='applied')
+     this.sealedFinish=id;
  }
  end(){
    if(this.state!=='ready')return;

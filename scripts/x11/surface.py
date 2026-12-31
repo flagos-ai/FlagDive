@@ -172,6 +172,20 @@ class Desktop:
                 return top
             top = tree.parent
 
+    def owns_keyboard(self, active):
+        # PointerRoot, unmapped children and another client's focus are
+        # insufficient. Only a window with the current write grant qualifies.
+        if active != self.write:
+            return False
+        focus = self.d.get_input_focus().focus
+        for _ in range(12):
+            if not hasattr(focus, "id") or focus.id == self.root.id or focus.get_attributes().map_state != 2:
+                return False
+            if focus.id == active:
+                return True
+            focus = focus.query_tree().parent
+        return False
+
     def obstructed(self, wid):
         # The WM client list omits override-redirect popups. A menu can
         # own keyboard input while the granted editor remains active.
@@ -195,6 +209,7 @@ class Desktop:
             return False
         events = []
         verify = command["action"] == "click" and command.get("verify") is True
+        focus_check = False
         def chord(*names):
             codes = [self.d.keysym_to_keycode(XK.string_to_keysym(n) if len(n)>1 else ord(n)) for n in names]
             if not all(codes):
@@ -215,6 +230,8 @@ class Desktop:
                 return False
             events = [(X.MotionNotify, 0), (X.ButtonPress, 1), (X.ButtonRelease, 1)]
             if verify:
+                focus_check = (command.get("checkFocus") is True and target == active
+                               and self.owns_keyboard(active))
                 size = self.geometry.width, self.geometry.height
                 before = patch(self.capture()[2], size, x, y)
         elif command["action"] == "key":
@@ -233,6 +250,8 @@ class Desktop:
                     chord(c)
         if command["action"] != "click" and self.obstructed(active):
             return "obstructed"
+        if command.get("requireFocus") and not self.owns_keyboard(active):
+            return False
         # The locator may take longer than a frame. Bind the result to the
         # exact pixels as well as the fresh video grant checked below.
         if "frame" in command and (command["action"] != "click" or
@@ -260,8 +279,12 @@ class Desktop:
                         return dict(x=x, y=y, effect="obstructed")
                     if observed != stamp:
                         return dict(x=x, y=y, effect="window")
+                    focus_check = focus_check and self.owns_keyboard(active)
                     samples.append(patch(raw, size, x, y))
-            return dict(x=x, y=y, effect="local" if persistent_change(before, *samples) else "none")
+            effect = "local" if persistent_change(before, *samples) else "none"
+            if effect == "none" and focus_check:
+                effect = "focused"
+            return dict(x=x, y=y, effect=effect)
         return True
 
 

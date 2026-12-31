@@ -146,3 +146,11 @@ Repeat with `copy`, its own WAV and fresh output paths. Compare `exact` (final s
 For the optional 10 FPS short-unit comparison, see the [isolated service and gateway instructions](../../deploy/sglang-omni/README.md#isolated-native-unit-experiment). The X11 control keeps its one-second clock by default.
 
 [Native cadence measurements](cadence.md) compare 1000, 500, 200 and 100 ms processing windows on the same 10 FPS tasks, with a separate randomized receipt test.
+
+## Execution and teardown on the Omni path
+
+Install the current `surface.py` on the disposable seat before starting. After an observed foreground transition a click can return `focused` when its pixels do not visibly change. The click must land inside the active write grant and mapped keyboard focus must belong to that client before the click and at both follow-up samples. Only a model-proposed edit can resume directly from that queue. The guest checks keyboard focus again before the edit. No selection, file write or task completion is inferred from focus. A true miss or an obstruction still retires dependent actions.
+
+Five outstanding frame confirmations suspend input and invalidate old proposals. The sender keeps its 10 Hz clock with at most nine outstanding slots. Delayed confirmations are marked retired until a recent unmasked frame arrives with at most one other slot pending. The normal frame age, guest freshness and local skew checks for input still apply. Inspect `rtc.backpressure`, `rtc.caught_up` and the frame's `retired` flag separately from decoded FPS.
+
+The save response reports only that the shortcut was sent. The independent judge still checks the final file. After the service consumes a model-requested verification, one additional empty `finish` with a new ID during drain can be logged as `finish.retired`. It never reaches Pi or receives a synthetic acknowledgment. A late mutation, repeated ID, nonempty arguments or another call still fails closed.

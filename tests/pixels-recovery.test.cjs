@@ -391,3 +391,24 @@ test('a consumed focus receipt after recovery asks for a new call without postin
   assert.deepEqual(f.commands.map(c=>c.action),['click']);
   v.close();await f.result;
 });
+
+test('a redundant click after switching can keep a queued edit only with fresh keyboard focus',async t=>{
+  let now=0,f;
+  t.mock.method(performance,'now',()=>now);
+  t.mock.method(require('node:timers/promises'),'setTimeout',async ms=>{
+    now+=ms;f.frame({stamp:'editor',epoch:1,app:'X11',captured:now});
+  });
+  f=await setup(t,null,'{"x":750,"y":360,"effect":"focused"}',undefined,
+    {executable:'/mock',profile:'omni',grounding:true});
+  f.voice.samples=40000;
+  f.frame({stamp:'source',epoch:1,app:'X11',captured:now});
+  await f.voice.onCall('switch','switch_app',{});
+  const click=f.voice.onCall('click','click',{point:'733,469'});
+  f.voice.onCall('edit','type',{text:'test'});
+  await click;
+  assert.deepEqual(f.commands.map(c=>c.action),['key','click','type']);
+  assert.equal(f.commands[1].checkFocus,true);
+  assert.equal(f.commands[2].requireFocus,true);
+  assert.equal(f.replies[1].r.local_change,false);
+  f.voice.close();await f.result;
+});

@@ -338,3 +338,45 @@ test('short native units are opt-in for Omni at 10 Hz only',()=>{
     assert.throws(()=>new Realtime({tools:[],scope:'pixels',transport:()=>{},hz:10,...p}),/invalid/);
   }
 });
+
+test('Omni masks the view during bounded return jitter and requires a fresh slot to resume',t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  const shown=[],log=[];
+  const r=Object.assign(Object.create(RTCTransport.prototype),{frames:new Map(),sent:new Map(),omni:true,
+    start:0,note:(type,d)=>log.push({type,...d}),shown:f=>shown.push(f.id),child:{stdin:{write(){}}}});
+  function queue(i){
+    now=i*100;
+    r.handle({type:'rtc.capture',id:i,app:'X11'});
+    r.send(JSON.stringify({type:'rtc.sample',t_ms:now,index:i}));
+  }
+  function reply(i){
+    r.handle({type:'rtc.slot',index:i,capture_id:i,t_ms:i*100,rx_age_ms:30});
+  }
+  for(let i=0;i<8;i++)queue(i);
+  for(let i=0;i<6;i++)reply(i);
+  assert.deepEqual(shown,[]);
+  assert.equal(log.filter(e=>e.retired).length,6);
+  reply(6);reply(7);
+  assert.deepEqual(shown,[6,7]);
+  for(const type of ['rtc.backpressure','rtc.caught_up'])assert.equal(log.filter(e=>e.type===type).length,1);
+  for(let i=8;i<17;i++)queue(i);
+  assert.throws(()=>queue(17),/pacing stalled/);
+});
+
+test('only one empty terminal finish is retired after an applied finish, never a mutation',()=>{
+  const events=[];
+  const s=new Realtime({omni:true,scope:'pixels',hz:10,transport:()=>{},tools:[{name:'finish'},{name:'type'}],
+    emit:k=>events.push(k),onCall:()=>assert.fail('dispatched late call')});
+  const e={type:'response.function_call_arguments.done',name:'finish',call_id:'late',arguments:'{}'};
+  s.receipts=true;s.state='ready';s.calls.set('first','received');s.sealFinish('first');
+  s.state='draining';
+  assert.throws(()=>s.event(e),/outside ready/);
+  s.state='ready';s.calls.set('first','applied');s.sealFinish('first');s.state='draining';
+  for(const bad of [{name:'type'},{call_id:'first'},{arguments:'{"x":1}'}])
+    assert.throws(()=>s.event({...e,...bad}),/outside ready/);
+  s.event(e);
+  assert.equal(events.at(-1),'finish.retired');
+  assert.equal(s.calls.size,1);
+  assert.throws(()=>s.event({...e,call_id:'again'}),/outside ready/);
+});

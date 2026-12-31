@@ -172,6 +172,11 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
   // Only independently delivered slots can authorize subsequent actions.
   function shown(f){shownFrame=f}
   function media(type,data){
+    if(type==='rtc.backpressure'){
+      shown(undefined);
+      serial?.invalidate();
+      viewRevision++;
+    }
     if(type==='capture'){
       if(data.changed)visualChange=true;
       if(frame?.stamp!==data.stamp||frame?.epoch!==data.epoch)viewRevision++;
@@ -216,6 +221,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
         }
         if(type==='tool.applied'){
           last=Math.max(last,units);
+          if(omni&&verification===data.id&&data.unit_id)voice.sealFinish(data.id);
           if(data.unit_id)receipts?.applied(data.id,Math.max(last,units));
           plus?.ack(data.id);
           if(awaitingWrite?.id===data.id)awaitingWrite.consumed=true;
@@ -415,7 +421,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             if(name==='finish'){
               if(!serial){done=true;return {ok:true}}
               serial.check({action:name},frame);
-              verification=true;
+              verification=id;
               note('verification.requested',{id});
               return {verification:'pending'};
             }
@@ -429,6 +435,15 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             }
             const command=linux?linux.command(name,located||data,!!review):lowLevel(name,data);
             if(located)command.frame=located.frame;
+            // Only the immediately preceding observed transition qualifies.
+            // No focus-only click can prove a selection or authorize a save.
+            const lastAction=serial?.last;
+            if(lastAction?.focusOnly&&name==='type'&&lastAction.revision!==viewRevision)
+              throw Error('Stale focus');
+            if(review&&lastAction?.revision===viewRevision&&lastAction.stamp===prior.stamp){
+              if(lastAction.switched&&name==='click')command.checkFocus=true;
+              if(lastAction.focusOnly&&name==='type')command.requireFocus=true;
+            }
             review?.check(command,prior);
             serial?.check(command,prior);
             guard.check(name,prior.stamp);
@@ -470,11 +485,15 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             if(click)note('click.review',{id,...click});
             if(serial&&generation===serial.generation){
               serial.record(command,prior,frame,click?click.effect==='local':visualChange);
+              serial.last.revision=viewRevision;
+              serial.last.focusOnly=click?.effect==='focused';
               if(click?.effect==='none'||click?.effect==='obstructed')serial.invalidate();
               else if(serial.last.switched&&(name==='click'||name==='switch_app'))
                 receipts?.focused(id);
             }
             if(click&&click.effect!=='window')return linux.clickReceipt(command,click);
+            if(review&&command.key==='ctrl+s')return {action:name,posted:true,window_changed:prior.stamp!==stamp,
+              request:'保存快捷键已发送。检查画面，若任务已完成立即调用 finish 请求独立核验，不要重复保存。'};
             if(linux)return linux.receipt(name,prior.stamp!==stamp);
             return feedback(name,prior.stamp!==stamp,elements,undefined,memory.snapshot(stamp),hint);
           }});
