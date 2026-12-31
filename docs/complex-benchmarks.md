@@ -179,6 +179,10 @@ Two follow-up attempts on 43fea6b targeted a missing pair followed by a bad deli
 | r, 7788080, original replay enabled, unused | 5/5 | 5/5 | 4.010 / 7.134 s (5) | 11.666 / 14.933 s (5) |
 | tail, 94b6c7b, short recorded reminder | 4/5 | 4/5 | 2.178 / 10.167 s (5) | 8.806 / 16.034 s (4) |
 | fast, 1b60487 computer path, terse comparison and checked formatting, no audio recovery | 4/5 | 2/5 | 0.936 / 3.103 s (4) | 8.683 / 10.880 s (4) |
+| guard, 1b60487 computer path, same with one allowed goal replay | 5/5 | 4/5 | 0.937 / 26.201 s (5) | 8.791 / 33.900 s (5) |
+| brief, b335fef computer path, short optional cue, no replay | 5/5 | 4/5 | 0.018 / 4.044 s (5) | 7.996 / 11.774 s (5) |
+
+In guard63 the only proposal arrived after replaying the entire instruction. Only three of five guard trials had an exact raw proposal without replay. In brief59 the client joined the correct pairs. No brief trial reached the cue trigger. The lower median in this sample cannot be attributed to the reminder. The 1–18 ms gaps in three brief trials indicate tightly grouped events and tell us little about inference time. Use end-of-speech to disk as the user-facing measure. The separate arms are repeated runs on the same selected cases, with variable model behavior.
 
 Times condition on reaching the event. The reminder was sent in tail74 and tail56. In tail56 the model submitted all the requested numbers with escaped row breaks. Pi refused the input, the model narrated completion, and the file stayed empty. Keep the reminder off by default. In fast56 and fast59 the editor received the same digits and order with corrected separators. In fast63 all receipts were consumed but the model made no write request. A timeout is a failure even with an intact stream.
 
