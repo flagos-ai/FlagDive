@@ -89,3 +89,14 @@ The host may save the single granted, initially empty TextEdit document after a 
 A correction needs a fresh formal call and a matching receipt. Stage Manager can remove an inactive Safari window from the on-screen list. The task-local helper can recheck its content in the background only against the exact AX window it saw in the foreground, with the original URL, process and window number. No input receives that exception. In the commit arm, a recognized multiline format violation asks for a new single-line proposal before any edit. The comparison retains the raw current view to distinguish the two amount columns.
 
 For a consumed comparison in this arm the six-unit replay floor remains. The controller gives recent speech a shorter grace interval and reserves four media units after message completion within the bounded timeout. A new call retires the early timer. This is still a recorded-input benchmark. A microphone must never feed a synthetic replay into the user's session.
+
+### Bounded ACK reminder experiment
+
+For a separate recorded treatment use the checked commit flags above with `--ackCue "$lab/ack.wav"` and omit `--recover`. Generate the neutral input in the same lab directory.
+
+```sh
+say -v Tingting -r 260 -o "$lab/ack.aiff" '系统提示，请按回执继续操作。'
+afconvert -f WAVE -d LEI16@16000 -c 1 "$lab/ack.aiff" "$lab/ack.wav"
+```
+
+This is an extra synthetic audio input on the model's PCM channel. It carries no values, user goal, action or new write authority. Count it as assistance whenever even part reaches the channel. It is disabled by default and incompatible with goal replay, microphone input and intervention tracks. Its WAV digest identifies the arm. The one-shot timer starts on the matching consumed comparison (five idle units) or checked mismatch (three units), with brief grace for speech. A fresh call cancels the remainder. The tool still requires unchanged foreground, evidence, editor, draft and a new valid model proposal. Never count the negative controls in the ordinary task denominator.

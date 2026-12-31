@@ -138,11 +138,16 @@ async function createScoped({root,targets,note,signal,sample,rank,terminal,direc
       result.comparison=pairedView(...tables.values()).text;
       result.pending='revise';
       const reason={separator:'分隔符错误',keys:'首列有重复、遗漏或顺序错误',count:'行数不符',values:'数值列不符'};
-      result.request='刚才已写入但核对未通过：'+reason[repair.issue]+'。按原指令核对 '+repair.rows+' 组。立即再次调用 type 提交修正后的完整单行文字，覆盖刚才的输入。';
+      result.request='未完成，'+reason[repair.issue]+'。立即静默调用 type 替换本次草稿。提交完整 '+repair.rows+
+        ' 组，组内和组间都只用分隔符「'+repair.separator+'」。按原指令选列，不要口述。';
+      if(persist){
+        delete result.recent;
+        delete result.history;
+      }
     }
     if(written&&terminal)result.request='当前文稿已核对，禁止重复输入。若用户还有未完成的要求，请调用 '+extra[0].name+'。';
     note('scoped.receipt',{id,version:result.version,status:result.status,target:view.target,history:Object.keys(history)});
-    if(persist&&pair){
+    if(persist&&(pair||repair)){
       // Keep the raw current view: the comparison alone flattens both
       // value columns and can be mistaken for the requested output.
       const {pending,request,...evidence}=result;
@@ -330,7 +335,7 @@ async function createScoped({root,targets,note,signal,sample,rank,terminal,direc
     }
     if(fields.target)fields.target={type:'string',description:'窗口代号，选择 '+fields.target.enum.join(' 或 ')};
   }
-  return {tools:wire,canRead,get written(){return terminal?completed:written},ack(id){
+  return {tools:wire,canRead,get revisionReady(){return !!(persist&&repair?.ack&&!unsafe&&!written)},get written(){return terminal?completed:written},ack(id){
     const version=feedback.acknowledge(id);
     if(version)note('scoped.ack',{id,version});
     if(version&&repair?.id===id)repair.ack=true;

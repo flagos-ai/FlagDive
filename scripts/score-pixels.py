@@ -94,6 +94,35 @@ def fc_order(events):
     return bool(boundaries and not waiting and units == boundaries and frames == units*10)
 
 
+def cue_order(types, digest):
+    starts = types["cue.start"]
+    ends = types["cue.end"] + types["cue.cancel"]
+    if digest is not None and not re.fullmatch(r"[0-9a-f]{64}", digest):
+        return False
+    if not starts and not ends:
+        return True
+    if not digest or len(starts) != 1 or len(ends) != 1:
+        return False
+    start, end = starts[0], ends[0]
+    key = start["receipt"]
+    if not (start["_order"] < end["_order"] and 0 <= end["samples"] <= 48000):
+        return False
+    before = [e for e in types["tool_call"] if e["_order"] < start["_order"]]
+    if not before or before[-1]["id"] != key:
+        return False
+    ack, = [e for e in types["tool.applied"] if e["id"] == key]
+    receipt, = [e for e in types["tool_result"] if e["id"] == key]
+    if not receipt["_order"] < ack["_order"] < start["_order"]:
+        return False
+    result = receipt["result"]
+    if start["revision"]:
+        return (start["idle"] >= 3 and result.get("pending") == "revise" and
+                any(e.get("checked") and e.get("issue") and e["_order"] < ack["_order"]
+                    for e in types["scoped.review"]))
+    return (start["idle"] >= 5 and result.get("pending") == "write" and result.get("comparison")
+            and not any(c["name"] == "type" for c in before))
+
+
 def recovery_order(types, start):
     """Keep a replay in its original trial. It must never cross a prior edit."""
     if not types["recovery.start"] and not types["recovery.end"]:
@@ -411,6 +440,10 @@ def score(path):
         ranker = trial.get("ranker")
         row["direct"] = trial.get("direct", False)
         row["recovery_arm"] = trial.get("recoveryArm")
+        cue = trial.get("cue_sha256")
+        if cue is not None:
+            row["recovery_arm"] = "ack-cue-" + cue
+        row["cued"] = bool(types["cue.start"])
         row["bound_write"] = trial.get("boundWrite") is True
         row["check_draft"] = trial.get("checkDraft") is True
         row["commit_draft"] = trial.get("commitDraft") is True
@@ -632,7 +665,9 @@ def score(path):
                     and stats["frames"]==stats["accepted"]==len(frames)
                     and not stats["errors"] and judge["_order"]>=done["_order"])
         save_ok = save_evidence(types,actions,changes,shown_before)
-        protocol = protocol and save_ok
+        protocol = protocol and save_ok and cue_order(types, cue)
+        if cue is not None:
+            protocol = protocol and row["commit_draft"] and not trial.get("recoveryArm") and not start.get("recover") and not replayed
         if row["commit_draft"]:
             protocol = protocol and row["check_draft"] and trial["task"]=="reconcile"
             if save_ok and types["save.confirmed"]:
@@ -654,7 +689,7 @@ def score(path):
                                        for c in calls)
             protocol = (protocol and continuous and row["intact"] and row["cleanup"]
                         and row["bridge_delta"] == 0 and not ranker and not row["direct"]
-                        and (baseline or recovery_arm) and "before_close" in row)
+                        and (baseline or recovery_arm or cue is not None) and "before_close" in row)
         deck = True
         if trial["task"] == "report":
             protocol = protocol and group == "B+"
@@ -699,7 +734,7 @@ def score(path):
 
 
 def first_attempt(row):
-    return not (row.get("replayed") or row.get("corrected") or row.get("preflight_rejected")
+    return not (row.get("cued") or row.get("replayed") or row.get("corrected") or row.get("preflight_rejected")
                 or (row.get("commit_draft") and row.get("proposals")!=1))
 
 
@@ -708,6 +743,7 @@ def summarize(rows):
     for row in rows:
         groups[(row["group"],row.get("ranker"),row.get("direct",False),row["task"],row.get("wav"),row.get("build"),row.get("revision"),row.get("recovery_arm"),row.get("bound_write",False),row.get("check_draft",False),row.get("commit_draft",False))].append(row)
     return [dict(group=group, ranker=ranker, direct=direct, task=task, wav=wav, build=build, revision=revision, recovery_arm=recovery_arm, bound_write=bound_write, check_draft=check_draft, commit_draft=commit_draft, n=len(samples),
+                 reminders=sum(bool(r.get("cued")) for r in samples),
                  comparison_acks=sum(bool(r.get("comparison_ack")) for r in samples),
                  comparison_to_request_ms=tail_metrics(samples,"comparison_to_request_ms"),
                  speech_to_input_ms=tail_metrics(samples,"first_type_ms"),

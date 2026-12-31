@@ -470,12 +470,30 @@ class PixelScoreTests(unittest.TestCase):
     def test_only_one_unmodified_proposal_can_count_for_first_attempt(self):
         valid=dict(commit_draft=True,proposals=1,corrected=False,replayed=False)
         self.assertTrue(module["first_attempt"](valid))
-        for field,value in [("proposals",2),("preflight_rejected",True),("corrected",True),("replayed",True)]:
+        for field,value in [("cued",True),("proposals",2),("preflight_rejected",True),("corrected",True),("replayed",True)]:
             self.assertFalse(module["first_attempt"]({**valid,field:value}))
         self.events.append(dict(type="negative.control",ms=9999))
         score=self.score()
         self.assertEqual(score["status"],"excluded_negative_control")
         self.assertFalse(score["verified"] or score["final_file_verified"])
+
+    def test_cue_requires_the_last_consumed_receipt_and_an_observed_defect(self):
+        from collections import defaultdict
+        log = defaultdict(list)
+        for i, kind in enumerate(("tool_call","scoped.review","tool_result","tool.applied","cue.start","cue.end")):
+            log[kind].append(dict(id="one", _order=i))
+        log["scoped.review"][0].update(checked=True, issue="keys")
+        log["tool_result"][0]["result"] = {"pending":"revise"}
+        log["cue.start"][0].update(receipt="one", revision=True, idle=3)
+        log["cue.end"][0].update(samples=8000)
+        check = module["cue_order"]
+        self.assertFalse(check(log,None))
+        self.assertTrue(check(log,"a"*64))
+        log["scoped.review"][0]["checked"] = False
+        self.assertFalse(check(log,"a"*64))
+        log["scoped.review"][0]["checked"] = True
+        log["tool_call"].append(dict(id="two",_order=3))
+        self.assertFalse(check(log,"a"*64))
 
     def test_commit_is_a_separate_arm(self):
         base=dict(group="B+",task="reconcile",verified=False,status="no_write",check_draft=True)

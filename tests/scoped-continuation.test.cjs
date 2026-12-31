@@ -19,8 +19,9 @@ async function fixture(t,options={}){
   });
   t.mock.method(scoped,'createScoped',async()=>({
     tools:[{name:'type',parameters:{properties:{},required:[]}}],
-    canRead:name=>name==='focus',ack(){},async dispatch(id,name,args){
+    get revisionReady(){return options.verifiedMismatch},canRead:name=>name==='focus',ack(){},async dispatch(id,name,args){
       actions.push({id,name,args});
+      if(options.repair)return {status:'needs_revision',pending:'revise',ok:false};
       return {ok:true,target:name==='open_text'?'source':args.target,request:'立即调用',version:1,...(options.checkDraft?{comparison:'aligned',pending:'write'}:{})};
     }
   }));
@@ -34,7 +35,7 @@ async function fixture(t,options={}){
   const key=require.resolve('../FlagDive/plugins/computer/pixels.cjs');
   delete require.cache[key];
   t.after(()=>{ac.abort();delete require.cache[key]});
-  const run=require(key).runPixels({manifest:'mock',scoped:options,signal:ac.signal,recover:true,
+  const run=require(key).runPixels({manifest:'mock',scoped:options,signal:ac.signal,recover:!options.cuePCM,cuePCM:options.cuePCM,
     note:(type,data)=>events.push({type,...data})});
   const voice=await Promise.race([ready.promise,run]);
   const show=(epoch=1,visible=true)=>{
@@ -258,5 +259,49 @@ for(const mode of ['ack','not consumed','drift','late call']){
       f.show(2);
       assert.throws(()=>f.stream.onSilence(Buffer.alloc(640)),/Scope changed/);
     }
+  });
+}
+
+for(const mode of ['repair','read','unconfirmed','unknown','moved','late','aborted']){
+  test('single recorded reminder after a consumed receipt: '+mode,async t=>{
+    const repair=mode!=='read';
+    const f=await fixture(t,{cuePCM:Buffer.alloc(1280,7),checkDraft:true,commitDraft:true,repair,verifiedMismatch:mode!=='unknown'});
+    f.end();
+    const advance=n=>{for(let i=0;i<n;i++)f.voice.emit('unit.done',{})};
+    advance(12);
+    if(repair)await f.call('draft');
+    else{
+      f.voice.calls.set('draft','waiting');
+      await f.voice.onCall('draft','focus',{target:'desk'});
+    }
+    if(mode!=='unconfirmed')f.voice.event({type:'conversation.item.done',item:{...f.posts[0].item,status:'completed'}});
+    if(mode==='moved')f.show(2);
+    if(mode==='aborted')f.ac.abort();
+    advance(repair?2:4);
+    f.stream.finish(16);
+    const count=type=>f.events.filter(e=>e.type===type).length;
+    assert.equal(count('cue.start'),0);
+    advance(1);
+    f.stream.finish(17);
+    const should=['repair','read','late'].includes(mode);
+    assert.equal(count('cue.start'),Number(should));
+    assert.equal(f.actions.length,1);
+    if(!should)return;
+    const buf=Buffer.alloc(640);
+    f.stream.onSilence(buf);
+    assert.ok(buf.every(x=>x===7));
+    if(mode==='late'){
+      await f.call('fresh');
+      assert.equal(count('cue.cancel'),1);
+      assert.deepEqual(f.actions.map(a=>a.id),['draft','fresh']);
+    }else{
+      f.stream.onSilence(buf);
+      assert.equal(count('cue.end'),1);
+      advance(7);
+      f.stream.finish(24);
+      assert.equal(count('cue.start'),1);
+      assert.equal(f.actions.length,1);
+    }
+    assert.equal(count('recovery.start'),0);
   });
 }

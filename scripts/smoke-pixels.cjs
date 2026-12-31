@@ -16,8 +16,8 @@ const teardown=path.join(path.dirname(binary),'CloseTrial');
 const digest=value=>createHash('sha256').update(value).digest('hex');
 
 async function main(){
-  const {values:{out,wav,materials,boundWrite,checkDraft,commitDraft,revision,group,task,recover,auditDisk,ranker,decisionSocket,direct}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
-    materials:{type:'string'},boundWrite:{type:'boolean'},checkDraft:{type:'boolean'},commitDraft:{type:'boolean'},revision:{type:'string'},direct:{type:'boolean'},
+  const {values:{out,wav,ackCue,materials,boundWrite,checkDraft,commitDraft,revision,group,task,recover,auditDisk,ranker,decisionSocket,direct}}=parseArgs({options:{out:{type:'string'},wav:{type:'string'},
+    ackCue:{type:'string'},materials:{type:'string'},boundWrite:{type:'boolean'},checkDraft:{type:'boolean'},commitDraft:{type:'boolean'},revision:{type:'string'},direct:{type:'boolean'},
     ranker:{type:'string'},decisionSocket:{type:'string'},
     group:{type:'string'},task:{type:'string'},recover:{type:'boolean'},auditDisk:{type:'boolean'}}});
   if(!out||!wav||!['B','B+','C'].includes(group)||!['file','excerpt','three','reconcile','report'].includes(task))
@@ -32,6 +32,10 @@ async function main(){
   if(checkDraft&&!boundWrite)throw Error('Use --checkDraft with --boundWrite');
   if(boundWrite&&(group!=='B+'||report||ranker||direct||(recover&&!(checkDraft&&reconcile))))
     throw Error('Bound writes require plain B+ or checked recovery');
+  if(ackCue!==undefined&&(!commitDraft||recover))throw Error('ACK cue requires checked commit without replay');
+  const cue=ackCue===undefined?null:fs.readFileSync(ackCue);
+  const cuePCM=cue&&require('../FlagDive/solo/presentation.cjs').wavPCM(cue);
+  if(cuePCM&&(!cuePCM.length||cuePCM.length>96000))throw Error('Use a cue under three seconds');
   const recoveryArm=reconcile&&recover&&group==='B+'?'original-pcm':undefined;
   if((report||reconcile)&&(!auditDisk||ranker||direct||(recover&&!recoveryArm)))
     throw Error('Use --auditDisk without rankers. Only B+ reconciliation supports a separate recovery arm.');
@@ -120,7 +124,7 @@ async function main(){
     return r;
   }
   {
-    note('trial',{task,group,ranker,direct,boundWrite,checkDraft,commitDraft,recoveryArm,revision_sha256:update?digest(update):undefined,wav_sha256:digest(audio)});
+    note('trial',{task,group,ranker,direct,boundWrite,checkDraft,commitDraft,recoveryArm,cue_sha256:cue?digest(cue):undefined,revision_sha256:update?digest(update):undefined,wav_sha256:digest(audio)});
     const observe=group==='B'?async kind=>{
       const row=await read(kind);
       note('ax.observe',{kind});
@@ -140,7 +144,7 @@ async function main(){
     }}:undefined;
     const intervention=pcm&&require('../bench/reconcile/intervention.cjs').intervention(pcm,note);
 
-    result=await runPixels({manifest,interruption:intervention,observe,scoped,recover,wav:audio,note,signal});
+    result=await runPixels({manifest,cuePCM,interruption:intervention,observe,scoped,recover,wav:audio,note,signal});
   }
   signal.throwIfAborted();
   // No judge values are returned to any model, even on failure.
