@@ -399,6 +399,20 @@ def report_evidence(path, types, answer, revised, changes, shown_before):
     dispatch, = [e for e in types["pi.dispatch"] if e["id"] == key]
     reopen, = types["report.reopen"]
     exported, = types["export.verified"]
+    # The native profile binds AXDocument and SCWindow instead of claiming
+    # that the remote model saw pixels from the terminal plugin.
+    if types["report.window"] or types["report.content"]:
+        content, = types["report.content"]
+        edit, = types["edit.readback"]
+        windows = types["report.window"]
+        if (not content["matched"] or len(windows)<5 or
+                not all(w.get("source")=="AX+SCWindow" for w in windows) or
+                not command["_order"]<windows[0]["_order"]<edit["_order"]<windows[1]["_order"]
+                <windows[2]["_order"]<content["_order"]<windows[3]["_order"]<windows[4]["_order"]
+                <exported["_order"]):
+            return False
+    elif not types["snapshot"]:
+        return False
     if (dispatch["plugin"] != "keynote" or dispatch["name"] != "write_and_export_pptx" or
             not reopen["reopened"] or not (changes[0]["_order"] < order("tool_call") < dispatch["_order"]
             < command["_order"] < exported["_order"] < reopen["_order"] < order("tool_result") < order("tool.applied"))):

@@ -16,32 +16,23 @@ function expected(text,revised=false){
     .map(line=>line.split(',').slice(0,2)).flat().join(',');
 }
 
-// Retry only a timed-out read. Never retry a native edit or an unknown
-// application response. check() already verifies PID, document and foreground.
-function localFrames(driver,guard,note){
-  let mark,serial=0,retried=false;
+// Separate native profile. A fresh AX document + SCWindow observation
+// authorizes the queue, as in the Computer driver. Never claim a pixel
+// observation of Keynote. The remote track stays masked during this tool.
+function nativeWindow(driver,guard,note){
+  let mark;
   const inspect=driver.check.bind(driver);
   driver.mark=()=>mark;
   driver.check=async()=>{
     mark=undefined;
-    const before=await inspect();
     guard();
-    try{await driver.snapshot(serial)}
-    catch(e){
-      if(retried||e.code!=='SNAPSHOT_TIMEOUT')throw e;
-      retried=true;
-      guard();
-      const fresh=await inspect();
-      if(fresh.window_id!==before.window_id)throw Error('Changed Keynote target');
-      guard();
-      note('snapshot.retry',{index:serial});
-      await driver.snapshot(serial);
-    }
-    const captured=performance.now();
-    const after=await inspect();
-    if(before.window_id!==after.window_id)throw Error('Changed Keynote target');
-    mark={app:driver.app,captured,id:++serial};
-    return after;
+    const window=await inspect();
+    guard();
+    if(!window.window_id||window.window_id!==driver.windowId||!window.pid||window.pid!==driver.windowPid)
+      throw Error('Changed Keynote target');
+    mark={app:driver.app,id:window.window_id,captured:performance.now(),source:'AX+SCWindow'};
+    note('report.window',{source:mark.source});
+    return window;
   };
 }
 
@@ -60,10 +51,13 @@ function terminal(root,note,audit){
       const driver=keynote.createDriver(root,note,signal);
       const guard=()=>signal.throwIfAborted();
       await driver.prepare();
-      // Keynote is outside the three desktop video grants. Keep it masked
-      // remotely. Use local verified SCWindow snapshots for the native queue.
-      localFrames(driver,guard,note);
-      const verified=await keynote.execute({pages,driver,guard,note,visible:async()=>{await driver.check()}});
+      nativeWindow(driver,guard,note);
+      const verified=await keynote.execute({pages,driver,guard,note,visible:async()=>{
+        await driver.check();
+        if(!await driver.matches(pages))throw Error('Changed page after insertion');
+        await driver.check();
+        note('report.content',{matched:true});
+      }});
       guard();
       const reopened=await driver.matches(pages,'reopenClose');
       note('report.reopen',{reopened,slide:pages[0],editable:verified.editable_texts,extra:verified.extra_texts});
@@ -72,4 +66,4 @@ function terminal(root,note,audit){
       return keynote.receipt(verified);
     }};
 }
-module.exports={sheet,expected,terminal,localFrames};
+module.exports={sheet,expected,terminal,nativeWindow};

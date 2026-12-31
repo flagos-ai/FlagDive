@@ -33,26 +33,23 @@ test('matched runs accept only the two raw input tables',()=>{
     assert.throws(()=>material(bad),/Invalid paired/);
 });
 
-for(const mode of ['timeout','twice','changed','cancelled','permission']){
-  test('native terminal snapshot recovery: '+mode,async()=>{
-    const {localFrames}=require('../bench/reconcile/report.cjs');
-    let reads=0,attempts=0;
-    const notes=[];
-    const driver={app:'Keynote',
-      async check(){return {window_id:++reads===2&&mode==='changed'?2:1}},
-      async snapshot(){
-        if(++attempts===1||mode==='twice')
-          throw Object.assign(Error('read'),{code:mode==='permission'?'denied':'SNAPSHOT_TIMEOUT'});
+for(const mode of ['pinned','changed','pid','cancelled']){
+  test('a native observation is scoped to one pinned presentation: '+mode,async()=>{
+    const {nativeWindow}=require('../bench/reconcile/report.cjs');
+    let cancelled=false;
+    const driver={app:'Keynote',windowId:13,windowPid:14,
+      async check(){
+        cancelled=mode==='cancelled';
+        return {window_id:mode==='changed'?42:13,pid:mode==='pid'?99:14};
       }};
-    localFrames(driver,()=>{if(attempts&&mode==='cancelled')throw Error('cancel')},k=>notes.push(k));
-    if(mode==='timeout'){
+    nativeWindow(driver,()=>{if(cancelled)throw Error('cancel')},()=>{});
+    if(mode==='pinned'){
       await driver.check();
-      assert.equal(driver.mark().id,1);
-      assert.deepEqual(notes,['snapshot.retry']);
+      assert.equal(driver.mark().source,'AX+SCWindow');
+      assert.equal(driver.mark().id,13);
     }else{
       await assert.rejects(driver.check());
       assert.equal(driver.mark(),undefined);
     }
-    assert.equal(attempts,['timeout','twice'].includes(mode)?2:1);
   });
 }
