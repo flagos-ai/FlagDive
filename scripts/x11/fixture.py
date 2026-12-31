@@ -139,7 +139,16 @@ if __name__=='__main__':
     if not re.fullmatch('[a-z][a-z0-9-]{0,39}',name) or os.geteuid()==0:
         raise ValueError('invalid test account or trial')
     if op=='start':
-        setup(name,*args)
+        if TRIAL.exists() or GRANT.exists():
+            raise SystemExit("occupied")
+        try:
+            setup(name,*args)
+        except Exception:
+            # A process may have started before its window came up. Never
+            # clean another run's windows or count setup as a model attempt.
+            if TRIAL.exists() and json.loads(TRIAL.read_text())['name']==name:
+                end(name)
+            raise
     elif op=='end':
         end(name)
     else:

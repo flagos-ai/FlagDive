@@ -88,14 +88,17 @@ class Desktop:
         return active, stamp, rects
 
     def capture(self):
-        from Xlib import X
+        from PIL import Image
         g = self.geometry
         before = self.check()
         serial = now()
-        raw = self.root.get_image(0, 0, g.width, g.height, X.ZPixmap, 0xffffffff)
-        if self.check() != before or len(raw.data) != 4*g.width*g.height:
+        # Pillow's native XCB read avoids Python-Xlib's multi-MB reply
+        # assembly. This seat uses little-endian 24-bit Xorg (BGRX).
+        size, data = Image.core.grabscreen_x11(":0")
+        if (self.check() != before or size != (g.width, g.height) or
+                sys.byteorder != "little" or len(data) != 4*g.width*g.height):
             raise PermissionError("changed")
-        return serial, before[1], raw.data
+        return serial, before[1], data
 
     def stream(self):
         import av

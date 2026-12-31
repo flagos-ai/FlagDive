@@ -1,0 +1,21 @@
+run,target_row,selected_row,saved,exact,stop,fc,denied,posted,acks,first_post_ms,first_change_ms,end_ms,frames,accepted,slots,held,masked,changed,decode_fps,p95_capture_ms,p95_age_ms,output_audio_packets,markup_in_transcript,transcript_code_match,m4_delta,planner
+pick11,1,,,False,invalid_function_call,0,0,,0,,,1502,84,83,84,2,0,0,10.02,54,70,0,False,,0,0
+copy11,5,,False,False,RTC data channel blocked,0,0,,0,,,1292,133,130,130,8,0,0,10.1,98,172,0,False,,0,0
+pick12,3,,,False,invalid_function_call,0,0,,0,,,2438,93,93,93,14,0,0,9.24,221,282,36,False,,0,0
+copy12,5,,False,False,RTC data channel blocked,0,0,,0,,,,33,31,31,3,0,0,10.1,84,300,0,False,,0,0
+pick13,2,,,False,finished,2,0,click,2,2784,,10944,160,160,160,2,0,0,10.01,42,39,296,False,,0,0
+copy13,1,,False,False,stalled,0,0,,0,,,14473,260,260,260,2,0,0,9.97,45,34,156,False,True,0,0
+pick14,2,,,False,stalled,0,0,,0,,,14504,210,210,210,5,0,0,9.84,42,119,114,True,,0,0
+copy14,5,,False,False,stalled,0,0,,0,,,14476,260,260,260,4,0,0,10.0,44,32,156,False,True,0,0
+pick15,5,,,False,stalled,1,1,,1,,,16534,230,230,230,1,0,0,10.01,49,56,136,False,,0,0
+copy15,3,,False,False,stalled,0,0,,0,,,14480,260,260,260,0,0,0,10.0,44,44,154,False,False,0,0
+pick21,4,,,False,stalled,0,0,,0,,,14509,210,210,210,3,0,0,9.95,40,43,156,True,,0,0
+copy21,2,,False,False,invalid_function_call,0,0,,0,,,2441,144,143,144,0,0,0,10.01,40,51,38,False,,0,0
+pick22,1,1,,True,finished,4,1,click+click,4,514,4726,10917,160,160,160,0,0,1,10.01,38,35,548,False,,0,0
+copy22,4,,False,False,stalled,0,0,,0,,,14600,260,260,260,0,0,0,10.0,34,58,206,True,True,0,0
+pick23,4,,,False,stalled,0,0,,0,,,14526,210,210,210,2,0,0,10.0,36,83,156,True,,0,0
+copy23,1,,False,False,stalled,0,0,,0,,,14455,260,260,260,2,0,0,9.96,36,50,306,True,True,0,0
+pick24,3,,,False,stalled,0,0,,0,,,14516,210,210,210,0,0,0,10.05,37,42,206,True,,0,0
+copy24,1,,False,False,invalid_function_call,0,0,,0,,,2369,143,143,143,1,0,0,10.01,41,50,35,False,,0,0
+pick25,2,,,False,stalled,0,0,,0,,,14524,210,210,210,0,0,0,10.0,40,48,106,True,,0,0
+copy25,2,,False,False,stalled,0,0,,0,,,14448,260,260,260,2,0,0,9.96,42,57,256,True,True,0,0

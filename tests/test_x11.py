@@ -47,3 +47,21 @@ class X11GuardTests(unittest.TestCase):
         app.d.create_resource_object.return_value.get_attributes.return_value.map_state = 0
         with self.assertRaisesRegex(PermissionError, "not mapped"):
             app.check()
+
+    def test_capture_rejects_geometry_changes_and_foreign_focus(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        app = surface["Desktop"].__new__(surface["Desktop"])
+        app.geometry = SimpleNamespace(width=2, height=2)
+        app.check = Mock(return_value=(1, "current", []))
+        grab = Mock(return_value=((2, 2), bytes(16)))
+        pil = SimpleNamespace(Image=SimpleNamespace(core=SimpleNamespace(grabscreen_x11=grab)))
+        with patch.dict("sys.modules", {"PIL": pil}), patch("sys.byteorder", "little"):
+            self.assertEqual(app.capture()[1:], ("current", bytes(16)))
+            grab.return_value = ((1, 4), bytes(16))
+            with self.assertRaises(PermissionError):
+                app.capture()
+            grab.return_value = ((2, 2), bytes(16))
+            app.check.side_effect = [(1, "current", []), (2, "other", [])]
+            with self.assertRaises(PermissionError):
+                app.capture()

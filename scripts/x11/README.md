@@ -13,6 +13,10 @@ Use the normal FlagDive Node, Pi, RTC virtual environment, gateway and LAN MiniC
 
 ## One trial
 
+On the reference seat with a private D-Bus session at /run/fdtrial/bus, the operator can use `scripts/x11/run.sh pick /private/path/pick.wav /private/path/fresh-trial`. This also requires permission to start and end the fixture and retrieve its four evidence files as fdtrial. Keep the operator launcher outside version control. A private, short-lived SSH control socket can reduce input latency without relaxing host checks. The wrapper prints the independent grade and calls cleanup on controller failure. Check the guest for an unfinished trial after any connection loss.
+
+For manual setup, use the following steps instead.
+
 On the guest as fdtrial inside the test session, run `python3 ~/bench/fixture.py start pick11 pick`. Choose a fresh run ID for every trial. For the second task use e.g. `copy11 copy`. The fixture shuffles five cities and generates fresh codes. It grants only the windows it just opened for 105 seconds. No scripted steps run during inference.
 
 On the Mac, from the repository root, run:
@@ -26,3 +30,20 @@ Use a fresh output directory. Touch its `stop` file to cancel. Always end the ma
 ## Boundaries
 
 The guest checks client identity, foreground, geometry and stacking around capture. X11 BGR pixels become H.264 over the pinned SSH relay to the Mac, then WebRTC to the gateway at 10 Hz. Each model unit accepts up to ten frames. Frames can be held and a stall can abort a trial. The controller sees opaque stamps. No control tree, OCR, DOM, task transcript, clipboard, app API, model fallback or retry audio enters the decision loop. The model receives video, recorded audio and low-level tool receipts. Pi dispatches only native tool calls. XTest posts clicks, Alt+Tab and a limited set of keys. Text and save require focus on the granted editor. A receipt only confirms dispatch. The judge checks selected color on the final screen or exact bytes on disk, allowing a final LF. Neither audio output nor finish establishes success.
+
+## 2026-12-31 console results
+
+[Per-trial evidence](results.csv) covers two serial batches. IDs 11–15 use [29aa164](https://github.com/flagos-ai/FlagDive/commit/29aa164). IDs 21–25 switch from Python Xlib image reads to Pillow's native XCB capture on Debian, reuse a private SSH connection, and clarify the tool descriptions, including coordinate units and the need to check the result. Both batches start with Chromium in front. The same two WAVs are reused with fresh random data. There are no model reconnects, human interventions, audio replays, planner requests or M4 counter increments. Two setup errors before the first batch (missing single-window stacking metadata and an unsupported schema enum) preceded task audio and are excluded. An independent capture probe and an input calibration do not count as trials.
+
+| Batch | Pick | Copy and save | Trials with native calls | Trials with physical input | Gateway decode | Held slots | P95 capture | P95 slot age |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 11–15 | 0/5 | 0/5 | 2/10 | 1/10 | 9.95 fps | 41/1718 | 52 ms | 116 ms |
+| 21–25 | 1/5 | 0/5 | 1/10 | 1/10 | 9.99 fps | 10/2067 | 38 ms | 78 ms |
+
+The service acknowledged 1,717/1,723 and 2,066/2,067 submitted frames respectively. No masked slots were observed. Two first-batch RTC failures include a trial that stopped before the full request arrived. In the second batch seven trials stalled with function markup in the audio transcript and two returned invalid_function_call. Only one received native calls. Three second-batch copy transcripts contained the correct random number. None of those trials issued a native input. No attempt saved a file.
+
+The CSV uses one-based rows. An empty field denotes no applicable measurement. Time offsets start at the end of injected speech. First post means a confirmed input, first change is the first different raw capture received by the controller after a post (any pixel, including a caret), and end is termination of the loop. The stop label is independent of the grade. FC counts native tool events including finish. Acknowledgments include refusals and finish. Markup flags literal function or param tags in the returned audio transcript. A transcript code match means a five-digit token matched the held-out row, including inside tags. No transcript is executed or used to score a saved file.
+
+Decode rate uses the sum of gateway frame count differences divided by summed first-to-last decode intervals. Held slots re-use a capture. The capture measurement covers a request from the Mac through receipt of a compressed frame. Slot age runs from Mac receipt until the slot report, excluding guest capture and model processing. These times cannot be read as model decision latency. The service acknowledges image receipt, without exposing raw internal generation. In a separate moving-bar probe, 53/53 consecutive raw capture pairs changed, 51 slot reports had 44 distinct JPEG lengths and 50 frames were acknowledged before manual stop. This probe tests delivery only.
+
+In pick13 a click missed all options, followed by finish. In pick22 an early call was rejected while speech was still arriving. After speech the model clicked a gap at normalized (500,425), then clicked (500,265) on a new decision. The selected row first changed 4.726 s after speech. The model described its first click as selecting a different city, which the capture did not corroborate. In copy22 the correct random number occurred inside a type tag in the audio transcript. There was no native call and the file stayed empty. These examples motivate separate diagnostics for invalid calls, transcript leakage, action accuracy and false completion. This sample cannot isolate the effect of any individual change or establish a general success rate.
