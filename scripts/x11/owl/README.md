@@ -29,6 +29,8 @@ The [execution stability comparison](stability.md) includes post-switch keyboard
 
 The [receipt and closure follow-up](closure.md) separates model speech, verified effects, native finish requests and final media drain.
 
+The [recovery study](recovery.md) compares normal sessions and paired delayed-return and input-refusal probes. It measures renewed decisions separately from verified task completion.
+
 Use the same pinned weights and benchmark file in a separate GPU process. This path was tested with SGLang 1.0.0 on an H100. Other versions may use different Engine arguments. No SGLang package is required on the desktop.
 
 ```sh

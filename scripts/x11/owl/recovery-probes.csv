@@ -1,0 +1,9 @@
+pair,arm,engine,fault,delay_slots,fault_triggered,exact,verified,done,end_ms,submit_ms,observed_ms,save_ms,request_ms,exit_ms,early,refused,negative_marker_ms,next_after_marker_ms,next_tool,pressure_ms,pause_ms,caught_up_ms,clicks,edits,saves,spoken,echo,results,acks,frames,accepted,errors,m4_delta,planner
+pick66,previous,sglang,delayed_slots,,1,1,0,0,2742,1790,,,,,0,0,,,,2341,0,,1,0,0,1,0,0,0,101,101,1,0,0
+pick66,current,sglang,delayed_slots,9,1,1,1,1,5555,1835,3145,,4453,1102,0,0,,,,2339,373,789,1,0,0,1,0,2,2,120,120,0,0,0
+copy64,current,sglang,denied_click,,1,1,1,1,13367,6782,7505,10196,12066,1301,0,1,4560,1560,click,,0,,1,1,1,1,0,7,7,250,250,0,0,0
+copy64,previous,sglang,denied_click,,1,0,0,0,5184,,,,,,0,1,,,key,,0,,0,0,0,1,0,3,3,170,170,0,0,0
+pick63,previous,sglang,denied_click,,1,1,1,1,14326,8855,9663,,13042,1284,0,1,,,click,,0,,1,0,0,1,0,3,3,210,210,0,0,0
+pick63,current,sglang,denied_click,,1,0,0,0,9120,,,,,,0,1,3620,1397,click,,0,,0,0,0,0,0,3,3,160,160,0,0,0
+copy65,current,sglang,delayed_slots,9,1,1,1,1,10447,1819,3121,7450,9305,1142,0,1,4884,1526,type,2379,325,741,1,1,1,1,0,6,6,220,220,0,0,0
+copy65,previous,sglang,delayed_slots,,1,0,0,0,2681,1744,,,,,0,0,,,,2280,0,,1,0,0,1,0,0,0,151,151,1,0,0
