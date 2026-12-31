@@ -231,3 +231,15 @@ test('leaving a folder is not evidence that the source was read',()=>{
   seen.set('source','contents');
   assert.match(progress(targets,seen,'web'),/直接 type/);
 });
+
+test('unranked observation and confirmed write expose distinct task states',async t=>{
+  const {state}=await fixture(t);
+  const observed=await state.call('focus',{target:'web'});
+  assert.equal(observed.status,'read');
+  assert.equal(observed.pending,'write');
+  assert.match(observed.request,/静默.*type.*editor/);
+  const typed=await state.call('type',{target:'editor',text:'chosen'});
+  assert.equal(typed.pending,undefined);
+  assert.equal(typed.status,'verified');
+  assert.equal(state.log.filter(a=>a==='type').length,1);
+});

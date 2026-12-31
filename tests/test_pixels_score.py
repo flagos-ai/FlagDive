@@ -235,6 +235,35 @@ class PixelScoreTests(unittest.TestCase):
         draft.write_text("changed")
         self.assertFalse(audit(posted, posted+6000)["write_window_match"])
 
+    def test_spoken_markup_and_formal_calls_use_distinct_response_ids(self):
+        audit = module["speech_audit"]
+        events = [dict(type="text", response_id="one", text="hello"),
+                  dict(type="transcript.markup", response_id="two"),
+                  dict(type="wire", kind="response.done", response_id="two",
+                       status="completed", output_types=["message"])]
+        self.assertTrue(audit(events)["no_call_message"])
+        events.append(dict(type="wire", kind="response.function_call_arguments.done", response_id="one"))
+        self.assertEqual(audit(events)["markup_message_only"], 1)
+        self.assertEqual(audit(events)["mixed_responses"], 1)
+        self.assertFalse(audit(events)["no_call_message"])
+        old = audit([dict(type="text", text='<function name="x">')])
+        self.assertTrue(old["transcript_markup"])
+        self.assertIsNone(old["markup_message_only"])
+
+    def test_stall_needs_a_new_completed_message_after_the_read_and_no_later_call(self):
+        audit = module["speech_audit"]
+        events = [dict(type="wire", kind="response.created", response_id="old"),
+                  dict(type="scoped.receipt", id="a", status="observed"),
+                  dict(type="tool.applied", id="a", ms=318),
+                  dict(type="wire",kind="response.done", response_id="old",
+                       status="completed", output_types=["message"])]
+        self.assertFalse(audit(events)["post_ack_message_stall"])
+        events.extend([dict(type="wire",kind="response.created",response_id="new"),
+                       dict(events[-1],response_id="new")])
+        self.assertTrue(audit(events)["post_ack_message_stall"])
+        events.append(dict(type="wire",kind="response.function_call_arguments.done",response_id="next"))
+        self.assertFalse(audit(events)["post_ack_message_stall"])
+
     def test_wire_ids_are_checked_but_not_exported(self):
         def wire(kind, **fields):
             return dict(type="wire",kind=kind,ms=1,session_id="private-id",**fields)

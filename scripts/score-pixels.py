@@ -253,6 +253,49 @@ def report_evidence(path, types, answer, revised, changes, shown_before):
             result["extra_texts"] == 0 and (path/"Deck.key").stat().st_size > 0)
 
 
+def speech_audit(events):
+    """Count wire outcomes without interpreting spoken parameters or inferring intent."""
+    results = {}
+    formal, marked, spoken = set(), set(), set()
+    pending = {}
+    ack = None
+    after = set()
+    calls = 0
+    legacy = unlinked = False
+    for e in events:
+        kind = e["type"]
+        rid = e.get("response_id")
+        if kind == "wire":
+            if e["kind"] == "response.function_call_arguments.done":
+                calls += 1
+                ack = None
+                if rid:
+                    formal.add(rid)
+            elif e["kind"] == "response.done" and rid and e.get("status") == "completed":
+                results[rid] = e.get("output_types", [])
+            elif e["kind"] == "response.created" and rid and ack is not None:
+                after.add(rid)
+        elif kind == "transcript.markup":
+            marked.add(rid)
+        elif kind == "text":
+            if rid:
+                spoken.add(rid)
+            else:
+                unlinked = True
+                legacy |= bool(re.search(r"</?(?:tool_call|function|param)", e.get("text",""), re.I))
+        elif kind == "scoped.receipt":
+            pending[e["id"]] = e.get("status")
+        elif kind == "tool.applied" and pending.get(e["id"]) in ("read","observed"):
+            ack = e["ms"]
+            after.clear()
+    messages = {k for k, v in results.items() if v == ["message"] and k not in formal}
+    return dict(transcript_markup=bool(marked or legacy),
+                markup_message_only=None if unlinked or None in marked else len(marked & messages),
+                mixed_responses=None if unlinked else len(spoken & formal),
+                no_call_message=not calls and bool(messages),
+                post_ack_message_stall=ack is not None and bool(messages & after))
+
+
 def score(path):
     row = dict(trial=path.name, group=path.name[0], task="unknown", status="incomplete", verified=False)
     try:
@@ -262,6 +305,7 @@ def score(path):
             event["_order"] = index
             types[event["type"]].append(event)
         (trial,) = types["trial"]
+        row.update(speech_audit(events))
         sources = path.with_name(path.name+".source")
         if sources.is_file():
             hashes = [ln.split()[0] for ln in sources.read_text().splitlines() if ln.strip()]

@@ -17,6 +17,7 @@ class Realtime {
      scope==='live-presentation'?[...presentation,'edit_keynote','add_slide','replace_text']:null;
    ensure(allowed&&(transport?[1,5,10]:[1,5]).includes(hz)&&Array.isArray(tools)&&tools.every(t=>allowed.includes(t.name)),'invalid policy');
    this.audit=['pixels','scoped','scoped-presentation'].includes(scope);
+   if(scope==='scoped')this.transcript=new (require('./transcript.cjs').Transcript)();
    this.argumentLimit=scope==='desktop'?512:scope==='computer'?5000:12000;
    Object.assign(this,{tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz,transport});
    this.state='idle';
@@ -44,6 +45,8 @@ class Realtime {
  event(e){
    if(this.state==='closed')return;
    const s=e.session,t=e.type;
+   const response=e.response_id??e.response?.id;
+   if(this.transcript&&t==='response.done')this.transcript.end(response);
    // Local correlation only. Never execute a transcript, a partial argument
    // or response.done output. Do not store raw audio, images or error bodies.
    if(this.audit){
@@ -91,14 +94,25 @@ class Realtime {
      this.emit('unit.done',{unit_id:e.unit_id,index:this.units++,start_ms:m.t_start_ms,images_accepted:this.accepted});
      if(this.state!=='closed')this.arm();
    }else if(t==='response.output_audio_transcript.delta'){
-     this.onSpeech?.(e);
-     this.emit('text',{text:e.delta?.slice(0,600)});
+     if(this.transcript){
+       const {text,blocked,first}=this.transcript.push(response,e.delta??'');
+       const ref={response_id:response,item_id:e.item_id,unit:this.units};
+       if(first)this.emit('transcript.markup',ref);
+       if(text)this.onSpeech?.({...e,delta:text});
+       // Even a suppressed chunk counts as speech for the idle timer.
+       this.emit('text',{...ref,text:text.slice(0,600),suppressed:!!blocked});
+     }else{
+       this.onSpeech?.(e);
+       this.emit('text',{text:e.delta?.slice(0,600)});
+     }
    }else if(t==='response.output_audio.delta'){
      if(this.outputs++===0)this.emit('first.audio',{});
      if(this.onSpeech)this.onSpeech(e);
      else if(this.onAudio&&typeof e.delta==='string'&&e.delta.length<=128000)this.onAudio(e.delta);
    }else if(t==='response.output_audio.done'||t==='response.output_audio_transcript.done'){
-     this.onSpeech?.(e);
+     if(this.transcript&&t==='response.output_audio_transcript.done'){
+       this.onSpeech?.({type:t,response_id:response,item_id:e.item_id});
+     }else this.onSpeech?.(e);
    }else if(t==='response.function_call_arguments.done'){
      const id=e.call_id;
      ensure(this.state==='ready'&&id&&typeof id==='string'&&id.length<240&&!this.calls.has(id)&&
