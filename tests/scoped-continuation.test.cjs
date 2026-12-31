@@ -154,3 +154,27 @@ for(const opened of [false,true]){
     assert.deepEqual(f.actions.filter(a=>a.name==='type').map(a=>a.args.text),['independent-body']);
   });
 }
+
+test('a stalled recorded session can finish the original PCM beyond the normal deadline',async t=>{
+  const f=await fixture(t);
+  f.end();
+  for(let i=0;i<39;i++)f.voice.emit('unit.done',{});
+  assert.equal(f.stream.finish(40),false);
+  assert.equal(f.events.filter(e=>e.type==='recovery.start').length,1);
+  assert.equal(f.stream.finish(55),false);
+  for(let i=0;i<500;i++)f.stream.onSilence(Buffer.alloc(640));
+  assert.equal(f.events.find(e=>e.type==='recovery.end').samples,160000);
+  assert.deepEqual(f.actions,[]);
+  assert.equal(f.stream.finish(77),true);
+});
+
+test('a write attempt prevents recovery even without a verified write receipt',async t=>{
+  const f=await fixture(t);
+  f.end();
+  await f.call('original');
+  f.voice.event({type:'conversation.item.done',item:{...f.posts.at(-1).item,status:'completed'}});
+  for(let i=0;i<39;i++)f.voice.emit('unit.done',{});
+  assert.equal(f.stream.finish(40),true);
+  assert.equal(f.events.some(e=>e.type==='recovery.start'),false);
+  assert.equal(f.actions.length,1);
+});

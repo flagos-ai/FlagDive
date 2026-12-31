@@ -124,7 +124,10 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped,
     sample:()=>aligned()?{frame,shown:shownFrame}:undefined});
   // Hold only the negative receipt. Never keep an action or its arguments.
   const continuation=!!(plus&&!scoped.rank&&!scoped.direct);
-  let deferred,settled,missedRead=false;
+  let deferred,settled,missedRead=false,writeAttempted=false;
+  // The original deadline still applies unless a replay actually starts.
+  // Reserve at most one extra utterance plus post-speech processing time.
+  const recoveryLimit=continuation&&recover?Math.min(90,55+Math.ceil(pcm.length/32000)+12):55;
   const tools=plus?.tools??declarations();
   const runtime=plus?null:createRuntime({plugins:[{id:'computer',tools:()=>tools}],note});
   async function visible(snapshot,id){
@@ -187,17 +190,17 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped,
           start(){note('input',{group,model,continuous:true,recover,m4:false,transcript:false,
             video:'SCStream',duration_ms:pcm.length/32})},finish(n){
           const pending=[...voice.calls.values()].some(v=>v!=='applied');
-          const idle=units-last;
-          stop=done?'finished':plus?.written&&!pending?'readback':count>=12||early>=20?'limit':errors>=3?'rejections':n>=55?'deadline':null;
+          const idle=units-last,deadline=replay?.started?recoveryLimit:55;
+          stop=done?'finished':plus?.written&&!pending?'readback':count>=12||early>=20?'limit':errors>=3?'rejections':n>=deadline?'deadline':null;
           if(!stop&&!busy&&!pending&&!replay?.playing&&idle>12){
             const stable=aligned()&&frame.stamp===checkpoint?.stamp&&frame.epoch===checkpoint.epoch;
-            if(replay?.begin({idle,pending,stable,edited:memory.edited,remaining:55-n})){
+            if(replay?.begin({idle,pending,stable,edited:memory.edited||writeAttempted,remaining:recoveryLimit-n})){
               note('recovery.start',{unit:units,idle,speech:lastSpeech>=last,steps:count});
               return false;
             }
             stop='stalled';
           }
-          return !!stop&&!busy&&(!pending||n>=57);
+          return !!stop&&!busy&&(!pending||n>=deadline+2);
         }}).catch(e=>voice.close(e.message));
       },
       async onCall(id,name,args){
@@ -246,6 +249,7 @@ async function runPixels({manifest,wav,observe,signal,note,recover=false,scoped,
         try{
           if(plus){
             if(readOnly)note('scoped.early_read',{id,name});
+            if(name==='type')writeAttempted=true;
             const result=await plus.dispatch(id,name,args,model,{readOnly});
             active.throwIfAborted();
             if(name==='open_text'&&result.ok&&result.target==='source')missedRead=false;

@@ -269,6 +269,7 @@ def score(path):
         group = trial["group"]
         ranker = trial.get("ranker")
         row["direct"] = trial.get("direct", False)
+        row["recovery_arm"] = trial.get("recoveryArm")
         requests, results, misses = (types["decision."+k] for k in ("start", "result", "unavailable"))
         responses = sorted(results+misses, key=lambda e: e["_order"])
         def valid_time(value):
@@ -480,9 +481,15 @@ def score(path):
         if trial["task"] in ("reconcile","report"):
             cleanup = json.loads((path/"cleanup.json").read_text())
             row.update(intact=judge.get("intact") is True, cleanup=cleanup.get("ok") is True)
+            recovery_arm = (trial["task"]=="reconcile" and group=="B+" and
+                            row["recovery_arm"]=="original-pcm" and start.get("recover") is True)
+            baseline = row["recovery_arm"] is None and not start.get("recover") and not replayed
+            if recovery_arm and replayed:
+                recovery_arm = not any(c["name"]=="type" and c["_order"]<types["recovery.start"][0]["_order"]
+                                       for c in calls)
             protocol = (protocol and continuous and row["intact"] and row["cleanup"]
                         and row["bridge_delta"] == 0 and not ranker and not row["direct"]
-                        and not start.get("recover") and not replayed and "before_close" in row)
+                        and (baseline or recovery_arm) and "before_close" in row)
         deck = True
         if trial["task"] == "report":
             protocol = protocol and group == "B+"
@@ -527,8 +534,8 @@ def score(path):
 def summarize(rows):
     groups=defaultdict(list)
     for row in rows:
-        groups[(row["group"],row.get("ranker"),row.get("direct",False),row["task"],row.get("wav"),row.get("build"),row.get("revision"))].append(row)
-    return [dict(group=group, ranker=ranker, direct=direct, task=task, wav=wav, build=build, revision=revision, n=len(samples),
+        groups[(row["group"],row.get("ranker"),row.get("direct",False),row["task"],row.get("wav"),row.get("build"),row.get("revision"),row.get("recovery_arm"))].append(row)
+    return [dict(group=group, ranker=ranker, direct=direct, task=task, wav=wav, build=build, revision=revision, recovery_arm=recovery_arm, n=len(samples),
                  decisions=sum(r.get("decisions",0) for r in samples),
                  decision_errors=sum(r.get("decision_errors",0) for r in samples),
                  trials_with_decision=sum(bool(r.get("decisions")) for r in samples),
@@ -557,7 +564,7 @@ def summarize(rows):
                  ax_returns=sum(r.get("ax_returns",0) for r in samples),
                  bridge_delta=sum(r["bridge_delta"] for r in samples)
                  if all(r.get("bridge_delta") is not None for r in samples) else None)
-            for (group,ranker,direct,task,wav,build,revision), samples in groups.items()]
+            for (group,ranker,direct,task,wav,build,revision,recovery_arm), samples in groups.items()]
 
 
 if __name__=="__main__":

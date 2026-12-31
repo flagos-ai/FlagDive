@@ -42,6 +42,12 @@ class PixelScoreTests(unittest.TestCase):
         (self.root/"events.jsonl").write_text("\n".join(map(json.dumps,self.events)))
         return module["score"](self.root)
 
+    def test_separate_assigned_recovery_arm_even_without_actual_replay(self):
+        normal = dict(group="B+", task="reconcile", verified=False, status="no_call")
+        arms = module["summarize"]([normal, dict(normal, recovery_arm="original-pcm")])
+        self.assertEqual({a["recovery_arm"] for a in arms}, {None, "original-pcm"})
+        self.assertTrue(all(a["n"] == 1 and not a["replayed"] for a in arms))
+
     def test_reconcile_rebuilds_answer_from_both_files(self):
         source = self.root/"Inputs-new/Sample-1947.txt"
         source.write_text("单号,订单金额\n340,91\n581,88\n309,67\n773,49\n110,35")

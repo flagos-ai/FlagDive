@@ -34,6 +34,10 @@ In unranked B+, the host now adds a read-only comparison to a receipt when two c
 
 A single authorized file adds a reminder to call a tool before narrating an action. The speech gate is unchanged. During speech only a read of the active grant is eligible. An attempted open or write is rejected, never queued. Track those refusals even when a fresh call succeeds without replay.
 
+### Optional recovery arm
+
+For a separate B+ arm add `--recover` to the paired command. The primary reconciliation profile still disables replay. The scorer separates the assigned arms even when no replay happens. A stalled session can receive the original PCM once after more than 12 idle media units, with no pending tool receipt, no dispatched write and the same authorized foreground. The window is checked throughout replay. A changed target aborts the session. The ordinary 55-unit deadline can extend to at most 90 units only if recovery starts. No tool arguments are replayed. The model must issue a new call. Never parse an assistant message as a tool request.
+
 ## Two outputs and a spoken revision
 
 The separate `report` profile gives B+ the existing native Keynote plugin through the same Pi runtime. It is experimental. The model must request the draft write and a one-slide export separately. The host checks the foreground and original draft again before the Keynote transition. The native tool sees only the slide proposal. It never receives the scorer's filter or a copy of the correct output.

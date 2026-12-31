@@ -28,7 +28,9 @@ async function main(){
   if(materials!==undefined&&!reconcile)throw Error('Paired materials require --task reconcile');
   const tables=reconcile?require('../bench/reconcile/fixture.cjs').material(
     materials===undefined?undefined:JSON.parse(fs.readFileSync(materials,'utf8'))):null;
-  if((report||reconcile)&&(!auditDisk||ranker||direct||recover))throw Error('Use --auditDisk without recovery or rankers for reconciliation');
+  const recoveryArm=reconcile&&recover&&group==='B+'?'original-pcm':undefined;
+  if((report||reconcile)&&(!auditDisk||ranker||direct||(recover&&!recoveryArm)))
+    throw Error('Use --auditDisk without rankers. Only B+ reconciliation supports a separate recovery arm.');
   if(revision!==undefined&&!report)throw Error('Revision audio requires --task report');
   const update=revision!==undefined?fs.readFileSync(revision):null;
   const pcm=update&&require('../FlagDive/solo/presentation.cjs').wavPCM(update);
@@ -113,7 +115,7 @@ async function main(){
     return r;
   }
   {
-    note('trial',{task,group,ranker,direct,revision_sha256:update?digest(update):undefined,wav_sha256:digest(audio)});
+    note('trial',{task,group,ranker,direct,recoveryArm,revision_sha256:update?digest(update):undefined,wav_sha256:digest(audio)});
     const observe=group==='B'?async kind=>{
       const row=await read(kind);
       note('ax.observe',{kind});
