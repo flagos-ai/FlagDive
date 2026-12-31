@@ -27,6 +27,8 @@ The [focus recovery follow-up](focus.md) compares the same materials with separa
 
 The [execution stability comparison](stability.md) includes post-switch keyboard focus checks, bounded video jitter and independent verification of task closure.
 
+The [receipt and closure follow-up](closure.md) separates model speech, verified effects, native finish requests and final media drain.
+
 Use the same pinned weights and benchmark file in a separate GPU process. This path was tested with SGLang 1.0.0 on an H100. Other versions may use different Engine arguments. No SGLang package is required on the desktop.
 
 ```sh
