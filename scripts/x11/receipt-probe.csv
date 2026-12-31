@@ -1,0 +1,9 @@
+trial,instructions,result_format,lookup_s,submit_s,gap_s,native_calls,exact,markup,elapsed_s
+1,base,sentence,10.64,11.58,0.94,2,0,0,21.36
+2,base,sentence,10.62,11.55,0.93,2,0,0,21.37
+3,base,sentence,10.64,11.58,0.94,2,0,0,21.37
+4,wait,sentence,10.54,15.54,5.0,2,1,0,21.42
+5,base,json,10.64,11.56,0.92,2,0,0,21.36
+6,base,json,10.64,11.55,0.91,2,0,0,21.36
+7,wait,sentence,10.55,19.61,9.06,2,1,0,21.59
+8,wait,sentence,10.55,15.55,5.0,2,1,0,21.36
