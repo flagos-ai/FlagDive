@@ -105,12 +105,13 @@ struct Check {
         return item.frame==rect && abs(rect.width-c.frame.width)<3 && abs(rect.height-c.frame.height)<3 &&
             abs(rect.minX-c.frame.minX)<3 && abs(rect.minY-c.frame.minY)<3
     }
-    @MainActor static func currentSource(_ c:Check) async throws -> Source {
-        if let cached=source,live(cached,c) {return cached}
+    @MainActor static func currentSource(_ c:Check, exactBounds:Bool=false) async throws -> Source {
+        if !exactBounds,let cached=source,live(cached,c) {return cached}
         source=nil
         let content=try await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:true)
         let wins=content.windows.filter{$0.owningApplication?.processID==c.pid && $0.windowLayer==0 &&
             $0.frame.width >= 160 && $0.frame.height >= 80 && $0.isOnScreen &&
+            (!exactBounds || $0.frame == c.frame) &&
             abs($0.frame.width-c.frame.width)<3 && abs($0.frame.height-c.frame.height)<3 &&
             abs($0.frame.minX-c.frame.minX)<3 && abs($0.frame.minY-c.frame.minY)<3}
         guard wins.count==1, let win=wins.first else{throw GuardError.ambiguous}
@@ -220,8 +221,12 @@ struct Check {
                     print("{}")
                     return
                 }
-                let src=try await currentSource(item)
-                guard live(src,try checked()) else {throw GuardError.changed}
+                // Cascaded Keynote windows can differ by just two points.
+                // For metadata require a unique exact focused AX frame on
+                // both reads. Identical frames still fail closed. No pixels.
+                let src=try await currentSource(item,exactBounds:true)
+                let after=try checked()
+                guard src.frame == after.frame,live(src,after) else {throw GuardError.changed}
                 let info:[String:Any]=["window_id":src.id,"pid":item.pid,
                     "title":attr(item.window,"AXTitle") as? String ?? "Keynote",
                     "width":item.frame.width,"height":item.frame.height,

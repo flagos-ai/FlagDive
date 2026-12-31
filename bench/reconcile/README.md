@@ -118,3 +118,15 @@ node scripts/smoke-pixels.cjs --task restock --group B+ --auditDisk --saveInput 
 Use `--saveInput` with restock or the two report commands above to persist model-authored text in the newly created fixture after a second exact TextEdit read. This verifies the transfer only. Wrong proposals may persist and fail the objective grader. In report trials the final Pi invocation for Keynote starts a single 20 s local masking budget. Keynote is never added to the desktop video permissions. The native plugin checks the foreground AX document and SCWindow identity for every step, independently reads the inserted page, verifies the export and reopens the saved file. Its AX and SCWindow observations are local metadata. They do not represent visible pixels in the model stream. No other transition receives that budget. Report the number of masked slots separately.
 
 For matched stock trials, `--materials FILE` accepts JSON with only the original synthetic `source` and `ledger` strings. The later B+ profile can align two small, unquoted tables with a common numeric key and different columns. It displays every row, marking missing values with a dash. No calculation, filtering, or selection happens locally. `--saveInput --formatRepair` additionally permits joining numeric pairs into a single line when local speech recognition detects an explicit ASCII-comma request. No transcript is sent. Check the `scoped.aligned` and `scoped.format` events separately. An echoed value may be wrong even if the requested formatting is exact.
+
+### Report timing and target checks
+
+For the active-save profiles pass `--saveInput` to both report commands. Use a fresh output directory each time. Score the directories with `scripts/score-pixels.py`. A correct draft does not establish report success. The two optional metrics `speech_to_reopen_ms` and `revision_to_reopen_ms` end at the verified native reopen and close event. They are populated only for independently verified files. They start at the last sample of the initial recording and of the intervention respectively. Neither includes playing the instructions over speakers.
+
+A local guard regression can be checked without writing a page. Use two disposable, saved Keynote documents with the same size and a two-point horizontal offset. Focus the intended document and run the following command with its absolute path.
+
+```sh
+.build/SurfaceRTC "$file" keynote --inspect
+```
+
+Require a single matching window ID. Repeat with the unfocused path and require rejection. If both windows have **identical** geometry, neither can be safely distinguished by bounds and inspection must fail. Inspection rechecks the focused AX file and exact frame against SCWindow and WindowServer. Keep the original pixel-capture guard in force. Never fall back to a nearest window or touch an unrelated document to resolve a tie.
