@@ -95,3 +95,34 @@ test('only a fresh consumed receipt can trigger one decision reminder',()=>{
     assert.equal(w.due(f,1,5),undefined);
   }
 });
+
+test('a cancelled response retires old inputs but the completed instruction can ask once',()=>{
+  const {ReceiptWatch}=require('../FlagDive/plugins/computer/serial.cjs');
+  const w=new ReceiptWatch(),f={stamp:'A',epoch:0};
+  w.proposed('old');w.sent('old',f,1);w.applied('old',7);
+  assert.equal(w.due(f,2,11),undefined);
+  w.speechEnd(7400,3,2);
+  const check=extra=>w.speechDue({sentMs:7800,processedMs:7600,revision:3,
+    fresh:true,pending:false,...extra});
+  assert.equal(check({processedMs:7200}),false);
+  assert.equal(check({fresh:false}),false);
+  assert.equal(check({pending:true}),false);
+  assert.equal(check(),true);
+  assert.equal(check(),false);
+  assert.equal(w.due(f,2,11),undefined);
+  w.proposed('fresh');w.sent('fresh',f,2);w.applied('fresh',9);
+  assert.equal(w.due(f,2,12),'fresh');
+});
+
+test('a new proposal, a changed view or expiration suppresses speech recovery',()=>{
+  const {ReceiptWatch}=require('../FlagDive/plugins/computer/serial.cjs');
+  for(const event of ['proposal','view','expired','quiet']){
+    const w=new ReceiptWatch();
+    w.speechEnd(8000,3,0);
+    const now={sentMs:8700,processedMs:8600,revision:3,fresh:true,pending:false};
+    if(event==='proposal')w.proposed('next');
+    assert.equal(w.speechDue({...now,revision:event==='view'?4:3,
+      sentMs:event==='expired'?13000:8700}),false);
+    assert.equal(w.speechDue({...now,sentMs:10500}),event==='quiet');
+  }
+});

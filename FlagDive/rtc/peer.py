@@ -136,7 +136,7 @@ class Latest:
 
 async def upload(ws, channel, queue, video, turn=None, omni=False, short_units=False):
     hz = frames = packets = events = 0
-    reminded = False
+    reminders = set()
     while True:
         data = await queue.get()
         if isinstance(data, bytes):
@@ -170,13 +170,15 @@ async def upload(ws, channel, queue, video, turn=None, omni=False, short_units=F
                       msg["t_ms"] == packets*20 == frames*1000//hz, "slot timing")
                 msg = await video.at_slot(channel, frames, packets*20)
                 frames += 1
-            elif kind == "rtc.remind":
-                check(omni and hz and not reminded and len(msg) == 1, "invalid reminder")
-                reminded = True
-                # A fixed, content-free request for a new decision. No tool arguments.
+            elif kind in ("rtc.remind", "rtc.speech_end"):
+                check(omni and hz and kind not in reminders and len(msg) == 1, "invalid reminder")
+                reminders.add(kind)
+                # Fixed requests only. Never forward caller text or tool arguments.
+                text = ("用户指令已说完。到目前为止没有执行任何操作。请根据完整指令和最新画面，立即重新调用第一步工具，不要复述。"
+                        if kind == "rtc.speech_end" else
+                        "请根据原指令、工具回执和最新画面继续。已执行的动作不要重复。若已完成，调用 finish 核验。")
                 msg = dict(type="conversation.item.create", item=dict(
-                    type="message", role="system", content=[dict(type="input_text",
-                        text="请根据原指令、工具回执和最新画面继续。已执行的动作不要重复。若已完成，调用 finish 核验。")]))
+                    type="message", role="system", content=[dict(type="input_text", text=text)]))
             elif kind == "conversation.item.create":
                 check(msg["item"]["type"] == "function_call_output", "unsupported item")
             else:
@@ -427,12 +429,10 @@ async def transmit(args):
 
         await pc.setLocalDescription(await pc.createOffer())
         receiver = 'PYTHONPATH=lib python3 -Bu peer.py --receive --host ' + args.host
-        if args.short_units:
-            receiver = ('PYTHONPATH=lib python3 -Bu peer-cadence-v1.py --receive --omni '
-                        '--short-units --host ' + args.host)
-        elif args.omni:
+        if args.omni:
             # A missing experimental gateway must fail closed, never run the control.
-            receiver = 'PYTHONPATH=lib python3 -Bu peer-omni-v1.py --receive --omni --host ' + args.host
+            receiver = ('PYTHONPATH=lib python3 -Bu peer-omni-v2.py --receive --omni '
+                        + ('--short-units ' if args.short_units else '') + '--host ' + args.host)
         elif args.native76:
             receiver = 'PYTHONPATH=lib python3 -Bu peer-native76-v1.py --receive --native76 --host ' + args.host
         elif args.turns:

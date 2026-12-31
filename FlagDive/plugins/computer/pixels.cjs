@@ -226,8 +226,10 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             listener?.input(buf);
             if(end)listener?.finish();
             if(end){
-              if(aligned())checkpoint={stamp:frame.stamp,epoch:frame.epoch};
+              if(aligned())checkpoint={stamp:frame.stamp,epoch:frame.epoch,id:frame.id};
               note('speech.end',{});
+              if(voice.canRemind&&aligned()&&!count&&early<20)
+                receipts.speechEnd(voice.samples/16,viewRevision,early);
               if(deferred){
                 const {id,stamp,epoch}=deferred;
                 deferred=undefined;
@@ -240,6 +242,15 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             }
           },
           onSilence(buf){
+            if(receipts?.boundary&&!active.aborted&&!busy&&!serial.running&&!count&&!stop&&
+                voice.state==='ready'&&receipts.speechDue({
+                  sentMs:voice.samples/16,processedMs:finishedUnits*unitMs,revision:viewRevision,
+                  fresh:aligned()&&shownFrame.id>checkpoint.id,
+                  pending:[...voice.calls.values()].some(pendingResult)
+                })){
+              voice.post({type:'rtc.speech_end'});
+              note('speech.reconsider',{early,units});
+            }
             if(interruption?.fill(buf)){last=units;return}
             const audio=cue?.playing?cue:replay;
             if(!audio?.playing)return;

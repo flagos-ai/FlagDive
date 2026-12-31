@@ -71,7 +71,25 @@ class SerialActions {
 // One reminder per trial, tied to the newest call and its observed window.
 // Never retain a proposed action or replay audio, coordinates or text.
 class ReceiptWatch {
-  proposed(id){this.latest=id;this.waiting=null}
+  proposed(id){this.latest=id;this.waiting=this.boundary=null}
+  // A cancelled response retires its commands, not the user's completed
+  // utterance. Track only the untouched view and the final PCM position.
+  speechEnd(ms,revision,early){
+    this.waiting=null;
+    this.boundary={ms,revision,early};
+  }
+  speechDue({sentMs,processedMs,revision,fresh,pending}){
+    const b=this.boundary;
+    if(!b)return false;
+    if(revision!==b.revision||sentMs-b.ms>4000){
+      this.boundary=null;
+      return false;
+    }
+    // Give a normal first call time to arrive when there was no refusal.
+    if(!fresh||pending||processedMs<b.ms||(!b.early&&sentMs-b.ms<2400))return false;
+    this.boundary=null;
+    return true;
+  }
   sent(id,frame,generation){
     if(!this.used&&frame&&id===this.latest)
       this.waiting={id,stamp:frame.stamp,epoch:frame.epoch,generation};

@@ -31,7 +31,8 @@ Keep the previous service tree and launch command for rollback. Start the existi
 - A validated result generates `conversation.item.added` with the original call ID and status `in_progress`. This confirms acceptance by the session.
 - The thinker snapshots the IDs of the results encoded in its input event slot. The final output for that unit carries those IDs through the voice stage, including when the model is silent. A partial audio chunk cannot confirm a result. The gateway forwards `conversation.item.done` with status `completed` and `sglang.unit_id`. No tool payload is echoed.
 - An accepted refusal is still a refusal. A receipt confirms consumption and carries no judgment about task success.
-- After at least three idle seconds of processed media, the X11 controller may ask for a fresh decision once per session. It requires a consumed result, a current authorized window, an unchanged generation, and no outstanding action. A new proposal invalidates the previous reminder. The fixed system message supplies no answer, command arguments or recording. It cannot invoke Pi directly.
+- On the isolated recorded X11 path, the v2 receiver accepts one fixed `rtc.speech_end` marker when an untouched task has no fresh proposal. The client waits for the final PCM unit, a new delivered frame in the same authorized view and consumption of outstanding tool results. It gives normal first calls 2.4 seconds of media time unless a proposal was refused during speech. Eligibility expires after four seconds. A new proposal or changed view retires the marker. A model response cancellation still retires old inputs. No command, coordinates, user text or audio are replayed.
+- Independently, after at least three idle seconds of processed media, the X11 controller may ask for a fresh decision once per session. It requires a consumed result, a current authorized window, an unchanged generation, and no outstanding action. A new proposal invalidates the previous reminder. The fixed system message supplies no answer, command arguments or recording. It cannot invoke Pi directly.
 - Older Omni deployments keep their unconfirmed submission state. Only an Omni trial profile with negotiated receipts and text injection can request the reminder.
 
 ## Isolated native unit experiment
@@ -49,7 +50,7 @@ python3 -m sglang_omni.cli serve --config "$FC_CONFIG" --host 127.0.0.1 \
 
 Set the process environment **before** starting workers. Restart only the experimental instance for 200 or 100 ms. The patch changes the native audio window and retains 35 ms of first-chunk context. It does not retrain the checkpoint or retune speech, token budgets or context limits. Frequency, audio comprehension and FC accuracy can change independently.
 
-Forward the experimental service to loopback port 51281 at the RTC gateway. Place a separate copy of [peer.py](../../FlagDive/rtc/peer.py) named `peer-cadence-v1.py` beside the active receiver. Keep the existing Omni receiver in place. For the [isolated X11 trials](../../scripts/x11/README.md), set:
+Forward the experimental service to loopback port 51281 at the RTC gateway. Install [peer.py](../../FlagDive/rtc/peer.py) as `peer-omni-v2.py` for both Omni profiles. Keep earlier receivers alongside it for rollback. For the [isolated X11 trials](../../scripts/x11/README.md), set:
 
 ```sh
 export FLAGDIVE_X11_PROFILE=omni FLAGDIVE_X11_GROUNDING=1
