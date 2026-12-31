@@ -258,9 +258,11 @@ class PixelScoreTests(unittest.TestCase):
                   dict(type="wire",kind="response.done", response_id="old",
                        status="completed", output_types=["message"])]
         self.assertFalse(audit(events)["post_ack_message_stall"])
+        self.assertTrue(audit(events)["post_ack_no_new_response"])
         events.extend([dict(type="wire",kind="response.created",response_id="new"),
                        dict(events[-1],response_id="new")])
         self.assertTrue(audit(events)["post_ack_message_stall"])
+        self.assertFalse(audit(events)["post_ack_no_new_response"])
         events.append(dict(type="wire",kind="response.function_call_arguments.done",response_id="next"))
         self.assertFalse(audit(events)["post_ack_message_stall"])
 

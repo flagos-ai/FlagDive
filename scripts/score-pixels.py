@@ -306,6 +306,7 @@ def speech_audit(events):
                 markup_message_only=None if unlinked or None in marked else len(marked & messages),
                 mixed_responses=None if unlinked else len(spoken & formal),
                 no_call_message=not calls and bool(messages),
+                post_ack_no_new_response=ack is not None and not after,
                 post_ack_message_stall=ack is not None and bool(messages & after))
 
 
