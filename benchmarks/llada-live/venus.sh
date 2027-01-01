@@ -34,6 +34,12 @@ case "$1" in
       [[ -d /link && ! -e /link/venus.sock ]]
       bind=(--uds /link/venus.sock)
     fi
+    # The IPC image processor cache is independent of KV prefix caching.
+    case "${FD_VENUS_MM:-default}" in
+      default) ;;
+      off) bind+=(--mm-processor-cache-gb 0) ;;
+      *) echo "Invalid Venus multimodal cache profile" >&2; exit 2 ;;
+    esac
     speed=(--enforce-eager)
     if [[ "${FD_GRAPH:-}" == decode ]]; then
       speed=(--compilation-config '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[1,2,4]}')

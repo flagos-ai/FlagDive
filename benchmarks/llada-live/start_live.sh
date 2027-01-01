@@ -45,7 +45,8 @@ elif [[ -n "${LAB_JOIN:-}" ]]; then
     case "$role" in
       venus)
         [[ ! -e "$root/$LAB_JOIN/link/venus.sock" ]]
-        opts+=(-v "$root/$LAB_JOIN/link:/link" -e LAB_JOIN=yes -e FD_GRAPH="${FD_GRAPH:-}")
+        opts+=(-v "$root/$LAB_JOIN/link:/link" -e LAB_JOIN=yes -e FD_GRAPH="${FD_GRAPH:-}"
+               -e FD_VENUS_MM="${FD_VENUS_MM:-default}")
         entry=$root/$LAB_JOIN/venus.sh
         ;;
       live)
