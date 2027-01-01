@@ -27,7 +27,7 @@ const actions=['switch_app','calculator_keys','save_text','calculate_and_save','
 const presentation=['write_and_export_pptx'];
 function ensure(ok,message){if(!ok)throw Error(message)}
 class Realtime {
- constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz=1,transport,unitMs=1000,omni=false,scope='desktop',quiet=false,taskPrompt,screenshotSlices,screenshotPolicy='baseline'}){
+ constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,finishVisible,hz=1,transport,unitMs=1000,omni=false,scope='desktop',quiet=false,taskPrompt,screenshotSlices,screenshotPolicy='baseline'}){
    const overlap=scope==='overlap',liveInput=scope==='live-input',robot=scope==='robot';
    const voiceControl=scope==='robot-voice',order=scope==='sorting-order';
    const manual=scope==='arm-native'||scope==='arm-gui'||scope==='arm-skill';
@@ -84,7 +84,7 @@ class Realtime {
    this.audit=liveInput||verified||overlap||['pixels','scoped','scoped-presentation'].includes(scope);
    if(overlap||['scoped','pixels'].includes(scope))this.transcript=new (require('./transcript.cjs').Transcript)(['computer',...tools.map(t=>t.name)]);
    this.argumentLimit=overlap||scope==='desktop'?512:scope==='computer'?5000:12000;
-   Object.assign(this,{tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz,transport});
+   Object.assign(this,{tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,finishVisible,hz,transport});
    this.state='idle';
    this.samples=this.frames=this.accepted=this.units=this.packets=this.outputs=0;
    this.calls=new Map();
@@ -229,6 +229,7 @@ class Realtime {
      const claim=this.finishReview?.close();
      if(claim&&!this.inputSeal&&this.state==='ready'&&this.calls.get(claim.id)==='waiting'){
        if(claim.reason)this.rejectConflict(claim.id,claim.name,claim.reason);
+       else if(claim.visible===false)this.rejectConflict(claim.id,claim.name,'await_fresh_view');
        else this.onCall(claim.id,claim.name,claim.args);
      }
      this.emit('unit.done',{unit_id:e.unit_id,index:this.units++,start_ms:m.t_start_ms,images_accepted:this.accepted});
@@ -299,7 +300,10 @@ class Realtime {
        this.respond(id,{ok:false,reason:'invalid arguments'});return
      }
      this.emit('tool_call',{id,name:e.name,args,...(this.audit?{response_id:response}:{})});
-     const review=this.finishReview?.offer({id,name:e.name,args},this.calls);
+     // Finish is held until unit.done. A later image or ACK cannot have
+     // informed this proposal, even if it arrives before the unit closes.
+     const visible=e.name!=='finish'||!this.finishVisible||this.finishVisible()===true;
+     const review=this.finishReview?.offer({id,name:e.name,args,visible},this.calls);
      if(review==='defer')return;
      if(review)return this.rejectConflict(id,e.name,review);
      if(this.overlap)this.onCall(id,e.name,args,response);

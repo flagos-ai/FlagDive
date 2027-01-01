@@ -36,8 +36,24 @@ test('late delivery, held slots and a different epoch cannot manufacture post-ac
   assert.equal(r.covered(0,10,20),false);
   assert.equal(r.covered(1,10,10),false);
   assert.equal(r.covered(1,10,11),true);
+  assert.equal(r.effectCovered(1,10,11),false);
   r.observe({...before,serial:9},13);
   assert.equal(r.changed,false);
+  assert.equal(r.effectCovered(1,10,13),false);
+  assert.equal(r.effectCovered(1,10,14),true);
+});
+
+test('the first unchanged post-input frame cannot stand in for a later effect',()=>{
+  const r=new EffectReview({stamp:'initial',epoch:2,serial:6},6);
+  r.observe({stamp:'initial',epoch:2,serial:7,id:41},9);
+  r.observe({stamp:'changed',epoch:2,serial:8,id:42},10);
+  r.observe({stamp:'later',epoch:2,serial:9,id:43},11);
+  assert.equal(r.first,9);
+  assert.equal(r.effectSlot,10);
+  assert.equal(r.effectFrame,42);
+  assert.equal(r.effectCovered(0,10,11),false);
+  assert.equal(r.effectCovered(1,10,10),false);
+  assert.equal(r.effectCovered(1,10,11),true);
 });
 
 test('a changed post-action capture can be reported immediately without inferring success',()=>{
@@ -48,11 +64,11 @@ test('a changed post-action capture can be reported immediately without inferrin
   assert.equal(r.covered(3,10,39),true);
 });
 
-function session(t,scope='live-input',omni=true){
+function session(t,scope='live-input',omni=true,finishVisible){
   const sent=[],actions=[],events=[];
   const voice=new Realtime({scope,taskPrompt:'Review the result.',transport(){},
     hz:scope==='verified'?1:10,omni,quiet:omni,tools:tools().filter(t=>['key','finish'].includes(t.name)),
-    onCall:(id,name)=>actions.push([id,name]),emit:(type,data)=>events.push({type,...data}),onClose(){}});
+    finishVisible,onCall:(id,name)=>actions.push([id,name]),emit:(type,data)=>events.push({type,...data}),onClose(){}});
   t.after(()=>voice.close());
   voice.state='ready';
   voice.receipts=omni;
@@ -65,6 +81,25 @@ function session(t,scope='live-input',omni=true){
     item:{type:'function_call_output',call_id:id,status:'completed'},sglang:{unit_id:'unit_'+voice.units}});
   return {voice,call,unit,ack,actions,events,sent};
 }
+
+test('a late image receipt cannot approve an earlier finish within the same unit',t=>{
+  const r=new EffectReview({stamp:'initial',epoch:1,serial:6},6);
+  r.observe({stamp:'new',epoch:1,serial:7,id:42},9);
+  const {voice,call,unit,actions,events,ack}=session(t,'live-input',true,
+    ()=>r.effectCovered(voice.units,voice.stack,voice.accepted));
+  voice.frames=10;
+  for(let i=0;i<9;i++)voice.event({type:'sglang.input_image.accepted'});
+  call('early','finish');
+  voice.event({type:'sglang.input_image.accepted'});
+  unit();
+  assert.deepEqual(actions,[]);
+  assert.ok(events.some(e=>e.type==='input.rejected'&&e.reason==='await_fresh_view'));
+  ack('early',false);
+  ack('early',true);
+  call('new','finish');
+  unit();
+  assert.deepEqual(actions,[['new','finish']]);
+});
 
 for(const scope of ['verified','live-input']){
   test(scope+' holds only finish, rejects a mixed unit and allows a fresh decision',t=>{

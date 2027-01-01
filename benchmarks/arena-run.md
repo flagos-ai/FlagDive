@@ -337,8 +337,10 @@ change and did not involve model decisions.
   the controller takes the last source serial at the driver's posted event.
   Only later captures count toward the review. A changed view can be reported
   on the first such frame. An unchanged view requires two distinct captures.
-  A timeout leaves the effect unknown. Finish after a write requires a fresh
-  slot within the model's input horizon. A screen change does not prove success. An unchanged
+  A timeout leaves the effect unknown. Finish after a write requires the
+  slot that resolved the comparison to be in the proposing unit or earlier
+  and accepted by the service when the call arrived. Late acknowledgments
+  cannot authorize a deferred finish. A screen change does not prove success. An unchanged
   screen limits repeated identical inputs. There is one idle reminder and
   one retry request after a refusal. The latter also covers continuous
   rejected proposals that prevent an idle timeout. The existing
@@ -435,6 +437,26 @@ change and did not involve model decisions.
   check `closed`, `session.done`, the browser role, audio and clock in
   `events.jsonl`. A failed drain or missing log must be reported even when
   one of them succeeded. An operator cutoff is not model-initiated completion.
+
+### Which frame supports a finish?
+
+Run `node tests/finish-coverage.cjs path/to/events.jsonl ...` on private
+RTC traces with source serials. The replay checks the original first
+slot and change flag against fresh captures, then counts comparisons
+that needed a second capture. A later slot may cross a unit boundary.
+The columns `first_only` and `submitted_first_only` count proposals and
+submitted finishes where the first slot was covered but the resolving
+slot was not, using the acceptance count at proposal time. This test
+isolates only that condition. It does not infer task success or what
+the model understood, or replay later changes to the policy.
+
+In [the fourth cohort replay](arena-finish-coverage.csv), ordered by the
+same 13 environment IDs as the fourth cohort, all 1350 prior observations
+matched. Of those, 254 used the second capture and 17 crossed a unit
+boundary. None of the 139 finish proposals or four submitted finishes
+met the first-only condition. The fix has deterministic regression tests
+for split units and late image acknowledgments. No historical score is
+revised and a live score effect remains unverified.
 
 ## Interpreting delivery counters
 

@@ -143,7 +143,7 @@ async function run(){
   }
   function unseen(unit,checkEffect){
     const missing=b=>b&&!b.covered(unit,voice.stack,voice.accepted);
-    return missing(recovery)||(checkEffect&&missing(review));
+    return missing(recovery)||(checkEffect&&review&&!review.effectCovered(unit,voice.stack,voice.accepted));
   }
   function state(generation){
     return {closed:ended||terminal||signal.aborted||finish||voice.state!=='ready',
@@ -203,7 +203,8 @@ async function run(){
         signal.throwIfAborted();
         const changed=fresh()&&generation===serial.generation?review.changed:undefined;
         inputGuard.record(cmd,before,changed===undefined?null:shown);
-        note('input.review',{id,from:before.id,to:shown.id,changed,first_slot:review.first});
+        note('input.review',{id,from:before.id,to:review.effectFrame??shown.id,changed,
+          first_slot:review.first,effect_slot:review.effectSlot});
         const check=voice.canRemind&&changed&&decisions.changed(id,cmd,voice.units);
         if(!changed)decisions.resetSeries();
         return {posted:true,action:name,point:name==='click'?proposed.point:undefined,status:changed===false?'screen_unchanged':
@@ -240,6 +241,7 @@ async function run(){
     if(msg.protocol!==5||msg.operator_hash!==operatorHash)throw Error('input operator revision mismatch');
     note('lobby',{browser:msg.browser,prompt_sha256:createHash('sha256').update(msg.prompt).digest('hex')});
     voice=new Realtime({scope:'live-input',taskPrompt:msg.prompt,hz:10,omni,quiet:omni,
+      finishVisible:()=>!!fresh()&&!unseen(voice.units,true),
       tools:runtime.declarations,onCall,
       transport:()=>rtc=new RTCTransport({arena:true,binary:path.join(__dirname,'relay.cjs'),
         doc:sock,image:'arena',omni,shown:(f,slot)=>{

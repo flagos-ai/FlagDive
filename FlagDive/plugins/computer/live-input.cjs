@@ -77,6 +77,15 @@ class EffectReview extends FrameBoundary {
     if(this.changed!==undefined||frame.epoch!==this.epoch||!super.observe(frame,slot))return;
     if(frame.stamp!==this.stamp)this.changed=true;
     else if(prior!==undefined)this.changed=false;
+    if(this.changed!==undefined){
+      this.effectSlot=slot;
+      this.effectFrame=frame.id;
+    }
+  }
+  // The first post may have shown the previous screen. The comparison
+  // belongs to the slot that actually resolved it, potentially a later unit.
+  effectCovered(unit,stack,accepted){
+    return this.effectSlot!==undefined&&this.effectSlot<accepted&&this.effectSlot<(unit+1)*stack;
   }
 }
 // Repeated non-progress on identical pixels is a reason to reconsider, not
