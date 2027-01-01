@@ -92,6 +92,19 @@ function refusal(proposal,error){
 // This prevents retries. It cannot identify the foreground app from pixels.
 class WriteFence {
   recent=[];
+  conflicts=new Map();
+  // Only cache negative evidence from this episode. Equal pixels never
+  // transfer permission to type, even when the intended role matches.
+  digest(jpeg){return require('node:crypto').createHash('sha256').update(jpeg).digest('hex')}
+  remember(jpeg,role){
+    if(!roles.includes(role))return;
+    this.conflicts.set(this.digest(jpeg),role);
+    if(this.conflicts.size>4)this.conflicts.delete(this.conflicts.keys().next().value);
+  }
+  veto(jpeg,purpose){
+    const prior=this.conflicts.get(this.digest(jpeg));
+    return prior!==undefined&&prior!==purpose;
+  }
   check(input){
     if(input.action!=='TYPING')return;
     if(this.recent.some(write=>write.text===input.text&&(!this.point||!write.point||
@@ -165,7 +178,16 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
         item:{type:'message',role:'system',content:[{type:'input_text',text:context}]}});
     },
     snapshot,
-    reply:(id,facts)=>voice.respond(id,facts),
+    reply(id,facts){
+      const sent=voice.respond(id,facts);
+      if(sent&&screenshotPolicy==='bound'&&facts.posted&&facts.action==='type'&&
+          facts.status==='file_field_pending'){
+        voice.post({type:'conversation.item.create',item:{type:'message',role:'system',
+          content:[{type:'input_text',text:'Text input was sent to a file field. The dialog may still be open. Inspect the value and destination. If correct and authorized, use the dialog default action. Verify the resulting screen. Do not retype unchanged text or reopen the same dialog.'}]}});
+        note('field.pending',{unit:voice.units});
+      }
+      return sent;
+    },
     async finish(jpeg){
       if(!summary){
         voice.sealInputs();
@@ -256,6 +278,10 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         actor.check?.(input);
         writes?.check(input);
         if(bound&&input.action==='TYPING'){
+          if(!focus&&writes?.veto(observation.jpeg,args.purpose)){
+            note('focus.veto',{step:observation.step});
+            throw Error('field_mismatch_refocus');
+          }
           if(!focus)throw Error('review_before_typing');
           if(!roles.includes(focus)||focus!==args.purpose)throw Error('field_mismatch_refocus');
         }
@@ -276,8 +302,10 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         // Invalidate the previous scene on every visible transition, even
         // one caused by another kind of input.
         if(guard&&(guarded||changed))guard.record(input,before,seen?{stamp:next.jpeg}:null);
-        return {action:proposal.name==='pointer'?args.kind:proposal.name,posted:true,status:seen?
-          (changed?'screen_changed':'screen_unchanged'):'stepped'};
+        const status=seen?(changed?'screen_changed':'screen_unchanged'):'stepped';
+        const pending=seen&&bound&&input.action==='TYPING'&&focus==='file';
+        return {action:proposal.name==='pointer'?args.kind:proposal.name,posted:true,
+          status:pending?'file_field_pending':status};
       }});
       actor.reply(proposal.id,facts);
       return next;
@@ -288,6 +316,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         const start=performance.now();
         note('focus.defer',{step:observation.step,attempt});
         focus=await actor.inspect(observation.jpeg);
+        writes?.remember(observation.jpeg,focus);
         signal.throwIfAborted();
         note('focus.read',{step:observation.step,role:focus,ms_read:Math.round(performance.now()-start)});
         continue;
@@ -364,6 +393,7 @@ async function main(){
       const next=await decide({actor,runtime,signal,observation:obs,note,guard,writes,bound,shortcuts,
         step:async input=>{
         note('post',{step:steps,action:input.action,x:input.x,y:input.y,
+          navigation:process.env.FD_OSWORLD_AUDIT==='1'&&['enter','esc','tab','up','down','left','right'].includes(input.key)?input.key:undefined,
           shortcut:process.env.FD_OSWORLD_AUDIT==='1'?input.keys?.join('+'):undefined});
         child.stdin.write(JSON.stringify({step:steps,input})+'\n');
         const reply=await read();

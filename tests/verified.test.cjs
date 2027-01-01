@@ -389,3 +389,29 @@ test('incomplete shortcuts and mouse requests receive distinct non-executing fee
     'modifier_only_send_complete_shortcut_in_one_key_call','unsupported_key_choose_another_control']);
   assert.equal(JSON.stringify(replies).includes('private request'),false);
 });
+
+test('an identical scene can veto a wrong destination but never authorizes typing',async()=>{
+  const {toolsFor,WriteFence}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+  const observation={step:1,jpeg:'private screen'},writes=new WriteFence(),replies=[],posts=[];
+  let reads=0,n=0;
+  const args={field:'file',purpose:'file',text:'test value'};
+  const actor={snapshot:()=>({id:String(++n),name:'type',args}),
+    inspect:async()=>{reads++;return 'file'},reply:(_,r)=>replies.push(r.status)};
+  const run=()=>decide({actor,runtime,signal:new AbortController().signal,observation,note(){},bound:true,writes,
+    step:input=>{posts.push(input);return {type:'observation',step:2,jpeg:'new'}}});
+  writes.remember(observation.jpeg,'search');
+  assert.equal(await run(),null);
+  assert.equal(reads,0);
+  assert.equal(posts.length,0);
+  assert.equal(writes.veto('different image','file'),false);
+  assert.equal(JSON.stringify([...writes.conflicts]).includes('private screen'),false);
+  for(let i=0;i<4;i++)writes.remember('other image '+i,'search');
+  assert.equal(writes.veto(observation.jpeg,'file'),false);
+  writes.remember(observation.jpeg,'file');
+  assert.equal((await run()).step,2);
+  assert.equal(reads,1);
+  assert.deepEqual(replies.slice(-2),['review_before_typing','file_field_pending']);
+  assert.deepEqual(posts,[{action:'TYPING',text:args.text}]);
+});

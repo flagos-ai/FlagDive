@@ -305,3 +305,12 @@ any renewed context or retries. P50 is the median and P95 uses nearest
 rank. These are within-run latencies. Neither is the time to a verified
 effect. Total elapsed time includes VM startup, settlement and teardown.
 Use the [cohort scorer](README.md) separately for official rewards.
+
+A file-field typing receipt reports `file_field_pending` and asks the actor
+to check the intended value, destination and the dialog's acceptance state.
+It never posts the primary action itself. A subsequent DONE still requires
+the upstream evaluator. In a single episode the last four distinct role
+observations can veto a conflicting destination on byte-identical screenshots.
+A cache match cannot grant a write, and an unknown role is not cached.
+Private audit mode also distinguishes Enter, Escape, Tab and navigation arrows
+without recording literal text.
