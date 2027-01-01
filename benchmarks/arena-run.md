@@ -153,6 +153,9 @@ aggregate, a solo score or a head-to-head comparison.
   This is one run, with no proof of sustained reliability.
 
 
+See [the development diagnostics](arena-development.md) for the subsequent
+trials. They remain excluded from aggregate results.
+
 ## Uniform input policy
 
 All tasks receive the same [live controls](../FlagDive/plugins/computer/live-input.cjs)

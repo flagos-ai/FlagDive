@@ -1,0 +1,101 @@
+"""Post-run audit. Never import this module in the real-time actor."""
+import argparse
+import collections
+import csv
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+import statistics
+import sys
+
+if __package__:
+    from .arena import TASKS, detailed_score, require
+else:
+    from arena import TASKS, detailed_score, require
+
+
+def quantiles(xs):
+    if not xs:
+        return None, None
+    return statistics.median(xs), sorted(xs)[math.ceil(.95 * len(xs))-1]
+
+
+def metrics(events, entry=None):
+    """Return allowlisted counts only. No action arguments or local paths."""
+    grouped = collections.defaultdict(list)
+    for event in events:
+        grouped[event["type"]].append(event)
+    def last(name):
+        return (grouped[name] or [{}])[-1]
+
+    t = last("trial")
+    task, policy = t["code"], t.get("policy", "baseline")
+    require(task in TASKS and policy in ("grounded", "bounded", "baseline", "uniform"), "Unknown profile")
+    require(t["track"] in ("solo", "owl4b") and t["service"] in ("upstream", "patched"), "Unknown actor")
+    require(len(grouped["trial"]) == 1 and len(grouped["result"]) == 1, "Pending or mixed run")
+    summary = last("closed")
+    frames = grouped["frame"]
+    accepted, held = len(grouped["image.accepted"]), sum(f["held"] for f in frames)
+    p50, p95 = quantiles([f["age_ms"] for f in frames])
+    n = len(frames)
+    clean = (n > 0 and n == accepted == summary.get("accepted") == summary.get("frames")
+             and n == len(grouped["unit.done"]) * 10 and len(grouped["drained"]) == 1
+             and last("session.done").get("unapplied") == 0 and not summary.get("errors")
+             and all(f["index"] == i and f["t_ms"] == i * 100 for i, f in enumerate(frames)))
+    finish = last("input.end")
+    ending = ("terminal" if finish.get("terminal") else "finish" if finish.get("finish")
+              else "budget" if finish else "operator" if last("revoked").get("reason") == "operator stop"
+              else "failed")
+    posts = {x["id"] for x in grouped["input.posted"]}
+    kinds = collections.Counter(e["action"] for e in grouped["input.request"] if e["id"] in posts)
+    require(len(posts) == len(grouped["input.posted"]) == sum(kinds.values()), "Unmatched browser post")
+    # Treat simultaneous events using stream order rather than a rounded clock.
+    late = 0
+    sealed = False
+    for x in events:
+        if x["type"] in ("operator.cutoff", "input.end", "revoked"):
+            sealed = True
+        if sealed and x["type"] == "input.request":
+            late += 1
+    score = None
+    if entry is not None:
+        require(entry["task"] == task and entry["config"] == {k:v for k,v in t.items()
+                if k not in ("ms", "type", "code", "content")}, "Entry and trial disagree")
+        require(last("result").get("exported") is True and len(grouped["export"]) == 1, "Unconfirmed export")
+        score = detailed_score(task, entry["report"])
+    return dict(task=task, policy=policy, track=t["track"], service=t["service"], score=score,
+                ending=ending, media_drained=int(clean), units=len(grouped["unit.done"]),
+                sent=summary.get("frames"), frames=n, accepted=accepted, held=held, gap_events=len(grouped["rtc.gap"]),
+                recovered=len(grouped["rtc.caught_up"]), age_p50_ms=p50, age_p95_ms=p95,
+                nonzero_pcm=summary.get("sound"), generated_packets=summary.get("output_packets"),
+                calls=len(grouped["tool_call"]), applied=len(grouped["tool.applied"]),
+                refused=len(grouped["input.rejected"]), retired=len(grouped["tool.retired"]),
+                watches=len(grouped["observe.chosen"]), posted=len(posts), clicks=kinds["click"],
+                keys=kinds["key"], moves=kinds["move"], drags=kinds["drag"], typed=kinds["type"],
+                holds=kinds["hold"], releases=kinds["release"],
+                stable_region=sum(x["status"] == "stable_target" for x in grouped["target.review"]),
+                after_cutoff=late, actor_ms=summary.get("ms"), total_ms=last("result")["ms"])
+
+
+def row(label, commit, directory):
+    require(re.fullmatch(r"[a-zA-Z0-9_-]{1,24}", label) and re.fullmatch(r"[0-9a-f]{7,40}", commit),
+            "Expected a neutral trial ID and git revision")
+    root = Path(directory)
+    entry = root / "entry.json"
+    raw = entry.read_bytes() if entry.is_file() else None
+    with (root/"events.jsonl").open() as stream:
+        data = metrics(list(map(json.loads, stream)), json.loads(raw) if raw else None)
+    return dict(run=label, revision=commit, **data, export_sha256=hashlib.sha256(raw).hexdigest() if raw else None)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run", nargs=3, metavar=("LABEL","COMMIT","DIRECTORY"), action="append", required=True)
+    args = parser.parse_args()
+    rows = [row(*spec) for spec in args.run]
+    require(len({r["run"] for r in rows}) == len(rows), "Duplicate labels")
+    writer = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]), lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)

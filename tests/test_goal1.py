@@ -98,3 +98,37 @@ class Verified(unittest.TestCase):
         del b["profile"]
         with self.assertRaises(ValueError):
             osworld.results(tasks, [a, b])
+
+
+class TraceAudit(unittest.TestCase):
+    def test_refusal_does_not_count_as_a_post_or_leak_private_values(self):
+        from benchmarks.arena_trace import metrics
+        events = [
+            dict(type="trial", code="A1", policy="uniform", track="solo", service="patched"),
+            dict(type="input.request", id="a", action="type", text="private"),
+            dict(type="input.rejected", id="a", reason="private"),
+            dict(type="operator.cutoff", ms=12),
+            dict(type="input.request", id="b", action="click", ms=12),
+            dict(type="input.posted", id="b", ms=14),
+            dict(type="result", ms=15, exported=False),
+        ]
+        r = metrics(events)
+        self.assertIsNone(r["score"])
+        self.assertEqual((r["posted"], r["clicks"], r["typed"], r["after_cutoff"]), (1,1,0,1))
+        self.assertNotIn("private", json.dumps(r))
+        with self.assertRaises(ValueError):
+            metrics(events[:-1])
+        with self.assertRaises(ValueError):
+            metrics(events + [events[-2]])
+
+    def test_a_valid_export_cannot_be_attached_to_another_trajectory(self):
+        from benchmarks.arena_trace import metrics
+        config = dict(policy="uniform", track="solo", service="patched")
+        events = [dict(type="trial", code="A1", **config), dict(type="export"),
+                  dict(type="result", ms=19, exported=True)]
+        row = dict(task="A1", config=config, report=fixture("A1"))
+        self.assertEqual(metrics(events, row)["score"], 0)
+        with self.assertRaises(ValueError):
+            metrics(events, dict(row, config=dict(config, track="owl4b")))
+        with self.assertRaises(ValueError):
+            metrics(events, dict(row, task="B1"))
