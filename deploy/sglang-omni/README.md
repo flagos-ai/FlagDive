@@ -59,3 +59,7 @@ unset FLAGDIVE_X11_OWL
 ```
 
 The client negotiates 5, 2 or 1 frames per 500, 200 or 100 ms unit, respectively. It still sends one video sample every 100 ms and a PCM packet every 20 ms. A mismatched grant, clock or drain fails the trial. To return to the control on port 51278, unset `FLAGDIVE_X11_UNIT_MS`. Keep the recorded PCM and its alignment fixed for paired trials. Report completed media units, native tool calls, posted inputs and verified outcomes separately. A listen/speak decision can occur with no desktop action.
+
+### Install the Mac overlap profile
+
+For the [Mac voice trials](../../bench/overlap.md), put the matching RTC peer in the same private gateway directory as v4, named `peer-omni-mac-v1.py`. This opt-in receiver adds two fixed prompts for a verified source and an unfinished document at speech end. It connects to the same 51278 service. Other trials retain the v4 receiver.

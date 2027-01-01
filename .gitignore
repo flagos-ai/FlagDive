@@ -31,6 +31,8 @@ __pycache__/
 # The private lab notebook, captures, recordings and old run reports stay local.
 /experiments/
 /bench/*
+!/bench/overlap.md
+!/bench/overlap-trials.csv
 !/bench/watch.py
 !/bench/score_rtc.py
 !/bench/create_fixtures.py

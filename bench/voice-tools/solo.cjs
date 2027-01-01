@@ -1,5 +1,5 @@
 // One real-time, unaltered voice fixture. No planner endpoint or answers.
-// The optional offline recognizer can only request source focus or stop.
+// In flow mode local speech can also stage a return and validate a row.
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
 const {spawn,execFileSync}=require('node:child_process');
