@@ -5,6 +5,7 @@ const assert=require('node:assert/strict');
 const {createHash,randomUUID}=require('node:crypto');
 const {resolve}=require('node:path');
 const {barriers}=require('../FlagDive/plugins/computer/guards.cjs');
+const {FinishReview}=require('../third_party/desktop-feedback/history.cjs');
 const {tools,action}=require('../FlagDive/plugins/computer/live-input.cjs');
 
 async function run(){
@@ -25,11 +26,13 @@ async function run(){
       stamp=current;
       tab=page;
     }
+    const review=new FinishReview();
     async function click(delay){
-      const prior=revision,frame=stamp;
-      return pi.dispatch({id:randomUUID(),name:'click',args:{point:'500,500'},model:'test-driver',
+      const prior=revision,frame=stamp,id=randomUUID(),batch=review.batch;
+      review.offer({id,name:'click'},new Map());
+      return pi.dispatch({id,name:'click',args:{point:'500,500'},model:'test-driver',
         signal:new AbortController().signal,
-        preflight:()=>barriers({fresh:frame===stamp,retired:revision!==prior}),
+        preflight:()=>barriers({batch,fresh:frame===stamp,retired:revision!==prior}),
         execute:async (args,_,authorize)=>{
           await delay();
           authorize();
@@ -47,11 +50,19 @@ async function run(){
         await sample(tabs[0]);
         assert.equal(stamp,before);
       }),/retired_action/);
+      review.close();
+      assert.deepEqual(await read(),[i,0]);
+      await assert.rejects(click(async()=>{
+        review.offer({id:randomUUID(),name:'finish'},new Map());
+        assert.equal(review.close().reason,'conflicting_actions');
+        await sample(tabs[0]);
+      }),/conflicting_actions/);
       assert.deepEqual(await read(),[i,0]);
       await click(()=>sample(tabs[0]));
+      review.close();
       assert.deepEqual(await read(),[i+1,0]);
     }
-    console.log('12 stale clicks withheld, 12 fresh clicks posted, 0 unintended clicks');
+    console.log('12 stale and 12 conflicting clicks withheld, 12 fresh clicks posted, 0 unintended clicks');
   }finally{await browser.close()}
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

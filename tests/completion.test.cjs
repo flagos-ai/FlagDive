@@ -125,3 +125,61 @@ test('no pending finish survives cancellation, cutoff, malformed or duplicate pr
     assert.equal(sent.filter(e=>e.item?.call_id==='a').length,1);
   }
 });
+
+test('a mixed finish retires only unsubmitted input from its own native unit',async t=>{
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const {SerialActions}=require('../FlagDive/plugins/computer/serial.cjs');
+  const {barriers}=require('../FlagDive/plugins/computer/guards.cjs');
+  for(const mode of ['lookup','queued','already posted','later batch','release','normal']){
+    const {voice,call,unit,sent}=session(t);
+    const controls=voice.tools=tools();
+    const pi=createRuntime({plugins:[{id:'computer',tools:()=>controls}]});
+    const signal=new AbortController().signal;
+    const posted=[],started=Promise.withResolvers(),resume=Promise.withResolvers();
+    let running,frame={id:1,stamp:'a',epoch:1};
+    const serial=new SerialActions({signal,live:true,note(){},snapshot:()=>frame,
+      refuse:()=>assert.fail('unexpected scheduling refusal'),
+      async execute(id,name,args,generation,batch){
+        try{
+          await pi.dispatch({id,name,args,model:'fixture',signal,
+            preflight:()=>barriers({batch,release:name==='release',fresh:true}),
+            execute:async(data,update,authorize)=>{
+              if(id==='initial'){
+                if(mode==='already posted'||mode==='queued')posted.push(id);
+                started.resolve();
+                await resume.promise;
+              }
+              if(!posted.includes(id)){
+                authorize();
+                posted.push(id);
+              }
+              return {posted:true};
+            }});
+          voice.respond(id,{posted:true});
+        }catch(e){
+          assert.equal(e.message,'conflicting_actions');
+          voice.respond(id,{posted:false,status:e.message});
+        }
+      }});
+    voice.onCall=(id,name,args)=>{
+      const task=serial.enqueue(id,name,args,voice.finishReview.batch);
+      if(task)running=task;
+    };
+    if(mode==='release')call('initial','release');
+    else call('initial','click','{"point":"320,450"}');
+    await started.promise;
+    if(mode==='later batch')unit();
+    if(mode==='queued')call('second','key','{"key":"g"}');
+    if(mode!=='normal')call('finish','finish');
+    unit();
+    frame={...frame,id:2};
+    resume.resolve();
+    await running;
+    assert.deepEqual(posted,mode==='lookup'?[]:['initial'],mode);
+    const replies=sent.filter(e=>e.item?.type==='function_call_output').map(e=>e.item);
+    assert.equal(replies.length,mode==='normal'?1:mode==='queued'?3:2,mode);
+    assert.equal(new Set(replies.map(r=>r.call_id)).size,replies.length);
+    for(const item of replies)
+      assert.equal(JSON.parse(item.output).posted,posted.includes(item.call_id),mode);
+  }
+});

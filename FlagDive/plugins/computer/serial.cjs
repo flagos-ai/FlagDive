@@ -43,20 +43,20 @@ class SerialActions {
     if(command.action==='finish'&&(!same||!this.observed))throw Error('Unverified finish');
     if(command.key==='ctrl+s'&&(!same||!this.edited))throw Error('No preceding edit');
   }
-  enqueue(id,name,args){
+  enqueue(id,name,args,batch){
     if(this.signal.aborted)return;
     if(this.queue.length>=(this.live?1:3))return this.refuse(id,name,'Queue full');
     const queued=this.running;
     if(queued)this.note('input.queued',{id,name,depth:this.queue.length+1});
     const origin=this.live&&queued?this.snapshot():null;
-    this.queue.push({id,name,args,queued,origin,generation:this.generation,at:performance.now()});
+    this.queue.push({id,name,args,queued,origin,batch,generation:this.generation,at:performance.now()});
     if(!queued)return this.drain();
   }
   async drain(){
     this.running=true;
     try{
       while(this.queue.length&&!this.signal.aborted){
-        const {id,name,args,queued,origin,at,generation}=this.queue.shift();
+        const {id,name,args,queued,origin,at,generation,batch}=this.queue.shift();
         const frame=this.snapshot();
         if(queued&&this.live){
           // The live backend only releases its own outstanding input lease.
@@ -85,7 +85,7 @@ class SerialActions {
           }
           this.note('input.resumed',{id,name,wait_ms:Math.round(age)});
         }
-        await this.execute(id,name,args,generation);
+        await this.execute(id,name,args,generation,batch);
       }
     }finally{this.running=false;this.queue.length=0}
   }

@@ -53,11 +53,15 @@ class ActionFeedback {
 // arriving later cannot retroactively inform an earlier model decision.
 class FinishReview {
   count=0;
+  // Pending dispatches retain only their unit's revocation marker. A late
+  // finish can invalidate an unsubmitted lookup without delaying first input.
+  batch={};
   malformed(){this.count++}
   offer(call,ledger){
     this.count++;
     if(this.claim)return 'conflicting_actions';
     if(call.name!=='finish')return;
+    if(this.count>1)this.batch.conflict=true;
     this.claim=call;
     for(const [id,state] of ledger){
       if(id!==call.id&&state!=='applied'&&state!=='unconfirmed'){
@@ -70,6 +74,7 @@ class FinishReview {
   invalidate(){if(this.claim)this.cancelled=true}
   close(){
     const {claim,count,pending,cancelled}=this;
+    this.batch={};
     this.count=0;
     this.claim=undefined;
     this.pending=this.cancelled=false;

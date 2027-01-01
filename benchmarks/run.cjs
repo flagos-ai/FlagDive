@@ -126,7 +126,7 @@ async function run(){
     if(ended||terminal)return;
     const status=['repeated_without_change',
       'pointer_already_there','release_required','nothing_held','target_changed','expired_target',
-      'scene_changed','await_fresh_view'].includes(reason)?reason:'rejected';
+      'scene_changed','await_fresh_view','conflicting_actions'].includes(reason)?reason:'rejected';
     if(voice.respond(id,{posted:false,status})&&generation===serial.generation)
       decisions.rejected(generation);
   }
@@ -146,11 +146,11 @@ async function run(){
     // Freeze the model's horizon before Pi yields to a later media unit.
     if(name==='finish'&&review&&!review.covered(voice.units,voice.stack,voice.accepted))
       return refuse(id,name,'await_fresh_view');
-    serial.enqueue(id,name,args)?.catch(()=>stop('scheduler failed'));
+    serial.enqueue(id,name,args,voice.finishReview?.batch)?.catch(()=>stop('scheduler failed'));
   }
-  async function dispatch(id,name,args,generation){
+  async function dispatch(id,name,args,generation,batch){
     try{
-      const preflight=()=>barriers(state(generation));
+      const preflight=()=>barriers({...state(generation),batch,release:name==='release'});
       const result=await runtime.dispatch({id,name,args,model,signal,preflight,execute:async(data,_,authorize)=>{
         if(name==='finish'){
           release();

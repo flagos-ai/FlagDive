@@ -3,10 +3,11 @@ const {resolve}=require('../../../third_party/desktop-feedback/guard.cjs');
 
 // Local facts only. The same boundary governs new input and requests for
 // another decision. Neither tool arguments nor the user brief enter here.
-function barriers({closed,retired,pending,fresh,unseen}){
+function barriers({closed,retired,pending,fresh,unseen,batch,release}){
   return [
     closed&&{action:'escalate',owner:'session',reason:'session_closed'},
     retired&&{action:'escalate',owner:'generation',reason:'retired_action'},
+    batch?.conflict&&!release&&{action:'block',owner:'batch',reason:'conflicting_actions'},
     pending&&{action:'block',owner:'delivery',reason:'receipt_pending'},
     !fresh&&{action:'block',owner:'video',reason:'stale_observation'},
     unseen&&{action:'block',owner:'review',reason:'await_fresh_view'}

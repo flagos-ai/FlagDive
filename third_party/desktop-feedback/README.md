@@ -22,6 +22,9 @@ in `history.cjs`. FlagDive uses the native unit boundary and the per-call
 Realtime ledger for the closed and pending checks. It refuses mixed finish
 and action proposals. A service without explicit acknowledgments leaves sent
 results unconfirmed. A clean stop is never evidence that the task passed.
+Each native unit has its own conflict marker. A mixed finish invalidates
+outstanding, unsubmitted inputs in the same unit. A release can still end a
+driver-owned lease. Nothing rewrites the history of an already posted input.
 
 ## Incremental actions
 
