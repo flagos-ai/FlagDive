@@ -348,3 +348,14 @@ test('overlap describes only the available feedback fields without leaking fixtu
     assert.doesNotMatch(s.instructions,/RF391|青山|2268|A2|B2|C3/);
   }
 });
+
+test('a guessed answer cannot replace calculator use, even when numerically correct',async()=>{
+  const {actions,run}=setup('Calculator');
+  actions.canWrite=()=>true;
+  assert.equal((await run('save_text',{text:'27'})).status,'calculator_not_used');
+  actions.computed=true;
+  actions.value='27';
+  assert.equal((await run('save_text',{text:'28'})).status,'check_display');
+  actions.save=async text=>({ok:text==='27'});
+  assert.equal((await run('save_text',{text:'27'})).status,'saved');
+});

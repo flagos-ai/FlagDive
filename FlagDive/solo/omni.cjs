@@ -10,7 +10,7 @@ function configureOmni(session,overlap=false){
   if(overlap&&session.tools.some(t=>t.name==='save_table'))
     session.instructions+=' 表格只提交用户说的行号。若收到 row_conflict，核对语音后用 requested_row 重新调用 save_table，不再提交原来的行号。';
   else if(overlap&&session.tools.some(t=>t.name==='calculator_keys'))
-    session.instructions+=' calculated 表示计算完成。保留回执中的 display，用户要求写入时把核对过的数字传给 save_text。';
+    session.instructions+=' 用户指定计算器时必须实际按键，禁止心算。calculator_not_used 表示尚未输入算式，请调用 calculator_keys。只有 calculated 后才能将核对过的 display 传给 save_text。';
   session.sglang.post_audio_instructions=[
     'You are provided with function signatures within <tools></tools> XML tags:',
     '<tools>',JSON.stringify(schema),'</tools>','',

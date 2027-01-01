@@ -142,7 +142,10 @@ class OverlapActions extends TableActions {
       return {ok:true,status:'calculated',app:state.app,display:this.value};
     }
     if(name!=='save_text'||!this.canWrite())return refuse('listening');
-    if(this.allowed.includes('Calculator')&&this.value!==args.text)return refuse('check_display');
+    if(this.allowed.includes('Calculator')){
+      if(!this.computed||this.value==null)return refuse('calculator_not_used');
+      if(this.value!==args.text)return refuse('check_display');
+    }
     const result=await this.save(args.text);
     return result.ok?{ok:true,status:'saved',app:'TextEdit'}:refuse('check_text');
   }
