@@ -427,7 +427,9 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
   const resume=options?.resumeField===true||scoped;
   if((outcome||followup||cold||denied||resume)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
   let generation=0,editing=false,restore=false,stale=false;
+  let ended=false,restoring=false;
   function open(edit=false){
+    if(ended)throw Error('session closing');
     editing=edit;
     const owner=++generation;
     // A temporary vocabulary can only narrow the operator's existing grant.
@@ -445,11 +447,13 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
   const recent=[];
   let reviewed;
   async function restoreControls(jpeg){
-    const settled=current.receiptFence(),stats=await current.finish(jpeg);
+    const owner=current,settled=owner.receiptFence(),stats=await owner.finish(jpeg);
     cancel.signal.throwIfAborted();
+    if(ended||owner!==current)return null;
     if(stats.errors||!settled())throw Error('unconfirmed field result');
     const same=await options.matchView(jpeg);
     cancel.signal.throwIfAborted();
+    if(ended||owner!==current)return null;
     if(same!==true){
       stale=true;
       note('field.stale',{});
@@ -459,6 +463,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     restore=false;
     await current.connect('Continue the original request. Already sent: '+recent.join(', ')+
       '. Inspect the current view and decide what remains. Do not repeat completed changes.');
+    if(ended)return null;
     note('field.restored',{});
     return current.snapshot(jpeg);
   }
@@ -469,7 +474,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     reserveReview:!!denied&&options.reserveReview===true,
     outcome,
     matchView:options?.matchView,
-    atLimit:()=>stale||current.atLimit(),
+    atLimit:()=>ended||stale||current.atLimit(),
     receiptFence(){
       const owner=current,settled=owner.receiptFence();
       // null means the proposal no longer has a live return address.
@@ -500,8 +505,12 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     connect:()=>current.connect(),
     fieldOnly:()=>editing,
     snapshot(jpeg){
+      if(ended)throw Error('session closing');
+      if(restoring)throw Error('restoration in progress');
       if(stale)return null;
-      return restore?restoreControls(jpeg):current.snapshot(jpeg);
+      if(!restore)return current.snapshot(jpeg);
+      restoring=true;
+      return restoreControls(jpeg).finally(()=>{restoring=false});
     },
     reply(id,result){
       const sent=current.reply(id,result);
@@ -520,7 +529,10 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
       }
       return sent;
     },
-    finish:(jpeg,observer)=>current.finish(jpeg,observer),
+    finish(jpeg,observer){
+      ended=true;
+      return current.finish(jpeg,observer);
+    },
     record(input){
       cold=false;
       if(editing)restore=true;
@@ -541,6 +553,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
       cancel.signal.throwIfAborted();
       const state=await inspectOutcome(instruction,jpeg,transport,slices,cancel.signal,note);
       cancel.signal.throwIfAborted();
+      if(ended)throw Error('session closing');
       outcome.bind(state,screenHash(jpeg));
       if(outcome.unresolved)return state;
       // On a visual match there is no legal edit. Remove the write tools

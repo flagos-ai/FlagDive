@@ -26,6 +26,11 @@ session drains its result before normal controls return on a matched
 view. A focus conflict never enables the scoped route. Nothing enables
 this option by default.
 
+A later regression test reproduced a late snapshot reopening an ended
+scoped session. The controller now fences restoration at finish and
+rejects overlapping reads while controls are being restored. The new
+fence has deterministic transport tests. The live rows below predate it.
+
 ## File outcomes
 
 The [trial rows](focus-scope.csv) use the real Chromium and Mousepad

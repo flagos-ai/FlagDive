@@ -1599,6 +1599,42 @@ test('a matched field narrows a fresh decision for one step, then drains before 
   }
 });
 
+test('ending a scoped session fences pending and in-flight restoration',async()=>{
+  const {reviewedSession}=require('../benchmarks/verified.cjs');
+  const jpeg='/9j/AA==';
+  for(const during of [false,true]){
+    const streams=[],cancel=new AbortController(),checking=Promise.withResolvers(),resume=Promise.withResolvers();
+    const {transport}=serialTransport(streams,(i,u)=>u?undefined:i===0?
+      ['type',{purpose:'search',field:'search',text:'unsubmitted'}]:i===1?['field',{role:'search'}]:['wait']);
+    let checks=0;
+    const actor=reviewedSession('goal',()=>{},cancel,transport,4,{scopeField:true,
+      async matchView(){
+        if(++checks===1)return true;
+        checking.resolve();
+        return resume.promise;
+      }});
+    await actor.connect();
+    const first=await actor.snapshot(jpeg);
+    actor.reply(first.id,{posted:false,status:'review_before_typing'});
+    assert.equal(await actor.inspect(jpeg,'search'),'search');
+    const wait=await actor.snapshot(jpeg);
+    assert.equal(wait.name,'wait');
+    actor.record({action:'WAIT'});
+    assert.equal(actor.reply(wait.id,{action:'wait',posted:true,status:'screen_unchanged'}),true);
+    const next=during?actor.snapshot(jpeg):null;
+    if(during){
+      await checking.promise;
+      assert.throws(()=>actor.snapshot(jpeg),/restoration in progress/);
+    }
+    await actor.finish(jpeg);
+    resume.resolve(true);
+    if(during)assert.equal(await next,null);
+    assert.throws(()=>actor.snapshot(jpeg),/closing/);
+    assert.equal(streams.length,3);
+    cancel.abort();
+  }
+});
+
 test('screenshot sessions stop before sending task or media if text input is not granted',async()=>{
   const {reviewedSession}=require('../benchmarks/verified.cjs');
   const streams=[],cancel=new AbortController();
