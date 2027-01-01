@@ -25,7 +25,8 @@ function tape(key){
     packet(at){if(overlap&&index===1&&!clip&&!injectAt)injectAt=at+250},
     verified(count){
       if(overlap){
-        if(process.env.LIVE_FOLLOW&&index===2&&count===3&&!clip)play();
+        // In the pause arm only a pause receipt may trigger the third recording.
+        if(process.env.LIVE_RESUME!=='yes'&&process.env.LIVE_FOLLOW&&index===2&&count===3&&!clip)play();
         return;
       }
       if(index===1&&count===1||index===2&&count===3&&key.startsWith("revise-"))play()},
