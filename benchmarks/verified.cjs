@@ -376,6 +376,11 @@ async function inspectScreen(policy,prompt,jpeg,transport,slices,signal,note){
     const stats=await reader.finish(jpeg);
     signal.throwIfAborted();
     const arity=policy==='confirm'?0:1;
+    if(policy==='inspect'){
+      const label=p?.name==='field'?p.args.role:undefined;
+      note('focus.sample',{calls,valid:!!p&&Object.keys(p.args).length===1&&
+        (roles.includes(label)||label==='none'||fieldLabels.includes(label))});
+    }
     if(stats.errors||calls!==1||!p||Object.keys(p.args).length!==arity)return;
     return p;
   }finally{
@@ -558,7 +563,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
       if(pending){
         const same=await options.matchView(jpeg);
         cancel.signal.throwIfAborted();
-        note('field.resume',{same:same===true,agrees:role===purpose});
+        note('field.resume',{same:same===true,agrees:role===purpose,purpose,role});
         if(same!==true)return null;
       }
       current=open(scoped&&pending&&role===purpose);

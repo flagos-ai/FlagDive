@@ -30,13 +30,15 @@ def material(seed):
     return places, codes
 
 
-def screen(seat):
+def screen(seat, audit=None):
     before = seat.check()
     view = ImageGrab.grab(xdisplay=os.environ['DISPLAY'])
     if view.size != (1920, 1080) or seat.check() != before:
         raise ValueError('seat changed')
     buf = BytesIO()
     view.convert('RGB').save(buf, 'JPEG', quality=92)
+    if audit is not None:
+        audit.append(bool(before[0] == seat.write))
     return before[1], base64.b64encode(buf.getvalue()).decode()
 
 
@@ -63,7 +65,10 @@ def serve(folder, state):
     grant.write_text(json.dumps(dict(token=secrets.token_hex(16), windows=state['windows'],
                                      write=editor, expires=time.time()+55)))
     seat = Desktop(grant)
-    stamp, jpeg = screen(seat)
+    # The action protocol never carries this bit. Attach it to the file
+    # judge only after revocation, indexed by the actual post count.
+    audit = [] if initial.get('audit') is True else None
+    stamp, jpeg = screen(seat, audit)
     def send(**data):
         print(json.dumps(data), flush=True)
     send(jpeg=jpeg)
@@ -75,7 +80,7 @@ def serve(folder, state):
             time.sleep(.25)
             data = dest.read_bytes()
             send(final=sha256(data).hexdigest(), size=len(data), count=count,
-                 keys=places, codes=codes)
+                 keys=places, codes=codes, **({'writable': audit} if audit is not None else {}))
             return
         if message == {'match': True}:
             send(same=screen(seat) == (stamp, jpeg))
@@ -98,7 +103,7 @@ def serve(folder, state):
                 continue
         count += 1
         time.sleep(.30)
-        stamp, jpeg = screen(seat)
+        stamp, jpeg = screen(seat, audit)
         send(jpeg=jpeg)
 
 

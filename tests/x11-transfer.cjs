@@ -54,9 +54,16 @@ async function run(seed,city,mode,scope='broad'){
   const cancel=new AbortController(),signal=cancel.signal;
   const row={seed,city,mode,scope,posts:[],events:{},failures:[]};
   const audit=process.env.FD_TRACE_SLOTS==='1'?require('./slot-audit.cjs').observe(row.slots=[]):null;
+  const focus=process.env.FD_TRACE_FOCUS==='1';
+  let sample;
   const note=(type,data)=>{
     audit?.note(type,data);
     if(type==='field.resume')(row.resume??=[]).push({same:data.same,agrees:data.agrees});
+    if(focus&&type==='focus.sample')sample=data;
+    if(focus&&type==='field.resume'){
+      (row.fields??=[]).push({step:row.posts.length,purpose:data.purpose,role:data.role,...sample});
+      sample=undefined;
+    }
     if(['field.scoped','field.restored','field.stale'].includes(type))row.events[type]=(row.events[type]??0)+1;
     if(type==='decision.challenge')row.challenge={...data,proposals:0,idle:0,refused:0};
     if(row.challenge&&!row.challenge.advanced){
@@ -98,7 +105,7 @@ async function run(seed,city,mode,scope='broad'){
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
   const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
   try{
-    const first=await exchange({seed});
+    const first=await exchange(focus?{seed,audit:true}:{seed});
     row.initial=hash(first.jpeg);
     let observation={type:'observation',step:0,jpeg:first.jpeg};
     const start=performance.now(),elapsed=()=>Math.round(performance.now()-start);
@@ -133,6 +140,11 @@ async function run(seed,city,mode,scope='broad'){
     row.elapsed_ms=elapsed();
     assert.equal(stats.errors,0);
     const result=await exchange({judge:true});
+    if(focus){
+      assert.equal(result.writable.length,result.count+1);
+      assert.ok(result.writable.every(b=>typeof b==='boolean'));
+      row.writable=result.writable;
+    }
     assert.equal(result.count,row.posts.filter(v=>!['DONE','FAIL'].includes(v)).length);
     const wanted=String(result.codes[result.keys.indexOf(city)]);
     assert.match(wanted,/^[1-9][0-9]{4}$/);

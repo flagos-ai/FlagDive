@@ -1515,6 +1515,22 @@ test('a pending field role still needs a live view and a fresh decision, never a
   }
 });
 
+test('focus diagnostics separate abstention from ambiguous replies without retaining free text',async()=>{
+  const {inspectField}=require('../benchmarks/verified.cjs');
+  const field=role=>['field',{role}];
+  for(const [proposal,calls,valid,expected] of [
+    [undefined,0,false,'none'],[field('content'),1,true,'content'],[field('none'),1,true,'none'],
+    [field('private text'),1,false,'none'],[[field('file'),field('content')],2,true,'none']
+  ]){
+    const {transport}=serialTransport([],(_index,unit)=>!unit&&proposal);
+    const samples=[];
+    const role=await inspectField('/9j/AA==',transport,4,new AbortController().signal,
+      (t,d)=>{if(t==='focus.sample')samples.push(d)});
+    assert.equal(role,expected);
+    assert.deepEqual(samples,[{calls,valid}]);
+  }
+});
+
 test('a matched field narrows a fresh decision for one step, then drains before restoring controls',async()=>{
   const {reviewedSession,toolsFor,WriteFence}=require('../benchmarks/verified.cjs');
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
