@@ -199,3 +199,148 @@ test('Pi refuses ambiguous pointer requests, then passes the validated primitive
   assert.deepEqual(replies.map(([id,r])=>[id,r.posted,r.action]),
     [['bad',false,undefined],['legacy',false,undefined],['ok',true,'move']]);
 });
+
+test('a field mismatch cannot reach the guest, and Pi requires both roles',async()=>{
+  const {toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+  const inputs=[],replies=[],text='private sample';
+  const queue=[{text,field:'search',purpose:'file'},{text},{text,field:'content',purpose:'content'}];
+  let n=0;
+  const actor={snapshot:()=>({id:String(++n),name:'type',args:queue.shift()}),reply:(_,r)=>replies.push(r)};
+  await decide({actor,runtime,signal:new AbortController().signal,observation:{jpeg:'before',step:0},
+    note(){},step:input=>{inputs.push(input);return {type:'observation',step:1,jpeg:'after'}}});
+  assert.deepEqual(inputs,[{action:'TYPING',text}]);
+  assert.deepEqual(replies.map(r=>r.status),['field_mismatch_refocus','invalid_input','screen_changed']);
+  assert.equal(JSON.stringify(replies).includes(text),false);
+  assert.throws(()=>command('type',{field:'unknown',purpose:'unknown',text}),/field_mismatch/);
+  assert.throws(()=>command('type',{field:'file',text}),/field_mismatch/);
+  assert.throws(()=>command('type',{}),/invalid input/);
+});
+
+test('a shortcut loop on unchanged pixels is interrupted without blocking a new strategy',async()=>{
+  const {toolsFor}=require('../benchmarks/verified.cjs');
+  const {InputGuard}=require('../benchmarks/actions.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+  const inputs=[],replies=[],keys=['alt+h','alt+h','alt+h','esc','alt+h'];
+  let seq=0,observation={step:0,jpeg:'menu'};
+  const guard=new InputGuard(),actor={snapshot:()=>({id:String(++seq),name:'key',args:{key:keys.shift()}}),
+    reply:(_,r)=>replies.push(r.status)};
+  for(let i=0;i<4;i++){
+    observation=await decide({actor,runtime,signal:new AbortController().signal,observation,note(){},guard,bound:true,
+      step:input=>{
+        inputs.push(input.action);
+        return {type:'observation',step:i+1,jpeg:i<2?'menu':'closed'};
+      }});
+  }
+  assert.deepEqual(inputs,['HOTKEY','HOTKEY','PRESS','HOTKEY']);
+  assert.deepEqual(replies,['screen_unchanged','screen_unchanged','repeated_without_change','screen_changed','screen_unchanged']);
+});
+
+test('blind field read is scoped to one step and suppresses wrong, unknown or cancelled writes',async()=>{
+  const {toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+  const observation={step:4,jpeg:'pixels'},posts=[],replies=[];
+  let reads=0,n=0;
+  const args={field:'file',purpose:'file',text:'private sample'};
+  const actor={snapshot:()=>({id:String(++n),name:'type',args}),reply:(_,r)=>replies.push(r)};
+  async function attempt(role){
+    const controller=new AbortController();
+    actor.inspect=async jpeg=>{
+        assert.equal(jpeg,'pixels');
+        reads++;
+        if(role==='stop')controller.abort();
+        if(role==='error')throw Error('connection');
+        return role;
+      };
+    return decide({actor,runtime,signal:controller.signal,observation,note(){},bound:true,
+      step:input=>{posts.push(input);return {type:'observation',step:5,jpeg:'after'}}});
+  }
+  for(const role of ['content','search','none'])assert.equal(await attempt(role),null);
+  await assert.rejects(attempt('error'),/connection/);
+  assert.equal(reads,4);
+  assert.equal(replies.filter(r=>!r.posted).length,13);
+  assert.equal(JSON.stringify(replies).includes(args.text),false);
+  await assert.rejects(attempt('stop'),{name:'AbortError'});
+  assert.deepEqual(posts,[]);
+  assert.equal((await attempt('file')).step,5);
+  assert.deepEqual(posts,[{action:'TYPING',text:args.text}]);
+});
+
+test('a field-only inspection session cannot advertise any desktop action',()=>{
+  const {Realtime}=require('../FlagDive/solo/realtime.cjs');
+  const {toolsFor}=require('../benchmarks/verified.cjs');
+  const options={scope:'verified',taskPrompt:'Identify focus.',quiet:true,omni:true,hz:1,
+    screenshotPolicy:'inspect',transport(){},emit(){},onClose(){}};
+  assert.deepEqual(toolsFor('inspect').map(t=>t.name),['field']);
+  assert.throws(()=>new Realtime({...options,tools:toolsFor('bound')}),/invalid policy/);
+  assert.throws(()=>new Realtime({...options,screenshotPolicy:'slots',tools:toolsFor('inspect')}),/invalid policy/);
+});
+
+test('serial review drains the first call, hides task and payload and requires a fresh proposal',async()=>{
+  const {reviewedSession}=require('../benchmarks/verified.cjs');
+  const streams=[],notes=[];
+  let active=false;
+  function transport(){
+    assert.equal(active,false);
+    active=true;
+    const socket=new EventEmitter(),wire=[],ids=[],index=streams.push(wire)-1;
+    const fire=(type,data={})=>socket.emit('message',JSON.stringify({type,...data}),false);
+    let packets=0;
+    Object.assign(socket,{readyState:1,bufferedAmount:0,terminate(){},close(){active=false;socket.emit('close')},
+      send(raw){
+        const e=JSON.parse(raw);
+        wire.push(e);
+        if(e.type==='session.update'){
+          const granted={native_full_duplex:true,native_unit_ms:1000,tool_result_receipts:true,
+            supports_text_injection:true,sampling_parameters:['force_listen_count'],
+            input_image_format:{max_bytes:524288,types:['image/jpeg'],max_frames_per_unit:1,max_stack_frames:1,max_slice_nums:9}};
+          queueMicrotask(()=>fire('session.updated',{session:{...e.session,model,sglang:{...e.session.sglang,granted},
+            audio:{input:{format:{rate:16000}},output:{format:{rate:24000}}}}}));
+        }
+        if(e.item?.call_id)ids.push(e.item.call_id);
+        if(e.type==='sglang.input_image.append')queueMicrotask(()=>fire('sglang.input_image.accepted'));
+        if(e.type==='input_audio_buffer.append'){
+          const seq=packets++;
+          queueMicrotask(()=>{
+            fire('sglang.input_audio.accepted',{seq,accepted_end_ms:20*(seq+1)});
+            if((seq+1)%50)return;
+            const unit=Math.floor(seq/50),unit_id='unit_'+unit;
+            for(const call_id of ids.splice(0)){
+              const item={type:'function_call_output',call_id,status:'completed'};
+              fire('conversation.item.added',{item});fire('conversation.item.done',{item,sglang:{unit_id}});
+            }
+            if(!unit&&index!==2)fire('response.function_call_arguments.done',
+              {name:index?'field':'type',call_id:'call-'+index,
+               arguments:JSON.stringify(index?{role:'search for a query'}:{text:'private marker',field:'file',purpose:'file'})});
+            fire('sglang.unit.done',{unit_id,sglang:{media_time:{t_start_ms:unit*1000,duration_ms:1000}}});
+          });
+        }
+        if(e.type==='sglang.input_audio.end')queueMicrotask(()=>fire('sglang.input_audio.drained',
+          {consumed_ms:packets*20,accepted_end_ms:packets*20}));
+        if(e.type==='session.close')queueMicrotask(()=>fire('session.closed'));
+      }});
+    queueMicrotask(()=>fire('session.created',{session:{model}}));
+    return socket;
+  }
+  const actor=reviewedSession('private goal',t=>notes.push(t),new AbortController(),transport,4);
+  const image='/9j/AA==';
+  await actor.connect();
+  actor.record({action:'TYPING',text:'private marker'});
+  const first=await actor.snapshot(image);
+  actor.reply(first.id,{posted:false,status:'review_before_typing'});
+  assert.equal(await actor.inspect(image),'search');
+  assert.equal(await actor.snapshot(image),null);
+  assert.equal(await actor.snapshot(image),null);
+  await actor.finish(image);
+  assert.equal(active,false);
+  assert.equal(streams.length,3);
+  assert.equal(notes.filter(t=>t==='idle.review').length,1);
+  assert.equal(notes.filter(t=>t==='tool.applied').length,1);
+  assert.equal(notes.filter(t=>t==='inspect.tool.applied').length,1);
+  assert.doesNotMatch(JSON.stringify(streams[1]),/private goal|private marker/);
+  assert.doesNotMatch(JSON.stringify(streams[2]),/private marker/);
+  assert.match(JSON.stringify(streams[2]),/focus estimate: search/);
+});

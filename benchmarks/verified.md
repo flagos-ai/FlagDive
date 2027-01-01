@@ -234,3 +234,43 @@ observation and refuses every proposal. A sealed unit may drain receipts.
 The action column reports a decoded input category before Pi validation.
 An unrecognized proposal has no valid primitive. There is no desktop step,
 no tool execution and no score. Never count this as task completion.
+
+The [four paired screenshots](focus-proposals.csv) come from the isolated
+editor failures. Under slots, all four first proposals were clicks. Under
+focus, three were shortcuts and one lacked a mouse operation. These are
+selected development frames. No input was executed in these eight sessions.
+
+## Pre-write focus review
+
+`FD_OSWORLD_POLICY=bound` adds a separate check before a TYPING step. The
+actor declares the visible field and intended use. Pi refuses disagreement.
+A matching claim is insufficient. The first proposal is refused, its result
+drained and the session closed. The same MiniCPM-o 5.5 reads the current
+screenshot in a clean context, with a single field classification schema,
+no user task, no proposed payload and no desktop tool. A concurrent request
+to this deployment returned HTTP 503, so all sessions run serially.
+
+A new actor context receives the original goal, at most five input names
+or validated combinations, and the estimated role. A fresh proposal must
+match the estimate in the same observation. A timeout or connection error
+fails closed. The earlier text is never resubmitted by the controller.
+The extra proposal allowance covers the rejected review request. Review
+units add inference and wall time and do not post guest actions. The
+single-session comparison remains available through `focus`. Log session
+boundaries and count `inspect.*` calls separately from desktop proposals.
+
+The actor also gets at most two fixed review prompts per context on two
+consecutive idle units with all receipts applied. On an identical image,
+the third ineffective combination is refused, as with clicks. Plain keys
+and waits remain repeatable. Pixel equality can miss a loop when a clock
+changes. A screen can change while the actor reviews a screenshot. The
+role estimate cannot verify app identity or distinguish all dialog types.
+Keep this profile on disposable guests.
+
+To test field recognition alone, run
+`node benchmarks/slot-probe.cjs screen.jpg --field`. The [eight development
+observations](focus-read.csv) matched visual review in this small sample.
+One positive example is a workspace file picker, which need not be the
+correct picker for the user's goal. This measures broad visible roles,
+without an OS focus query. The same images informed label normalization.
+The read latency excludes closing and restoring the actor.

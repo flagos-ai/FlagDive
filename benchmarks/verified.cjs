@@ -9,6 +9,9 @@ const {WebSocket}=require('ws');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {tool,point,InputGuard}=require('./actions.cjs');
 const target={point:'x,y normalized from 0,0 (top left) to 1000,1000 (bottom right).'};
+const roles=['file','content','search','address','value'];
+const fieldLabels=['file for a file dialog','search for a query','content for a document',
+  'address for navigation','value for a form','none if unclear'];
 const mouse={click:'CLICK',double_click:'DOUBLE_CLICK',right_click:'RIGHT_CLICK',move:'MOVE_TO',drag_to:'DRAG_TO'};
 const declarations=[
   tool('click','Single left click.',target),
@@ -24,12 +27,20 @@ const declarations=[
   tool('fail','Stop if the task is impossible.')
 ];
 function toolsFor(policy){
-  if(policy!=='focus')return declarations;
+  if(policy==='inspect')return [tool('field','Classify what would receive typing now.',{
+    role:fieldLabels.join(', ')+'.'
+  })];
+  if(!['focus','bound'].includes(policy))return declarations;
   const key=tool('key','Use a standard shortcut in the active application or press one key.',
     {key:'Linux shortcut or key, e.g. ctrl+f, ctrl+shift+p, enter, tab or esc.'});
   const pointer=tool('pointer','Use a mouse when no reliable shortcut is available.',
     {kind:'click, double_click, right_click, move or drag_to.',...target});
-  return [key,...declarations.filter(t=>['type','wait','finish','fail','scroll'].includes(t.name)),pointer];
+  const type=policy==='bound'?tool('type','Only type when the visible field matches the intended use.',{
+    field:'Current focus: file, content, search, address or value.',
+    purpose:'Intended destination: file, content, search, address or value.',
+    text:'Literal printable ASCII, max 256 characters.'
+  }):declarations.find(t=>t.name==='type');
+  return [key,type,...declarations.filter(t=>['wait','finish','fail','scroll'].includes(t.name)),pointer];
 }
 function command(name,args){
   if(name==='pointer'){
@@ -46,7 +57,13 @@ function command(name,args){
       !(keys.includes('alt')&&(keys.includes('ctrl')||keys.includes('f2'))))
       return keys.length===1?{action:'PRESS',key:keys[0]}:{action:'HOTKEY',keys};
   }
-  if(name==='type'&&/^[ -~]{1,256}$/.test(args.text))return {action:'TYPING',text:args.text};
+  if(name==='type'&&typeof args.text==='string'&&/^[ -~]{1,256}$/.test(args.text)){
+    // Pi requires both attributes in the bound profile. Strip them before
+    // passing plain keyboard input to the guest. Agreement is not proof.
+    if(('field' in args||'purpose' in args)&&(!roles.includes(args.field)||
+      args.field!==args.purpose))throw Error('field_mismatch_refocus');
+    return {action:'TYPING',text:args.text};
+  }
   if(name==='scroll'&&/^[+-]?(?:[1-9]|1[012])$/.test(args.dy))return {action:'SCROLL',dy:Number(args.dy)};
   if(['finish','fail','wait'].includes(name))return {action:name==='finish'?'DONE':name.toUpperCase()};
   throw Error('invalid input');
@@ -78,7 +95,7 @@ class WriteFence {
 }
 
 function session(instruction,note,cancel,transport,screenshotSlices,screenshotPolicy){
-  let next=Promise.withResolvers(),candidate,summary;
+  let next=Promise.withResolvers(),candidate,summary,idle=0,reminders=0;
   const closed=Promise.withResolvers();
   const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:toolsFor(screenshotPolicy),transport,
     hz:1,quiet:true,omni:true,screenshotSlices,screenshotPolicy,
@@ -91,6 +108,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       else candidate={id,name,args};
     },
     onClose(stats){
+      cancel.signal.removeEventListener('abort',onAbort);
       summary=stats;
       note('closed',stats);
       if(stats.errors)cancel.abort(Error('model connection ended'));
@@ -98,7 +116,8 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       closed.resolve(stats);
     }
   });
-  cancel.signal.addEventListener('abort',()=>voice.close('cancelled'),{once:true});
+  function onAbort(){voice.close('cancelled')}
+  cancel.signal.addEventListener('abort',onAbort,{once:true});
   async function snapshot(jpeg){
     cancel.signal.throwIfAborted();
     next=Promise.withResolvers();
@@ -106,14 +125,26 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     voice.screenshot(jpeg);
     await next.promise;
     cancel.signal.throwIfAborted();
+    if(screenshotPolicy==='bound'&&!voice.inputSeal){
+      idle=candidate?0:idle+1;
+      if(idle===2&&reminders<2&&voice.canRemind&&voice.state==='ready'&&
+          [...voice.calls.values()].every(status=>status==='applied')){
+        voice.post({type:'conversation.item.create',item:{type:'message',role:'system',
+          content:[{type:'input_text',text:'Review the latest screen and the original goal. Choose a fresh action, wait if needed, or finish if verified. Do not repeat a completed change.'}]}});
+        note('idle.review',{count:++reminders,unit:voice.units});
+      }
+    }
     return candidate;
   }
   return {
-    async connect(){
+    async connect(context){
+      cancel.signal.throwIfAborted();
       voice.connect();
       await next.promise;
       cancel.signal.throwIfAborted();
       if(!voice.receipts)throw Error('explicit tool receipts required');
+      if(context&&screenshotPolicy==='bound')voice.post({type:'conversation.item.create',
+        item:{type:'message',role:'system',content:[{type:'input_text',text:context}]}});
     },
     snapshot,
     reply:(id,facts)=>voice.respond(id,facts),
@@ -128,8 +159,68 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
   };
 }
 
-async function decide({actor,runtime,signal,observation,step,note,guard,writes}){
-  for(let attempt=1;attempt<=3;attempt++){
+// The same model sees only the pixels in a fresh context. The output is
+// a closed-set observation with no desktop permissions or access to the
+// original instruction, proposed input, execution history or judge.
+async function inspectField(jpeg,transport,slices,signal,note=()=>{}){
+  signal.throwIfAborted();
+  const cancel=new AbortController();
+  const stop=()=>cancel.abort(Error('field inspection cancelled'));
+  signal.addEventListener('abort',stop,{once:true});
+  const timer=setTimeout(stop,3500);
+  let calls=0;
+  try{
+    const reader=session('Which field currently has keyboard focus? Report its role, no other information.',
+      (type,data)=>{
+        if(type==='tool_call')calls++;
+        note('inspect.'+type,data);
+      },cancel,transport,slices,'inspect');
+    await reader.connect();
+    const p=await reader.snapshot(jpeg);
+    if(p)reader.reply(p.id,{posted:false,status:'observation_only'});
+    const stats=await reader.finish(jpeg);
+    signal.throwIfAborted();
+    if(stats.errors||calls!==1||p?.name!=='field'||Object.keys(p.args).length!==1)return 'none';
+    const label=p.args.role;
+    if(roles.includes(label))return label;
+    return fieldLabels.includes(label)?label.split(' ')[0]:'none';
+  }finally{
+    clearTimeout(timer);
+    signal.removeEventListener('abort',stop);
+    stop();
+  }
+}
+
+function reviewedSession(instruction,note,cancel,transport,slices){
+  const open=()=>session(instruction,note,cancel,transport,slices,'bound');
+  let current=open();
+  const recent=[];
+  return {
+    connect:()=>current.connect(),
+    snapshot:jpeg=>current.snapshot(jpeg),
+    reply:(id,result)=>current.reply(id,result),
+    finish:jpeg=>current.finish(jpeg),
+    record(input){
+      // Retain only trusted action names and validated shortcut identifiers.
+      recent.push(input.keys?.join('+')??input.action);
+      if(recent.length>5)recent.shift();
+    },
+    async inspect(jpeg){
+      const stats=await current.finish(jpeg);
+      if(stats.errors)throw Error('failed to close before review');
+      const role=await inspectField(jpeg,transport,slices,cancel.signal,note);
+      current=open();
+      await current.connect('Recent inputs: '+(recent.join(', ')||'none')+
+        '. Last typing request was NOT sent. Current focus estimate: '+role+
+        '. Inspect the screen and decide again. Change focus if it does not match the intended destination.');
+      return role;
+    }
+  };
+}
+
+async function decide({actor,runtime,signal,observation,step,note,guard,writes,bound=false}){
+  let focus;
+  for(let attempt=1;attempt<=(focus?4:3);attempt++){
     const proposal=await actor.snapshot(observation.jpeg);
     if(!proposal){note('no_call',{step:observation.step,attempt});continue}
     let posted=false,next;
@@ -137,20 +228,25 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes})
       const facts=await runtime.dispatch({...proposal,signal,model,execute:async args=>{
         const input=command(proposal.name,args);
         writes?.check(input);
-        // Only pointer clicks use the no-effect budget. Waiting can be
-        // necessary, and scrolling or typing can have invisible effects.
-        const click=input.action.endsWith('CLICK');
+        if(bound&&input.action==='TYPING'){
+          if(!focus)throw Error('review_before_typing');
+          if(!roles.includes(focus)||focus!==args.purpose)throw Error('field_mismatch_refocus');
+        }
+        // Reopening the same menu against identical pixels can otherwise
+        // exhaust the episode. Keep plain keys, waits and scrolls repeatable.
+        const guarded=input.action.endsWith('CLICK')||(bound&&input.action==='HOTKEY');
         const before={stamp:observation.jpeg};
-        if(click)guard?.check(input,before);
+        if(guarded)guard?.check(input,before);
         signal.throwIfAborted();
         posted=true;
         next=await step(input);
+        actor.record?.(input);
         const seen=next.type==='observation';
         const changed=seen&&next.jpeg!==before.stamp;
         writes?.record(input,changed);
         // Invalidate the previous scene on every visible transition, even
         // one caused by another kind of input.
-        if(guard&&(click||changed))guard.record(input,before,seen?{stamp:next.jpeg}:null);
+        if(guard&&(guarded||changed))guard.record(input,before,seen?{stamp:next.jpeg}:null);
         return {action:proposal.name==='pointer'?args.kind:proposal.name,posted:true,status:seen?
           (changed?'screen_changed':'screen_unchanged'):'stepped'};
       }});
@@ -158,7 +254,16 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes})
       return next;
     }catch(err){
       if(posted||signal.aborted)throw err; // unknown side effects must never be replayed
-      const status=['repeated_without_change','duplicate_input_check_focus'].includes(err.message)?err.message:'invalid_input';
+      if(err.message==='review_before_typing'){
+        if(!actor.reply(proposal.id,{posted:false,status:'review_before_typing'}))throw Error('review receipt missing');
+        const start=performance.now();
+        note('focus.defer',{step:observation.step,attempt});
+        focus=await actor.inspect(observation.jpeg);
+        signal.throwIfAborted();
+        note('focus.read',{step:observation.step,role:focus,ms_read:Math.round(performance.now()-start)});
+        continue;
+      }
+      const status=['repeated_without_change','duplicate_input_check_focus','field_mismatch_refocus'].includes(err.message)?err.message:'invalid_input';
       note('refused',{step:observation.step,status,attempt});
       actor.reply(proposal.id,{posted:false,status});
     }
@@ -170,7 +275,7 @@ async function main(){
   const [key,dir,slices,...rest]=process.argv.slice(2),guest=process.env.FD_GUEST;
   const screenshotSlices=Number(slices??'1');
   const screenshotPolicy=process.env.FD_OSWORLD_POLICY??'baseline';
-  if(!['baseline','slots','focus'].includes(screenshotPolicy))throw Error('Invalid screenshot policy');
+  if(!['baseline','slots','focus','bound'].includes(screenshotPolicy))throw Error('Invalid screenshot policy');
   const ram=process.env.FD_OSWORLD_RAM??'2560M';
   if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
   const operatorHash=require('node:crypto').createHash('sha256')
@@ -218,13 +323,16 @@ async function main(){
     if(obs.type!=='observation'||obs.step!==0)throw Error('invalid initial state');
     note('desktop',{audit:process.env.FD_OSWORLD_AUDIT==='1'});
     audit(obs);
-    actor=session(obs.instruction,note,cancel,()=>new WebSocket(
+    const transport=()=>new WebSocket(
       'ws://127.0.0.1:51284/v1/realtime?model='+model,
-      {perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152}),screenshotSlices,screenshotPolicy);
+      {perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152});
+    actor=screenshotPolicy==='bound'?reviewedSession(obs.instruction,note,cancel,transport,screenshotSlices):
+      session(obs.instruction,note,cancel,transport,screenshotSlices,screenshotPolicy);
     await actor.connect();
     const guard=new InputGuard(),writes=new WriteFence();
     while(true){
-      const next=await decide({actor,runtime,signal,observation:obs,note,guard,writes,step:async input=>{
+      const next=await decide({actor,runtime,signal,observation:obs,note,guard,writes,bound:screenshotPolicy==='bound',
+        step:async input=>{
         note('post',{step:steps,action:input.action,x:input.x,y:input.y,
           shortcut:process.env.FD_OSWORLD_AUDIT==='1'?input.keys?.join('+'):undefined});
         child.stdin.write(JSON.stringify({step:steps,input})+'\n');
@@ -258,4 +366,4 @@ async function main(){
   }
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={command,declarations,session,decide,WriteFence,toolsFor};
+module.exports={command,declarations,session,decide,WriteFence,toolsFor,inspectField,reviewedSession};
