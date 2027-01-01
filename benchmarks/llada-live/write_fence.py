@@ -25,3 +25,12 @@ def command(op, edges, stage, invoke, emit, read=None, now=clock):
     invoke()
     edges[stage + '_return'] = now()
     return True
+
+
+def await_match(read, expected, wait=time.sleep):
+    """Bounded read-only checks. A timeout must never resend a key."""
+    for _ in range(30):
+        if read() == expected:
+            return
+        wait(.01)
+    raise RuntimeError('Missing editor readiness signal')

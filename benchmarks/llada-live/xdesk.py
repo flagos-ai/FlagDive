@@ -55,6 +55,7 @@ def camera(folder, stop):
 def run(folder, rows, procs, stop):
     if os.environ.get('AB_ISOLATED') != 'yes' or not os.environ['DISPLAY'].startswith(':'):
         raise RuntimeError('Disposable X server required')
+    ready = os.environ.get('LIVE_READY') == 'yes'
     doc = folder/'Note.txt'
     doc.touch(exist_ok=False)
     page = folder/'Directory.html'
@@ -119,18 +120,36 @@ def run(folder, rows, procs, stop):
                     try:
                         clip.stdin.write(text.encode())
                         clip.stdin.close()
-                        time.sleep(.04)
+                        if ready:
+                            if op.get('guard') is not True:
+                                raise RuntimeError('Guarded editor required')
+                            from write_fence import await_match
+                            # Only the synthetic clipboard of this fresh X server.
+                            def selection():
+                                return sp.run(['xclip','-selection','clipboard','-out'],
+                                    stdout=sp.PIPE,stderr=sp.DEVNULL,timeout=.3).stdout
+                            await_match(selection, text.encode())
+                            title = x('getwindowname',windows['editor'])
+                            if '*' in title:
+                                raise RuntimeError('Dirty editor')
+                        else:
+                            time.sleep(.04)
                         if front()!='editor':
                             raise RuntimeError('Lost foreground')
                         from write_fence import command, clock
                         pasted = command(op, edges, 'paste',
                             lambda: x('key','--clearmodifiers','ctrl+a','ctrl+v'), emit)
                         if pasted:
-                            time.sleep(.15)
+                            if ready:
+                                await_match(lambda: '*' in x('getwindowname',windows['editor']), True)
+                                edges['modified'] = clock()
+                            else:
+                                time.sleep(.15)
                     finally:
                         if clip.poll() is None:
                             clip.terminate()
-                time.sleep(.07)
+                if not ready:
+                    time.sleep(.07)
                 if front()!='editor':
                     raise RuntimeError('Lost foreground')
                 if not pasted:
@@ -148,9 +167,13 @@ def run(folder, rows, procs, stop):
                         raise RuntimeError('Unverified save')
                     result='saved'
                     edges['disk_seen']=clock()
+                    if ready:
+                        await_match(lambda: x('getwindowname',windows['editor']), title)
+                        edges['clean'] = clock()
         elif op['name'] not in ('observe','finish'):
             raise ValueError('Unknown operation')
-        time.sleep(.08)
+        if not ready or op['name']=='switch_app':
+            time.sleep(.08)
         current=front()
         if result in ('visible','saved'):
             capture().save(folder/('effect-'+str(op['seq'])+'.png'))

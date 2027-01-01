@@ -22,5 +22,17 @@ class WorkerTest(unittest.TestCase):
             self.assertFalse(self.check({**grant, **change}))
 
 
+class ReadinessTest(unittest.TestCase):
+    def test_observe_only_until_ready(self):
+        from write_fence import await_match
+        values = iter(['absent','pending','ready'])
+        waits = []
+        await_match(lambda: next(values), 'ready', waits.append)
+        self.assertEqual(waits, [.01, .01])
+        with self.assertRaisesRegex(RuntimeError, 'readiness'):
+            await_match(lambda: False, True, waits.append)
+        self.assertEqual(len(waits), 32)
+
+
 if __name__ == '__main__':
     unittest.main()

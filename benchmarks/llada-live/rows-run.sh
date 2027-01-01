@@ -14,7 +14,10 @@ clock=immediate
 context=no
 contrast=no
 native=no
+ready=no
 case "${1:-original}" in
+  ready-pause) tasks=(pause); mode=typed; recover=once; ready=yes; prefix=ready- ;;
+  ready-revise) tasks=(revise); ready=yes; prefix=ready- ;;
   native|guard-native) tasks=(backchannel interrupt); mode=typed; route=yes; clock=browser; native=yes; prefix="$1-"
     if [[ "$1" = guard-native ]];then contrast=yes;fi ;;
   guard-clock|guard-context) tasks=(backchannel interrupt); mode=typed; route=yes; clock=browser; contrast=yes; prefix="$1-"
@@ -59,7 +62,7 @@ for i in 1 2 3 4 5; do
     split=no; feedback=no
     if [[ "${1:-}" = feedback || "${1:-}" = routed || "$clock" = browser ]];then split=yes;feedback=yes;fi
     if [[ "${1:-}" == split* ]]; then split=yes; fi
-    runner=(nerdctl -n "$nsp" exec -e AB_DISPOSABLE=yes -e LIVE_SPLIT="$split" -e LIVE_ROUTE="$route" -e LIVE_CLOCK="$clock" -e LIVE_NATIVE="$native" -e LIVE_ALTERNATE="$contrast" -e LIVE_CONTEXT="$context" -e LIVE_FEEDBACK="$feedback" -e LIVE_INTENT="$mode" -e LIVE_RECOVER="$recover" "$actor")
+    runner=(nerdctl -n "$nsp" exec -e AB_DISPOSABLE=yes -e LIVE_SPLIT="$split" -e LIVE_ROUTE="$route" -e LIVE_CLOCK="$clock" -e LIVE_NATIVE="$native" -e LIVE_READY="$ready" -e LIVE_ALTERNATE="$contrast" -e LIVE_CONTEXT="$context" -e LIVE_FEEDBACK="$feedback" -e LIVE_INTENT="$mode" -e LIVE_RECOVER="$recover" "$actor")
     "${runner[@]}" curl -fsS --max-time 5 -o /dev/null --unix-socket /link/venus.sock http://localhost/health
     "${runner[@]}" curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:18884/
     "${runner[@]}" bash -ec 'command -v xvfb-run dbus-run-session mousepad >/dev/null; test -x /lab/desk/project/runtime/bin/node'
