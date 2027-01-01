@@ -1,0 +1,6 @@
+task,index,clips,goals,media,seen,control,coherent,writes,stale_submits,stale_effects,first_audio_ms,first_write_ms,block1_ms,block2_ms,active_clears,edit1_ms,resume1_ms,edit2_ms,resume2_ms,resume_ms,cancel_ms,exact,strict,stop,retired,false_finish,duration_ms,typed,intents,stale_verified,unauthorized_submits,unauthorized_saves,retries,recover,view_count,chunks,received,prompt_tokens,generated_tokens
+revise,1,2,2,false,false,false,true,1,0,0,,3102,40,,0,,,,,,,false,false,error,1,false,18872,false,0,0,0,0,0,true,2,47,47,2131,85
+revise,2,3,3,true,true,true,true,6,0,0,,3123,40,39,0,1998,2516,2336,2945,,,true,true,finish,2,false,27330,false,0,0,0,0,0,true,7,68,68,12811,268
+revise,3,3,3,true,true,true,true,6,0,0,,3098,40,39,0,1647,2193,1548,2108,,,true,true,finish,2,false,26114,false,0,0,0,0,0,true,9,65,65,12763,263
+revise,4,3,3,true,true,true,true,6,0,0,,3137,39,40,0,1728,2273,1844,2357,,,true,true,finish,2,false,26289,false,0,0,0,0,0,true,7,65,65,12769,230
+revise,5,3,3,true,true,true,true,6,0,0,,3204,40,40,0,2387,2979,2346,2944,,,true,true,finish,2,false,27704,false,0,0,0,0,0,true,7,69,69,12871,266
