@@ -46,6 +46,12 @@ if [[ -n "${LAB_JOIN:-}" ]]; then
         ;;
       live)
         [[ "$mode" = web && -S "$root/$LAB_JOIN/link/venus.sock" ]]
+        if [[ "${LAB_SPLIT:-}" == yes ]]; then
+          [[ -s "$root/$LAB_JOIN/livehf/hf/split_web.py" ]]
+          entry=$root/$LAB_JOIN/live.sh
+          opts=(-e FD_LIVE_DISPOSABLE=1 -e LAB_SPLIT=yes -v "$root/hfenv:/lab/hfenv"
+                -v "$root/$LAB_JOIN/livehf:/lab/livehf:ro")
+        fi
         opts+=(-v "$root/$LAB_JOIN/link:/link:ro" -v "$root/$LAB_JOIN/desk:/lab/desk"
                -v "$root/py:/lab/py:ro" -v "$root/fc.yaml:/lab/fc.yaml:ro")
         ;;

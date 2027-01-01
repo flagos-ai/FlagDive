@@ -32,6 +32,9 @@ case "$1" in
     /lab/hfenv/py/bin/python -c 'import torch; assert torch.cuda.device_count() == 1; print(torch.cuda.get_device_name(0))'
     if [[ "$1" == web ]]; then
       export PYTHONPATH=/lab/hfenv/tts
+      if [[ "${LAB_SPLIT:-}" == yes ]]; then
+        exec /lab/hfenv/py/bin/python -Bu hf/split_web.py
+      fi
       exec /lab/hfenv/py/bin/python -Bu hf/serve_web.py --model-root /weights
     fi
     exec /lab/hfenv/py/bin/python -Bu hf/hf_duplex.py --model /weights/thinker --port 18777 --prompt-preset gui

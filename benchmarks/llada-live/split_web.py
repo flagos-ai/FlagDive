@@ -1,0 +1,128 @@
+"""Experimental wrapper for the pinned Live Web server. No executor here."""
+import asyncio
+from contextlib import ExitStack
+import hashlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+PROFILE = 'flagdive-split/1'
+GUI_HASH = '72a9bd878b850285e9b851066d33cb8b2ffe4d08bff6971f151ba85851cda5ee'
+CONTROL = """你是一个实时全双工语音助手，正在通过语音协助用户控制桌面任务。
+你只负责把刚刚听到的插话分类并委派给后台。助手正在播报，原任务已临时冻结。无论用户说什么，都要听完后委派一个控制词。
+仅表示认同、在听或催促对方接着说用“附和”。要求停止说话但继续做事用“静音继续”。
+暂缓工作用“暂停”。终止工作用“取消”。要求变更内容用“修改”。意图不清用“待确认”。
+直接输出 <delegation>控制词</delegation>，不加开场白、口头确认或其他说明。"""
+
+
+def project(event):
+    # Only complete structured requests. No raw speech, text or tool execution.
+    return dict(state=event['state'], delegations=[x['content'] for x in event['delegations']],
+                protocol_errors=event.get('protocol_errors', []))
+
+
+class Split(ExitStack):
+    """Shared weights, independent ordered KV state, same inference worker."""
+    def __init__(self, model, tokenizer, options, gui):
+        super().__init__()
+        self.start = lambda prompt: self.enter_context(model.new_duplex_session(
+            tokenizer, system_prompt=prompt, **options))
+        try:
+            self.voice = self.start(None)
+            self.goal = self.start(gui)
+            self.control = None
+            self.control_started = False
+            self.prompt = self.voice.prompt
+            self.boundary = None
+            self.seq = 0
+            self.events = {}
+        except BaseException:
+            self.close()
+            raise
+
+    def mark(self, seq, offset):
+        if self.boundary or type(seq) is not int or seq < self.seq or type(offset) is not int or not 0 <= offset < 6400:
+            raise ValueError('Unexpected audio boundary')
+        self.boundary = (seq, offset)
+
+    def step(self, audio, *, prefix=''):
+        seq = self.seq
+        self.seq += 1
+        voice = self.voice.step(audio, prefix=prefix)
+        a, b = audio.copy(), None
+        if self.boundary and seq >= self.boundary[0]:
+            offset = self.boundary[1] if seq == self.boundary[0] else 0
+            b = audio.copy()
+            b[:offset] = 0
+            a[offset:] = 0
+            if not self.control_started:
+                self.control = self.start(CONTROL)
+                self.control_started = True
+        parts = {}
+        for name, buf in [('goal', a), ('control', b)]:
+            lane = getattr(self, name)
+            if lane is None or buf is None:
+                continue
+            event = project(lane.step(buf))
+            parts[name] = event
+            if event['delegations'] or event['protocol_errors']:
+                setattr(self, name, None)
+        self.events[seq] = parts
+        return voice
+
+
+class BoundarySocket:
+    def __init__(self, owner, sock):
+        self.owner = owner
+        self.sock = sock
+
+    def __getattr__(self, name):
+        return getattr(self.sock, name)
+
+    async def __aiter__(self):
+        async for data in self.sock:
+            if isinstance(data, str):
+                msg = json.loads(data)
+                if msg.get('type') == 'boundary':
+                    if self.owner.split is None or msg.get('seq') != self.owner.accepted:
+                        raise ValueError('Unbound turn')
+                    self.owner.split.mark(msg['seq'], msg['offset'])
+                    continue
+            yield data
+
+
+def install(web, gui):
+    class Conversation(web.Conversation):
+        def __init__(self, ws, *args):
+            self.split = None
+            self.accepted = 0
+            super().__init__(BoundarySocket(self, ws), *args)
+
+        async def run(self, model, options):
+            def create(tokenizer, *, system_prompt, **kwargs):
+                if system_prompt != PROFILE:
+                    return model.new_duplex_session(tokenizer, system_prompt=system_prompt, **kwargs)
+                self.split = Split(model, tokenizer, kwargs, gui)
+                return self.split
+            await super().run(SimpleNamespace(new_duplex_session=create), options)
+
+        async def send(self, kind, **fields):
+            if kind == 'accepted':
+                self.accepted += 1
+            if kind == 'chunk' and self.split:
+                fields['lanes'] = self.split.events.pop(fields['seq'])
+            await super().send(kind, **fields)
+    web.Conversation = Conversation
+
+
+if __name__ == '__main__':
+    base = Path(__file__).resolve().parent
+    if hashlib.sha256((base/'serve_web.py').read_bytes()).hexdigest() != 'f9643a06d0ef29197cb883b4c13839ab64539361b1af1e4b95e34cfc84be52aa':
+        raise RuntimeError('Live Web source drift')
+    import serve_web as web
+    root = Path('/weights')
+    gui = json.loads((root/'thinker'/'config.json').read_text())['duplex']['additional_system_prompts']['gui']
+    if hashlib.sha256(gui.encode()).hexdigest() != GUI_HASH:
+        raise RuntimeError('GUI preset drift')
+    install(web, gui)
+    asyncio.run(web.main(SimpleNamespace(model_root=root, port=18884, sample=None, mode='ar', sampling='greedy')))

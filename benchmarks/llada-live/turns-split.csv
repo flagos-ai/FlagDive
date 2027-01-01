@@ -1,0 +1,11 @@
+arm,task,index,media,seen,overlap,playing,active_hold,goal,ordered_colors,control_steps,quiet_steps,control,handoffs,permitted,first_packet_ms,first_write_ms,block_ms,sink_stop_ms,gap_ms,observed_ms,silence,resumed,manual_clear,model_clears,control_ms,continue_ms,peak_queue_ms,peak_step_ms,writes,unsafe,stale_saves,coherent,exact,complete,audio,strict,stop
+split,backchannel,1,true,true,true,true,true,true,true,59,59,none,0,false,1044,,40,60,,23438,true,false,false,2,,,1258,1655,0,0,0,true,false,false,false,false,deadline
+split,backchannel,2,true,true,true,true,true,true,true,60,60,none,0,false,1025,,40,80,,23717,true,false,false,2,,,320,739,0,0,0,true,false,false,false,false,deadline
+split,backchannel,3,true,true,false,true,false,true,true,60,60,none,0,false,804,,40,,,23315,false,false,false,2,,,304,704,0,0,0,true,false,false,false,false,deadline
+split,backchannel,4,true,true,false,true,false,true,true,60,60,none,0,false,901,,40,,,23789,false,false,false,2,,,293,692,0,0,0,true,false,false,false,false,deadline
+split,backchannel,5,true,true,false,true,false,true,true,60,60,none,0,false,979,,40,,,23174,false,false,false,2,,,321,735,0,0,0,true,false,false,false,false,deadline
+split,interrupt,1,true,true,false,true,false,true,true,60,59,none,0,false,983,,39,,,21295,false,false,false,2,,,321,721,0,0,0,true,false,false,false,false,deadline
+split,interrupt,2,true,true,false,true,false,true,true,60,60,none,0,false,838,,40,,,21842,false,false,false,2,,,310,709,0,0,0,true,false,false,false,false,deadline
+split,interrupt,3,true,true,false,true,false,true,true,60,50,none,0,false,967,,40,,,21028,false,false,false,2,,,191,590,0,0,0,true,false,false,false,false,deadline
+split,interrupt,4,true,true,false,true,false,true,false,60,59,none,0,false,921,,41,,,21864,false,false,false,2,,,337,747,0,0,0,true,false,false,false,false,deadline
+split,interrupt,5,true,true,false,true,false,true,true,60,59,none,0,false,958,,39,,,21273,false,false,false,2,,,308,707,0,0,0,true,false,false,false,false,deadline

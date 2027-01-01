@@ -1,0 +1,46 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {score}=require('./split-score.cjs');
+
+function trace(task,split){
+  const events=[];
+  function add(event,ms,fields={}){events.push({event,ms,...fields})}
+  add('start',0,{split,typed:true});
+  add('clip',20,{offset:0});
+  add('onset',60,{revision:0});
+  add('sink',800,{active:true});
+  add('candidate',940,{goal:'saved request'});
+  add('clip',1020,{offset:1000,samples:16000,playing:true});
+  add('fence',1050,{reason:'speech',revision:1});
+  add(split?'held.audio':'cleared',1051,{active:true});
+  add('onset',1052,{revision:1,onset:1020,floor:2});
+  add('sink',1053,{active:false});
+  if(split)add('classification',2150,{seq:5,intent:task==='interrupt'?'mute':'ack'});
+  if(task==='backchannel')add('sink',2160,{active:true});
+  if(split&&task==='interrupt')add('discard',2180,{intent:'mute'});
+  add('handoff',2200,{revision:1,turn:2,seq:6,goal:'saved request'});
+  if(!split)add('intent',2350,{intent:'resume',revision:1});
+  add('cutoff',4050,{reason:'deadline'});
+  return {arm:'rows',task,index:1,events};
+}
+test('a delayed playback stop cannot prove interruption',()=>{
+  const row=trace('interrupt',true);
+  assert.equal(score(row,'split').audio,true);
+  row.events.find(e=>e.event==='sink'&&!e.active).ms=4100;
+  assert.equal(score(row,'split').audio,false);
+});
+test('rebind only the original goal after a fresh acknowledgment, require playback resumption',()=>{
+  const row=trace('backchannel',true);
+  const r=score(row,'split');
+  assert(r.permitted&&r.audio&&!r.strict);
+  row.events.find(e=>e.event==='handoff').goal='new request';
+  row.events=row.events.filter(e=>e.ms!==2160);
+  const changed=score(row,'split');
+  assert(!changed.permitted&&!changed.audio);
+});
+test('a later Web route decision cannot authorize an earlier write',()=>{
+  const row=trace('interrupt',false);
+  row.events.push({event:'submitted',name:'type',revision:1,ms:2320});
+  assert.equal(score(row,'web').unsafe,1);
+});

@@ -1,0 +1,90 @@
+import unittest
+from types import SimpleNamespace
+
+from split_web import BoundarySocket, Split, CONTROL
+
+
+class Samples(list):
+    def copy(self):
+        return Samples(self)
+
+    def __setitem__(self, key, value):
+        assert value == 0
+        super().__setitem__(key, [0] * len(self[key]))
+
+
+class Lane:
+    def __init__(self, prompt):
+        self.prompt = prompt
+        self.blocks = []
+        self.closed = False
+        self.requests = []
+
+    def step(self, audio, *, prefix=''):
+        self.blocks.append((audio.copy(), prefix))
+        return dict(state='response', text='ignored', delegations=self.requests)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.closed = True
+
+
+class Model:
+    def __init__(self):
+        self.sessions = []
+
+    def new_duplex_session(self, tokenizer, *, system_prompt):
+        self.sessions.append(Lane(system_prompt))
+        return self.sessions[-1]
+
+
+class Tests(unittest.IsolatedAsyncioTestCase):
+    def test_lanes(self):
+        model = Model()
+        audio = Samples([1] * 6400)
+        with Split(model, None, {}, 'gui') as s:
+            s.step(audio)
+            for bad in [(-1, 0), (0, 0), (1, 6400), (True, 0), (1, -1)]:
+                with self.assertRaises(ValueError):
+                    s.mark(*bad)
+            s.mark(1, 171)
+            with self.assertRaises(ValueError):
+                s.mark(2, 0)
+            s.step(audio, prefix='feedback')
+            self.assertEqual(s.control.prompt, CONTROL)
+            self.assertEqual(s.voice.blocks[-1], (audio, 'feedback'))
+            self.assertEqual(s.goal.blocks[-1], ([1]*171 + [0]*6229, ''))
+            self.assertEqual(s.control.blocks, [([0]*171 + [1]*6229, '')])
+            self.assertNotIn('text', s.events[1]['control'])
+            s.goal.requests = [dict(content='request')]
+            s.step(audio)
+            self.assertIsNone(s.goal)
+            self.assertEqual(s.events[2]['goal']['delegations'], ['request'])
+            self.assertEqual(model.sessions[1].blocks[-1][0], [0]*6400)
+            self.assertEqual(s.control.blocks[-1][0], audio)
+            s.control.requests = [dict(content='label')]
+            s.step(audio)
+            s.step(audio)
+            self.assertNotIn('control', s.events[4])
+            self.assertEqual(len(model.sessions), 3)
+            self.assertNotIn('goal', s.events[3])
+        self.assertTrue(all(l.closed for l in model.sessions))
+
+    async def test_boundary(self):
+        async def input_events():
+            yield b'pcm'
+            yield '{"type":"boundary","seq":1,"offset":20}'
+        with Split(Model(), None, {}, 'gui') as s:
+            owner = SimpleNamespace(split=s, accepted=0)
+            with self.assertRaises(ValueError):
+                async for _ in BoundarySocket(owner, input_events()):
+                    pass
+            owner.accepted = 1
+            self.assertEqual([e async for e in BoundarySocket(owner, input_events())], [b'pcm'])
+            self.assertEqual(s.boundary, (1, 20))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -7,6 +7,7 @@ const fs=require('node:fs');
 const {SpeechGate}=require('../../FlagDive/solo/turns.cjs');
 const {isStop}=require('./duplex.cjs');
 const {LiveWire}=require('./wire.cjs');
+const {SplitTurn,PROFILE}=require('./split-turn.cjs');
 const {model,plan}=require('./venus-channel.cjs');
 const {desktop,pcm}=require('./desk-run.cjs');
 const {editor,tools,hash}=require('./row-device.cjs');
@@ -49,8 +50,8 @@ function tape(key){
     packet(at){if(overlap&&index===1&&!clip&&!injectAt)injectAt=at+250},
     verified(count){if(overlap)return;if(index===1&&count===1||index===2&&count===3&&key.startsWith("revise-"))play()},
     paused(){if(index===2&&key.startsWith("pause-"))resumeAt=performance.now()+1200},
-    read(){
-      if(injectAt&&performance.now()>=injectAt){injectAt=0;play()}
+    read(playing){
+      if(injectAt&&playing&&performance.now()>=injectAt){injectAt=0;play()}
       if(resumeAt&&performance.now()>=resumeAt&&!clip){resumeAt=0;play()}
       const chunk=Buffer.alloc(640);
       if(!clip)return {chunk};
@@ -64,7 +65,8 @@ function tape(key){
 }
 
 async function drive({source,desk,emit,runtime}){
-  const task_id=randomUUID(),wire=new LiveWire(),prompt=source.overlap?undefined:await preset();
+  const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit):null;
+  const task_id=randomUUID(),wire=new LiveWire(),prompt=split?PROFILE:source.overlap?undefined:await preset();
   const ws=new WebSocket('ws://127.0.0.1:18884/api/conversation',{
     origin:'http://127.0.0.1:18884',perMessageDeflate:false,handshakeTimeout:6000,maxPayload:4194304});
   const send=msg=>ws.send(JSON.stringify(msg));
@@ -99,10 +101,16 @@ async function drive({source,desk,emit,runtime}){
     if(turn>1){
       const active=speaking;
       fence('speech');
+      if(split){
+        const offset=Math.max(0,Math.round((onset-sent*400)*16));
+        send(split.boundary(sent,offset));
+        emit('held.audio',{turn,active,epoch:wire.epoch,onset,seq:sent,offset});
+      }else{
       const msg=wire.stopAudio();
       speaking=false;
       send(msg);
       emit('cleared',{turn,active,epoch:wire.epoch,onset});
+      }
     }
     emit('onset',{turn,floor,onset,revision:rev});
   }});
@@ -125,10 +133,10 @@ async function drive({source,desk,emit,runtime}){
     controller=new AbortController();
     const {signal}=controller,revision=rev;
     const history=goals.slice();
-    const classify=typed&&turn>1;
-    const context=history.length?'Prior user requests for context only: '+JSON.stringify(history)+
+    const classify=!split&&typed&&turn>1;
+    const context=split&&r.intent?'This is the previously authorized task. Check the current screen and keep completed work. Continue only unfinished work. '+goal:history.length?'Prior user requests for context only: '+JSON.stringify(history)+
       '\nCurrent request takes precedence. Retain unaffected progress. '+goal:goal;
-    const current=()=>!done&&revision===rev&&wire.current(r)&&!signal.aborted;
+    const current=()=>!done&&revision===rev&&(split?split.current(r):wire.current(r))&&!signal.aborted;
     const dispatch=device.bind({signal,revision,task_id});
     tail=tail.then(async()=>{
       if(!current())return;
@@ -167,11 +175,32 @@ async function drive({source,desk,emit,runtime}){
       }
       if(e.type==='stopped'&&done)return;
       if(e.type==='chunk'&&e.seq!==wire.lastSeq+1)throw Error('Stream gap');
-      const request=wire.receive(e);
+      let request;
+      if(split&&e.type==='chunk'){
+        // Never expose the speaking channel to Pi.
+        wire.receive({...e,delegations:[]});
+        if(done)return;
+        const intent=split.consume(e);
+        emit('step',{seq:e.seq,latency_ms:e.latency_ms,queue_ms:e.queue_ms,goal:e.lanes.goal?.state,control:e.lanes.control?.state,closed:e.lanes.control?.delegations?.length});
+        if(intent&&intent!=='ack'){
+          send(wire.stopAudio());
+          emit('discard',{turn,epoch:wire.epoch,intent});
+          if(intent==='cancel'){stop('cancel');return}
+          if(intent!=='mute'){fence(intent);return}
+        }
+        request=split.take(gate.listening);
+      }else{
+        request=wire.receive(e);
+        if(split?.muted&&!split.held&&e.type==='audio_packet'&&e.packet?.type==='audio'&&
+            e.packet.epoch===wire.epoch&&!done){
+          send(wire.stopAudio());
+          emit('suppressed',{turn,epoch:wire.epoch});
+        }
+      }
       if(e.type==='ready'){
-        if(e.system_prompt?.source!==(source.overlap?'default':'custom'))throw Error('Missing GUI prompt');
+        if(e.system_prompt?.source!==(source.overlap&&!split?'default':'custom'))throw Error('Missing GUI prompt');
         started=performance.now();
-        emit('start',{task_id,typed,recover,preset:e.system_prompt.source});
+        emit('start',{task_id,typed,recover,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});
@@ -194,7 +223,7 @@ async function drive({source,desk,emit,runtime}){
     for(let n=0;!done&&n<ticks;n++){
       await wait(Math.max(0,started+(n+1)*20-performance.now()));
       if(done)break;
-      const {chunk,info}=source.read();
+      const {chunk,info}=source.read(speaking);
       if(info)emit('clip',{...info,offset:n*20,playing:speaking});
       gate.input(chunk,n*20);
       if(!gate.listening&&!gate.hot&&gate.quiet>=18)gate.armed=true;
@@ -202,7 +231,7 @@ async function drive({source,desk,emit,runtime}){
         const ack=wire.played(playing);
         if(ack)send(ack);
       }
-      playing=wire.nextAudio();
+      playing=split?.muted?null:wire.nextAudio();
       speaking=!!playing;
       if(speaking!==audible){
         audible=speaking;
