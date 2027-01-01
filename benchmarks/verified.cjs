@@ -274,6 +274,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
   }
   return {
     async connect(context){
+      context??=options?.clickReview?.reminder;
       cancel.signal.throwIfAborted();
       voice.connect();
       await next.promise;
@@ -303,12 +304,16 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       }
     },
     reply(id,facts){
-      if(voice.calls.get(id)!=='waiting')return false;
+      if(voice.calls.get(id)!=='waiting'){
+        if(options?.clickReview&&facts.posted)throw Error('unverified_receipt');
+        return false;
+      }
       const waited=id===waitConflict&&facts.posted===true&&facts.action==='wait'&&
         ['screen_changed','screen_unchanged'].includes(facts.status);
       const reminder=review?.sent(id,facts);
       const hint=waited?'wait_only_no_input_sent_choose_one_on_current_screen':reminder;
       const sent=voice.respond(id,hint?{...facts,review:hint}:facts);
+      if(options?.clickReview&&facts.posted&&!sent)throw Error('unverified_receipt');
       if(navigation&&(!sent||!facts.posted||facts.status!=='screen_changed'))declineTail();
       if(sent&&id===conflictId&&facts.posted===true&&facts.action!=='wait'&&
           ['screen_changed','screen_unchanged'].includes(facts.status))reviewAt=voice.units+1;
@@ -412,6 +417,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
   let reviewed;
   return {
     locate:options?.locate,
+    clickReview:options?.clickReview,
     checkPointer:options?.checkPointer,
     outcome,
     matchView:options?.matchView,
@@ -427,8 +433,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
       if(ticket)followup=false;
       return ticket;
     },
-    clickReview:options?.clickReview,
-    connect:()=>current.connect(options?.clickReview?.reminder),
+    connect:()=>current.connect(),
     snapshot:jpeg=>current.snapshot(jpeg),
     reply:(id,result)=>current.reply(id,result),
     finish:(jpeg,observer)=>current.finish(jpeg,observer),
@@ -584,8 +589,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         return {action:proposal.name==='pointer'?args.kind:proposal.name,posted:true,
           status:pending?'field_pending':status};
       }});
-      const sent=actor.reply(proposal.id,facts);
-      if(actor.clickReview&&!sent)throw Error('unverified_receipt');
+      actor.reply(proposal.id,facts);
       return next;
     }catch(err){
       if(posted||signal.aborted)throw err; // unknown side effects must never be replayed

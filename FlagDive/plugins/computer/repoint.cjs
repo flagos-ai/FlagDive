@@ -34,9 +34,10 @@ class FirstClickReview {
       return false;
     }
     this.#spent=true;
-    if(input?.action!=='CLICK'||!before||before.type!=='observation'||after?.type!=='observation'||
-       after.step!==before.step+1||!before.jpeg||after.jpeg!==before.jpeg)return false;
-    if(!Number.isSafeInteger(input.x)||!Number.isSafeInteger(input.y))throw Error('invalid click boundary');
+    if(input?.action!=='CLICK'||before?.type!=='observation'||after?.type!=='observation'||
+       before.step!==0||after.step!==1||before.epoch!==after.epoch||
+       typeof before.jpeg!=='string'||!before.jpeg||after.jpeg!==before.jpeg)return false;
+    if(![input.x,input.y].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('invalid click boundary');
     const jpeg=after.jpeg;
     // The operator can observe the trigger without changing the connection.
     if(!replace)return true;

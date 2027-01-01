@@ -748,6 +748,57 @@ function serialTransport(streams,script,textInput=true){
   return {transport,isActive:()=>active};
 }
 
+test('an unchanged click can hand over only after draining, with a new point vocabulary',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {FirstClickReview}=require('../FlagDive/plugins/computer/repoint.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const {InputGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
+  const guard=new InputGuard(),streams=[],posts=[],notes=[],cancel=new AbortController();
+  const frame=step=>({type:'observation',step,jpeg:step<2?'/9j/AA==':'/9j/AQ=='});
+  const review=new FirstClickReview({signal:cancel.signal,match:async jpeg=>jpeg===frame(0).jpeg});
+  const {transport,isActive}=serialTransport(streams,(index,unit)=>{
+    if(!index&&unit===0)return [['pointer',{kind:'click',point:'250,500'}],['key',{key:'a'}]];
+    if(!index&&unit===1)return ['key',{key:'b'}]; // generated during drain, never posted
+    if(index===1&&unit===0)return ['pointer',{kind:'click',point:'900,500'}]; // stale schema
+    if(index===1&&unit===1)return ['pointer',{kind:'click',target:'same'}];
+    if(index===1&&unit===2)return ['pointer',{kind:'click',target:'fresh'}];
+  });
+  let actor,runtime;
+  const open=async locate=>{
+    const options={locate,clickReview:review};
+    actor=reviewedSession('original user instruction',(type,d)=>notes.push([type,d]),cancel,transport,4,options);
+    runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}]});
+    await actor.connect();
+  };
+  const once=step=>decide({actor,runtime,guard,bound:true,observation:frame(step),signal:cancel.signal,
+    note(){},step:async input=>{posts.push(input);return frame(step+1)}});
+  await open();
+  const after=await once(0);
+  await review.reconsider({actor,input:posts[0],before:frame(0),after,replace:async()=>{
+    assert.equal(isActive(),false);
+    assert.equal(notes.filter(([type])=>type==='tool.applied').length,2);
+    assert.equal(notes.filter(([type])=>type==='tool.retired').length,1);
+    await open(async({target})=>target==='same'?'250,500':'750,500');
+  }});
+  const next=await once(1);
+  assert.deepEqual(next,frame(2));
+  assert.deepEqual(posts,[{action:'CLICK',x:480,y:540},{action:'CLICK',x:1439,y:540}]);
+  assert.throws(()=>actor.reply('unknown',{posted:true,status:'screen_changed'}),/unverified_receipt/);
+  assert.equal((await actor.finish(next.jpeg)).errors,0);
+  assert.equal(isActive(),false);
+  assert.equal(streams.length,2);
+  for(const [i,wire] of streams.entries()){
+    const pointer=wire[0].session.tools.find(t=>t.name==='pointer');
+    assert.deepEqual(pointer.parameters.required,['kind',i?'target':'point']);
+    const messages=wire.filter(e=>e.item?.type==='message').map(e=>e.item);
+    assert.equal(messages.filter(m=>m.role==='user').length,1);
+    assert.equal(messages[0].content[0].text,'original user instruction');
+    assert.equal(messages.filter(m=>m.role==='system').length,i);
+    const replies=wire.filter(e=>e.item?.type==='function_call_output').map(e=>JSON.parse(e.item.output));
+    assert.deepEqual(replies.map(r=>r.posted),i?[false,false,true]:[true,false]);
+  }
+});
+
 test('mixed waits never grant a second input or reuse one from a previous screen',async()=>{
   const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');

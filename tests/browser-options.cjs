@@ -125,6 +125,21 @@ class Navigation {
   clear(){return this.tail.splice(0).map(p=>p.id)}
 }
 
+// A matching image alone cannot establish document identity. Revoke the
+// whole diagnostic on a new document, another tab or loss of the target.
+function watchPage(page,cancel){
+  cancel.signal.throwIfAborted();
+  const stop=()=>cancel.abort(Error('review surface changed'));
+  const context=page.context();
+  const events=[[page,'framenavigated'],[page,'close'],[page,'crash'],[context,'page']];
+  for(const [owner,event] of events)owner.on(event,stop);
+  cancel.signal.addEventListener('abort',()=>{
+    for(const [owner,event] of events)owner.off(event,stop);
+  },{once:true});
+  if(page.isClosed()||context.pages().length!==1||context.pages()[0]!==page)stop();
+  cancel.signal.throwIfAborted();
+}
+
 // The driver sees only a fresh page and a user instruction. The desired
 // selection is not passed to it. The caller reads the DOM after shutdown.
 async function trial(page,instruction,options,createRuntime,row){
@@ -174,12 +189,19 @@ async function trial(page,instruction,options,createRuntime,row){
     actor=reviewedSession(instruction,note,cancel,transport,row.slices,config);
     runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',config)}],note});
   }
-  bind(row.repoint==='renew'?undefined:locate);
-  const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
-  let observation=await image(page,0);
-  row.initial=hash(observation.jpeg);
-  row.contexts=0;
   try{
+    if(review)watchPage(page,cancel);
+    bind(row.repoint==='renew'?undefined:locate);
+    const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
+    if(review)await page.evaluate(()=>{
+      document.addEventListener('pointerdown',e=>{
+        if(e.button===0)window.firstPress??=[e.clientX,e.clientY,e.isTrusted];
+      },true);
+    });
+    let observation=await image(page,0);
+    row.initial=hash(observation.jpeg);
+    row.contexts=0;
+    cancel.signal.throwIfAborted();
     await actor.connect();
     while(posts.length<row.limit){
       let posted;
@@ -220,6 +242,7 @@ async function trial(page,instruction,options,createRuntime,row){
           if(posted?.action==='CLICK')row.firstPoint=hash(JSON.stringify([posted.x,posted.y]));
         }
         const replace=row.repoint==='renew'?async()=>{
+          cancel.signal.throwIfAborted();
           row.closedCalls=counts.tool_call??0;
           row.closedApplied=counts['tool.applied']??0;
           row.closedRetired=counts['tool.retired']??0;
@@ -246,6 +269,11 @@ async function trial(page,instruction,options,createRuntime,row){
     if(stats.report)row.boundary=stats.report;
     assert.equal(stats.errors,0);
     row.elapsed_ms=Math.round(performance.now()-start);
+    if(row.firstPoint){
+      const [x,y,trusted]=await page.evaluate(()=>window.firstPress);
+      assert.equal(trusted,true);
+      assert.equal(hash(JSON.stringify([x,y])),row.firstPoint);
+    }
     if(row.audit!=='none'){
       // The actor is closed. Readers have no actuator, history, result
       // labels or DOM. Neither reader sees the other reader's response.
@@ -320,14 +348,13 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
       try{
         const page=await context.newPage();
         await page.setContent(content);
-        await page.evaluate(measure=>{
+        await page.evaluate(()=>{
           for(const list of document.querySelectorAll('select'))list.selectedIndex=0;
           document.querySelector('select')?.focus();
           window.changes=[];
           window.selections=[];
           window.hits=[];
           document.addEventListener('pointerdown',e=>{
-            if(measure&&e.button===0)window.firstPress??=[e.clientX,e.clientY,e.isTrusted];
             if(e.button===0)window.hits.push(e.target.closest('option')?.value??
               e.target.closest('label')?.querySelector('input')?.value??null);
           },true);
@@ -336,7 +363,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
             window.selections.push([...document.querySelectorAll('input:checked,select')].map(el=>el.value));
           });
           for(const name of ['paste','copy','cut'])document.addEventListener(name,e=>e.preventDefault());
-        },repoint);
+        });
         const readings=await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,separateWait:row.separateWait,
           reviewMixed:row.reviewMixed,reviewWait:row.reviewWait,auditKeys:true,navigation:row.navigation?new Navigation():undefined,
           reviewEffects:row.reviewEffects,reviewOutcome:row.reviewOutcome,followup:row.followup},createRuntime,row);
@@ -345,11 +372,6 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
         const [checked,changes,hits,selections]=await page.evaluate(()=>[
           [...document.querySelectorAll('input:checked,select')].map(el=>el.value),window.changes,window.hits,window.selections]);
         Object.assign(row,judge(targets,checked,changes,hits,row.posts));
-        if(row.firstPoint){
-          const [x,y,trusted]=await page.evaluate(()=>window.firstPress);
-          assert.equal(trusted,true);
-          assert.equal(hash(JSON.stringify([x,y])),row.firstPoint);
-        }
         if(fixture==='loading')row.finalSelection=hash(JSON.stringify([...checked].sort()));
         if(readings){
           const options=await page.evaluate(()=>[...document.querySelectorAll('input,option')].map(el=>el.value));
@@ -376,3 +398,4 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
 }
 if(require.main===module)main(...process.argv.slice(2)).catch(()=>{console.error('Diagnostic interrupted');process.exitCode=1});
 module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions};
+module.exports.watchPage=watchPage;
