@@ -5,6 +5,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from rtv_stats import summarize
 import gpu_guard
 import models
 import monitor
@@ -61,6 +62,21 @@ class Lab(unittest.TestCase):
         self.assertEqual(measure(events)[1]['status'], 'missed-overlap')
         self.assertEqual(measure(events[:-1])[1]['status'], 'incomplete')
         self.assertEqual(measure(steps+[row('end')])[1]['status'], 'no-trigger')
+
+    def test_rtv_excludes_early_or_missing_frames(self):
+        def event(kind, **fields):
+            return dict(kind=kind, case='input1', **fields)
+        steps = [event('chunk', seq=i, send=500*(i+1), step=100, goals=[], ms=500*(i+1)+100)
+                 for i in range(10)]
+        steps[5]['goals'] = ['proposal']
+        data = [event('start', samples=16000), *steps, event('end')]
+        row = next(summarize(data))
+        self.assertEqual(row['status'], 'complete')
+        self.assertEqual(row['call_minus_wav'], 2100)
+        self.assertIsNone(row['first_pcm_ms'])
+        self.assertEqual(next(summarize(data[:-1]))['status'], 'incomplete')
+        steps[4]['send'] -= 10
+        self.assertEqual(next(summarize(data))['status'], 'incomplete')
 
     def test_public_snapshot(self):
         path = Path(__file__).with_name('checkpoints.json')

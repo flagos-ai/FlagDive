@@ -7,12 +7,12 @@ umask 077
 mode=${1:-serve}
 assets=$root
 case "$mode" in
-  rtv)
+  rtv|rtv-thinker)
     role=rtv
     repo=Realtime-Venus-Omni-1.5
     count=1
     assets=$root/rtv
-    [[ -s rtv/installed.lock && -s rtv/rtv_probe.py ]]
+    [[ -s rtv/installed.lock && -s rtv/rtv_probe.py && -s rtv/targets.py ]]
     opts=(-v "$root/rtv/py:/lab/rtv/py:ro" -v "$root/rtv/rtv_probe.py:/lab/rtv/rtv_probe.py:ro"
           -v "$root/rtv/targets.py:/lab/rtv/targets.py:ro")
     ;;

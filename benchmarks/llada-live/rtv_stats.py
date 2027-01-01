@@ -52,6 +52,8 @@ if __name__ == '__main__':
     data = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines()
             if line.startswith('{"case":')]
     rows = list(summarize(data))
+    if sys.argv[2:] == ['--thinker']:
+        rows = [r for r in rows if r['case'].startswith('input')]
     out = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]), lineterminator='\n')
     out.writeheader()
     out.writerows(rows)

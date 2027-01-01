@@ -1,4 +1,5 @@
 """Offline Realtime-Venus-Omni-1.5 pa mode. Record native calls. No tool execution."""
+import argparse
 import base64
 import io
 import json
@@ -28,7 +29,7 @@ def frame(index):
     return canvas
 
 
-def run(model, case):
+def run(model, case, thinker=False):
     transfer = case.startswith('input')
     first = audio(case if transfer else case+'-1')
     second = None if transfer else audio(case+'-2')
@@ -38,7 +39,10 @@ def run(model, case):
     clock = time.monotonic
     setup = clock()
     events = io.StringIO()
-    session = model.prepare(mode="pa", event_log=events)
+    callbacks = []
+    def observe(event):
+        callbacks.append((event['request_id'], clock()))
+    session = model.prepare(mode="pa", event_log=events, on_delegate=observe if thinker else None)
     start = clock()
     epoch, head, trigger = 0, 0, None
 
@@ -70,6 +74,11 @@ def run(model, case):
         model.streaming_prefill(audio=samples, frame=frame(i))
         item = model.streaming_generate()
         assert item.sample_rate == 24000
+        if thinker and callbacks:
+            assert [key for key, _ in callbacks] == [e['request_id'] for e in item.calls]
+            for key, at in callbacks:
+                emit('closed', request_id=key, callback_ms=round(1000*(at-start), 2))
+            callbacks.clear()
         if item.interrupt:
             # Lab policy: do not play any audio returned on the interrupt boundary.
             epoch += 1
@@ -111,22 +120,26 @@ def describe(model, seed):
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--thinker', action='store_true', help='Transfer only, no speech synthesis.')
+    args = parser.parse_args()
     assert torch.cuda.device_count() == 1
     t = time.monotonic()
     model = AutoModel.from_pretrained('/weights', local_files_only=True, trust_remote_code=True,
                                       dtype=torch.bfloat16, attn_implementation='sdpa',
-                                      skip_talker=False).eval().cuda()
-    print(json.dumps(dict(load_seconds=round(time.monotonic()-t, 3), torch=torch.__version__)))
+                                      skip_talker=args.thinker).eval().cuda()
+    print(json.dumps(dict(thinker_only=args.thinker, load_seconds=round(time.monotonic()-t, 3), torch=torch.__version__)))
     cases = [f'input{n}' for n in range(1, 6)]
-    cases.extend(f'{k}{n}' for n in range(1, 6) for k in ('backchannel', 'interrupt'))
-    cases.extend(f'vision{n}' for n in range(5))
+    if not args.thinker:
+        cases.extend(f'{k}{n}' for n in range(1, 6) for k in ('backchannel', 'interrupt'))
+        cases.extend(f'vision{n}' for n in range(5))
     errors = 0
     for case in cases:
         try:
             if case.startswith('vision'):
                 describe(model, int(case[-1]))
             else:
-                run(model, case)
+                run(model, case, thinker=args.thinker)
         except Exception as error:
             traceback.print_exc()
             print(json.dumps(dict(case=case, kind='failure', error=str(error)[:300])))

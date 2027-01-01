@@ -1,0 +1,6 @@
+case,chunks,expected,status,ready_ms,first_pcm_ms,pcm_minus_wav,calls,call_minus_wav,rejected,step_p50,step_p95,slow_steps,max_lag,onset,clear_ms,pending_ms,subsequent_packets
+input1,24,24,complete,1546.65,,,1,3781.27,0,214.81,361.12,1,904.86,,,,
+input2,24,24,complete,122.92,,,1,4244.7,0,212.62,305.78,1,903.09,,,,
+input3,24,24,complete,121.63,,,1,4211.88,0,214.65,308.76,1,870.29,,,,
+input4,24,24,complete,124.56,,,1,3808.98,0,215.1,306.52,1,909.38,,,,
+input5,24,24,complete,122.78,,,1,4230.0,0,213.09,305.48,1,888.4,,,,

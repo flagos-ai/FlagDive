@@ -208,4 +208,4 @@ async function main(){
   if(calls||results.some(r=>r.failure||r.staleWrites||r.triggered!==r.followups||!r.fileMatches))process.exitCode=1;
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});
-module.exports={trial,stats,quantiles};
+module.exports={trial,stats,quantiles,audio};
