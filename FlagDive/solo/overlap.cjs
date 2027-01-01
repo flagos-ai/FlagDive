@@ -50,7 +50,11 @@ class OverlapActions extends TableActions {
   fresh(){return this.latest&&performance.now()-this.latest.captured<450}
   async call(name,args,signal){
     this.signal=signal;this.check();
-    if(this.saved||this.written||++this.count>10)return refuse('closed');
+    if(this.saved||this.written||this.stalled)return refuse('closed');
+    if(++this.count>10){
+      this.stalled='action_limit';
+      return refuse('closed');
+    }
     if(!this.fresh())return refuse('stale_view');
     const view=this.latest;
     const state=await this.current(view.app);
@@ -70,7 +74,18 @@ class OverlapActions extends TableActions {
       if(!this.table||!this.canWrite())return refuse('listening');
       const selected=this.extract(args.row);
       this.note('table_selection',{origin:'tool',model_tag:rowTag(args.row),frames:this.observations.map(x=>x.id)});
-      if(!selected)return refuse('spoken_row_label_required');
+      if(!selected){
+        // Include only a stable spoken selector which exists in both
+        // observations. Never edit on conflict or silently swap rows.
+        const requested=this.rowCheck.stable&&this.rowCheck.tag;
+        const rejected=rowTag(args.row)??'invalid';
+        this.repeats=this.rejected===rejected?this.repeats+1:1;
+        this.rejected=rejected;
+        if(this.repeats>=3)this.stalled='repeated_selector';
+        if(requested&&this.extract(requested))
+          return {...refuse('row_conflict'),requested_row:requested};
+        return refuse('spoken_row_label_required');
+      }
       this.note('cells_verified',selected);
       const result=await this.save(selected.text);
       return result.ok?{ok:true,status:'saved',app:'TextEdit'}:refuse('check_text');

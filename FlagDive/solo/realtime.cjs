@@ -215,7 +215,10 @@ class Realtime {
      // Never forward AX text, table contents, error details or editor data.
      const display=result.ok===true&&typeof result.display==='string'&&
        /^-?\d{1,24}(?:\.\d{1,20})?$/.test(result.display)?result.display:undefined;
-     result={ok:result.ok===true,status:result.status??'rejected',app:result.app,display};
+     const requested_row=result.ok===false&&result.status==='row_conflict'&&
+       typeof result.requested_row==='string'&&/^[A-Z][0-9]{1,4}$/.test(result.requested_row)
+       ?result.requested_row:undefined;
+     result={ok:result.ok===true,status:result.status??'rejected',app:result.app,display,requested_row};
    }
    else if(this.omni)result=require('./omni.cjs').receipt(result);
    this.post({type:'conversation.item.create',item:{type:'function_call_output',call_id:id,output:JSON.stringify(result)}});

@@ -114,7 +114,7 @@ function start(at,unix){
 }
 function advance(){
  const type=continuation.due(voice,{ended,busy:!!working,source:actions.seenSource,
-   fresh:actions.fresh(),terminal:progress.terminal||actions.written||stopped});
+   fresh:actions.fresh(),terminal:progress.terminal||actions.written||actions.stalled||stopped});
  if(type){voice.post({type});note('flow.continue',{type})}
 }
 function release(owner){
@@ -142,6 +142,9 @@ function focusEarly(app,from='TextEdit'){
  }).finally(()=>release(owner));
 }
 function onCall(id,name,args){
+ if(overlap&&actions.stalled){
+   voice.respond(id,{ok:false,status:'closed'});return;
+ }
  if(overlap&&(!ended||clock()<1000+pcm.length/32)&&(name==='save_text'||name==='save_table')){
    voice.respond(id,{ok:false,status:'listening'});return;
  }
@@ -155,6 +158,7 @@ function onCall(id,name,args){
  if(overlap&&name==='switch_app'&&typeof args.app==='string')owner.target=normalizeApp(args.app);
  working=runtime.dispatch({id,name,args,signal:owner.signal,model}).then(result=>{
    owner.confirmed=result.ok&&result.app===owner.target;
+   if(overlap&&actions.stalled)continuation.finalDenial=id;
    lastReply=clock();
    if(!owner.signal.aborted&&!closed)voice.respond(id,result);
  }).catch(e=>{
@@ -213,6 +217,8 @@ process.once('SIGINT',()=>stop('cancelled'));process.once('SIGTERM',()=>stop('ca
    if(type==='ready')model=d.model??d.checkpoint_version;
    if(table&&!overlap&&type==='text')actions.reply=(actions.reply+d.text).slice(-512);
    if(type==='failure')error=d.message;
+   if(overlap&&type==='tool.applied'&&d.id===continuation.finalDenial)
+     progress.move('failed',clock(),actions.stalled);
    if(type==='tool.applied'&&actions.saved&&(!progress||progress.phase==='complete'))doneTool=true;
    if(type==='ready')play({voice,surface:camera,pcm,start,note,captureHz,shown:f=>actions.shown(f),
        onSpeech:(buf,last)=>{

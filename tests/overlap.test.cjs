@@ -122,3 +122,33 @@ test('table transfer exposes a row selector only, never arbitrary editor content
   assert.equal(actions.extract('ABC239'),undefined);
   assert.equal(actions.extract(undefined),undefined);
 });
+test('conflicting selectors never edit and repeating them across switches stops dispatch',async()=>{
+  const {actions,run}=setup();
+  const cells=[{x:.1,y:.1,text:'行'},{x:.4,y:.1,text:'标签'},
+    {x:.1,y:.2,text:'P4'},{x:.4,y:.2,text:'林',confidence:.95}];
+  const {RowCheck}=require('../FlagDive/solo/guarded.cjs');
+  Object.assign(actions,{table:true,canWrite:()=>true,rowCheck:new RowCheck(),note(){},
+    spoken:'请读P4标签',observations:[{id:3,cells},{id:7,cells:structuredClone(cells)}]});
+  actions.rowCheck.observe(actions.spoken,100);
+  actions.rowCheck.observe(actions.spoken,800);
+  for(let i=0;i<3;i++){
+    await run('switch_app',{app:'预览'});
+    const r=await run('save_table',{row:'P3'});
+    assert.deepEqual(r,{ok:false,status:'row_conflict',requested_row:'P4'});
+  }
+  assert.equal(actions.stalled,'repeated_selector');
+  assert.equal((await run('save_table',{row:'P4'})).status,'closed');
+});
+test('a denied response can carry a constrained selector, never the transcript or cell value',()=>{
+  const voice=new Realtime({scope:'overlap',hz:10,omni:true,transport:()=>{},tools:overlapTools(),emit(){}});
+  voice.state='ready';
+  const results=[];
+  voice.ws={readyState:1,bufferedAmount:0,send:s=>results.push(JSON.parse(JSON.parse(s).item.output))};
+  for(const [status,requested_row] of [['row_conflict','P4'],['row_conflict','P4 extra'],['closed','P4']]){
+    const id=String(results.length);
+    voice.calls.set(id,'waiting');
+    voice.respond(id,{ok:false,status,requested_row,text:'discard'});
+  }
+  assert.deepEqual(results.map(r=>r.requested_row),['P4',undefined,undefined]);
+  assert.ok(results.every(r=>!Object.hasOwn(r,'text')));
+});
