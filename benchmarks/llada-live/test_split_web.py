@@ -41,6 +41,17 @@ class Model:
 
 
 class Tests(unittest.IsolatedAsyncioTestCase):
+    def test_opening_is_not_a_speaker_or_control_prompt(self):
+        from unittest.mock import patch
+        model = Model()
+        with patch('literal_prompt.initial', return_value='initial only') as init:
+            with Split(model, None, {}, 'gui', feedback=True, aligned=True,
+                       amend=True, opening='quote') as s:
+                s.mark(0, 0)
+                s.step(Samples([0]*6400))
+                init.assert_called_once_with('gui', 'quote')
+                self.assertEqual([x.prompt for x in model.sessions], [None, 'initial only', 'gui'])
+
     def test_no_control_cache_reuse_or_premature_second_boundary(self):
         model = Model()
         with Split(model, None, {}, 'gui', feedback=True, aligned=True, amend=True) as s:

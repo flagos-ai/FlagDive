@@ -13,6 +13,7 @@ CONTEXT = 'flagdive-split/3'
 NATIVE = 'flagdive-split/native'
 ALIGNED = 'flagdive-split/aligned'
 AMEND = 'flagdive-split/amend'
+OPENINGS = {AMEND+'/'+p: p for p in ('stock', 'literal', 'quote')}
 QUERY = ('桌面状态：用户刚才在任务进行中插话，执行已冻结。请根据本轮语音向后台委派且只委派一个控制词。'
          '仅表示在听或赞同用“附和”，要求停止播报但继续工作用“静音继续”，其余用“暂停”、“取消”、“修改”或“待确认”。'
          '没有听清或不确定用“待确认”。')
@@ -32,7 +33,7 @@ def project(event):
 
 class Split(ExitStack):
     """Shared weights, independent ordered KV state, same inference worker."""
-    def __init__(self, model, tokenizer, options, gui, feedback=False, context=False, native=False, aligned=False, amend=False):
+    def __init__(self, model, tokenizer, options, gui, feedback=False, context=False, native=False, aligned=False, amend=False, opening=None):
         super().__init__()
         self.start = lambda prompt: self.enter_context(model.new_duplex_session(
             tokenizer, system_prompt=prompt, **options))
@@ -48,7 +49,14 @@ class Split(ExitStack):
             self.delay = 0
             self.endpoint = None
             self.voice = self.start(None)
-            self.goal = self.start(gui)
+            self.opening = opening
+            if opening:
+                from literal_prompt import initial
+                goal_prompt = initial(gui, opening)
+            else:
+                goal_prompt = gui
+            self.goal = self.start(goal_prompt)
+            self.goal_sha = hashlib.sha256(goal_prompt.encode()).hexdigest()
             self.control = None
             self.control_started = False
             self.prompt = self.voice.prompt
@@ -179,15 +187,23 @@ def install(web, gui):
 
         async def run(self, model, options):
             def create(tokenizer, *, system_prompt, **kwargs):
+                opening = OPENINGS.get(system_prompt)
+                if opening:
+                    system_prompt = AMEND
+                elif str(system_prompt).startswith(AMEND+'/'):
+                    raise ValueError('Unsupported opening')
                 if system_prompt not in (PROFILE, FEEDBACK, CONTEXT, NATIVE, ALIGNED, AMEND):
                     return model.new_duplex_session(tokenizer, system_prompt=system_prompt, **kwargs)
                 self.split = Split(model, tokenizer, kwargs, gui, system_prompt != PROFILE,
                                    context=system_prompt == CONTEXT, native=system_prompt == NATIVE,
-                                   aligned=system_prompt in (ALIGNED, AMEND), amend=system_prompt == AMEND)
+                                   aligned=system_prompt in (ALIGNED, AMEND), amend=system_prompt == AMEND,
+                                   opening=opening)
                 return self.split
             await super().run(SimpleNamespace(new_duplex_session=create), options)
 
         async def send(self, kind, **fields):
+            if kind == 'ready' and self.split and self.split.opening:
+                fields.update(opening=self.split.opening, goal_sha=self.split.goal_sha)
             if kind == 'accepted':
                 self.accepted += 1
             if kind == 'chunk' and self.split:

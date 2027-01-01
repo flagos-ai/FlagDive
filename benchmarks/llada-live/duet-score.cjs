@@ -7,9 +7,15 @@ const {alignedEndpoint}=require('./split-score.cjs');
 const {fixtures}=require('./fixtures.cjs');
 const {clips}=require('./replay.cjs').audio();
 const dt=(a,b)=>Number.isFinite(a-b)?Math.round(a-b):null;
-function expected(index,cancel){
+const openingHashes={
+  "stock": "72a9bd878b850285e9b851066d33cb8b2ffe4d08bff6971f151ba85851cda5ee",
+  "literal": "dbe436926ba8a50a08a9579abbc98315138c43b2fbf095b6826389845a558a43",
+  "quote": "d28a34bbdcac62d3b1e55fc80157e87154ed5b9b1ba99746f42034751ff500d3"
+};
+function expected(index,cancel,other=false){
   const fixture=task=>fixtures.find(x=>x.task===task&&x.trial===index);
-  const open=fixture('backchannel'),rev=fixture('revise');
+  const open=fixture(other?'interrupt':'backchannel');
+  const rev=fixtures.find(x=>x.task==='revise'&&x.trial===(other?6-index:index));
   const turns=[open.turns[0],rev.turns[1],cancel?fixture('cancel').turns[1]:rev.turns[2]];
   const state=open.judge.rows.slice();
   state[0]=rev.judge.rows[0];
@@ -23,15 +29,18 @@ function expected(index,cancel){
 }
 function score(row,arm){
   const {events:events,index}=row;
-  const initialOnly=arm.startsWith('duet-initial')||arm.startsWith('duet-fresh');
+  const opening=/^duet-(stock|literal|quote)(?:-stop|-other)?$/.exec(arm)?.[1];
+  const other=arm.endsWith('-other');
+  const initialOnly=!!opening||arm.startsWith('duet-initial')||arm.startsWith('duet-fresh');
   const cancel=arm.endsWith('-stop'),parallel=initialOnly||arm.startsWith('duet-fast'),amend=arm!=='duet-base';
-  if(!['duet','duet-stop','duet-base','duet-fast','duet-fast-stop','duet-initial','duet-initial-stop','duet-fresh','duet-fresh-stop'].includes(arm)||!Number.isInteger(index)||index<1||index>5)throw Error('Unexpected arm');
-  const f=expected(index,cancel),b=grade(row,f,clips,'typed');
+  if(!opening&&!['duet','duet-stop','duet-base','duet-fast','duet-fast-stop','duet-initial','duet-initial-stop','duet-fresh','duet-fresh-stop'].includes(arm)||!Number.isInteger(index)||index<1||index>5)throw Error('Unexpected arm');
+  const f=expected(index,cancel,other),b=grade(row,f,clips,'typed');
   const all=k=>events.filter(e=>e.event===k);
   const one=k=>all(k).length===1?all(k)[0]:undefined;
   const s=one('start'),end=one('cutoff'),goals=all('handoff'),candidate=one('candidate');
   if(!s?.split||!!s.initialOnly!==initialOnly||!!s.parallel!==parallel||!s.feedback||!s.route||!s.aligned||!s.typed||!s.browserClock||
      [s.amend,s.serial,s.checkpoint,s.recover].some(x=>x!==amend))throw Error('Bad collection profile');
+  if((s.opening||undefined)!==opening||opening&&s.goal_sha!==openingHashes[opening])throw Error('Opening drift');
   const {changes,commits,finished,reads}=ledger(events,s,end,goals);
   const waves=all('clip'),voice=all('onset'),holds=all('held.audio');
   const stop=all('fence').filter(x=>x.reason==='speech');
