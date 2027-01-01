@@ -76,7 +76,8 @@ function note(event,data={}){
  }
  if(overlap&&event==='frame'&&data.app==='Mask')actions.latest=null;
  if(overlap&&event==='wire')continuation.response(data);
- if(overlap&&event==='tool_result')continuation.denied=!data.result.ok;
+ if(overlap&&event==='tool_result')continuation.result(data.result,performance.now());
+ if(overlap&&event==='tool.applied')continuation.applied(data.unit_id);
  const msg=record(event,data);
  progress?.observe(msg);
 }
@@ -114,16 +115,21 @@ function start(at,unix){
 }
 function advance(){
  const type=continuation.due(voice,{ended,busy:!!working,source:actions.seenSource,
-   fresh:actions.fresh(),terminal:progress.terminal||actions.written||actions.stalled||stopped});
- if(type){voice.post({type});note('flow.continue',{type})}
+   fresh:actions.fresh()&&actions.latest.captured>=(continuation.after??0),
+   terminal:progress.terminal||actions.written||actions.stalled||stopped});
+ if(type){voice.post({type});note('flow.continue',{type,units:voice.units,after:continuation.waitUntil})}
 }
 function release(owner){
  working=null;
  const next=continuation?.release(owner,actions.latest,performance.now());
- if(!next||closed||stopped)return;
+ if(closed||stopped||owner.signal.aborted)return;
+ if(!next){
+   if(owner.calculating&&owner.confirmed)actions.tryReturn();
+   return;
+ }
  if(!next.valid)return voice.respond(next.id,{ok:false,status:'stale_view'});
  note('flow.resumed',{id:next.id,delay_ms:Math.round(performance.now()-next.now)});
- onCall(next.id,next.name,next.args);
+ onCall(next.id,next.name,next.args,next.response);
 }
 function focusEarly(app,from='TextEdit'){
  const owner=controller=new AbortController();
@@ -141,7 +147,7 @@ function focusEarly(app,from='TextEdit'){
    if(!owner.signal.aborted&&!closed)stop(e.message.slice(0,70));
  }).finally(()=>release(owner));
 }
-function onCall(id,name,args){
+function onCall(id,name,args,response){
  if(overlap&&actions.saved){
    voice.respond(id,{ok:false,status:'already_saved'});return;
  }
@@ -151,14 +157,19 @@ function onCall(id,name,args){
  if(overlap&&(!ended||clock()<1000+pcm.length/32)&&(name==='save_text'||name==='save_table')){
    voice.respond(id,{ok:false,status:'listening'});return;
  }
- if(working&&continuation?.defer(id,name,args,controller,ended,performance.now())){
+ if(working&&continuation?.defer(id,name,args,controller,ended,performance.now(),response)){
    note('flow.queued',{id,name});return;
  }
  if(working||!activated||stopped||clock()>=89000||actions.saved||(progress&&!progress.begin(id,name,clock()))){
    voice.respond(id,{ok:false,reason:actions.saved?'already_saved':'busy'});return;
  }
  const owner=controller=new AbortController();owner.id=id;
- if(overlap&&name==='switch_app'&&typeof args.app==='string')owner.target=normalizeApp(args.app);
+ if(overlap){
+   owner.response=response;
+   if(name==='switch_app'&&typeof args.app==='string')owner.target=normalizeApp(args.app);
+   if(name==='calculator_keys'){owner.calculating=true;owner.target='Calculator'}
+   if(owner.target===actions.latest?.app)owner.epoch=actions.latest?.epoch;
+ }
  working=runtime.dispatch({id,name,args,signal:owner.signal,model}).then(result=>{
    owner.confirmed=result.ok&&result.app===owner.target;
    if(overlap&&actions.stalled)continuation.finalDenial=id;
@@ -190,8 +201,9 @@ process.once('SIGINT',()=>stop('cancelled'));process.once('SIGTERM',()=>stop('ca
  if(overlap&&table){
    actions.table=true;
    actions.prepareReturn=()=>{
-     if(working||ended||closed||stopped||!actions.fresh()||actions.latest.app!==main)return false;
-     note('early_return',{from:actions.latest.app});
+     if(working||closed||stopped||!progress.canAct||actions.stalled||
+        !actions.fresh()||actions.latest.app!==main)return false;
+     note(ended?'staged_return':'early_return',{from:actions.latest.app});
      focusEarly('TextEdit',actions.latest.app);return true;
    };
  }

@@ -16,3 +16,7 @@ specific language governing permissions and limitations under the License.
 
 SkydiveLight, server/actions/feedback.py, Apache-2.0.
 Adaptations for FlagDive are documented in README.md.
+
+Valen-Team/Valen-Skydive, src/session.mjs, Apache-2.0.
+Walid Boulanouar's Freefall, src/freefall/brain/recover.py, MIT.
+Copyright (c) 2026 Freefall contributors. See FREEFALL-LICENSE.

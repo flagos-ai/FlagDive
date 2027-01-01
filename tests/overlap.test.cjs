@@ -8,9 +8,9 @@ const {createDesktopRuntime}=require('../FlagDive/plugins/desktop/index.cjs');
 function setup(app='Preview'){
   const signal=new AbortController().signal;
   const actions=Object.assign(Object.create(OverlapActions.prototype),{
-    check(){},current:async()=>({app}),allowed:['TextEdit',app],seenSource:true,
+    check(){},note(){},current:async()=>({app}),allowed:['TextEdit',app],seenSource:true,
     canWrite:()=>false,save:assert.fail,focus:assert.fail,compute:assert.fail,
-    latest:{app,captured:performance.now(),epoch:1},count:0
+    latest:{app,captured:performance.now(),epoch:1},count:0,idle:[]
   });
   return {actions,run:(name,args)=>actions.call(name,args,signal)};
 }
@@ -22,7 +22,7 @@ test('separate negotiated profile, single-second units, active speech does not a
   const runtime=await createDesktopRuntime({actions,overlap:true});
   const invoke=(id,name,args)=>runtime.dispatch({id,name,args,signal:new AbortController().signal,model});
   assert.deepEqual(runtime.declarations,opt.tools);
-  assert.equal((await invoke('a','switch_app',{app:'预览'})).status,'visible');
+  assert.equal((await invoke('a','switch_app',{app:'预览'})).status,'already_visible');
   assert.equal((await invoke('b','save_text',{text:'early'})).status,'listening');
   assert.equal((await invoke('c','switch_app',{app:'Safari'})).status,'scope');
   actions.latest.captured-=550;
@@ -159,4 +159,107 @@ test('verified save does not retire a rejected follow-up before it is consumed',
   voice.calls.set('late','applied');
   assert.equal(c.drained(voice,false,4100),false);
   assert.equal(c.drained(voice,true,4100),true);
+});
+
+test('Preview then table request in one incremental response survives a busy executor',()=>{
+  const c=new Continuation();
+  const owner={id:'focus',response:'stream',target:'Preview',epoch:4,signal:new AbortController().signal};
+  const queue=(ended,scope)=>c.defer('t','save_table',{row:'P7'},owner,ended,100,scope);
+  assert.equal(queue(0,'stream'),false);
+  assert.equal(queue(1,'other'),false);
+  assert.equal(queue(1,'stream'),true);
+  const preview={app:'Preview',epoch:4,captured:106};
+  assert.equal(c.release(owner,preview,111).valid,false);
+  owner.confirmed=true;
+  assert.equal(queue(1,'stream'),true);
+  assert.equal(c.release(owner,{...preview,epoch:6},111).valid,false);
+  assert.equal(queue(1,'stream'),true);
+  assert.equal(c.release(owner,preview,112).valid,true);
+  assert.equal(c.release(owner,preview,113),undefined);
+});
+
+test('a calculator dependent is fenced by the result, owner and cancellation',()=>{
+  const c=new Continuation(),owner=new AbortController();
+  Object.assign(owner,{target:'Calculator',calculating:true,response:'r',id:'c'});
+  const frame={app:'Calculator',captured:180};
+  assert.equal(c.defer('b','calculator_keys',{},owner,1,100,'r'),false);
+  assert.equal(c.defer('b','save_text',{},owner,0,100,'r'),false);
+  assert.equal(c.defer('b','switch_app',{app:'TextEdit'},owner,0,100,'r'),true);
+  assert.equal(c.release(owner,frame,200).valid,false);
+  owner.confirmed=true;
+  assert.equal(c.defer('b','save_text',{text:'24'},owner,1,100,'r'),true);
+  owner.abort();
+  assert.equal(c.release(owner,frame,200).valid,false);
+});
+
+test('a same-unit follow-up wins over a reminder, even after an applied denial',()=>{
+  const c=new Continuation(),voice={units:4,calls:new Map([['a','applied']]),canRemind:true};
+  const due=()=>c.due(voice,{ended:3*16000,source:true,fresh:true});
+  c.result({ok:false,status:'row_conflict'},100);
+  c.applied('unit_4');
+  assert.equal(due(),undefined);
+  voice.calls.set('new','waiting');
+  voice.units++;
+  assert.equal(due(),undefined);
+  assert.equal(c.used.size,0);
+});
+
+test('a confirmed redundant focus allows just one fast follow-up even during speech output',()=>{
+  const c=new Continuation(),voice={units:5,calls:new Map(),canRemind:true};
+  const due=(fresh=true)=>c.due(voice,{ended:64000,source:true,fresh});
+  assert.equal(due(),'rtc.resume');
+  c.response({kind:'response.created',response_id:'speaking'});
+  c.result({ok:true,status:'already_visible'},110);
+  c.applied('unit_5');
+  assert.equal(due(),undefined);
+  voice.units++;
+  assert.equal(due(false),undefined);
+  assert.equal(due(),'rtc.remind');
+  c.applied('unit_6');
+  voice.units++;
+  assert.equal(due(),undefined);
+});
+
+test('non-progress history detects consecutive and alternating no-ops without blocking a new target',()=>{
+  const {sameActions}=require('../third_party/desktop-feedback/stream.cjs');
+  assert.equal(sameActions(['a','b','a','b']),true);
+  assert.equal(sameActions(['a','a','a']),true);
+  assert.equal(sameActions(['a','b','a','c']),false);
+  const {actions}=setup();
+  actions.canWrite=()=>true;
+  for(let i=0;i<3;i++)actions.unchanged('a');
+  assert.ok(!actions.stalled);
+  actions.unchanged('a');
+  assert.equal(actions.stalled,'no_progress');
+});
+
+test('readback can catch up without replaying calculator keys and respects cancellation',async()=>{
+  const {actions,run}=setup('Calculator');
+  let keys=0,reads=0;
+  actions.compute=async()=>{keys++;actions.computed=true};
+  actions.current=async()=>({app:'Calculator',display:++reads<3?'0':'27',expression:reads<3?'':'9×3'});
+  actions.note=()=>{};
+  assert.equal((await run('calculator_keys',{keys:'C9*3='})).display,'27');
+  assert.equal(keys,1);
+  const {observeAfterInput}=require('../third_party/desktop-feedback/stream.cjs');
+  const ctrl=new AbortController();
+  await assert.rejects(observeAfterInput(ctrl.signal,()=>{ctrl.abort();return 1},Boolean),{name:'AbortError'});
+});
+
+test('verified evidence may release a previously stable return but never a withdrawn one',()=>{
+  const {actions}=setup('Calculator');
+  let returns=0;
+  Object.assign(actions,{table:true,rowCheck:{observe(){}},prepareReturn(){returns++;return true}});
+  const request='切换回文本编辑用数字';
+  actions.hypothesis(request,100);
+  actions.hypothesis(request,500);
+  assert.equal(returns,0);
+  actions.value='27';
+  actions.hypothesis('不对，先不要切回文本编辑',550);
+  actions.tryReturn();
+  assert.equal(returns,0);
+  actions.hypothesis(request,900);
+  actions.hypothesis(request,1300);
+  actions.tryReturn();
+  assert.equal(returns,1);
 });

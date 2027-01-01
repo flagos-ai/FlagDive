@@ -5,6 +5,7 @@ const {definitions,normalizeApp,parseKeys}=require('./tools.cjs');
 const {verifiedNumber}=require('./early.cjs');
 const {TableActions,tableTools,fromCells}=require('./table.cjs');
 const {rowTag}=require('./guarded.cjs');
+const {observeAfterInput,sameActions}=require('../../third_party/desktop-feedback/stream.cjs');
 const refuse=status=>({ok:false,status});
 
 function overlapTools(actions){
@@ -22,6 +23,19 @@ function overlapTools(actions){
 }
 
 class OverlapActions extends TableActions {
+  idle=[];
+  unchanged(key){
+    if(!this.canWrite())return;
+    this.idle.push(key);
+    if(this.idle.length>4)this.idle.shift();
+    // Give the model one chance to change strategy, then stop this attempt.
+    if(!sameActions(this.idle)){this.warned=null;return}
+    if(this.warned===key)this.stalled='no_progress';
+    else if(!this.warned){
+      this.warned=key;
+      this.note('flow.loop',{count:this.idle.length});
+    }
+  }
   // The typed value never comes from a response transcript. Resolve a
   // requested extraction against two observations of the same grant.
   extract(row){
@@ -37,8 +51,14 @@ class OverlapActions extends TableActions {
       this.returnSince=undefined;return;
     }
     this.returnSince??=end;
+    this.speechAt=end;
+    this.tryReturn();
+  }
+  tryReturn(){
+    if(this.returned||this.returnSince===undefined||this.speechAt-this.returnSince<350||
+       !this.shouldReturn(this.spoken))return;
     const retained=this.value||(this.rowCheck.stable&&this.extract(this.rowCheck.tag));
-    if(retained&&end-this.returnSince>=350&&this.prepareReturn?.())this.returned=true;
+    if(retained&&this.prepareReturn?.())this.returned=true;
   }
   shouldReturn(text){
     return !/[“”"「」?？]|不要|不用|别|如果|例如|比如|取消|停止|改成|等一下|先不|不对/.test(text)&&
@@ -63,10 +83,17 @@ class OverlapActions extends TableActions {
       const app=normalizeApp(args.app);
       if(!this.allowed.includes(app)||(app==='TextEdit'&&(!this.seenSource||
           (this.allowed.includes('Calculator')&&!this.computed))))return refuse('scope');
-      if(this.returned&&app!=='TextEdit'&&state.app==='TextEdit'&&(this.value||this.extract(this.rowCheck.tag)))
+      if(this.returned&&app!=='TextEdit'&&state.app==='TextEdit'&&(this.value||this.extract(this.rowCheck.tag))){
+        this.unchanged('retained:'+app);
         return {ok:true,status:'source_retained',app:state.app,display:this.value};
-      if(state.app!==app)await this.focus(app,true);
-      else if(app!=='TextEdit')this.seenSource=true;
+      }
+      if(state.app===app){
+        if(app!=='TextEdit')this.seenSource=true;
+        this.unchanged('visible:'+app);
+        return {ok:true,status:'already_visible',app,display:this.value};
+      }
+      await this.focus(app,true);
+      this.idle.length=0;
       return {ok:true,status:'visible',app,display:this.value};
     }
     if(!this.seenSource)return refuse('source_not_seen');
@@ -79,6 +106,7 @@ class OverlapActions extends TableActions {
         // observations. Never edit on conflict or silently swap rows.
         const requested=this.rowCheck.stable&&this.rowCheck.tag;
         const rejected=rowTag(args.row)??'invalid';
+        this.unchanged('row:'+rejected);
         this.repeats=this.rejected===rejected?this.repeats+1:1;
         this.rejected=rejected;
         if(this.repeats>=3)this.stalled='repeated_selector';
@@ -94,8 +122,11 @@ class OverlapActions extends TableActions {
       if(state.app!=='Calculator'||this.computed||!/^\s*(?:AC|C)/i.test(args.keys)||!parseKeys(args.keys))
         return refuse('check_expression');
       await this.compute(args.keys);
-      this.value=verifiedNumber(args.keys,await this.current('Calculator'));
-      if(this.value===null)throw Error('unverified calculator display');
+      const sample=await observeAfterInput(signal,()=>this.current('Calculator'),
+        s=>verifiedNumber(args.keys,s)!==null);
+      if(!sample)throw Error('unverified calculator display');
+      this.value=verifiedNumber(args.keys,sample);
+      this.idle.length=0;
       this.note('display_verified',{value:this.value});
       return {ok:true,status:'calculated',app:state.app,display:this.value};
     }
@@ -110,14 +141,19 @@ class OverlapActions extends TableActions {
 // last speech unit and all preceding receipts reach the model before nudging.
 class Continuation {
   used=new Set();
-  // Single dependent on a focus request, only in the same live turn. A
+  waitUntil=0;
+  // One complete dependent call, only within the same response. A
   // save must arrive after speech, never park it to wait for consent.
-  defer(id,name,args,owner,ended,now){
-    if(this.next||!owner?.target||owner.signal.aborted)return false;
-    const allowed=owner.target==='Calculator'&&name==='calculator_keys'||
+  defer(id,name,args,owner,ended,now,response){
+    if(this.next||!owner?.target||owner.signal.aborted||
+       (owner.id&&(!response||response!==owner.response)))return false;
+    const allowed=owner.target==='Calculator'&&!owner.calculating&&name==='calculator_keys'||
+      ended&&owner.target==='Preview'&&name==='save_table'||
+      owner.calculating&&(ended&&name==='save_text'||
+        name==='switch_app'&&typeof args.app==='string'&&normalizeApp(args.app)==='TextEdit')||
       ended&&owner.target==='TextEdit'&&['save_text','save_table'].includes(name);
     if(!allowed)return false;
-    this.next={id,name,args,owner,now};
+    this.next={id,name,args,owner,now,response};
     return true;
   }
   release(owner,frame,now){
@@ -125,7 +161,8 @@ class Continuation {
     this.next=null;
     if(!next)return;
     const valid=!next.expired&&owner===next.owner&&!owner.signal.aborted&&owner.confirmed&&
-      owner.target===frame?.app&&now-next.now<=1500&&now-frame.captured<450;
+      owner.target===frame?.app&&now-next.now<=1500&&now-frame.captured<450&&
+      (owner.epoch===undefined||frame.epoch===owner.epoch);
     return {...next,valid:!!valid};
   }
   drained(voice,verified,elapsed){
@@ -137,8 +174,17 @@ class Continuation {
     if(kind==='response.created')this.speaking=id;
     if(kind==='response.done'&&this.speaking===id)this.speaking=null;
   }
+  result(result,at){
+    this.after=at;
+    this.denied=!result.ok;
+    this.noChange=['already_visible','source_retained'].includes(result.status);
+  }
+  applied(unit){
+    // Omni may emit a new FC *after* the receipt in the same decode unit.
+    this.waitUntil=Math.max(this.waitUntil??0,Number(unit.slice(5))+1);
+  }
   due(voice,{busy,ended,source,fresh,terminal}){
-    if(!voice.canRemind||busy||terminal||!fresh||voice.units*16000<ended||
+    if(!voice.canRemind||busy||terminal||!fresh||voice.units<this.waitUntil||voice.units*16000<ended||
        [...voice.calls.values()].some(state=>state!=='applied'))return;
     if(!ended){
       if(!source||this.used.has('rtc.stage'))return;
@@ -147,7 +193,8 @@ class Continuation {
     }
     let kind=this.denied?'rtc.retry':source?'rtc.resume':'rtc.speech_end';
     if(this.used.has(kind)){
-      if(this.speaking||voice.units-this.last<3||this.used.has('rtc.remind'))return;
+      const repeat=this.noChange&&this.waitUntil>this.last;
+      if(this.used.has('rtc.remind')||(!repeat&&(this.speaking||voice.units-this.last<3)))return;
       kind='rtc.remind';
     }
     this.last=voice.units;

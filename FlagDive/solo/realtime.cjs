@@ -160,7 +160,8 @@ class Realtime {
        this.respond(id,{ok:false,reason:'invalid arguments'});return
      }
      this.emit('tool_call',{id,name:e.name,args,...(this.audit?{response_id:response}:{})});
-     this.onCall(id,e.name,args);
+     if(this.overlap)this.onCall(id,e.name,args,response);
+     else this.onCall(id,e.name,args);
    }else if((t==='conversation.item.added'||t==='conversation.item.done')&&e.item?.type==='function_call_output'){
      const id=e.item.call_id;
      const done=t==='conversation.item.done';
