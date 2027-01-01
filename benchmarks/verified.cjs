@@ -28,7 +28,7 @@ const declarations=[
   tool('finish','Stop after checking the result.'),
   tool('fail','Stop if the task is impossible.')
 ];
-function toolsFor(policy,{splitPointer=false,locate,separateWait=false}={}){
+function toolsFor(policy,{splitPointer=false,locate,separateWait=false,describeKeys=false}={}){
   if(policy==='readback')return [tool('readback','Read visible controls without acting.',{
     values:'Current label and displayed value pairs, or unknown if unclear.'
   })];
@@ -41,7 +41,8 @@ function toolsFor(policy,{splitPointer=false,locate,separateWait=false}={}){
   })];
   if(!['focus','bound'].includes(policy))return declarations;
   const key=tool('key','Use a standard shortcut in the active application or press one key.',
-    {key:'One key or plus-separated Linux key combination.'});
+    {key:describeKeys?'Send a whole chord in one call. Use + between up to two modifiers (ctrl, shift, alt) and a letter, digit, F1-F11, arrow, enter, space, backspace, tab, esc, delete, home, end, pageup or pagedown. No ctrl with alt or alt with F2.':
+      'One key or plus-separated Linux key combination.'});
   const position=locate?{target:'Short visible label or description and relative position.'}:target;
   const pointer=tool('pointer','Use a mouse when no reliable shortcut is available.',
     {kind:'click, double_click, right_click, move or drag_to.',...position});
@@ -57,13 +58,26 @@ function toolsFor(policy,{splitPointer=false,locate,separateWait=false}={}){
   return [key,type,...rest,...pointing];
 }
 
+// Syntax recognition alone does not authorize a key. Keep the Linux
+// command gate and the diagnostic categories on the same allowlist.
+function keyboard(raw){
+  const chord=linuxChord(raw);
+  if(!chord)return {shape:'invalid_syntax'};
+  const keys=chord.split('+');
+  if(keys.every(k=>['ctrl','shift','alt'].includes(k)))return {shape:'modifier_only'};
+  if(!keys.slice(0,-1).every(k=>['ctrl','shift','alt'].includes(k)))return {shape:'invalid_modifier'};
+  if(!/^(?:[a-z0-9]|left|right|up|down|enter|space|backspace|tab|esc|delete|home|end|pageup|pagedown|f[1-9]|f1[01])$/.test(keys.at(-1)))
+    return {shape:'unsupported_name'};
+  if(keys.includes('alt')&&(keys.includes('ctrl')||keys.includes('f2')))return {shape:'restricted_chord'};
+  return {shape:chord===raw.toLowerCase()?'standard_name':'normalized_name',
+    input:keys.length===1?{action:'PRESS',key:keys[0]}:{action:'HOTKEY',keys}};
+}
+
 // Diagnostic categories only. Never log model argument values or turn
 // a guessed pointer kind into an executable action.
 function proposalInfo({id,name,args}){
   if(name==='key'){
-    const chord=linuxChord(args.key);
-    const shape=!chord?'invalid_syntax':chord===args.key.toLowerCase()?'standard_name':'normalized_name';
-    return {id,name,shape};
+    return {id,name,shape:keyboard(args.key).shape};
   }
   if(name!=='pointer'&&!Object.hasOwn(mouse,name))return {id,name};
   let shape='valid';
@@ -86,12 +100,9 @@ function command(name,args){
     return {action:mouse[name],x,y};
   }
   if(name==='key'){
-    const chord=linuxChord(args.key);
-    if(!chord)throw Error('invalid key');
-    const keys=chord.split('+');
-    if(/^(?:(?:ctrl|shift|alt)\+){0,2}(?:[a-z0-9]|left|right|up|down|enter|space|backspace|tab|esc|delete|home|end|pageup|pagedown|f[1-9]|f1[01])$/.test(keys.join('+'))&&
-      !(keys.includes('alt')&&(keys.includes('ctrl')||keys.includes('f2'))))
-      return keys.length===1?{action:'PRESS',key:keys[0]}:{action:'HOTKEY',keys};
+    const {input}=keyboard(args.key);
+    if(!input)throw Error('invalid key');
+    return input;
   }
   if(name==='type'&&typeof args.text==='string'&&/^[ -~]{1,256}$/.test(args.text)){
     // Pi requires both attributes in the bound profile. Strip them before

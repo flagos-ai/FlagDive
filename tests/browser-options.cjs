@@ -71,28 +71,7 @@ async function locatorImage(page,jpeg){
     return (await dataURL).split(',')[1];
   },jpeg);
 }
-const keys={up:'ArrowUp',down:'ArrowDown',left:'ArrowLeft',right:'ArrowRight',ctrl:'Control',alt:'Alt',
-  shift:'Shift',space:'Space',esc:'Escape',pageup:'PageUp',pagedown:'PageDown',backspace:'Backspace'};
-const key=k=>keys[k]??(k.length===1?k:k[0].toUpperCase()+k.slice(1));
-
-async function post(page,{action,x,y,text,dy,...params}){
-  switch(action){
-    case 'CLICK':return page.mouse.click(x,y);
-    case 'DOUBLE_CLICK':return page.mouse.dblclick(x,y);
-    case 'RIGHT_CLICK':return page.mouse.click(x,y,{button:'right'});
-    case 'MOVE_TO':return page.mouse.move(x,y);
-    case 'DRAG_TO':
-      await page.mouse.down();
-      try{await page.mouse.move(x,y,{steps:4})}finally{await page.mouse.up()}
-      return;
-    case 'SCROLL':return page.mouse.wheel(0,-dy*100);
-    case 'PRESS':return page.keyboard.press(key(params.key));
-    case 'HOTKEY':return page.keyboard.press(params.keys.map(key).join('+'));
-    case 'TYPING':return page.keyboard.type(text);
-    case 'WAIT':return page.waitForTimeout(250);
-    default:throw Error('unknown input');
-  }
-}
+const {key,post}=require('./browser-input.cjs');
 
 // Disposable browser only. A focus-changing Tab can end a group but
 // never authorize a key in another control. No characters or modifiers.
@@ -127,7 +106,7 @@ class Navigation {
 
 // The driver sees only a fresh page and a user instruction. The desired
 // selection is not passed to it. The caller reads the DOM after shutdown.
-async function trial(page,instruction,options,createRuntime,row){
+async function trial(page,instruction,options,createRuntime,row,io){
   const cancel=new AbortController(),start=performance.now();
   const counts=row.events={},calls=row.calls=[],posts=row.posts=[];
   const ends=row.unitEnds=[],postUnits=row.postUnits=[];
@@ -167,7 +146,7 @@ async function trial(page,instruction,options,createRuntime,row){
   const actor=reviewedSession(instruction,note,cancel,transport,row.slices,options);
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
   const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
-  let observation=await image(page,0);
+  let observation=await (io?.image??image)(page,0);
   row.initial=hash(observation.jpeg);
   row.contexts=0;
   try{
@@ -191,8 +170,8 @@ async function trial(page,instruction,options,createRuntime,row){
             if(row.fixture==='loading')(row.frames??=[]).push(hash(frame.stamp));
             return frame.next;
           }
-          await post(page,input);
-          const next=await image(page,posts.length);
+          await (io?.post??post)(page,input);
+          const next=await (io?.image??image)(page,posts.length);
           if(row.fixture==='loading')(row.frames??=[]).push(hash(next.jpeg));
           return next;
         }});
@@ -328,4 +307,4 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   }finally{await browser.close()}
 }
 if(require.main===module)main(...process.argv.slice(2)).catch(()=>{console.error('Diagnostic interrupted');process.exitCode=1});
-module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions};
+module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions,trial};
