@@ -128,3 +128,41 @@ test('slot wording and higher slicing are isolated and require an explicit grant
   assert.throws(()=>s.event({type:'session.updated',session:{...cfg,model,sglang:{...cfg.sglang,max_slice_nums:1,granted},
     audio:{input:{format:{rate:16000}},output:{format:{rate:24000}}}}}),/unconfirmed screenshot slices/);
 });
+
+test('a changed screen and near-duplicate clicks do not unlock identical writes',()=>{
+  const {WriteFence}=require('../benchmarks/verified.cjs');
+  const fence=new WriteFence();
+  const click={action:'CLICK',x:410,y:610};
+  const input={action:'TYPING',text:'A sample value'};
+  fence.record(click,true);
+  fence.check(input);
+  fence.record(input,true);
+  fence.record({action:'WAIT'},true);
+  fence.record({...click,y:616},true);
+  assert.throws(()=>fence.check(input),/duplicate_input_check_focus/);
+  fence.record({...click,y:900},false);
+  assert.throws(()=>fence.check(input),/duplicate_input_check_focus/);
+  fence.record({...click,y:900},true);
+  fence.check(input);
+  fence.record(input,false);
+  fence.record({action:'PRESS',key:'tab'},false);
+  assert.throws(()=>fence.check(input),/duplicate_input_check_focus/);
+  fence.record({action:'PRESS',key:'tab'},true);
+  fence.check(input);
+  new WriteFence().check(input);
+});
+
+test('duplicate writes trigger replanning with no payload in the receipt',async()=>{
+  const {WriteFence}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>declarations}]});
+  const input={action:'TYPING',text:'test value'};
+  const writes=new WriteFence(),replies=[];
+  writes.record(input,true);
+  let calls=0;
+  const actor={snapshot:()=>({id:String(++calls),name:'type',args:{text:input.text}}),reply:(_,r)=>replies.push(r)};
+  const next=await decide({actor,runtime,observation:{step:4,jpeg:'abc'},signal:new AbortController().signal,
+    note(){},writes,step:()=>assert.fail('duplicate posted')});
+  assert.equal(next,null);
+  assert.deepEqual(replies,Array(3).fill({posted:false,status:'duplicate_input_check_focus'}));
+});

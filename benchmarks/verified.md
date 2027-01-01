@@ -109,3 +109,80 @@ the actor in the private trial directory (0600 files). Each numbered frame
 precedes its corresponding zero-based action. No new screenshot, evaluator
 output or additional instruction is supplied to the actor. The option is off
 by default. Keep images out of public logs and repositories.
+
+## Single-case diagnostics
+
+The [attempt ledger](verified-diagnostics.csv) covers repeated fresh boots of
+the same OS assignment, `os/bedcedc4-4d72-425e-ad62-21960b11fe0d`. It is a
+mechanism check outside both cohorts. Never pool these rows into a success
+rate or use them in place of the pilot. The task asks the agent to change
+an Ubuntu display setting. Its original exact-match evaluator runs outside
+the actor. The action stream cannot inspect that setting through an API.
+
+The 2G rows vary the maximum image slice count and the non-spoken tool
+instructions independently. All use the same JPEG dimensions and action
+interface. Slices are a negotiated image preprocessing limit. They are
+neither new observations nor additional decisions.
+
+- os-03, baseline, one slice. After explicit change feedback, repeats at the
+  busiest coordinate fell to eight, but a longer click, type and wait
+  sequence repeated while the screen continued to change. Zero reward at
+  the step cap. The memory allocation also changed since os-01.
+- os-04, baseline, four slices. Seven steps including model DONE, reward
+  zero. Two consecutive clicks at the same point each changed pixels.
+  No screenshot history was retained, so their semantic effect is unknown.
+- os-05, slots, one slice. The first unit proposed click and wait together.
+  After 14 completed steps, three consecutive proposals attempted the same
+  blocked click. The actor stopped without sending FAIL or requesting an
+  evaluation. The timeout counts as zero. All 45 admitted calls received
+  applied receipts. Three late proposals were retired.
+
+The first-post latency starts when the first desktop observation reaches
+the controller and includes model connection. Next-post latency starts
+when a new observation arrives, includes local retries, and excludes the
+guest's previous action and wait. The final DONE and WAIT actions count
+as posts. JPEG differences are byte comparisons on consecutive observations.
+They can reflect unrelated movement. A completed step, a changed screenshot,
+a model finish request and an evaluator pass have distinct meanings.
+
+### Why the settings diagnostic failed
+
+os-06 combined explicit slots and four slices. The actor correctly opened
+the top-right menu and selected Settings. The next frame still showed the
+launch indicator. The Power panel eventually showed Screen Blank and
+Automatic Suspend. The requested Dim screen when inactive control was not
+visible. The model toggled the Screen Blank menu without changing its value,
+searched for a related term, and later clicked the desktop outside Settings.
+A transient system notification produced two unrelated JPEG changes. All
+30 decision units generated multiple proposals despite the static probe
+improvement. The judge returned zero, with 83/83 receipts and zero speech
+packets. Absence in these frames does not establish that the task is impossible.
+
+All four fixed-memory conditions had zero strict success on this one task.
+Three were judged and one stopped early. The single-case trials give no
+basis for a general ranking. Keep the case, including the unverified timeout,
+in the assigned pilot. A separate application test must use a fresh desktop.
+
+### Separate application check
+
+Use a fresh VM for each VS Code attempt. We used the assignment
+`vs_code/57242fad-77ca-454f-b71b-f187181a9f23` with four slices, explicit
+slots and 2G. The goal is to create a named Python file on the guest desktop
+through the editor. This assignment is separate from the settings diagnostics.
+
+The first run (code-01, 89d7b61) returned reward 0 after 30 steps and 85/85
+applied receipts. The first screenshot showed the desktop while the editor
+was starting. The model clicked Home and the mail icon, opened a Save Workspace
+dialog in VS Code, then typed into an unrelated name field in the disposable
+mail setup window. A separate read-only check found no requested file. No
+private account, user desktop or real mailbox was connected. A timeout or
+no-effect check alone cannot catch text that visibly changes the wrong view.
+
+The subsequent write guard remembers at most four recent payloads in process
+memory. It refuses an exact repeated string at the last click point within
+eight pixels and returns a refusal without the text. A different point with
+a visual change or a Tab press with a visual change lets the actor revisit
+the decision. This heuristic can reject legitimate repetition. It cannot
+verify field identity, prevent an initial misdirected write or catch changed
+wording. Keep it within the isolated screenshot runner. No additional model,
+foreground API or OCR is involved.

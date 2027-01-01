@@ -40,6 +40,31 @@ function command(name,args){
   throw Error('invalid input');
 }
 
+// Keep a bounded history of write attempts inside this task only. A tooltip,
+// a new notification or another click at the same point is not a new field.
+// This prevents retries. It cannot identify the foreground app from pixels.
+class WriteFence {
+  recent=[];
+  check(input){
+    if(input.action!=='TYPING')return;
+    if(this.recent.some(write=>write.text===input.text&&(!this.point||!write.point||
+      Math.hypot(this.point.x-write.point.x,this.point.y-write.point.y)<=8)))
+      throw Error('duplicate_input_check_focus');
+  }
+  record(input,changed){
+    if(input.action==='TYPING'){
+      this.recent.push({text:input.text,point:this.point});
+      if(this.recent.length>4)this.recent.shift();
+    }else if(changed&&input.action.endsWith('CLICK')){
+      if(!this.point)this.recent=this.recent.filter(w=>w.point);
+      this.point={x:input.x,y:input.y};
+    }else if(changed&&input.action==='PRESS'&&input.key==='tab'){
+      this.point=undefined;
+      this.recent=[];
+    }
+  }
+}
+
 function session(instruction,note,cancel,transport,screenshotSlices,screenshotPolicy){
   let next=Promise.withResolvers(),candidate,summary;
   const closed=Promise.withResolvers();
@@ -91,27 +116,26 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
   };
 }
 
-async function decide({actor,runtime,signal,observation,step,note,guard}){
+async function decide({actor,runtime,signal,observation,step,note,guard,writes}){
   for(let attempt=1;attempt<=3;attempt++){
     const proposal=await actor.snapshot(observation.jpeg);
     if(!proposal){note('no_call',{step:observation.step,attempt});continue}
-    let posted=false,next,repeated=false;
+    let posted=false,next;
     try{
       const facts=await runtime.dispatch({...proposal,signal,model,execute:async args=>{
         const input=command(proposal.name,args);
+        writes?.check(input);
         // Only pointer clicks use the no-effect budget. Waiting can be
         // necessary, and scrolling or typing can have invisible effects.
         const click=input.action.endsWith('CLICK');
         const before={stamp:observation.jpeg};
-        if(guard&&click){
-          try{guard.check(input,before)}
-          catch(error){repeated=true;throw error}
-        }
+        if(click)guard?.check(input,before);
         signal.throwIfAborted();
         posted=true;
         next=await step(input);
         const seen=next.type==='observation';
         const changed=seen&&next.jpeg!==before.stamp;
+        writes?.record(input,changed);
         // Invalidate the previous scene on every visible transition, even
         // one caused by another kind of input.
         if(guard&&(click||changed))guard.record(input,before,seen?{stamp:next.jpeg}:null);
@@ -122,7 +146,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard}){
       return next;
     }catch(err){
       if(posted||signal.aborted)throw err; // unknown side effects must never be replayed
-      const status=repeated?'repeated_without_change':'invalid_input';
+      const status=['repeated_without_change','duplicate_input_check_focus'].includes(err.message)?err.message:'invalid_input';
       note('refused',{step:observation.step,status,attempt});
       actor.reply(proposal.id,{posted:false,status});
     }
@@ -137,7 +161,7 @@ async function main(){
   if(!['baseline','slots'].includes(screenshotPolicy))throw Error('Invalid screenshot policy');
   const ram=process.env.FD_OSWORLD_RAM??'2560M';
   if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
-  const profile={ram,model,service:'patched',track:'solo',screenshotSlices,screenshotPolicy};
+  const profile={ram,model,service:'patched',track:'solo',screenshotSlices,screenshotPolicy,writeFence:true};
   const [domain,id]=String(key).split('/');
   if(!dir||rest.length||(slices!==undefined&&!['1','4','9'].includes(slices))||
     !path.isAbsolute(guest||'')||key!==domain+'/'+id||
@@ -183,9 +207,9 @@ async function main(){
       'ws://127.0.0.1:51284/v1/realtime?model='+model,
       {perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152}),screenshotSlices,screenshotPolicy);
     await actor.connect();
-    const guard=new InputGuard();
+    const guard=new InputGuard(),writes=new WriteFence();
     while(true){
-      const next=await decide({actor,runtime,signal,observation:obs,note,guard,step:async input=>{
+      const next=await decide({actor,runtime,signal,observation:obs,note,guard,writes,step:async input=>{
         note('post',{step:steps,action:input.action,x:input.x,y:input.y});
         child.stdin.write(JSON.stringify({step:steps,input})+'\n');
         const reply=await read();
@@ -218,4 +242,4 @@ async function main(){
   }
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={command,declarations,session,decide};
+module.exports={command,declarations,session,decide,WriteFence};
