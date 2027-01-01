@@ -450,8 +450,8 @@ slot was not, using the acceptance count at proposal time. This test
 isolates only that condition. It does not infer task success or what
 the model understood, or replay later changes to the policy.
 
-In [the fourth cohort replay](arena-finish-coverage.csv), ordered by the
-same 13 environment IDs as the fourth cohort, all 1350 prior observations
+In [the fourth cohort replay](arena-finish-coverage.csv), rows 1–13 are
+in alphabetical order by environment ID, A1 through E4. All 1350 prior observations
 matched. Of those, 254 used the second capture and 17 crossed a unit
 boundary. None of the 139 finish proposals or four submitted finishes
 met the first-only condition. The fix has deterministic regression tests

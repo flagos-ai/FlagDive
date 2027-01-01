@@ -116,22 +116,64 @@ test('published keyboard contrast keeps the image fixed and verifies the request
   }
 });
 
+function browserLedger(name){
+  const file=require.resolve('../benchmarks/browser-'+name+'.csv');
+  const raw=require('node:fs').readFileSync(file,'utf8').trim();
+  assert.ok(!raw.includes('"'));
+  const [fields,...rows]=raw.split(/\r?\n/).map(line=>line.split(','));
+  return rows.map(row=>{
+    assert.equal(row.length,fields.length);
+    return Object.fromEntries(fields.map((k,i)=>[k,row[i]]));
+  });
+}
+
+test('delayed option trials conserve actions, receipts and the independently checked selections',()=>{
+  const {form}=require('./browser-options.cjs');
+  const rows=browserLedger('loading'),pairs=new Map();
+  const words=value=>value?value.split(' '):[];
+  assert.equal(rows.length,60);
+  for(const r of rows){
+    const {targets}=form(r.seed,'loading');
+    const goal=require('node:crypto').createHash('sha256').update(JSON.stringify(targets.sort())).digest('hex');
+    assert.equal(Number(r.exact),Number(goal===r.final_selection_sha256));
+    const posts=words(r.posts),units=r.batches.split('|').map(u=>u==='-'?[]:words(u));
+    const ids=words(r.post_units).map(Number);
+    assert.equal(posts.length,ids.length);
+    assert.equal(posts.length,words(r.post_ms).length);
+    assert.equal(posts.length,new Set(ids).size);
+    assert.ok(posts.length<=6);
+    assert.equal(+r.done,Number(posts.at(-1)==='DONE'));
+    assert.equal(+r.applied,units.flat().length+Number(r.invalid));
+    const waits=ids.filter((id,i)=>posts[i]==='WAIT');
+    assert.equal(waits.length,+r.waits);
+    for(const id of waits)assert.equal(units[id][0],'wait');
+    const conflicts=waits.filter(id=>units[id].some(name=>!['wait','finish','fail'].includes(name)));
+    assert.equal(conflicts.length,+r.wait_conflicts);
+    assert.equal(+r.hints,r.mode==='waitFeedback'?conflicts.length:0);
+    const polls=words(r.samples).map(Number);
+    assert.equal(polls.length,r.mode==='observeWait'?waits.length:0);
+    assert.ok(polls.every(n=>n>=1&&n<=15));
+    assert.ok(+r.settled<=polls.filter(n=>n>=2).length);
+    assert.equal(polls.length,words(r.observed_ms).length);
+    const first=posts.findIndex(name=>!['WAIT','DONE','FAIL'].includes(name));
+    assert.equal(+r.input_before_change,Number(first>=0&&(!r.first_change_post||first<+r.first_change_post)));
+    if(!pairs.has(r.seed))pairs.set(r.seed,[]);
+    pairs.get(r.seed).push(r);
+  }
+  assert.equal(pairs.size,20);
+  for(const group of pairs.values()){
+    assert.deepEqual(group.map(v=>v.mode).sort(),['observeWait','off','waitFeedback']);
+    assert.equal(new Set(group.map(v=>v.initial_sha256)).size,1);
+    assert.equal(new Set(group.map(v=>v.pair)).size,1);
+  }
+});
+
 test('closing diagnostics preserve the independent score across readers and never post a late claim',()=>{
   const {form}=require('./browser-options.cjs');
-  const read=name=>{
-    const file=require.resolve('../benchmarks/browser-'+name+'.csv');
-    const raw=require('node:fs').readFileSync(file,'utf8').trim();
-    assert.ok(!raw.includes('"'));
-    const [fields,...rows]=raw.split(/\r?\n/).map(line=>line.split(','));
-    return rows.map(row=>{
-      assert.equal(row.length,fields.length);
-      return Object.fromEntries(fields.map((k,i)=>[k,row[i]]));
-    });
-  };
-  const baseline=read('navigation-contrast').filter(r=>r.mode==='nav');
+  const baseline=browserLedger('navigation-contrast').filter(r=>r.mode==='nav');
   for(const arm of ['closing','readback','boundary']){
     const expected=baseline.filter((_,i)=>arm!=='readback'||i%2===0);
-    const rows=read(arm);
+    const rows=browserLedger(arm);
     assert.equal(rows.length,expected.length);
     for(const [i,r] of rows.entries()){
       for(const key of ['fixture','seed','initial_sha256'])assert.equal(r[key],expected[i][key]);

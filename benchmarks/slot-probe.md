@@ -636,3 +636,71 @@ points to the boxes and check call counts against applied receipts.
 
 See [visual outcome checks](visible-outcomes.md) for a separate test of
 whether screen evidence can challenge an early finish.
+
+### Waiting for a changing screen
+
+[Individual attempts](browser-loading.csv) compare three approaches on
+20 fresh, randomly ordered offline Chromium forms. Each asks for two
+options. For the first two seconds of page time the form displays a
+loading message. This delay is a property of the test page only. Its
+clock starts before the actor connects. The agent knows neither the
+duration nor when the page changes. The same initial JPEG and request
+are used for each group in a fresh page. A DOM judge reads the actual
+selection only after shutdown. Success requires exactly the two requested
+options. A claim of completion is reported separately.
+
+Use the seed and mode in CSV order, one command per row.
+
+```sh
+node tests/browser-options.cjs "$PW" "$SEED" grouped 4 "$MODE" solo loading 6 none
+```
+
+* At `ddb0e8d`, `off` and `waitFeedback` alternate which runs first
+  within each pair. Both wait 250 ms when the model calls wait. In
+  the experimental group, a wait with a competing input and a confirmed
+  observation adds one fact to its receipt. Only the wait ran. Choose
+  one action based on the current screen. The other calls still get
+  their own negative receipts, in proposal order.
+* At `ef5a7d3`, `observeWait` uses the original receipts. A passive wait
+  requests fresh pixels about every 100 ms plus capture time. It returns
+  on two consecutive identical samples different from the initial one,
+  or on reaching 15 reads or 1500 ms at a sample boundary. A changed
+  scope aborts the read. Neither stability nor a timeout grants an input.
+  This condition ran last on all 20 forms. Shared service state and
+  ordering can influence the comparison. The later in-flight cancellation
+  change at `a68d2ab` was tested separately.
+* All three use a single patched MiniCPM-o 5.5 session per attempt,
+  grouped tools, Pi validation, four slices, one screenshot per silent
+  1000 ms unit and up to six posts. Only a new model call can issue
+  another input. No microphone, live feed, semantic hints, GUI-Owl or
+  additional decision model. Extra samples stay local. They do not
+  imply a 10 Hz model input stream. Official environment timing and
+  frozen runs are unchanged.
+
+| Mode | Exact | Correct / wrong DONE | First input before a changed observation | First click on target | First input P50 / P95 ms | Total P50 / P95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| off | 7/20 | 5 / 1 | 18/20 | 5/19 | 1622 / 3817 | 4351 / 4778 |
+| waitFeedback | 6/20 | 5 / 1 | 18/20 | 7/19 | 1641 / 3690 | 4291.5 / 4745 |
+| observeWait | 7/20 | 4 / 0 | 0/20 | 12/19 | 2735 / 3181 | 4445 / 5711 |
+
+The elapsed clock starts before connecting. One session per group never
+issued an input. First input excludes wait and termination and uses 19
+attempts per group. The first pointer-down hit is measured independently,
+even when a keyboard or scroll action came first. Image change compares
+the observation before dispatch with the initial loading JPEG. It cannot
+prove whether a transition happened between observation and dispatch.
+All 644 calls had applied receipts. Intervals are medians and nearest-rank
+P95s. These elapsed times include unsuccessful attempts.
+
+Of the 20 pairs, feedback gained one and lost two versus off. It delivered
+20 hints across 25 waits. Passive observation gained four and lost four.
+It obtained two matching new samples in all 20 waits, using 216 local
+samples total and a median 1376.5 ms per wait. No additional model input
+was sent while waiting. In 10 of the 13 passive-observation failures the
+actor waited, clicked twice, then produced no candidate for three units
+despite one idle reminder. Three correct final states also had that pattern.
+Among the 12 first hits, four next clicks missed all options and one
+attempt changed unrequested options. Only seven finished with the right
+selection. Neither adjustment improved the number of correct final states
+on these layouts. Keep both experimental. This does not demonstrate a
+general task completion or real-time voice gain.
