@@ -155,7 +155,7 @@ def remember(cache, frame):
     del cache[:-13]
 
 
-def dispatch_current(held, cmd, cache, count):
+def dispatch_current(held, cmd, cache, count, verified=None):
     # The browser can be busy between controller preflight and this call.
     # Resolve a source serial locally. No wall clock synchronization or
     # extension of the lease when the same image appears a second time.
@@ -163,8 +163,16 @@ def dispatch_current(held, cmd, cache, count):
         serial = cmd.get("observed")
         if type(serial) is not int or not count - len(cache) <= serial < count:
             return "expired_input"
+        stamp, _, started = cache[serial-count]
+        budget = .60
+        if "reference" in cmd:
+            # Only an independently rechecked visual target has the
+            # locator budget. Equal later pixels never renew the original.
+            if cmd["action"] != "click" or verified not in ("exact", "stable_target") or cmd["reference"] != stamp:
+                return "expired_target"
+            budget = 1.2
         now = time.monotonic()
-        if not (now < cache[serial-count][2] + .60 and now < cache[-1][2] + .30):
+        if not (now < started + budget and now < cache[-1][2] + .30):
             return "expired_input"
     return held.dispatch(cmd)
 
@@ -353,7 +361,7 @@ def host(code, path, browser, audio):
                 if verified not in ("exact", "stable_target"):
                     send("blocked", seq=msg["seq"], reason=verified)
                     continue
-            reason = dispatch_current(held, msg, cache, n)
+            reason = dispatch_current(held, msg, cache, n, verified)
             if reason:
                 send("blocked", seq=msg["seq"], reason=reason)
             else:

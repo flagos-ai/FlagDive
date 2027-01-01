@@ -40,6 +40,23 @@ test('The Freefall cycle check survives argument order but respects progress and
   }
 });
 
+test('live dispatch keeps the original source serial despite a newer identical frame',async()=>{
+  const gate=Promise.withResolvers(),seen=[];
+  let frame={id:25,serial:21,stamp:'identical',epoch:2};
+  const serial=new SerialActions({live:true,signal:new AbortController().signal,
+    note(){},snapshot:()=>frame,refuse:()=>assert.fail('valid dependent action'),
+    execute:async(id,name,args,generation,batch,origin)=>{
+      seen.push([id,origin.serial]);await gate.promise;
+    }});
+  const active=serial.enqueue('one','move',{});
+  frame={...frame,id:26,serial:22};
+  serial.enqueue('two','key',{});
+  frame={...frame,id:28,serial:24};
+  gate.resolve();
+  await active;
+  assert.deepEqual(seen,[['one',21],['two',22]]);
+});
+
 test('A live up event follows the owned down even if a drag preview changes pixels',async()=>{
   for(const mode of ['moving','still','expired','epoch','cancel','suspended','lost']){
     const gate=Promise.withResolvers(),sent=[],refused=[];

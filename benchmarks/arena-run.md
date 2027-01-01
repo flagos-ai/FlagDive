@@ -223,13 +223,16 @@ These figures exclude the guest, relay, WebRTC and inference. The original
 failure log ended in a font wait. Other renderer stalls remain possible.
 
 Protocol 4 also checks age when the browser is ready to commit input.
-The command carries the dispatch observation's source serial. The operator
+The command carries the source serial at proposal admission, even when
+a queued action resumes on an identical later image. The operator
 uses local capture start times, including screenshot, encoding and queue
-delay. A missing observation, an age of 600 ms or more, or a latest capture
-at least 300 ms old withholds the command. A slow capture or a 300 ms
+delay. Inputs expire at 600 ms. Only a click whose original digest and
+local target were independently rechecked has the existing 1,200 ms locator
+budget. Missing observations or a latest capture at least 300 ms old
+withhold input in both cases. A slow capture or a 300 ms
 gap breaks the history, even if subsequent pixels match. The controller
 retires the queue on expiry. Only an owned release bypasses this check.
-This guard concerns the dispatch view. It cannot prove that the model based
+This guard concerns the proposal view. It cannot prove that the model based
 its decision on the same image.
 
 A screenshot timeout at 300 ms permits one more read within the original

@@ -48,6 +48,23 @@ class BrowserControls(TestCase):
             self.assertIsNone(dispatch_current(writer, cmd, cache, 7))
             writer.dispatch.assert_called_once_with(cmd)
 
+    def test_only_verified_clicks_have_the_original_locator_budget(self):
+        writer = mock.Mock()
+        writer.dispatch.return_value = None
+        cache = [("target", b"", 1+i/10) for i in range(11)]
+        cmd = dict(action="click", observed=0, reference="target")
+        with mock.patch("benchmarks.host.time.monotonic", return_value=2.05):
+            for bad, verdict in [(cmd, None), (cmd, "changed"), (dict(cmd, reference="new"), "exact"),
+                                 (dict(cmd, action="key"), "exact")]:
+                self.assertEqual(dispatch_current(writer, bad, cache, 11, verdict), "expired_target")
+            self.assertEqual(dispatch_current(writer, dict(action="click", observed=0), cache, 11),
+                             "expired_input")
+            writer.dispatch.assert_not_called()
+            self.assertIsNone(dispatch_current(writer, cmd, cache, 11, "stable_target"))
+        with mock.patch("benchmarks.host.time.monotonic", return_value=2.2):
+            self.assertEqual(dispatch_current(writer, cmd, cache, 11, "exact"), "expired_input")
+        writer.dispatch.assert_called_once_with(cmd)
+
     def test_stall_retires_old_commands_and_allows_owned_release(self):
         held = HeldInput(mock.Mock())
         held.dispatch(dict(action="hold", key="a"))

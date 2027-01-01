@@ -85,7 +85,9 @@ class SerialActions {
           }
           this.note('input.resumed',{id,name,wait_ms:Math.round(age)});
         }
-        await this.execute(id,name,args,generation,batch);
+        // A matching later frame can validate the queued proposal but
+        // cannot restart its lifetime. Preserve the original observation.
+        await this.execute(id,name,args,generation,batch,origin??frame);
       }
     }finally{this.running=false;this.queue.length=0}
   }

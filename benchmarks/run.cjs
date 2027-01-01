@@ -157,10 +157,11 @@ async function run(){
     const started=serial.enqueue(id,name,args,voice.finishReview?.batch);
     if(started)draining=started.catch(()=>stop('scheduler failed'));
   }
-  async function dispatch(id,name,args,generation,batch){
+  async function dispatch(id,name,args,generation,batch,origin){
     try{
       const preflight=()=>barriers({...state(generation),batch,release:name==='release'});
       const result=await runtime.dispatch({id,name,args,model,signal,preflight,execute:async(data,_,authorize)=>{
+        if(!origin&&name!=='release')throw Error('await_fresh_view');
         if(name==='finish'){
           release();
           if(voice.canRemind&&decisions.reviewFinish(generation)){
@@ -173,7 +174,7 @@ async function run(){
         }
         let proposed=data,reference;
         if(name==='click'&&locate){
-          const ref=shown;
+          const ref=origin;
           const found=await locate({target:data.target,stamp:ref.stamp,id,signal});
           authorize();
           if(!found)throw Error('unconfirmed target');
@@ -184,11 +185,12 @@ async function run(){
         const cmd=action(name,proposed),before=shown;
         inputGuard.check(cmd,before);
         const n=++seq;
-        note('input.request',{id,seq:n,frame:before.id,observed:before.serial,...cmd});
+        const observed=origin?.serial;
+        note('input.request',{id,seq:n,frame:before.id,observed,...cmd});
         const through=await new Promise((resolve,reject)=>{
           const alarm=setTimeout(()=>stop('input result unknown'),1500);
           pending={seq:n,id,resolve,reject,alarm};
-          post({type:'input',seq:n,...cmd,reference,observed:before.serial});
+          post({type:'input',seq:n,...cmd,reference,observed});
         });
         issued.add(id);
         denials.reset();
