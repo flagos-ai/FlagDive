@@ -120,7 +120,8 @@ with a local Playwright package, Chromium and a private Omni tunnel on
 127.0.0.1:51284. The 16-character hex seed produces an offline form with
 eight shuffled options and a request for two selections. Each arm starts in
 a fresh context at 1920×1080. The harness checks identical initial image hashes.
-Pi receives proposals from the screenshot session with four slices, silent
+Pi receives proposals from the screenshot session with a default cap of
+four slices, silent
 one-second inputs and the same six-step cap. No judge feedback reaches the
 model. Browser input stays inside a disposable headless context.
 
@@ -136,6 +137,14 @@ rotation modulo four to the order 0,1,3,2. The policy comparison changes
 the entire instruction, including shortcut guidance. All arms retain the
 same input checks, field inspection and recovery policy. The default
 evaluation entry point does not select an arm based on task content.
+
+For a matched image processing comparison, set the optional argument after
+rotation to `1`, `4` or `9`. This changes the negotiated maximum slice count
+per image, not the number of images, input events or seconds per turn.
+The endpoint must confirm the requested cap. Neither negotiation nor the
+client logs prove the provider used that many crops. Match input hashes,
+seeds, instructions, arm order and guard version across caps. Separate first
+press accuracy from the first option changed and from final success.
 
 Read the checked set only after the session ends. Count exact sets, report
 failed or incomplete blocks separately and keep every trial. The first DOM

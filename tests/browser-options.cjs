@@ -67,7 +67,7 @@ async function trial(page,instruction,options,createRuntime,row){
   }
   const transport=()=>new WebSocket('ws://127.0.0.1:51284/v1/realtime?model='+model,
     {perMessageDeflate:false,followRedirects:false,handshakeTimeout:6000,maxPayload:2097152});
-  const actor=reviewedSession(instruction,note,cancel,transport,4,options);
+  const actor=reviewedSession(instruction,note,cancel,transport,row.slices,options);
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
   const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
   let observation=await image(page,0);
@@ -99,9 +99,10 @@ function judge(targets,checked,changes,hits=[],posts=[]){
   return {exact,first_change_correct:changes.length?targets.includes(changes[0]):null,
     changes:changes.length,pointer,unverified_done:posts.at(-1)==='DONE'&&!exact};
 }
-async function main(folder,seed,rotation){
+async function main(folder,seed,rotation,slices='4'){
   assert.match(seed,/^[a-f0-9]{16}$/);
   assert.match(rotation,/^[0-3]$/);
+  assert.ok(['1','4','9'].includes(slices));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const {chromium}=require(resolve(folder));
   const browser=await chromium.launch();
@@ -113,7 +114,7 @@ async function main(folder,seed,rotation){
     for(const arm of arms){
       const context=await browser.newContext({viewport:{width:1920,height:1080},offline:true,
         serviceWorkers:'block',acceptDownloads:false,permissions:[]});
-      const row={seed,arm,splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
+      const row={seed,arm,slices:Number(slices),splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       try{
         const page=await context.newPage();
         await page.setContent(content);
