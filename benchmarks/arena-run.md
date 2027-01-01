@@ -151,3 +151,17 @@ aggregate, a solo score or a head-to-head comparison.
   distinct suspensions. Dispatch stayed closed through each suspension.
   Resume took 124, 144 and 237 ms from the first warning of each episode.
   This is one run, with no proof of sustained reliability.
+
+### Grounded controls (experimental)
+
+Set `FD_ARENA_POLICY=grounded` on a new run. The default is `baseline`.
+The grounded variant narrows keyboard access from the unmodified English
+brief. Naming a device alone grants no key actions. Typing or a key
+instruction allows alphanumeric keys. Named special keys require a literal
+mention or an arrow instruction. The parser is lexical. It does not infer
+negation or permissions from a later spoken cue. The original browser sandbox,
+single-key limit and bounds always apply. The model still chooses whether,
+when and where to act. This policy has no task IDs, score inputs or solutions.
+The patched service also gets a shorter generic cue and action policy. The
+standard service uses its original task transport. Record these conditions
+separately. The controls event lists exposed tools before the actor starts.

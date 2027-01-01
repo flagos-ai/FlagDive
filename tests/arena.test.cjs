@@ -4,6 +4,29 @@ const assert=require('node:assert/strict');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {tools,action}=require('../benchmarks/actions.cjs');
 
+test('A device mention alone grants no key action and the policy never picks a target',()=>{
+  const {controls}=require('../benchmarks/actions.cjs');
+  for(const owl of [true,false]){
+    const p=controls('Use the screen, keyboard and mouse. Choose an item.',owl);
+    assert.deepEqual(p.declarations,tools(owl).filter(t=>t.name!=='key'));
+    assert.throws(()=>p.check(action('key',{key:'Enter'})),/key_not_authorized/);
+    assert.throws(()=>p.check(action('key',{key:'5'})),/key_not_authorized/);
+    assert.equal(p.check(action('click',{point:'331,120'})),undefined);
+  }
+});
+
+test('Explicit keyboard intent keeps controls available without advertising unrelated keys',()=>{
+  const {controls}=require('../benchmarks/actions.cjs');
+  const p=controls('Use arrows and Enter. Type a number.');
+  const key=p.declarations.find(t=>t.name==='key');
+  assert.ok(key);
+  assert.doesNotMatch(JSON.stringify(key),/Space|Tab|Escape/);
+  for(const k of ['ArrowUp','Enter','5'])p.check(action('key',{key:k}));
+  for(const k of ['Escape','Space','Tab'])assert.throws(()=>p.check(action('key',{key:k})),/key_not_authorized/);
+  controls('Press Space on cue').check(action('key',{key:'Space'}));
+  assert.throws(()=>new Realtime({scope:'desktop',arenaPolicy:'grounded',tools:[]}),/invalid live policy/);
+});
+
 test('Arena maps both edges, refuses off-image guesses and shortcuts',()=>{
   assert.deepEqual(action('click',{point:'500, 500'}),{action:'click',at:[640,400]});
   assert.deepEqual(action('drag',{start:'0,0',end:'1000,1000'}),{action:'drag',at:[0,0],end:[1279,799]});

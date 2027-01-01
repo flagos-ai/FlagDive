@@ -7,7 +7,7 @@ const {once}=require('node:events');
 const {createInterface}=require('node:readline');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {RTCTransport}=require('../FlagDive/rtc/transport.cjs');
-const {tools,action,InputGuard,retirePending}=require('./actions.cjs');
+const {tools,controls,action,InputGuard,retirePending}=require('./actions.cjs');
 const {SerialActions}=require('../FlagDive/plugins/computer/serial.cjs');
 const revision='55382bfa4b0734debf00c2dde039a44ac342f878';
 const content='93a2986d845071e4d61031bb8e1a06905b27562c019f58ae7f82bffb7b06ff24';
@@ -16,6 +16,8 @@ async function run(){
   const [code,dir,service,limit='600',track='solo',...rest]=process.argv.slice(2);
   const guest=process.env.FD_GUEST,seconds=Number(limit);
   const owl=track==='owl4b';
+  const policy=process.env.FD_ARENA_POLICY??'baseline';
+  if(!['baseline','grounded'].includes(policy))throw Error('invalid arena policy');
   if(!['solo','owl4b'].includes(track)||!dir||!/^(?:A[12]|B[123]|C[12]|D[12]|E[1234])$/.test(code)||!path.isAbsolute(guest||'')||
     !['upstream','patched'].includes(service)||rest.length||!Number.isInteger(seconds)||seconds<5||seconds>600)
     throw Error('Set FD_GUEST and pass task, fresh directory, upstream|patched, seconds (5–600), optional solo|owl4b');
@@ -25,12 +27,12 @@ async function run(){
   const log=fs.openSync(path.join(out,'events.jsonl'),'wx',0o600);
   const t0=performance.now();
   const note=(type,data={})=>fs.writeSync(log,JSON.stringify({...data,type,ms:Math.round(performance.now()-t0)})+'\n');
-  const omni=service==='patched',config={revision,model,track,quiet:omni,service,lang:'en',viewport:[1280,800],
+  const omni=service==='patched',config={revision,model,track,policy,quiet:omni,service,lang:'en',viewport:[1280,800],
     model_size:omni?[1280,800]:[1024,640],
     actions:'mouse+keyboard',input:'screen+audio',hz:10,unit_ms:1000,seconds};
   note('trial',{...config,code,content});
   const abort=new AbortController(),signal=abort.signal;
-  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>tools(owl)}],note});
+  let runtime,permissions;
   const priv=fs.mkdtempSync('/tmp/fd-arena-'),sock=path.join(priv,'video');
   let surface,voice,rtc,seq=0,pending,shown,done,summary,finish,ended=false,bytes=0,sound=0;
   const host=spawn(guest,["sudo -n -Hu fdtrial sh -c 'cd ~/goal1 && pw/bin/python -Bu host.py "+code+" "+content+"'"],
@@ -98,7 +100,7 @@ async function run(){
   const inputGuard=new InputGuard();
   function refuse(id,name,reason){
     note('input.rejected',{id,name,reason});
-    if(!ended&&!terminal)voice.respond(id,{posted:false,status:reason==='repeated_without_change'?reason:'rejected'});
+    if(!ended&&!terminal)voice.respond(id,{posted:false,status:['repeated_without_change','key_not_authorized'].includes(reason)?reason:'rejected'});
   }
   const serial=new SerialActions({signal,live:true,note,refuse,execute:dispatch,
     snapshot:()=>fresh()?shown:null});
@@ -122,6 +124,7 @@ async function run(){
           proposed=found;
         }
         const cmd=action(name,proposed),before=shown;
+        permissions?.check(cmd);
         if(generation!==serial.generation||!fresh())throw Error('stale action');
         inputGuard.check(cmd,before);
         const n=++seq;
@@ -151,8 +154,11 @@ async function run(){
   }
   function connect(msg){
     if(voice)throw Error('duplicate lobby');
+    if(policy==='grounded')permissions=controls(msg.prompt,owl);
+    runtime=createRuntime({plugins:[{id:'computer',tools:()=>permissions?.declarations??tools(owl)}],note});
+    note('controls',{tools:runtime.declarations.map(t=>t.name)});
     note('lobby',{browser:msg.browser,prompt_sha256:createHash('sha256').update(msg.prompt).digest('hex')});
-    voice=new Realtime({scope:'arena',taskPrompt:msg.prompt,hz:10,omni,quiet:omni,
+    voice=new Realtime({scope:'arena',taskPrompt:msg.prompt,hz:10,omni,quiet:omni,arenaPolicy:policy,
       tools:runtime.declarations,onCall,
       transport:()=>rtc=new RTCTransport({arena:true,binary:path.join(__dirname,'relay.cjs'),
         doc:sock,image:'arena',omni,shown:f=>{shown=f},note:(type,data)=>{

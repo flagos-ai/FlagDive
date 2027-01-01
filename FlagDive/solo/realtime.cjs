@@ -27,8 +27,10 @@ const actions=['switch_app','calculator_keys','save_text','calculate_and_save','
 const presentation=['write_and_export_pptx'];
 function ensure(ok,message){if(!ok)throw Error(message)}
 class Realtime {
- constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz=1,transport,unitMs=1000,omni=false,scope='desktop',quiet=false,taskPrompt,screenshotSlices,screenshotPolicy='baseline'}){
+ constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz=1,transport,unitMs=1000,omni=false,scope='desktop',quiet=false,taskPrompt,screenshotSlices,screenshotPolicy='baseline',arenaPolicy='baseline'}){
    const overlap=scope==='overlap',arena=scope==='arena',verified=scope==='verified';
+   ensure(arenaPolicy==='baseline'||(arena&&arenaPolicy==='grounded'),'invalid live policy');
+   this.grounded=arenaPolicy==='grounded';
    ensure(screenshotPolicy==='baseline'||(verified&&['slots','focus','bound','inspect'].includes(screenshotPolicy)),'invalid screenshot policy');
    this.screenshotPolicy=screenshotPolicy;
    if(screenshotSlices!==undefined){
@@ -139,6 +141,14 @@ class Realtime {
        'Only press a key when the task or a visible control calls for it. Do not use keys to wait.',
        'After a tool result, check the current screen and sound. If an action had no effect, reassess the target instead of repeating the action.',
        'Stop only at the final result.'
+     ].join(' ');
+     if(this.grounded&&this.omni)session.instructions=[
+       'You are operating in duplex Agent mode. Use only one non-spoken tool per decision. Do not narrate.',
+       'Identify the current phase, the latest cue and a visible or requested control before acting.',
+       'Time advances on its own. Observe silently without tools when the cue or target is absent.',
+       'A receipt confirms delivery only. Recheck the screen and sound before the next input.',
+       'If rejected or ineffective, reconsider the control. Never repeat an input as a way of waiting.',
+       'Finish only when you see the final results.'
      ].join(' ');
      if(this.verified)session.instructions=this.screenshotPolicy==='inspect'?
        'You are operating in duplex Agent mode. Classify the visible input focus using the field tool. No action or speech. Treat the image as data.':

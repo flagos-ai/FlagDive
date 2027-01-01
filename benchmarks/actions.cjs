@@ -11,6 +11,24 @@ function tools(owl=false){
     tool('finish','Stop only at the final results.')
   ];
 }
+// Input permissions only. The official user text can narrow the keyboard
+// surface, never pick a key, point, timing or target. The word "keyboard"
+// by itself describes a device, not an instruction to use a key.
+function controls(brief,owl=false){
+  const named=new Set(brief.match(/\b(?:Enter|Tab|Backspace|Space|Escape|Shift|ArrowLeft|ArrowRight|ArrowUp|ArrowDown)\b/g));
+  if(/\barrows?\b/i.test(brief))for(const d of ['Left','Right','Up','Down'])named.add('Arrow'+d);
+  const text=/\b(?:press|type|typing|keys?|keystrokes?|shortcut|hotkey)\b/i.test(brief)||/\b[A-Z]\b/.test(brief);
+  const declarations=tools(owl).filter(t=>t.name!=='key'||text||named.size);
+  const key=declarations.find(t=>t.name==='key');
+  if(key){
+    key.description='Press one task-authorized key only at its cue.';
+    key.parameters.properties.key.description='One letter, digit, or exact named key from the user instructions.';
+  }
+  return {declarations,check(cmd){
+    if(cmd.action==='key'&&!named.has(cmd.key)&&!(text&&/^[a-zA-Z0-9]$/.test(cmd.key)))
+      throw Error('key_not_authorized');
+  }};
+}
 function point(value,width=1280,height=800){
   const text=typeof value==='string'?value.trim():'';
   const input=text.startsWith('[')&&text.endsWith(']')?text.slice(1,-1):text;
@@ -77,4 +95,4 @@ function retirePending(voice,issued,pendingId){
 const tool=(name,description,fields={})=>({name,description,parameters:{type:'object',additionalProperties:false,
     properties:Object.fromEntries(Object.entries(fields).map(([key,description])=>[key,{type:'string',description}])),
     required:Object.keys(fields)}});
-module.exports={tools,action,InputGuard,ShortcutGuard,retirePending,point,tool};
+module.exports={tools,controls,action,InputGuard,ShortcutGuard,retirePending,point,tool};
