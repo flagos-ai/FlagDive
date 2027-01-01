@@ -76,11 +76,13 @@ async function plan({goal,tools,current,signal,frame,dispatch,emit,ask=query,rec
       // A vLLM multimodal cache miss can surface as HTTP 500. The API
       // does not disambiguate 500s. Retry only this read-only inference
       // and only once. No accepted tool or device error is ever retried.
-      if(!recover||error.status!==500)throw error;
+      if(!recover||repaired||error.status!==500)throw error;
       check();
       repaired=true;
-      image=await frame();
+      const previous=image.frame;
+      image=await frame(previous);
       check();
+      if(!(image.frame>previous))throw Error('Missing fresh view after inference error');
       emit('retry',{step,frame:image.frame,status:error.status});
       prompt=body(goal,image.png,tools,history);
       reply=await ask(prompt,signal);

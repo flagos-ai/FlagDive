@@ -156,3 +156,31 @@ test('reject a batch in full, reobserve once, and never dispatch rejected IDs',a
     assert.equal(asked,['repair','duplicate','repeat'].includes(kind)?2:1);
   }
 });
+
+test('a read-only 500 recovery needs a newer frame and shares the delegation repair limit',async()=>{
+  for(const mode of ['stale','repeated','after-scope','interrupt']){
+    const live=new AbortController(),sent=[],observed=[];
+    let queries=0,screen=0;
+    const run=plan({goal:'edit',tools,signal:live.signal,emit(){},current:()=>true,
+      serial:true,recover:true,acceptFirst:call=>call.id!=='bad',
+      frame:async after=>{
+        observed.push(after);
+        if(after!==undefined&&mode==='interrupt')live.abort();
+        return {frame:mode==='stale'?1:++screen,png:'AA=='};
+      },
+      ask:async()=>{
+        queries++;
+        if(queries===1&&mode==='after-scope')return answer('type','bad');
+        if(queries===2)return answer('type','granted');
+        if(queries>3)return answer('finish','late');
+        throw Object.assign(Error('server error'),{status:500});
+      },
+      dispatch:async call=>{sent.push(call.id);return {status:'saved'}}
+    });
+    await assert.rejects(run,mode==='stale'?/fresh view/:mode==='interrupt'?{name:'AbortError'}:/server error/);
+    const changed=mode==='after-scope'||mode==='repeated';
+    assert.equal(queries,changed?3:1);
+    assert.deepEqual(observed,changed?[undefined,1,undefined]:[undefined,1]);
+    assert.deepEqual(sent,changed?['granted']:[]);
+  }
+});
