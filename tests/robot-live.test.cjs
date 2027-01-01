@@ -15,7 +15,7 @@ test('the passive clock advances in whole ticks and refuses large scheduling gap
   assert.equal(clock.elapsed(),130);
 });
 
-async function trial({latencies=[1000,100,100],points=[500,523,538],pauseAt}={}){
+async function trial({latencies=[1000,100,100],points=[500,523,538],pauseAt,rate}={}){
   const {visualAim}=await import('../scripts/rua/tracking.mjs');
   const {createRobot}=await import('../FlagDive/plugins/robot/index.mjs');
   const task=new TaskState({plan:[{kind:'transfer'}]});
@@ -27,7 +27,7 @@ async function trial({latencies=[1000,100,100],points=[500,523,538],pauseAt}={})
     async apply(name,args){writes.push(args);time+=500}
   };
   const robot=createRobot({driver});
-  const aim=visualAim({color:'red',row,
+  const aim=visualAim({rate,color:'red',row,
     clock:{async during(fn){
       const value=await fn();
       if(pauseAt===index)task.pause();
@@ -81,4 +81,38 @@ test('expired, missing, displaced and cancelled observations have no fallback',a
     await assert.rejects(promise,reason);
     assert.equal(writes.length,allowed);
   }
+});
+
+test('single-view compensation includes staging time and approach at each belt rate',async()=>{
+  const {singleView}=await import('../scripts/rua/innata-aim.mjs');
+  for(const arm of ['C','D']){
+    for(const speed of [30,60,90]){
+      const row={arm,raw:{x:500,y:500}};
+      let t=1000;
+      const capture=()=>({captured_ms:t});
+      const target=await singleView({capture,now:()=>t,async move(x,y,z,frame){
+        assert.deepEqual([x,y,z,frame],[arm==='C'?speed:0,20,240,capture()]);
+        t+=500;
+      }},{captured_ms:0},row,speed/1000);
+      assert.equal(row.age_ms,1500);
+      assert.deepEqual(target,{frame:capture(),x:arm==='C'?Math.round(speed*3.2):0,y:-50});
+    }
+  }
+});
+
+test('a fresh robot frame cannot extend a target past three seconds',async()=>{
+  const {singleView}=await import('../scripts/rua/innata-aim.mjs');
+  for(const arm of ['C','D']){
+    let t=2800;
+    const row={arm,raw:{x:500,y:500}};
+    await assert.rejects(singleView({now:()=>t,capture:()=>({captured_ms:t}),
+      async move(){t+=300}},{captured_ms:0},row,.03),/Track expired/);
+  }
+});
+
+test('90 mm/s refresh changes both crop prediction and final approach lead',async()=>{
+  const {promise,writes,anchors}=await trial({rate:.09,points:[500,570,613]});
+  await promise;
+  assert.equal(anchors[1].x,570);
+  assert.equal(writes[1].x,145+9+153);
 });

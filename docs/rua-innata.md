@@ -30,3 +30,5 @@ For fresh predictions, mount the exported images directory as /work/images on th
 ```sh
 python scripts/rua/innata.py /work/images > predictions.jsonl
 ```
+
+See the [continuous conveyor comparison](rua-innata-live.md) for live inference with three belt speeds.
