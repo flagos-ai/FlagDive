@@ -22,6 +22,42 @@ def quantiles(xs):
     return statistics.median(xs), sorted(xs)[math.ceil(.95 * len(xs))-1]
 
 
+def delivery(captures, frames):
+    """Account for repeated slots within the sampled range, excluding pre-roll and drain."""
+    durations = [c["capture_ms"] for c in captures]
+    p50, p95 = quantiles(durations)
+    rtt50, rtt95 = quantiles([f["slot_rtt_ms"] for f in frames])
+    counts = dict(capture_p50_ms=p50, capture_p95_ms=p95, slot_rtt_p50_ms=rtt50,
+                  slot_rtt_p95_ms=rtt95, source_hz=None, distinct_hz=None, source_span=None,
+                  received_span=None, distinct=None, source_shortfall=None)
+    if not frames:
+        return counts
+    by_id = {c["id"]: c["ms"] for c in captures}
+    require(len(by_id) == len(captures), "Duplicate capture")
+    previous = None
+    for f in frames:
+        require(f["capture_id"] in by_id, "Missing source capture")
+        if previous:
+            advance = f["capture_id"] - previous["capture_id"]
+            delivered = f["received"] - previous["received"]
+            require(0 <= delivered <= advance and bool(advance) == bool(delivered)
+                    and f["held"] is (advance == 0), "Inconsistent sampling counters")
+        else:
+            require(f["held"] is False, "Missing initial slot")
+        previous = f
+    start, end = frames[0]["capture_id"], frames[-1]["capture_id"]
+    span = end - start + 1
+    received = frames[-1]["received"] - frames[0]["received"] + 1
+    distinct = len({f["capture_id"] for f in frames})
+    elapsed = by_id[end] - by_id[start]
+    seconds = (frames[-1]["t_ms"] - frames[0]["t_ms"] + 100) / 1000
+    require(seconds > 0 and (elapsed > 0 or span == 1), "Invalid sample clock")
+    counts.update(source_hz=round((span-1)*1000/elapsed, 3) if elapsed else None,
+                  distinct_hz=round(distinct/seconds, 3), source_span=span, received_span=received,
+                  distinct=distinct, source_shortfall=max(0, len(frames)-span))
+    return counts
+
+
 def metrics(events, entry=None):
     """Return allowlisted counts only. No action arguments or local paths."""
     grouped = collections.defaultdict(list)
@@ -76,7 +112,8 @@ def metrics(events, entry=None):
                 keys=kinds["key"], moves=kinds["move"], drags=kinds["drag"], typed=kinds["type"],
                 holds=kinds["hold"], releases=kinds["release"],
                 stable_region=sum(x["status"] == "stable_target" for x in grouped["target.review"]),
-                after_cutoff=late, actor_ms=summary.get("ms"), total_ms=last("result")["ms"])
+                after_cutoff=late, actor_ms=summary.get("ms"), total_ms=last("result")["ms"],
+                **delivery(grouped["capture"], frames))
 
 
 def row(label, commit, directory):

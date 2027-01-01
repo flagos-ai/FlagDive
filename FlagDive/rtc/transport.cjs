@@ -99,7 +99,13 @@ class RTCTransport extends EventEmitter {
       const at=performance.now(),skew=Math.round(at-this.start-e.t_ms);
       if(this.arena&&this.lastCapture&&at-this.lastCapture.captured>=300)
         this.fence(this.lastCapture.id,'sender',at-this.lastCapture.captured);
-      if(skew>350||this.sent.size>(this.omni?8:4))throw Error('RTC pacing stalled');
+      const late=skew>350,full=this.sent.size>(this.omni?8:4);
+      if(late||full){
+        const oldest=this.sent.values().next().value;
+        this.note('rtc.stall',{index:e.index,skew_ms:skew,outstanding:this.sent.size,
+          oldest_ms:oldest?Math.round(at-oldest.at):0,late,full});
+        throw Error('RTC pacing stalled');
+      }
       // Allow bounded jitter on the return channel while keeping the PCM
       // and RTP clocks running. Delayed acknowledgments never unlock input.
       if(this.sent.size>4&&!this.lagging){

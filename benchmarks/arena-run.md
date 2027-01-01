@@ -90,6 +90,29 @@ with a full ladder. Keep raw events and exports private.
   `events.jsonl`. A failed drain or missing log must be reported even when
   one of them succeeded. An operator cutoff is not model-initiated completion.
 
+## Interpreting delivery counters
+
+Run `python3 benchmarks/arena_trace.py --run LABEL COMMIT DIRECTORY` on
+finished attempts. Reuse `--run` to include multiple rows. Failed attempts
+without an export keep an empty score. The measurement window starts at the
+first sampled capture and ends at the last one. Pre-roll and drain cannot
+inflate the source span. Count the inclusive source and receiver ID ranges
+and the distinct capture IDs actually sampled. Two new captures of a static
+image still have separate IDs.
+
+- `source_hz` measures capture completions using the sender clock.
+  `capture_p50_ms` and `capture_p95_ms` cover the whole request including
+  host capture, encoding and relay. These durations include pre-roll and drain.
+- `source_shortfall` is the positive difference between slots and the source
+  span. This lower bound on repeated slots assumes every source frame could
+  have been sampled. Sender frames missing from the receiver count and
+  receiver frames skipped at sampling are separate differences.
+- `distinct_hz` divides distinct sampled IDs by slot duration. Inspect
+  `accepted`, `units` and `media_drained` separately, especially for failures.
+  This rate cannot establish model perception or action frequency.
+- `rtc.stall` records clock skew and the oldest outstanding slot age at
+  failure, with separate clock and queue flags. The time limits are unchanged.
+
 ## Independent input check
 
 This optional test never loads a benchmark, contacts a model or starts a

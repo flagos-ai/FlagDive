@@ -363,6 +363,13 @@ test('Omni masks the view during bounded return jitter and requires a fresh slot
   for(const type of ['rtc.backpressure','rtc.caught_up'])assert.equal(log.filter(e=>e.type===type).length,1);
   for(let i=8;i<17;i++)queue(i);
   assert.throws(()=>queue(17),/pacing stalled/);
+  assert.deepEqual(log.at(-1),{type:'rtc.stall',index:17,skew_ms:0,outstanding:9,oldest_ms:900,
+    late:false,full:true});
+  r.sent.clear();
+  now=2051;
+  assert.throws(()=>r.send(JSON.stringify({type:'rtc.sample',t_ms:1700,index:17})),/pacing stalled/);
+  assert.deepEqual(log.at(-1),{type:'rtc.stall',index:17,skew_ms:351,outstanding:0,oldest_ms:0,
+    late:true,full:false});
 });
 
 test('only one empty terminal finish is retired after an applied finish, never a mutation',()=>{

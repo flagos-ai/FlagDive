@@ -113,6 +113,23 @@ class Verified(unittest.TestCase):
 
 
 class TraceAudit(unittest.TestCase):
+    def test_distinguish_capture_rate_transport_and_sampling(self):
+        from benchmarks.arena_trace import delivery
+        captures = [dict(id=i, ms=i*125, capture_ms=83, stamp="same") for i in range(12)]
+        frames = [dict(capture_id=c, received=n, held=held, t_ms=i*100, slot_rtt_ms=22)
+                  for i, (c, n, held) in enumerate([(3, 3, False), (3, 3, True), (5, 4, False),
+                                                  (5, 4, True), (5, 4, True), (7, 6, False)])]
+        # One fewer capture than slots, one missing at the receiver, one skipped.
+        stats = delivery(captures, frames)
+        self.assertEqual([stats[k] for k in ("source_span","received_span","distinct")], [5,4,3])
+        self.assertEqual(stats["source_shortfall"], 1)
+        self.assertEqual((stats["source_hz"],stats["distinct_hz"]), (8,5))
+        self.assertIsNone(delivery([], [])["distinct_hz"])
+        self.assertIsNone(delivery(captures, frames[:2])["source_hz"])
+        for field, value in [("held", True), ("received", 7), ("capture_id", 1)]:
+            with self.assertRaises(ValueError):
+                delivery(captures, [*frames[:2], dict(frames[2], **{field:value})])
+
     def test_refusal_does_not_count_as_a_post_or_leak_private_values(self):
         from benchmarks.arena_trace import metrics
         events = [
