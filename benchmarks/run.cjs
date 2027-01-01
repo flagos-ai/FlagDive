@@ -219,7 +219,7 @@ async function run(){
   }
   function connect(msg){
     if(voice)throw Error('duplicate lobby');
-    if(msg.protocol!==2||msg.operator_hash!==operatorHash)throw Error('input operator revision mismatch');
+    if(msg.protocol!==3||msg.operator_hash!==operatorHash)throw Error('input operator revision mismatch');
     note('lobby',{browser:msg.browser,prompt_sha256:createHash('sha256').update(msg.prompt).digest('hex')});
     voice=new Realtime({scope:'live-input',taskPrompt:msg.prompt,hz:10,omni,quiet:omni,
       tools:runtime.declarations,onCall,
@@ -292,7 +292,12 @@ async function run(){
         note('receipt.grace',{samples});
       }
     }
-    if(samples%1600===0)voice.sample();
+    if(msg.seq!==samples/320||!Number.isSafeInteger(msg.read_us)||msg.read_us<0)
+      throw Error('PCM sequence or clock mismatch');
+    if(samples%1600===0){
+      note('source.pcm',{index:samples/1600,read_us:msg.read_us});
+      voice.sample();
+    }
     const chunk=Buffer.from(msg.data,'base64');
     bytes+=chunk.length;
     if(chunk.some(byte=>byte!==0)){
@@ -326,8 +331,10 @@ async function run(){
       pending=null;
     }else if(msg.type==='snapshot')snapshot?.(msg);
     else if(msg.type==='frame'){
-      if(msg.serial!==captureSerial+1)throw Error('capture sequence mismatch');
+      if(msg.serial!==captureSerial+1||!Number.isSafeInteger(msg.ready_us)||msg.ready_us<0)
+        throw Error('capture sequence or clock mismatch');
       captureSerial=msg.serial;
+      note('source.image',{serial:msg.serial,ready_us:msg.ready_us});
       const packet=Buffer.from(msg.data,'base64');
       const header={app:'Chromium',serial:msg.serial,stamp:msg.digest,bytes:packet.length};
       surface.write(Buffer.concat([Buffer.from(JSON.stringify(header)+'\n'),packet]));

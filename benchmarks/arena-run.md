@@ -141,6 +141,29 @@ with a full ladder. Keep raw events and exports private.
 
 ### Live capture prerequisite
 
+Operator protocol 3 uses the same monotonic clock for screenshot readiness
+and PCM reads. The host sequences 20 ms chunks starting at the listen gate.
+The client records the first read completion per 100 ms video slot and
+rejects a discontinuous packet sequence. The offline reporter joins each
+received slot to its actual source serial, including reused captures.
+Positive `read_minus_image` means an older screenshot relative to the first
+read in that slot. Both are local completion timestamps. They exclude device
+latency and cannot reveal when a sound was rendered or understood. Older
+traces leave these timings blank. No clock data is sent to the model.
+
+Use `PYTHONPATH=. python3 tests/rtc_sync.py` with the RTC dependencies to
+calibrate the two media paths without a guest or inference. Two loopback
+peers exchange H.264 flashes and ordered PCM test pulses. A local sink
+checks JPEG brightness against the reported capture identity and checks
+every PCM byte and the negotiated sequence format. No speaker, microphone,
+external ICE service, or cloud model is used. In a Mac run of the standard
+and patched message formats, six 6-second streams delivered 1,800/1,800
+packets and 360/360 samples with no held frames. For both formats a 0, 20,
+or 120 ms shift of the test's audio and sampling clock relative to video
+gave a respective image onset offset of +100, 0, or −100 ms on all six
+pulses per stream. This measures sample phase at 10 Hz. The experiment
+does not add latency to the live client or establish end-to-end sync.
+
 The isolated operator uses Playwright 1.61.0's internal
 [font wait switch](https://github.com/microsoft/playwright/blob/v1.61.0/packages/playwright-core/src/server/screenshotter.ts#L259-L263)
 only when starting its private driver. Capture the current viewport, including

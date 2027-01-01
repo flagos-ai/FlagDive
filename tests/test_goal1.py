@@ -113,6 +113,21 @@ class Verified(unittest.TestCase):
 
 
 class TraceAudit(unittest.TestCase):
+    def test_source_clock_joins_by_original_serial_and_counts_held_frames(self):
+        from benchmarks.arena_trace import source_clock
+        images = [dict(serial=i, ready_us=t) for i, t in enumerate([10_000, 50_000, 280_000])]
+        audio = [dict(index=i, read_us=t) for i, t in enumerate([100_000, 205_000, 270_000])]
+        captures = [dict(id=3, serial=1), dict(id=7, serial=2)]
+        frames = [dict(index=i, capture_id=c) for i, c in enumerate([3, 3, 7])]
+        data = source_clock(images, audio, captures, frames)
+        self.assertEqual(data, dict(source_slots=3, read_minus_image_p50_ms=50,
+                                    read_minus_image_p95_ms=155, audio_slot_max_ms=105))
+        self.assertIsNone(source_clock([], [], captures, frames)["read_minus_image_p50_ms"])
+        with self.assertRaisesRegex(ValueError, "Invalid source clock"):
+            source_clock(images, audio[1:], captures, frames)
+        with self.assertRaisesRegex(ValueError, "Missing source clock binding"):
+            source_clock(images[:-1], audio, captures, frames)
+
     def test_receipts_and_observations_have_separate_denominators(self):
         from benchmarks.arena_trace import metrics
         events = [dict(type="trial", code="A2", policy="uniform", track="solo", service="patched")]

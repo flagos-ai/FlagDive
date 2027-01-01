@@ -54,7 +54,8 @@ def main():
             video = av.CodecContext.create("h264", "r")
             decoded, latency, stamps = [], [], set()
 
-            def sink(kind, serial, data, digest):
+            def sink(kind, serial, data, digest, ready_us):
+                assert 0 <= ready_us <= host.source_us()
                 assert kind == "frame" and serial == len(decoded)
                 frame, = video.decode(av.Packet(base64.b64decode(data)))
                 assert (frame.width, frame.height) == (1280, 800)

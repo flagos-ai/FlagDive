@@ -58,6 +58,30 @@ def delivery(captures, frames):
     return counts
 
 
+def source_clock(images, audio, captures, frames):
+    """Same-host completion times only. Never infer microphone or rendering latency."""
+    def times(rows, key, name):
+        values = [r[name] for r in rows]
+        require(all(r[key] == i for i, r in enumerate(rows))
+                and all(type(n) is int and n >= 0 for n in values)
+                and values == sorted(values), "Invalid source clock")
+        return values
+    ready = times(images, "serial", "ready_us")
+    read = times(audio, "index", "read_us")
+    deltas = []
+    if images or audio:
+        serials = {e["id"]: e["serial"] for e in captures}
+        for frame in frames:
+            idx, seq = frame["index"], serials.get(frame["capture_id"])
+            require(type(seq) is int and 0 <= seq < len(ready) and 0 <= idx < len(read),
+                    "Missing source clock binding")
+            deltas.append((read[idx]-ready[seq])/1000)
+    p50, p95 = quantiles(deltas)
+    intervals = [(b-a)/1000 for a, b in zip(read, read[1:])]
+    return dict(source_slots=len(deltas), read_minus_image_p50_ms=p50, read_minus_image_p95_ms=p95,
+                audio_slot_max_ms=max(intervals, default=None))
+
+
 def followups(events):
     """Adjacent confirmed inputs. Never credit a proposal already in the queue."""
     calls, posts, source, slots, reviews = {}, {}, {}, {}, {}
@@ -258,7 +282,8 @@ def metrics(events, entry=None):
                 holds=kinds["hold"], releases=kinds["release"],
                 stable_region=sum(x["status"] == "stable_target" for x in grouped["target.review"]),
                 after_cutoff=late, actor_ms=summary.get("ms"), total_ms=last("result")["ms"],
-                **delivery(grouped["capture"], frames), **followups(events))
+                **delivery(grouped["capture"], frames), **followups(events),
+                **source_clock(grouped["source.image"], grouped["source.pcm"], grouped["capture"], frames))
 
 
 def row(label, commit, directory):

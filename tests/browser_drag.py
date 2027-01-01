@@ -68,8 +68,9 @@ def main():
     serial = 0
     records = []
 
-    def sink(kind, serial, data, digest):
+    def sink(kind, serial, data, digest, ready_us):
         nonlocal received
+        assert 0 <= ready_us <= host.source_us()
         assert kind == "frame" and serial == received
         frame, = output.decode(av.Packet(base64.b64decode(data)))
         assert (frame.width, frame.height) == (1280, 800)

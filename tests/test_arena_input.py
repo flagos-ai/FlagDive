@@ -4,7 +4,7 @@ from unittest import TestCase, mock
 
 from PIL import Image, ImageDraw
 
-from benchmarks.host import HeldInput, act, check_target, live_driver
+from benchmarks.host import HeldInput, act, check_target, live_driver, pump
 
 
 def sample(name, rect=None, created=5):
@@ -17,6 +17,18 @@ def sample(name, rect=None, created=5):
 
 
 class BrowserControls(TestCase):
+    def test_pcm_clock_does_not_backfill_before_listen_or_after_stop(self):
+        gate = mock.Mock()
+        gate.is_set.side_effect = [False, True, True, False]
+        raw = b"".join(bytes([i])*640 for i in range(4))
+        with mock.patch("benchmarks.host.send") as send, mock.patch(
+                "benchmarks.host.source_us", side_effect=[40000, 65000]):
+            pump(io.BytesIO(raw), gate)
+        import base64
+        self.assertEqual(send.call_args_list, [
+            mock.call("pcm", seq=0, read_us=40000, data=base64.b64encode(bytes([1])*640).decode()),
+            mock.call("pcm", seq=1, read_us=65000, data=base64.b64encode(bytes([2])*640).decode())])
+
     def test_check_both_points_before_drag_and_release_on_failure(self):
         page = mock.Mock()
         for bad in [[0, 800], [-1, 5], [True, 6], [1280, 0]]:

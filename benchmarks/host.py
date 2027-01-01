@@ -32,11 +32,24 @@ def tree_hash(root):
 
 
 lock = threading.Lock()
+origin_ns = time.monotonic_ns()
+
+
+def source_us():
+    return (time.monotonic_ns() - origin_ns) // 1000
 
 
 def send(kind, **data):
     with lock:
         print(json.dumps(dict(type=kind, **data), separators=(",", ":")), flush=True)
+
+
+def pump(stream, gate):
+    seq = 0
+    while len(pcm := stream.read(640)) == 640:
+        if gate.is_set():
+            send("pcm", seq=seq, read_us=source_us(), data=base64.b64encode(pcm).decode())
+            seq += 1
 
 
 @contextmanager
@@ -59,11 +72,7 @@ def sound():
                                       stdout=subprocess.PIPE) as recorder:
                     gate = threading.Event()
 
-                    def pump():
-                        while len(pcm := recorder.stdout.read(640)) == 640:
-                            if gate.is_set():
-                                send("pcm", data=base64.b64encode(pcm).decode())
-                    thread = threading.Thread(target=pump, daemon=True)
+                    thread = threading.Thread(target=pump, args=(recorder.stdout, gate), daemon=True)
                     thread.start()
                     try:
                         yield gate
@@ -114,13 +123,14 @@ def live_driver():
 def capture(page, enc, decoder, number):
     import av
     raw = page.screenshot(type="jpeg", quality=91, timeout=1200, caret="initial")
+    ready_us = source_us()
     image, = decoder.decode(av.Packet(raw))
     require((image.width, image.height) == (1280,800), "Frame size changed")
     frame = image.reformat(format="yuv420p")
     frame.pts = number
     packet, = enc.encode(frame)
     digest = hashlib.sha256(raw).hexdigest()
-    send("frame", serial=number, digest=digest, data=base64.b64encode(bytes(packet)).decode())
+    send("frame", serial=number, ready_us=ready_us, digest=digest, data=base64.b64encode(bytes(packet)).decode())
     return digest, raw, time.monotonic()
 
 
@@ -245,7 +255,7 @@ def host(code, path, browser, audio):
     import av
     enc = encoder()
     decoder = av.CodecContext.create("mjpeg","r")
-    send("lobby", prompt=prompt, browser=browser.version, protocol=2,
+    send("lobby", prompt=prompt, browser=browser.version, protocol=3,
          operator_hash=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     n = 0
     cache = []
