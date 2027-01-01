@@ -57,3 +57,51 @@ test('restrictive controls refuse to authorize a write from free speech',()=>{
   assert.equal(control('把“取消操作”写在第一行'),null);
   assert.equal(control('取消选中，然后编辑'),null);
 });
+
+test('inline edits require an explicit current revision after Pi validation and disk check',async()=>{
+  const {Authority,observe,inlineTools}=require('./ab-state.cjs');
+  const {createRuntime}=await import('../../FlagDive/pi/runtime.mjs');
+  const schema=inlineTools([...tools,observe]);
+  const state=new Authority(),events=[];
+  const emit=(name,data)=>events.push([name,data]);
+  const runtime=createRuntime({plugins:[{id:'inline',label:'x',tools:()=>schema}],note:emit});
+  const controller=new AbortController();
+  const check=()=>controller.signal.throwIfAborted();
+  let text='',n=0,frame=0;
+  const desk={frame:()=>({frame:++frame}),issue:async(name,args)=>{
+    if(name==='type')text=args.text;
+    return {status:name==='type'?'saved':'observed',app:'editor',hash:hash(text)};
+  }};
+  const device=editor({desk,runtime,emit,model:'unit',verified:()=>{}});
+  const send=async args=>{
+    const revision=state.revision,id=String(++n);
+    const write=device.bind({task_id:'x',signal:controller.signal,revision});
+    const result=await write({id,name:'type',args},check,revision?input=>{
+      assert(state.inline(revision,input));
+      assert(state.authorize({intent:'revise',line:input.line},revision));
+      emit('grant',{id});
+    }:undefined);
+    state.verified(revision,result.line,result.lines);
+  };
+  await send({line:1,text:'apple'});
+  await send({line:2,text:'plum'});
+  state.onset();
+  const candidate={line:1,text:'lime',revise_at:1};
+  for(const edit of [{line:1,text:'pear'},{...candidate,revise_at:0},{...candidate,revise_at:'1'},
+    {...candidate,line:3},{...candidate,text:'apple'}]){
+    await assert.rejects(send(edit));
+    assert.equal(text,'apple\nplum');
+    assert.equal(state.phase,'held');
+  }
+  await send(candidate);
+  assert.equal(text,'lime\nplum');
+  assert(state.permits(1,'type',{line:3}));
+  const sequence=events.filter(([,data])=>data.id===String(n)).map(([name])=>name);
+  assert(sequence.indexOf('pi.before')<sequence.indexOf('grant'));
+  assert(sequence.indexOf('grant')<sequence.indexOf('submitted'));
+  assert(sequence.indexOf('submitted')<sequence.indexOf('verified'));
+  state.authorize({intent:'pause'},state.onset());
+  state.onset();
+  assert(!state.inline(state.revision,{line:1,revise_at:state.revision}));
+  assert(!state.inline(1,candidate));
+});

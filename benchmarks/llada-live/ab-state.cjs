@@ -46,6 +46,12 @@ class Authority {
     if(name!=='type')return false;
     return args.line===(this.#pending||this.rows+1);
   }
+  // Only candidate eligibility, no permission until Pi and the live
+  // editor readback have both checked the exact request.
+  inline(revision,{line,revise_at}){
+    return !this.#paused&&this.phase==='held'&&revision===this.revision&&
+      revise_at===revision&&Number.isInteger(line)&&line>=1&&line<=this.rows;
+  }
   verified(revision,line,count){
     if(!this.permits(revision,'type',{line})||count!==Math.max(this.rows,line))
       throw Error('Unreconciled write');
@@ -55,9 +61,20 @@ class Authority {
   }
   receipt(arm,status){
     if(arm==='A')return status;
+    if(arm==='I'&&this.phase==='held'&&!this.#paused)
+      return status+'|rev='+this.revision+'|rows='+this.rows+'|observe_or_type_with_revise_at='+this.revision;
     const next=this.phase==='held'?'observe':this.phase==='edit'?'edit_'+this.#pending:
       this.phase==='pause'||this.phase==='cancel'?'wait':'continue_or_finish';
     return [status,'rev='+this.revision,'rows='+this.rows,'last='+(this.changed||0),'next='+next].join('|');
   }
 }
-module.exports={Authority,observe};
+function inlineTools(tools){
+  const declarations=structuredClone(tools);
+  const type=declarations.find(t=>t.name==='type');
+  type.parameters.properties.revise_at={type:'integer',minimum:1,description:'只用于明确改口。值为最新回执的 rev。'};
+  type.description+=' 插话明确要求改已有行时，可直接带 revise_at 提交新内容并继续。其他情况不得填。';
+  const control=declarations.find(t=>t.name==='observe');
+  control.description=control.description.replace('先调用','明确改已有行可直接用 type 的 revise_at，其他情况先调用');
+  return declarations;
+}
+module.exports={Authority,observe,inlineTools};

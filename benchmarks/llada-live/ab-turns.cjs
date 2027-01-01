@@ -6,9 +6,9 @@ const {Scheduler}=require('../../FlagDive/solo/scheduler.cjs');
 const {SpeechGate}=require('../../FlagDive/solo/turns.cjs');
 const {desktop,loopback}=require('./desk-run.cjs');
 const {editor,tools:edits}=require('./row-device.cjs');
-const {Authority,observe}=require('./ab-state.cjs');
+const {Authority,observe,inlineTools}=require('./ab-state.cjs');
 const {tape}=require('./turn-tape.cjs');
-const tools=[...edits,observe];
+const declarations=arm=>arm==='I'?inlineTools([...edits,observe]):[...edits,observe];
 
 async function run({arm,source,desk,runtime,note}){
   const task_id=randomUUID(),state=new Authority(),done=Promise.withResolvers();
@@ -63,10 +63,12 @@ async function run({arm,source,desk,runtime,note}){
     const rev=revision();
     if(stop)return;
     // Never retain a proposal across a speech boundary or queue two edits.
-    if(job||!ready()||turn>1&&rt.units*1000<quietAfter||!state.permits(rev,name,args)){
+    const atomic=arm==='I'&&name==='type'&&Object.hasOwn(args,'revise_at');
+    const eligible=atomic?state.inline(rev,args):state.permits(rev,name,args);
+    if(job||!ready()||turn>1&&rt.units*1000<quietAfter||!eligible){
       const reason=job?'busy':!ready()?'listening':rt.units*1000<quietAfter?'early':'unauthorized';
       note('refused',{id,name,revision:rev,reason});
-      if(arm==='B'&&reason==='listening'&&turn>1&&!notice){
+      if(arm!=='A'&&reason==='listening'&&turn>1&&!notice){
         notice={id,name};
         note('defer.result',{id,revision:rev});
       }else answer(id,name,'stale');
@@ -96,7 +98,13 @@ async function run({arm,source,desk,runtime,note}){
         return result;
       }
       const dispatch=device.bind({task_id,signal,revision:rev});
-      const result=await dispatch({id,name,args},check);
+      const beforeWrite=atomic?input=>{
+        check();
+        if(!state.inline(rev,input)||!state.authorize({intent:'revise',line:input.line},rev))
+          throw Error('Unbound inline edit');
+        note('intent',{id,intent:'revise',line:input.line,revision:rev,accepted:true,inline:true,unit:rt.units});
+      }:undefined;
+      const result=await dispatch({id,name,args},check,beforeWrite);
       check();
       if(name==='type'){
         if(result.status!=='saved')throw Error('Write unverified');
@@ -159,7 +167,7 @@ async function run({arm,source,desk,runtime,note}){
       media=pump().catch(e=>rt.close(e.message));
     }
   }
-  rt=new Realtime({tools,scope:'pixels',transport:loopback,omni:true,hz:10,unitMs:1000,emit,
+  rt=new Realtime({tools:declarations(arm),scope:'pixels',transport:loopback,omni:true,hz:10,unitMs:1000,emit,
     onCall:call,onCancel:()=>cutoff('cancel'),onAudio:b64=>{
       if(stop||state.silent||turn>1&&(state.phase==='held'||state.phase==='pause'))return;
       queued+=Math.floor(Buffer.from(b64,'base64').length/2);
@@ -172,13 +180,13 @@ async function run({arm,source,desk,runtime,note}){
 }
 
 async function main(){
-  const arm=process.argv[2]?.match(/^turn-([AB])$/)?.[1];
+  const arm=process.argv[2]?.match(/^turn-([ABI])$/)?.[1];
   if(!arm||process.env.AB_ISOLATED!=='yes'||process.env.AB_INSTRUCTIONS)throw Error('Private session required');
   const source=tape(process.argv[3]);
   const {createRuntime}=await import('../../FlagDive/pi/runtime.mjs');
   const start=performance.now();
   const note=(event,fields)=>console.log(JSON.stringify({event,ms:Math.round((performance.now()-start)*100)/100,...fields}));
-  const runtime=createRuntime({plugins:[{id:'editor',label:'Editor',tools:()=>tools}],note});
+  const runtime=createRuntime({plugins:[{id:'editor',label:'Editor',tools:()=>declarations(arm)}],note});
   const desk=desktop([]);
   try{await desk.ready;await run({arm,source,desk,runtime,note})}
   finally{await desk.close()}

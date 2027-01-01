@@ -25,7 +25,7 @@ function editor({desk,runtime,model,emit,verified}){
       throw Error('Missing post-action frame');
     },
     bind({signal,task_id,revision}){
-      return async ({id,name,args},check)=>{
+      return async ({id,name,args},check,beforeWrite)=>{
         const binding={id,name,task_id,revision,step_id:++seq};
         check();
         const result=await runtime.dispatch({id,name,args,model,signal,execute:async input=>{
@@ -42,6 +42,11 @@ function editor({desk,runtime,model,emit,verified}){
           const text=next.join('\n');
           if(text.length>512)throw Error('Document too long');
           check();
+          if(beforeWrite){
+            if(name!=='type'||text===lines.join('\n'))throw Error('Not a change');
+            beforeWrite(input);
+            check();
+          }
           const frame=desk.frame();
           emit('submitted',{...binding,frame:frame.frame});
           const effect=await desk.issue(name,{text});
