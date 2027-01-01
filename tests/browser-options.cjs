@@ -16,11 +16,12 @@ function form(seed,fixture='checks'){
   const pool='Amber Birch Cobalt Dawn Elm Fir Grove Hazel Ivy Jade Kelp Lime Moss North Olive Pine'.split(' ');
   const order=(names,salt)=>names.map(name=>[hash(seed+salt+name),name]).sort().map(x=>x[1]);
   const labels=order(pool,'layout').slice(0,8);
-  if(fixture==='lists'||fixture==='keyboard'){
+  if(['lists','keyboard','keyboard-alt'].includes(fixture)){
     const groups=[labels.slice(0,4),labels.slice(4)];
-    const targets=groups.map((g,i)=>order(g.slice(1),'request'+i)[0]);
+    const choice=fixture==='keyboard-alt'?1:0;
+    const targets=groups.map((g,i)=>order(g.slice(1),'request'+i)[choice]);
     const instruction='Set Origin to '+targets[0]+' and Destination to '+targets[1]+'.'+
-      (fixture==='keyboard'?' Use only the keyboard.':'');
+      (fixture==='lists'?'':' Use only the keyboard.');
     const content='<style>body{margin:90px;font:44px sans-serif;color:#222}main{display:flex;gap:80px}'+
       'select{display:block;font:inherit;width:580px;margin-top:22px}option{padding:15px}</style>'+
       '<h2>Route</h2><main>'+groups.map((g,i)=>'<label>'+(i?'Destination':'Origin')+
@@ -236,7 +237,9 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
           [...document.querySelectorAll('input:checked,select')].map(el=>el.value),window.changes,window.hits,window.selections]);
         Object.assign(row,judge(targets,checked,changes,hits,row.posts));
         row.everMatched=selections.some(values=>judge(targets,values,[]).exact);
-        if(fixture==='keyboard'){
+        if(fixture==='keyboard'||fixture==='keyboard-alt'){
+          // Only the independent judge compares the two outcomes, after shutdown.
+          row.finalSelection=hash(JSON.stringify(checked));
           row.keyboardOnly=row.posts.every(action=>['PRESS','HOTKEY','TYPING','WAIT','DONE','FAIL'].includes(action));
           row.success=row.exact&&row.keyboardOnly;
         }

@@ -84,6 +84,10 @@ test('isolated visual forms have identical pixels for a layout and require the e
   assert.deepEqual(first,form('90b294be726805cd'));
   const lists=form('90b294be726805cd','lists');
   const keyboard=form('90b294be726805cd','keyboard');
+  const otherRequest=form('90b294be726805cd','keyboard-alt');
+  assert.equal(otherRequest.content,keyboard.content);
+  assert.equal(new Set(keyboard.targets.concat(otherRequest.targets)).size,4);
+  assert.notEqual(otherRequest.instruction,keyboard.instruction);
   assert.equal(keyboard.content,lists.content);
   assert.deepEqual(keyboard.targets,lists.targets);
   assert.notEqual(keyboard.instruction,lists.instruction);

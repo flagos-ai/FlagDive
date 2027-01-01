@@ -336,6 +336,39 @@ state. More steps did not fix this workload. Equality alone cannot tell
 whether a repeated key is intentional, nor show what a later key would
 do with a different focus. No withheld inputs were replayed.
 
+### Short navigation groups
+
+[16 sessions at 384dfaa](browser-navigation.csv) compare `off` and
+`nav` using the keyboard command above with limit 6. The navigation
+experiment used a new control on the same eight previously seen layouts.
+Nothing in the user instruction, model vocabulary, step limit or Pi
+permissions changed. This probe is available only in the isolated
+browser driver. The regular OSWorld operator still admits one action.
+
+The browser can hold up to two *unsubmitted* keys from a single model
+unit. Only unmodified navigation keys are eligible. Tab may end a
+group but cannot lead to another key. Conflicts, malformed arguments,
+an unsettled prior unit or a fourth proposal invalidate the tail.
+Each key counts against the post limit and passes through Pi separately.
+After a visible change, the next key requires a live match to the
+new observation within 500 ms of the completed proposal unit.
+The model sees the next screenshot after the group, not between
+keys. No effect, revocation, a stale scene or expiration stops the
+remaining keys. The protocol never replays a previously refused action.
+
+| Policy | Exact final state | Correct / wrong DONE | Key presses | Extra keys posted | Calls applied | First input P50 / P95 (ms) | Session P50 / P95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 0/8 | 0 / 1 | 45 | 0 | 106/106 | 838 / 878 | 4086.5 / 4235 |
+| Navigation | 3/8 | 0 / 0 | 48 | 17 | 69/69 | 838.5 / 889 | 3130 / 3643 |
+
+All three successes were observed by the independent judge at cutoff.
+There was no verified model stop. Seventeen units delivered two key
+presses and none delivered three. The shorter session time includes
+failures and comes with fewer model units. It does not measure speech
+latency. Matching pixels in a disposable page cannot verify that a
+real desktop still has the same focus or that the user has not taken
+over. Keep this opt-in pending tests of sensitivity to the request.
+
 ### Feedback after an input and a finish in the same unit
 
 [All 32 sessions](browser-mixed-finish.csv) used `1d67220` on 16 new
