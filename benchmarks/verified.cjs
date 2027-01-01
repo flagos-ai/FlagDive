@@ -100,16 +100,16 @@ function command(name,args){
   throw Error('invalid input');
 }
 
-function refusal(proposal,error){
+function refusal(proposal,error,descriptive=false){
   const {name,args}=proposal;
   // Never include rejected text or arbitrary exception strings in feedback.
   if(['repeated_without_change','duplicate_input_check_focus','field_mismatch_refocus','verify_unchanged_pointer_effect',
       'scene_changed','target_unconfirmed','locator_unavailable','previous_shortcut_already_sent',
       'terminal_review_only','visible_conflict'].includes(error.message))return error.message;
-  if(name==='pointer'){
-    if(typeof args?.kind!=='string'||!Object.hasOwn(mouse,args.kind))
-      return 'pointer_requires_kind_and_point';
-    return 'use_one_normalized_x_y_point';
+  if(name==='pointer'||Object.hasOwn(mouse,name)){
+    if(name==='pointer'&&(typeof args?.kind!=='string'||!Object.hasOwn(mouse,args.kind)))
+      return descriptive?'pointer_requires_kind_and_target':'pointer_requires_kind_and_point';
+    return descriptive?'describe_one_visible_target':'use_one_normalized_x_y_point';
   }
   if(name==='key'){
     if(typeof args?.key==='string'&&/^(?:(?:ctrl|control|shift|alt)\+?)+$/i.test(args.key))
@@ -240,6 +240,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       const hint=review?.sent(id,facts);
       const sent=voice.respond(id,hint?{...facts,review:hint}:facts);
       if(sent&&facts.posted===false&&['pointer_requires_kind_and_point',
+          'pointer_requires_kind_and_target','describe_one_visible_target',
           'use_one_normalized_x_y_point','modifier_only_send_complete_shortcut_in_one_key_call',
           'unsupported_key_choose_another_control'].includes(facts.status))repair=facts.status;
       if(sent&&hint)note('wait.review',{unit:voice.units});
@@ -486,7 +487,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         note('focus.read',{step:observation.step,role:focus,ms_read:Math.round(performance.now()-start)});
         continue;
       }
-      const status=refusal(proposal,err);
+      const status=refusal(proposal,err,!!actor.locate);
       note('refused',{step:observation.step,status,attempt,action:proposal.name});
       actor.reply(proposal.id,{posted:false,status});
       if(status==='scene_changed')return null; // no further decisions on this stale observation

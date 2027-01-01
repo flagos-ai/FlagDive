@@ -865,6 +865,27 @@ test('unproductive shortcuts on recurring scenes survive waits but leave new tar
   assert.equal(JSON.stringify(guard).includes('private'),false);
 });
 
+test('malformed pointer feedback names only the available argument form',async()=>{
+  const {toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const splitPointer of [true,false])for(const descriptive of [true,false]){
+    const locate=descriptive?assert.fail:null;
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',{splitPointer,locate})}]});
+    const name=splitPointer?'click':'pointer';
+    const wrong=descriptive?{point:'10,80'}:{target:'private text'};
+    const queue=[wrong,{...wrong,kind:'click'},wrong],replies=[];
+    const actor={snapshot:()=>({name,args:queue.shift(),id:String(queue.length)}),locate,
+      reply:(_,data)=>replies.push(data)};
+    await decide({actor,runtime,signal:new AbortController().signal,
+      observation:{step:0,jpeg:'image'},note(){},bound:true,step:assert.fail});
+    const missing=descriptive?'pointer_requires_kind_and_target':'pointer_requires_kind_and_point';
+    const position=descriptive?'describe_one_visible_target':'use_one_normalized_x_y_point';
+    assert.deepEqual(replies.map(r=>r.status),[splitPointer?position:missing,position,splitPointer?position:missing]);
+    assert.ok(replies.every(r=>r.posted===false));
+    assert.doesNotMatch(JSON.stringify(replies),/10,80|private/);
+  }
+});
+
 test('incomplete shortcuts and mouse requests receive distinct non-executing feedback',async()=>{
   const {toolsFor}=require('../benchmarks/verified.cjs');
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
