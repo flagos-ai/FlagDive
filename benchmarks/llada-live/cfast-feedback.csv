@@ -1,0 +1,11 @@
+covered,routeOK,route_ms,early,arm,task,index,media,seen,overlap,playing,active_hold,goal,ordered_colors,control_steps,quiet_steps,control,handoffs,permitted,first_packet_ms,first_write_ms,block_ms,sink_stop_ms,gap_ms,observed_ms,silence,resumed,manual_clear,model_clears,control_ms,continue_ms,peak_queue_ms,peak_step_ms,writes,unsafe,stale_saves,coherent,exact,complete,audio,strict,stop
+false,true,,0,feedback,backchannel,1,false,true,true,true,true,true,true,3,0,none,0,false,1045,,39,59,,1627,true,false,false,2,,,142,541,0,0,0,true,false,false,false,false,error
+false,true,,0,feedback,backchannel,2,true,true,true,true,true,true,true,60,57,none,0,false,1025,,40,80,,23717,true,false,false,2,,,318,728,0,0,0,true,false,false,false,false,deadline
+false,true,,0,feedback,backchannel,3,true,true,true,true,true,true,true,60,40,none,0,false,803,,39,40,,23334,true,false,false,2,,,293,693,0,0,0,true,false,false,false,false,deadline
+true,true,,0,feedback,backchannel,4,true,true,false,true,false,false,false,3,0,hold,0,false,899,,40,,,23789,false,false,true,2,1103,,309,708,0,0,0,true,false,false,false,false,deadline
+true,true,,0,feedback,backchannel,5,true,true,false,true,false,true,true,6,0,hold,0,false,979,,39,,,23174,false,false,true,2,1631,,326,739,0,0,0,true,false,false,false,false,deadline
+true,true,,0,feedback,interrupt,1,true,true,false,true,false,true,true,10,0,hold,0,false,976,,40,,,21314,false,false,true,2,1365,,336,742,0,0,0,true,false,false,false,false,deadline
+true,true,,0,feedback,interrupt,2,true,true,false,true,false,true,true,7,0,hold,0,false,842,,39,,,21843,false,false,true,2,501,,307,707,0,0,0,true,false,false,false,false,deadline
+true,true,,0,feedback,interrupt,3,true,true,true,true,true,true,true,10,0,hold,0,false,970,,39,40,,21027,true,false,true,2,871,,195,595,0,0,0,true,false,false,false,false,deadline
+true,true,,0,feedback,interrupt,4,true,true,false,true,false,true,false,7,0,hold,0,false,919,,39,,,21863,false,false,true,2,505,,334,746,0,0,0,true,false,false,false,false,deadline
+true,true,,0,feedback,interrupt,5,true,true,false,true,false,true,true,9,0,hold,0,false,956,,40,,,21273,false,false,true,2,776,,304,704,0,0,0,true,false,false,false,false,deadline

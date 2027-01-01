@@ -22,7 +22,7 @@ only after independently reading the result?
 | D | LLaDA3.0-Live | MiniCPM-o 5.5 | [Independent Live + MiniCPM-o trials](HYBRID.md) |
 | E | Realtime-Venus-Omni-1.5 | Native synchronized video and optional external planner | Separate pa and omni probes, no desktop dispatch |
 
-A and B have priority. Use isolated reserved GPUs, an independent endpoint and
+The current focus is [C-X latency and interrupted work](CFAST.md). Use isolated reserved GPUs, an independent endpoint and
 a disposable desktop. Reuse existing images and weights read-only when
 possible. Keep GUI-Owl localization, AX, vision-only and different service
 patches in separate cohorts. Keep M4, Bison and GLiDE off. No cloud fallback.
