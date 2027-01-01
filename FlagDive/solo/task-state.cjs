@@ -28,6 +28,8 @@ class TaskState {
     turns.current.signal.addEventListener('abort',this.#retire,{once:true});
   }
   get generation(){return this.#turns.id}
+  // Host-only plan inspection. Keep action arguments out of public snapshots.
+  stepAt(index){return structuredClone(this.#steps[index]?.step)}
   snapshot(){
     const status=this.#status;
     return {task_id:this.#id,revision:this.generation,generation:this.generation,status,confirmed:this.#confirmed,

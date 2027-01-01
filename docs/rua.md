@@ -382,6 +382,81 @@ node scripts/rua/voice.mjs --redirects --tts experiments/rua/redirects --python 
 node scripts/rua/redirect-report.mjs
 ```
 
+### This parcel or the next one
+
+The optional `--order-scope` experiment changes one word in the spoken order. Both parcels start out destined for A. Red is already in the gripper when speech starts. Blue is still on the belt.
+
+| Spoken order | Interruption | Red | Blue |
+| --- | --- | --- | --- |
+| 这一件改放到 B 箱。 | In transit | B | A |
+| 下一件改放到 B 箱。 | In transit | A | B |
+| 这一件改放到 C 箱。 | Before opening | C | A |
+| 下一件改放到 C 箱。 | Before opening | A | C |
+
+Each [pair](../scripts/rua/redirects.mjs) runs once on each of the same three scenes as the repeated corrections. Compare the two scopes within a pair. The destination and timing change together across pairs, so these trials cannot separate their effects.
+
+| Run | This parcel | Next parcel | Both parcels delivered as ordered |
+| --- | --- | --- | --- |
+| Scripted events | 6/6 | 6/6 | 12/12 |
+| Synthetic Mandarin, MiniCPM-o 5.5, original | 6/6 | 4/6 | 10/12 |
+| Same clips, revised argument instructions | 5/6 | 6/6 | 11/12 |
+
+On seeds 17 and 67, “下一件改放到 C 箱” produced no accepted instruction. The tool reported a validation or permission failure. Both runs remained paused with red held and zero releases. The records do not establish which argument or check failed. The other ten spoken trials each produced the correct scope and bin and completed both deliveries. They included six rejected early proposals and twelve end-of-speech reminders in the same listening sessions. The median time from speech onset to the next authorized command was 4.01 s on those ten trials. No task was retried. These four clips use one synthetic voice and controlled timing. They do not measure live microphone or hardware performance.
+
+**What changed.** Diagnostic runs on both failed scenes reproduced a call missing the required `intent` field. One captured shape was `{"next":"C"}`. The listener now names the only allowed field explicitly. A misplaced scope key and valid bin can trigger one format correction in the same session, without replaying audio. The rejected call cannot authorize motion. The new call must pass the full schema and preserve both scope and bin, for example `{"intent":"next:C"}`. An uncertain answer leaves the task paused. Extra arguments, changed targets and repeated malformed calls fail closed.
+
+Both targeted reruns completed. The separate 12-task retest kept the same clips, scenes and phases. All 11 tasks that reached speech produced a valid, correct instruction without a format correction. On seed 17, `currentC` stopped before speech because the model did not propose a place action. That failure counts in the 12-task denominator. The original trials, including their failures, remain in the archive. The small fixed sample cannot establish a general improvement.
+
+The speech tool can report a scope and bin, pause, resume or signal uncertainty. The host binds the current deposit and the immediately following pick and deposit before listening. It accepts a change to exactly one deposit. For “next”, the arm finishes the original red delivery and requests fresh skill decisions for blue. Both picks keep their identities. A missing next order, ambiguous instruction or unknown release leaves dispatch paused. A confirmed release cannot be replayed. The original current-only and repeated-correction modes keep their existing vocabulary.
+
+Use the same E4 setup as above. Scripted controls use privileged parcel positions and injected instructions. The speech run uses the local realtime endpoint, camera and four fixed synthesized clips. Generate them in a fresh directory on macOS.
+
+```sh
+node scripts/rua/voice.mjs --order-scope
+node scripts/rua/synthesize.mjs experiments/rua/order-scope/tts --order-scope
+node scripts/rua/voice.mjs --order-scope --tts experiments/rua/order-scope/tts --python experiments/rua/vision/env/bin/python
+node scripts/rua/redirect-report.mjs --order-scope
+```
+
+The last command checks the [archived trials](rua-order-scope.json) offline. It checks which step changed, stale command rejection, both skill sequences, the two releases and both final bins. Failed tasks remain in the denominator. Timing medians cover successful tasks only.
+
+### Redirecting a numbered order
+
+In the [three-order experiment](rua-order-queue.json), the first parcel is in transit when the user changes one of the pending orders. The initial destinations are A, A and C. The two recordings use the same target bin. Only the order number changes.
+
+| Spoken order | Changed deposit | Verified bins in order |
+| --- | --- | --- |
+| 二号订单改放到 B 箱。 | 2 | A, B, C |
+| 三号订单改放到 B 箱。 | 3 | A, A, B |
+
+| Run | Order 2 | Order 3 | All three deliveries correct |
+| --- | --- | --- | --- |
+| Scripted controls | 3/3 | 3/3 | 6/6 |
+| Initial synthetic Mandarin | 3/3 | 1/3 | 4/6 |
+| Pick-only prompt and bounded reminders | 2/3 | 1/3 | 3/6 |
+| Explicit end marker and fresh place proposal on empty response | 3/3 | 3/3 | 6/6 |
+
+In the latest MiniCPM-o 5.5 simulation run, all 18 parcels reached their assigned bins with one release each. The host rejected two premature calls. Six end markers and four additional reminders were sent. On seed 53 in the order 2 trial, the first order needed one fresh place proposal before the interruption. No complete task was retried within that run. Median times from speech onset were 42 ms to block stale commands, 52 ms to clear movement and 3,455 ms to dispatch the next authorized command. These are development results on two fixed synthetic clips and three scenes.
+
+Order numbers are stable identifiers. The listener sees all candidate numbers and bins. The host binds the pick and deposit identities before speech and checks the generation and pending state before editing. Duplicate order numbers, mismatched pairs and stale tickets cannot edit the queue. Reconciliation must establish whether the interrupted release took effect before execution continues. Changing order 3 leaves order 2 intact. Both later parcels require fresh skill decisions.
+
+This custom E4 level 1 fixture defers the third parcel until the first two have cleared the belt. The third parcel can repeat a color, so the report checks individual lift and release identities as well as all three settled bins. The experiment covers one spoken change per queue. Offline tests exercise repeated changes, nonconsecutive order numbers, and a completed prefix.
+
+The first speech run completed all three order 2 trials and one of three order 3 trials. On seeds 17 and 67, the model called the tool before the clip ended and gave no valid instruction afterwards. Both tasks stayed paused with zero releases. A third reminder is now allowed only for numbered orders if an early proposal was rejected and the first two reminders yielded no proposal. It requires a fresh call after speech ends and never resends the clip.
+
+Both targeted follow-ups recognized order 3. Seed 17 completed all three deliveries. On seed 67, the first two parcels reached A and the third pick failed visual localization before any pick motion. These follow-ups are separate from the complete runs.
+
+The next full run used a pick-only tool with a moving-belt prompt. A separate place-only decision receives the latest destination. This removes a stale reference to bin A from the single-transfer prompt. Two early calls still went unconfirmed, and one place session returned no action.
+
+The latest listener sends an explicit end marker after the last audio frame. It rejects every earlier proposal, including any sent alongside that frame. If a place session produces no action, the controller may ask once more with a fresh image. It never repeats a dispatched action or retries a missing receipt. The report records these empty sessions separately. Multiple changes and the small fixed sample limit comparisons between runs.
+
+```sh
+node scripts/rua/voice.mjs --order-queue
+node scripts/rua/synthesize.mjs experiments/rua/order-queue/tts --order-queue
+node scripts/rua/voice.mjs --order-queue --tts experiments/rua/order-queue/tts --python experiments/rua/vision/env/bin/python
+node scripts/rua/redirect-report.mjs --order-queue
+```
+
 ## Desktop orders
 
 The [#26 pilot](https://github.com/flagos-ai/FlagDive/issues/26) starts with three synthetic orders in a new plain-text document. R17 requests red → B and blue → A. R42 requests red → A and blue → B. R28 is already complete. A correction during transit sends only red to C. The requested destinations stay on the sheet alongside the actual bins.

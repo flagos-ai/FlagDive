@@ -94,6 +94,7 @@ These small trials used recorded Mandarin. [Phase 1](docs/phase-1.md) uses MiniC
 
 “Send this one to C.” “Change that to B.” In [12 simulated sorting trials](docs/rua.md#repeated-spoken-corrections), MiniCPM-o 5.5 handled one or two synthesized Mandarin corrections while the arm held the red parcel. The simulator verified that red reached the last requested bin and blue still reached A in all 12 trials.
 
+- **[This parcel or the next one?](docs/rua.md#this-parcel-or-the-next-one)** The revised listener handled all 11 spoken corrections it received in 12 tasks. One task stopped before speech. A separate [three-order test](docs/rua.md#redirecting-a-numbered-order) checks whether redirecting order 3 leaves order 2 intact.
 - **Build** the [action interface](https://github.com/flagos-ai/FlagDive/issues/22) and [simulation plugin](https://github.com/flagos-ai/FlagDive/issues/23).
 - **Evaluate** [visual manipulation](https://github.com/flagos-ai/FlagDive/issues/24) and [spoken corrections](https://github.com/flagos-ai/FlagDive/issues/25) against independent checks of the final bin.
 - **Compare [keyboard and mouse with native tools](docs/rua.md#matched-inputs)**. On 12 shared targets, both paths delivered 12/12 with local centering and 2/12 when replaying the raw model points. A fixed controller handled the individual movements.

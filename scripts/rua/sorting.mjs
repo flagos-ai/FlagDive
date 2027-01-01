@@ -1,5 +1,4 @@
-// Custom two-parcel experiment. Only the host binds the active item.
-// A change to deposit 0 must preserve the identity and destination of deposit 1.
+// The host binds parcel identity. Only the addressed deposit may change.
 import assert from 'node:assert/strict';
 import {TaskState} from '../../FlagDive/solo/task-state.cjs';
 import {createRobot} from '../../FlagDive/plugins/robot/index.mjs';
@@ -9,11 +8,15 @@ import {acquire} from './transfer.mjs';
 import {createSkills} from './skills.mjs';
 
 export const cases={transit:'C',before_open:'B',after_release:'C',after_settlement:'B',pause:'pause'};
-const binPose=({bin,item})=>[({A:-270,B:0,C:270})[bin]+(item?35:-35),-360,80];
+const binPose=({bin,item})=>[({A:-270,B:0,C:270})[bin]+[-35,35,0][item],-360,80];
 
 export async function sortPair({game,clock,when,pcm,followup,expected:requested,interpret,aim,row,
-  destinations=['A','A'],unconfirmed=false,proposeSkill}){
-  const plan=[0,1].flatMap(item=>[{kind:'pick',item},{kind:'deposit',item,bin:destinations[item]}]);
+  destinations=['A','A'],unconfirmed=false,proposeSkill,scopeCase,queued=false}){
+  const items=destinations.map((_,i)=>i);
+  const plan=items.flatMap(item=>{
+    const identity=queued?{item,order:item+1}:{item};
+    return [{kind:'pick',...identity},{kind:'deposit',...identity,bin:destinations[item]}];
+  });
   const task=new TaskState({plan});
   const original=task.snapshot().steps;
   let phase,serial=0,ticket,feed,start,packet=0,pausedAt,blocked=false;
@@ -92,7 +95,7 @@ export async function sortPair({game,clock,when,pcm,followup,expected:requested,
     // Only an interrupted, still-held deposit can be reissued by the host.
     // Other steps need a new model proposal, including the next parcel.
     const retry=previous&&!picking&&step.item===0;
-    if(retry&&(!['redirected','resumed'].includes(previous.result.disposition)||
+    if(retry&&(!['redirected','resumed','next_redirected','order_redirected'].includes(previous.result.disposition)||
         previous.generation!==task.generation))throw Error('No authorized replacement');
     if(!picking&&!frame.closed)throw Error('Place requires closed gripper');
     const generation=task.generation;
@@ -100,7 +103,7 @@ export async function sortPair({game,clock,when,pcm,followup,expected:requested,
       await proposeSkill({step,frame,tools:skills.declarations});
     const {name,args,frames,jpeg}=proposal;
     const choice={name,args,frames,item:step.item,generation,completed:false,
-      source:retry?previous.result.disposition:clock?'model':'control'};
+      source:retry?(previous.result.disposition==='redirected'?'redirected':'resumed'):clock?'model':'control'};
     row.skills.push(choice);
     if(name!==(picking?'pick':'place'))throw Error('Skill does not match active step');
     // Transport pauses at a closed grip while the model chooses a bin.
@@ -169,14 +172,19 @@ export async function sortPair({game,clock,when,pcm,followup,expected:requested,
       turn={phase:trigger,generation:task.generation};
       row.turns.push(turn);
     }
-    feed=armInterrupt(task,1,0);
+    feed=armInterrupt(task,1,0,{scoped:!!scopeCase,queued});
     const old=attempt();
     if(trigger==='after_settlement'){
       await robot.run(old);
       phase='after_settlement';
       await dwell();
     }else{
-      await assert.rejects(robot.run(old),/Superseded|paused/);
+      // Preserve failures that occurred before the interruption, e.g. a
+      // missing place proposal, instead of replacing them with an assertion.
+      await assert.rejects(robot.run(old),error=>{
+        if(!ticket)throw error;
+        return /Superseded|paused/.test(error.message);
+      });
     }
     assert(ticket,'Missed interruption');
     const held=game.held,closed=game.closed;
@@ -194,7 +202,7 @@ export async function sortPair({game,clock,when,pcm,followup,expected:requested,
     }
     const decide=async(restart=false)=>{
       let result;
-      try{result=await interpret(restart,restart?time():start,index)}
+      try{result=await interpret(restart,restart?time():start,index,ticket.orders?.map(o=>o.order))}
       finally{
         turn.after_listen=readback(activeDeposit);
         turn.status_after_listen=task.snapshot().status;
@@ -217,7 +225,13 @@ export async function sortPair({game,clock,when,pcm,followup,expected:requested,
     blocked=false;
     const revised=task.snapshot();
     assert.equal(revised.steps[2].step_id,original[2].step_id);
-    assert.equal(revised.steps[3].step_id,original[3].step_id);
+    const nextChanged=revised.steps[3].step_id!==original[3].step_id;
+    if(!queued)assert.equal(nextChanged,turn.disposition==='next_redirected');
+    if(scopeCase){
+      const changed=revised.steps.flatMap((s,i)=>s.step_id===original[i].step_id?[]:[i]);
+      turn.changed=changed;
+      assert.deepEqual(changed,queued?[scopeCase.step]:nextChanged?[3]:[1]);
+    }
     if(turn.disposition==='redirected')assert.notEqual(revised.steps[1].step_id,ticket.stepId);
     if(turn.disposition==='too_late'){
       assert.equal(revised.steps[1].step_id,original[1].step_id);
@@ -227,17 +241,18 @@ export async function sortPair({game,clock,when,pcm,followup,expected:requested,
   }
   while(task.snapshot().status==='active')await robot.run(attempt());
   const released=game.events.filter(e=>e.type==='release').map(e=>e.item);
-  row.bins=game.settled.slice(0,2);
+  row.bins=game.settled.slice(0,items.length);
   row.duplicates=released.length-new Set(released).size;
-  const expected=[requested?.at(-1)??(['transit','before_open'].includes(when)?cases[when]:destinations[0]),destinations[1]];
-  row.incorrect=row.bins.filter((bin,i)=>bin!==expected[i]).length;
+  const expected=scopeCase?.bins??[requested?.at(-1)??(['transit','before_open'].includes(when)?cases[when]:destinations[0]),destinations[1]];
+  row.incorrect=expected.filter((bin,i)=>bin!==row.bins[i]).length;
   const complete=task.snapshot().status==='complete';
-  row.false_completion=Number(complete&&(row.incorrect>0||game.held!==null||released.length!==2));
-  assert.deepEqual(released,[0,1]);
-  assert.equal(game.events.filter(e=>e.type==='grip'&&!e.closed).length,2);
+  row.false_completion=Number(complete&&(row.incorrect>0||game.held!==null||released.length!==items.length));
+  assert.deepEqual(released,items);
+  assert.equal(game.events.filter(e=>e.type==='grip'&&!e.closed).length,items.length);
   assert(complete&&!row.incorrect&&!row.stale&&!row.false_completion);
   if(requested){
     assert.deepEqual(row.decisions.map(d=>d.intent),requested);
-    assert(row.turns.every(t=>t.disposition==='redirected'));
+    const disposition=queued?'order_redirected':scopeCase?.intent.startsWith('next:')?'next_redirected':'redirected';
+    assert(row.turns.every(t=>t.disposition===disposition));
   }else assert.equal(row.decisions[0].intent,cases[when]);
 }
