@@ -8,8 +8,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const classes=['backchannel','interrupt','pause','cancel','revise','resume'];
 const clean=s=>s.normalize('NFKC').replace(/[\p{P}\s]/gu,'');
-const profiles=['query','brief','handoff','both'];
-function expand(records){
+function expand(records,second=false){
+  const profiles=second?['cue','clean','agent','prompt']:['query','brief','handoff','both'];
   const seen=new Map(),rows=[];
   let n=0;
   for(const slot of matrix(require('./lane-input.json')).filter(s=>!s.offset)){
@@ -43,11 +43,11 @@ function expand(records){
 }
 const read=file=>fs.readFileSync(file,'utf8').trim().split('\n').map(JSON.parse);
 if(require.main===module){
-  const rows=expand(read(process.argv[2]));
-  if(!process.argv[3]){
+  const rows=[...expand(read(process.argv[2])),...expand(read(process.argv[3]),true)];
+  if(!process.argv[4]){
     for(const goal of require('./phase-audit.cjs').prompts(rows))console.log(JSON.stringify(goal));
   }else{
-    const data=score(rows,read(process.argv[3]),true);
+    const data=score(rows,read(process.argv[4]),true);
     console.log(Object.keys(data[0]).join(','));
     for(const r of data)console.log(Object.values(r).join(','));
   }

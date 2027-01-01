@@ -4,7 +4,7 @@ from collections import deque
 from contextlib import ExitStack
 import hashlib
 import json
-import time
+from brief_control import endpoint
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -136,21 +136,8 @@ class Split(ExitStack):
                 continue
             hint = QUERY if not self.native and name == 'control' and seq == self.endpoint else ''
             event = project(lane.step(buf, prefix=hint))
-            if (self.drain and name == 'control' and seq == self.endpoint
-                    and event['state'] == 'response' and not event['delegations']
-                    and not event['protocol_errors']):
-                # As in hf_duplex.audio_chunks, flush a *completed* utterance.
-                # This lane is disposable. Never append live PCM after padding.
-                silence = buf.copy()
-                silence[:] = 0
-                started = time.monotonic()
-                for count in (1, 2):
-                    event = project(lane.step(silence))
-                    if event['protocol_errors'] or event['delegations']:
-                        break
-                else:
-                    event['protocol_errors'] = ['Unsettled endpoint']
-                event.update(tail=count, tail_ms=round((time.monotonic()-started)*1000, 2))
+            if self.drain and name == 'control' and seq == self.endpoint:
+                event = endpoint(lane, buf, event, project)
             parts[name] = event
             if event['delegations'] or event['protocol_errors']:
                 setattr(self, name, None)

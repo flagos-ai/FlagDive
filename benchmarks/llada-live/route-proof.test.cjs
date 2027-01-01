@@ -49,3 +49,25 @@ test('a status echo, quotation or audio operation cannot retire a desktop task',
     assert.equal(verify(text,{...args,intent:'hold'},true),'hold');
   }
 });
+test('only one scoped, current, fully quoted repair can restore a muted task',async()=>{
+  for(const kind of ['valid','carry','partial','dup','cancel','abort','unchecked','conflict','negative']){
+    const c=new AbortController();
+    let calls=0;
+    const goal=kind==='conflict'?'先别讲，继续工作，然后发送':kind==='negative'?'别讲，不用继续工作':'先别讲，继续工作';
+    const ask=async p=>{
+      assert.equal(p.messages[1].content,JSON.stringify({paused:false,delegation:goal}));
+      calls++;
+      if(kind==='abort'&&calls===2)c.abort();
+      const args=calls===1?{intent:kind==='cancel'?'cancel':'carry',voice:'',work:'继续工作'}:
+        {intent:kind==='carry'?'carry':'mute',voice:kind==='partial'?'别讲':'先别讲',work:'继续工作'};
+      return {model,choices:[{finish_reason:'tool_calls',message:{tool_calls:[
+        {id:kind==='dup'?'dup':String(calls),type:'function',function:{name:'route',arguments:JSON.stringify(args)}}
+      ]}}]};
+    };
+    const job=interpret({goal,ask,paused:false,overlap:true,proof:true,amend:true,axes:true,
+      signal:c.signal,repair:kind!=='unchecked'});
+    if(['abort','dup'].includes(kind))await assert.rejects(job);
+    else assert.equal((await job).intent,kind==='valid'?'mute':'hold');
+    assert.equal(calls,['cancel','unchecked','conflict','negative'].includes(kind)?1:2);
+  }
+});

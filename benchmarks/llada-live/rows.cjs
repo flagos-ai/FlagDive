@@ -67,6 +67,8 @@ async function drive({source,desk,emit,runtime}){
   if(opening&&(!initialOnly||!['stock','literal','quote'].includes(opening)))throw Error('Invalid opening');
   const task_id=randomUUID(),wire=new LiveWire({browserClock}),prompt=amend?'flagdive-split/amend'+(opening?'/'+opening:''):aligned?'flagdive-split/aligned':native?'flagdive-split/native':contextLane?'flagdive-split/3':split?(feedback?'flagdive-split/2':PROFILE):source.overlap?undefined:await preset();
   const drain=process.env.LIVE_DRAIN==='yes';
+  const repair=process.env.LIVE_REVIEW==='yes';
+  if(repair&&!drain)throw Error('Missing drain profile');
   if(drain&&!(indexed&&amend&&opening==='literal'))throw Error('Invalid drain profile');
   const ws=new WebSocket('ws://127.0.0.1:18884/api/conversation',{
     origin:'http://127.0.0.1:18884',perMessageDeflate:false,handshakeTimeout:6000,maxPayload:4194304});
@@ -211,7 +213,7 @@ async function drive({source,desk,emit,runtime}){
           proposal={revision,ask:overlap(body(request,image.png,tools,[]),signal,note)};
         }
       }
-      const result=await interpret({goal:ticket.label,paused,signal,overlap:true,amend,contextLane,proof:native||aligned,axes:native||aligned});
+      const result=await interpret({goal:ticket.label,paused,signal,overlap:true,amend,repair,contextLane,proof:native||aligned,axes:native||aligned});
       if(done||rev!==revision||signal.aborted)return;
       emit('route.end',{revision,seq:ticket.seq,...result});
       const bound=!amend||result.intent!=='revise'||require('./row-scope.cjs').target(ticket.label);
@@ -255,7 +257,7 @@ async function drive({source,desk,emit,runtime}){
         if(opening&&(e.opening!==opening||!/^[a-f0-9]{64}$/.test(e.goal_sha)))throw Error('Missing profile proof');
         if(!!e.drain!==drain)throw Error('Wrong endpoint schedule');
         started=performance.now();
-        emit('start',{task_id,browserClock,drain,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,browserClock,drain,repair,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});

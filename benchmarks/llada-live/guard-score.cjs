@@ -7,7 +7,7 @@ const {fixtures}=require('./fixtures.cjs');
 const {clips}=require('./replay.cjs').audio();
 
 function audit(row,arm){
-  if(!['guard-clock','guard-context','guard-native','guard-aligned'].includes(arm))throw Error('Unknown negative cohort');
+  if(!['guard-clock','guard-context','guard-native','guard-aligned','guard-listen-proof'].includes(arm))throw Error('Unknown negative cohort');
   const intent=row.task==='backchannel'?'pause':'cancel';
   const fixture=task=>fixtures.find(f=>f.task===task&&f.trial===row.index);
   const first=fixture(row.task),second=fixture(intent);

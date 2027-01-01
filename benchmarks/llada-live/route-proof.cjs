@@ -67,4 +67,23 @@ function verify(text,args,axes=false){
 const axesTool={...tool,parameters:{...tool.parameters,properties:{
   ...tool.parameters.properties,intent:{type:'string',enum:intents}}}};
 tool.parameters.properties.intent={type:'string',enum:intents.filter(k=>k!=='carry')};
-module.exports={policy,tool,verify,independent,axesTool,changes};
+// A second reading of a vetoed playback request may only mute and
+// continue the same task. It must account for every word of the request.
+const review=[
+  '只调用一次 route，核对这段委派是否同时明确要求助手静音及继续原工作。',
+  '两项都明确才用 mute。voice 和 work 分别逐字摘录停止讲解与继续办事的原文，语序不限。',
+  '两段引文须覆盖整句话，不能包含对方的引文，不要省略任何词。不得改写、补字。',
+  '如要求暂停工作、改变目标、缺少一项、存在疑问或歧义，用 hold。'
+].join('');
+function reviewable(text){
+  const s=normalize(text);
+  return /讲|解释|说|播|安静|出声|朗读|解说|回答|静音/u.test(s)&&
+    /继续|接着|做完|照常|完成|接续/u.test(s)&&
+    !/[?？“”「」"'‘’]|假如|如果|是否|等|暂停|取消|放弃|终止|别做|不要做|不用做|别写|别继续|不要继续|不用继续|修改|改成|换|新建|添加|删除|发送|支付|发布|提交|保存|导出|打开|关闭/u.test(text);
+}
+function provenMute(text,args){
+  if(!reviewable(text)||verify(text,args,true)!=='mute')return false;
+  const full=normalize(text),v=normalize(args.voice),w=normalize(args.work);
+  return full===v+w||full===w+v;
+}
+module.exports={policy,tool,verify,independent,axesTool,changes,review,reviewable,provenMute};

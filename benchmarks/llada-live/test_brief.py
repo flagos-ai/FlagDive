@@ -13,7 +13,7 @@ class Tests(unittest.TestCase):
     def test_control_boundary(self):
         def e(c=''):
             return dict(state='response',delegations=[dict(content=c)] if c else [])
-        for mode in ['query','brief','both','handoff']:
+        for mode in ['query','brief','both','handoff','cue','clean','agent','prompt']:
             for events,expected in [([e(),e(),e()],'exhausted'),([e(),e('task')],'closed'),
                                     ([dict(e(),protocol_errors=['bad'])],'invalid')]:
                 m=Stub(events)

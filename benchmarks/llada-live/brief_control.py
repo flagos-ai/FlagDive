@@ -11,6 +11,16 @@ HANDOFF = ('你正在倾听用户对进行中工作的反馈。后台听不到�
 
 
 def profile(gui, query, mode):
+    if mode in ('cue','clean','agent','prompt'):
+        # No assertion about the current state of the device.
+        cue = '（语音结束）'
+        clean = query[query.index('请根据'):]
+        if mode == 'prompt':
+            return gui, '请复述我刚刚这句话。'
+        if mode == 'agent':
+            return gui.replace('只委派本轮需要执行的操作，不重复执行之前的步骤。',
+                               '只委派本轮听到的原话，包括附和与对播报的要求。'), clean
+        return gui, cue if mode == 'cue' else clean
     if mode in ('query', 'brief'):
         return gui, query if mode == 'query' else BRIEF
     if mode not in ('handoff', 'both'):

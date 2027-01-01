@@ -44,6 +44,8 @@ def main():
     model = load_model(root)
     model.prepare_duplex_audio()
     seen = set()
+    modes = (('cue','clean','agent','prompt') if Path('/lab/probe/second').is_file()
+             else ('query','brief','handoff','both'))
     for slot in json.loads(Path('/lab/probe/lane.json').read_text()):
         if slot['offset']:
             continue
@@ -57,7 +59,7 @@ def main():
             if key in seen:
                 continue
             seen.add(key)
-            for mode in ('query','brief','handoff','both'):
+            for mode in modes:
                 torch.cuda.reset_peak_memory_stats()
                 try:
                     result = trial(model,tok,gui,mode,np.zeros_like(blocks) if muted else blocks,end)

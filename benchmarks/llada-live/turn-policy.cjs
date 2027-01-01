@@ -11,7 +11,7 @@ const route={
 const playback=['ack','mute','pause','cancel','revise','hold'];
 const audioRoute={...route,parameters:{...route.parameters,
   properties:{intent:{type:'string',enum:playback}}}};
-async function interpret({goal,paused,signal,ask=query,overlap=false,scope=false,contextLane=false,proof=false,axes=false,amend=false}){
+async function interpret({goal,paused,signal,ask=query,overlap=false,scope=false,contextLane=false,proof=false,axes=false,amend=false,repair=false}){
   const evidence=overlap&&proof?require('./route-proof.cjs'):null;
   const tool=(axes?evidence?.axesTool:evidence?.tool)??(overlap?audioRoute:route);
   const instruction=overlap?[
@@ -37,11 +37,21 @@ async function interpret({goal,paused,signal,ask=query,overlap=false,scope=false
   signal.throwIfAborted();
   const reply=await ask(prompt,signal);
   signal.throwIfAborted();
-  const call=next(reply,[tool],new Set());
+  const seen=new Set(),call=next(reply,[tool],seen);
   if(evidence){
     const intent=evidence.verify(goal,call.args,axes);
-    return {intent,id:call.id,usage:reply.usage,proposed:call.args.intent,
+    const result={intent,id:call.id,usage:reply.usage,proposed:call.args.intent,
       supported:intent===call.args.intent,voice:call.args.voice,work:call.args.work};
+    if(repair&&amend&&axes&&!paused&&intent==='hold'&&['carry','mute'].includes(result.proposed)&&
+        evidence.reviewable(goal)){
+      const follow=await ask({...prompt,messages:[{role:'system',content:evidence.review},prompt.messages[1]]},signal);
+      signal.throwIfAborted();
+      const second=next(follow,[tool],seen);
+      const mute=evidence.provenMute(goal,second.args);
+      return {...result,first:result,id:second.id,usage:follow.usage,proposed:second.args.intent,
+        voice:second.args.voice,work:second.args.work,intent:mute?'mute':'hold',supported:mute};
+    }
+    return result;
   }
   const {intent}=call.args;
   if(Object.keys(call.args).length!==1||!(overlap?playback:states).includes(intent))throw Error('Unsupported intent');
