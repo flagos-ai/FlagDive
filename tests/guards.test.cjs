@@ -4,6 +4,25 @@ const assert=require('node:assert/strict');
 const {resolve}=require('../third_party/desktop-feedback/guard.cjs');
 const {barriers,DecisionGuard}=require('../FlagDive/plugins/computer/guards.cjs');
 const {EffectReview}=require('../FlagDive/plugins/computer/live-input.cjs');
+const {DenialLoop}=require('../FlagDive/plugins/computer/serial.cjs');
+
+test('the last receipt in a busy batch can surface a withheld hint exactly once',()=>{
+  const loop=new DenialLoop(),guard=new DecisionGuard();
+  const receive=(id,pending)=>guard.request(1,{cycle:loop.consumed(id,5,'batch-5')},
+    ()=>({pending,fresh:true}));
+  guard.rejected(1);
+  for(let unit=3;unit<=5;unit++){
+    loop.rejected(String(unit),'key',{key:'x'},'invalid input');
+    if(unit<5)assert.equal(loop.consumed(String(unit),unit,'batch-'+unit),false);
+  }
+  assert.equal(receive('5',true),undefined);
+  assert.equal(receive('other',false).type,'rtc.retry');
+  assert.equal(receive('duplicate',false),undefined);
+  assert.equal(loop.consumed('later',5,'batch-6'),undefined);
+  assert.equal(loop.consumed('later',6,'batch-5'),undefined);
+  loop.reset();
+  assert.equal(loop.consumed('old',5,'batch-5'),undefined);
+});
 
 test('a stop suppresses every hint and retains the highest priority owner',()=>{
   const a={action:'inject',owner:'a',category:'decision',reason:'x'};

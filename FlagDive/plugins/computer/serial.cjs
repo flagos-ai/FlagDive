@@ -97,10 +97,12 @@ class DenialLoop {
   #waiting=new Map();
   #recent=[];
   #unit;
+  #receipt;
   reset(){
     this.#waiting.clear();
     this.#recent=[];
     this.#unit=undefined;
+    this.#receipt=undefined;
   }
   rejected(id,name,args,reason){
     if(!['target_changed','scene_changed','expired_target','repeated_without_change',
@@ -110,15 +112,20 @@ class DenialLoop {
     this.#waiting.set(id,digest);
     if(this.#waiting.size>8)this.#waiting.delete(this.#waiting.keys().next().value);
   }
-  consumed(id,unit){
+  consumed(id,unit,receipt=unit){
     const key=this.#waiting.get(id);
     this.#waiting.delete(id);
-    if(!key||!Number.isSafeInteger(unit)||unit<0)return;
+    if(!Number.isSafeInteger(unit)||unit<0)return;
+    // The decisive refusal may not be the final ACK in a batch. Keep
+    // its verdict through that batch only, without counting it twice.
+    if(unit===this.#unit&&receipt===this.#receipt)return this.stalled;
+    if(!key)return;
     if(this.#unit!==undefined){
       if(unit<=this.#unit)return;
       if(unit-this.#unit>4)this.#recent=[];
     }
     this.#unit=unit;
+    this.#receipt=receipt;
     this.#recent.push(key);
     if(this.#recent.length>4)this.#recent.shift();
     return this.stalled;

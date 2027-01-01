@@ -226,7 +226,7 @@ async function run(){
         let cycle=false;
         if(type==='tool.applied'){
           lastAck=voice.units;
-          cycle=denials.consumed(data.id,voice.units)===true;
+          cycle=denials.consumed(data.id,voice.units,data.unit_id)===true;
         }
         const idle=type==='unit.done'&&voice.units-Math.max(lastCall,lastAck)>=4;
         if((cycle||idle)&&voice.canRemind){
