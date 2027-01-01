@@ -74,6 +74,19 @@ def read(lane, blocks, mode):
                 label=calls[0] if status=='closed' else '')
 
 
+CALENDAR = ('tail-1','tail-2','opening-1','opening-2','repeat-1','repeat-2')
+
+
+def run(model,tok,gui,frames,mode):
+    if mode in CALENDAR:
+        from calendar_probe import session
+        hint = 'opening' if mode.startswith('opening') else 'tail'
+        with session(model,tok,gui,mode) as (lane,digest):
+            return dict(prompt_sha=digest,**read(lane,frames,hint))
+    with model.new_duplex_session(tok,system_prompt=gui,mode='ar',sampling='greedy') as lane:
+        return read(lane,frames,mode)
+
+
 def main():
     import numpy as np
     import soundfile as sf
@@ -94,6 +107,8 @@ def main():
     model = load_model(root)
     model.prepare_duplex_audio()
     modes = SETTLE if Path('/lab/probe/settle').is_file() else MODES
+    if Path('/lab/probe/calendar').is_file():
+        modes = CALENDAR
     seen = set()
     for i,s in enumerate(slots):
         end = s['quiet']
@@ -109,8 +124,7 @@ def main():
             for j in range(len(modes)):
                 mode = modes[(i+j)%len(modes)]
                 torch.cuda.reset_peak_memory_stats()
-                with model.new_duplex_session(tok,system_prompt=gui,mode='ar',sampling='greedy') as lane:
-                    result=read(lane,np.zeros_like(frames) if silent else frames,mode)
+                result=run(model,tok,gui,np.zeros_like(frames) if silent else frames,mode)
                 print('ONSET '+json.dumps(dict(key=i,silent=silent,mode=mode,
                       peak_mib=round(torch.cuda.max_memory_allocated()/2**20),**result),
                       ensure_ascii=False),flush=True)
