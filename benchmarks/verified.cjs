@@ -172,7 +172,6 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
   let waitConflict;
   const closed=Promise.withResolvers();
   const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:toolsFor(screenshotPolicy,options),transport,
-    explainConflict:options?.explainConflict,
     hz:1,quiet:true,omni:true,screenshotSlices,
     screenshotPolicy:screenshotPolicy==='bound'&&options?.slotGuidance?'slots':screenshotPolicy,
     emit(type,data){

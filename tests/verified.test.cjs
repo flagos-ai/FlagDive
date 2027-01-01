@@ -917,41 +917,6 @@ test('isolated navigation groups stay serial, view-bound, short and revocable',a
   }
 });
 
-test('optional terminal feedback belongs only to the closed, conflicting claim in proposal order',async()=>{
-  const {reviewedSession}=require('../benchmarks/verified.cjs');
-  for(const mode of ['wait','key','disabled','first','alone','multiple','denied']){
-    const streams=[],cancel=new AbortController(),jpeg='/9j/AA==';
-    const key=['key',{key:'a'}],finish=['finish'];
-    const first=mode==='wait'?['wait']:key;
-    const batch=mode==='alone'?[finish]:mode==='first'?[finish,key]:
-      mode==='multiple'?[key,finish,finish]:[first,finish];
-    const {transport}=serialTransport(streams,[batch,null]);
-    const actor=reviewedSession('private task',()=>{},cancel,transport,4,{explainConflict:mode!=='disabled'});
-    await actor.connect();
-    const input=await actor.snapshot(jpeg);
-    assert.equal(input?.name,mode==='first'?undefined:batch[0][0]);
-    if(input)assert.equal(actor.reply(input.id,mode==='denied'?{posted:false,status:'scene_changed'}:
-      {posted:true,action:input.name,status:'screen_unchanged'}),true);
-    if(input)assert.equal(await actor.snapshot(jpeg),null);
-    await actor.finish(jpeg);
-    assert.equal(streams.length,1);
-    const items=streams[0].map(e=>e.item).filter(Boolean);
-    assert.equal(items.filter(x=>x.type==='message').length,1);
-    const results=items.filter(x=>x.type==='function_call_output');
-    assert.deepEqual(results.map(x=>x.call_id),batch.map((_,i)=>'unit-0'+(i?'-'+i:'')));
-    for(const [i,item] of results.entries()){
-      const result=JSON.parse(item.output);
-      assert.equal(!!result.review,!['disabled','alone'].includes(mode)&&i===batch.indexOf(finish));
-      if(result.review){
-        assert.equal(result.posted,false);
-        assert.equal(result.status,'conflicting_actions');
-        assert.match(result.review,/finish alone/);
-        assert.doesNotMatch(result.review,/private|sent|executed/);
-      }
-    }
-  }
-});
-
 test('a declined mixed finish can advance one reminder but cannot synthesize an action',async()=>{
   const {reviewedSession}=require('../benchmarks/verified.cjs');
   for(const mode of ['idle','new','refused','wait','disabled','drain','ordinary']){

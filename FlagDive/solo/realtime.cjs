@@ -27,7 +27,7 @@ const actions=['switch_app','calculator_keys','save_text','calculate_and_save','
 const presentation=['write_and_export_pptx'];
 function ensure(ok,message){if(!ok)throw Error(message)}
 class Realtime {
- constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,finishVisible,hz=1,transport,unitMs=1000,omni=false,scope='desktop',quiet=false,taskPrompt,screenshotSlices,screenshotPolicy='baseline',explainConflict=false}){
+ constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,finishVisible,hz=1,transport,unitMs=1000,omni=false,scope='desktop',quiet=false,taskPrompt,screenshotSlices,screenshotPolicy='baseline'}){
    const overlap=scope==='overlap',liveInput=scope==='live-input',robot=scope==='robot';
    this.queueVoice=scope==='robot-queue-voice';
    this.orderVoice=scope==='robot-order-voice'||this.queueVoice;
@@ -40,7 +40,6 @@ class Realtime {
    this.robot=robot;
    ensure(screenshotPolicy==='baseline'||(scope==='verified'&&['slots','focus','bound','inspect','evidence','confirm','readback'].includes(screenshotPolicy)),'invalid screenshot policy');
    this.screenshotPolicy=screenshotPolicy;
-   this.explainConflict=scope==='verified'&&screenshotPolicy==='bound'&&explainConflict===true;
    if(screenshotSlices!==undefined){
      ensure(verified&&[1,4,9].includes(screenshotSlices),'invalid screenshot slices');
      this.slices=screenshotSlices;
@@ -233,7 +232,7 @@ class Realtime {
      ensure(!this.emptyEnd&&m.t_start_ms===this.units*this.unitMs&&m.duration_ms===this.unitMs,'audio clock mismatch');
      const claim=this.finishReview?.close();
      if(claim&&!this.inputSeal&&this.state==='ready'&&this.calls.get(claim.id)==='waiting'){
-       if(claim.reason)this.rejectConflict(claim.id,claim.name,claim.reason,this.explainConflict);
+       if(claim.reason)this.rejectConflict(claim.id,claim.name,claim.reason);
        else if(claim.visible===false)this.rejectConflict(claim.id,claim.name,'await_fresh_view');
        else this.onCall(claim.id,claim.name,claim.args);
      }
@@ -342,13 +341,9 @@ class Realtime {
      this.state='done';this.ws.close(1000);
    }
  }
- rejectConflict(id,name,reason,explain=false){
+ rejectConflict(id,name,reason){
    this.emit('input.rejected',{id,name,reason,unit:this.units});
-   // Describe the rejected terminal claim only. The other input can
-   // still be awaiting Pi, so its effect cannot be inferred here.
-   const result={posted:false,status:reason};
-   if(explain&&name==='finish'&&reason==='conflicting_actions')result.review='finish_alone';
-   this.respond(id,result);
+   this.respond(id,{posted:false,status:reason});
  }
  screenshot(jpeg,pcm){
    // A synchronous unit.done listener may request the next frame.
