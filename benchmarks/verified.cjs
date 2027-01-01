@@ -8,6 +8,7 @@ const {createInterface}=require('node:readline');
 const {WebSocket}=require('ws');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {ScreenReview}=require('../FlagDive/plugins/computer/guards.cjs');
+const {linuxChord}=require('../FlagDive/plugins/computer/key-name.cjs');
 const {tool,point,InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
 const target={point:'x,y normalized from 0,0 (top left) to 1000,1000 (bottom right).'};
 const roles=['file','content','search','address','value'];
@@ -48,6 +49,11 @@ function toolsFor(policy,{splitPointer=false}={}){
 // Diagnostic categories only. Never log model argument values or turn
 // a guessed pointer kind into an executable action.
 function proposalInfo({id,name,args}){
+  if(name==='key'){
+    const chord=linuxChord(args.key);
+    const shape=!chord?'invalid_syntax':chord===args.key.toLowerCase()?'standard_name':'normalized_name';
+    return {id,name,shape};
+  }
   if(name!=='pointer'&&!Object.hasOwn(mouse,name))return {id,name};
   let shape='valid';
   if(name==='pointer'&&!Object.hasOwn(args,'kind'))shape='missing_kind';
@@ -68,7 +74,9 @@ function command(name,args){
     return {action:mouse[name],x,y};
   }
   if(name==='key'){
-    const keys=args.key.toLowerCase().split('+');
+    const chord=linuxChord(args.key);
+    if(!chord)throw Error('invalid key');
+    const keys=chord.split('+');
     if(/^(?:(?:ctrl|shift|alt)\+){0,2}(?:[a-z0-9]|left|right|up|down|enter|space|backspace|tab|esc|delete|home|end|pageup|pagedown|f[1-9]|f1[01])$/.test(keys.join('+'))&&
       !(keys.includes('alt')&&(keys.includes('ctrl')||keys.includes('f2'))))
       return keys.length===1?{action:'PRESS',key:keys[0]}:{action:'HOTKEY',keys};

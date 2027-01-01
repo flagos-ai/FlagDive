@@ -8,4 +8,17 @@ function keyName(input,allowed){
   const lower=input.toLowerCase();
   return allowed.find(k=>k.toLowerCase()===lower);
 }
-module.exports={keyName};
+// Normalize explicit Linux key names before applying each driver's existing
+// permissions. Never translate platform modifiers or infer a missing key.
+const linuxNames=new Map(Object.entries({
+  control:'ctrl',escape:'esc',return:'enter',del:'delete',spacebar:'space',
+  arrowleft:'left',arrowright:'right',arrowup:'up',arrowdown:'down',
+  pgup:'pageup',pgdn:'pagedown'
+}));
+function linuxChord(raw){
+  if(typeof raw!=='string'||raw.length>64||!/^[A-Za-z0-9]+(?:\+[A-Za-z0-9]+){0,2}$/.test(raw))return;
+  const keys=raw.toLowerCase().split('+').map(k=>linuxNames.get(k)??k);
+  if(new Set(keys).size!==keys.length)return;
+  return keys.join('+');
+}
+module.exports={keyName,linuxChord};

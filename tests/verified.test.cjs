@@ -79,6 +79,21 @@ test('Screenshot inputs use native display extents and the restricted keyboard',
     assert.throws(()=>command(name,args));
 });
 
+test('Linux key aliases preserve physical chords, permission checks and private diagnostics',()=>{
+  const {proposalInfo}=require('../benchmarks/verified.cjs');
+  for(const [alias,canonical] of [['Control+S','ctrl+s'],['Shift+ArrowRight','shift+right'],
+    ['Escape','esc'],['CTRL+Return','ctrl+enter'],['PgDn','pagedown'],['Spacebar','space']]){
+    assert.deepEqual(command('key',{key:alias}),command('key',{key:canonical}));
+    assert.deepEqual(proposalInfo({id:'k',name:'key',args:{key:alias}}),
+      {id:'k',name:'key',shape:'normalized_name'});
+  }
+  for(const key of ['Control+Alt+T','Alt+F2','Alt+Control+Del','Control+Control+a','Ctrl +','Control + S',
+      'Ctrl++c','Meta+a','Ctrl-S','Ctrl S','Enter;test','control+\nS',' K','  ','Ctrl+1+2',null])
+    assert.throws(()=>command('key',{key}));
+  assert.deepEqual(command('type',{text:'Control + S'}),{action:'TYPING',text:'Control + S'});
+  assert.equal(JSON.stringify(proposalInfo({id:'k',name:'key',args:{key:'private data'}})).includes('private'),false);
+});
+
 test('one screenshot gets one candidate, no speech actions, and a sealed receipt unit',async()=>{
   const sock=new EventEmitter(),wire=[];
   Object.assign(sock,{readyState:1,bufferedAmount:0,terminate(){},

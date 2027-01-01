@@ -11,6 +11,9 @@ test('X11 input has no semantic, clipboard, delegation or application shortcuts'
   assert.deepEqual(command('switch_app',{}),{action:'key',key:'alt+tab'});
   for(const key of ['ctrl+s','ctrl+a','ctrl+z','backspace'])
     assert.equal(command('key',{key}).key,key);
+  assert.equal(command('key',{key:'Control+S'}).key,'ctrl+s');
+  for(const key of ['Control + v','Return','ArrowUp','Control+Alt+T'])
+    assert.throws(()=>command('key',{key}));
   for(const key of ['ctrl+v','ctrl+l','ctrl+alt+t','cmd+s','alt+f2','enter'])
     assert.throws(()=>command('key',{key}));
   assert.throws(()=>lowLevel('key',{key:'ctrl+s'}));
