@@ -186,3 +186,13 @@ the decision. This heuristic can reject legitimate repetition. It cannot
 verify field identity, prevent an initial misdirected write or catch changed
 wording. Keep it within the isolated screenshot runner. No additional model,
 foreground API or OCR is involved.
+
+The [paired diagnostics](editor-diagnostics.csv) include a second fresh guest
+(code-02, 9033336) with the guard enabled. It refused ten repeated inputs.
+Typing actions sent to the guest fell from 12 to 5 across these two runs.
+The model still entered a path in the VS Code settings search box. All 116
+tool receipts were applied, yet the requested file was absent on independent
+inspection and the official evaluator gave 0 after 30 steps. Both attempts
+failed on the same assignment. Their action sequences differed, so this pair
+cannot establish a causal reduction in errors or an accuracy improvement.
+The frozen 50-case pilot excludes both diagnostic runs.
