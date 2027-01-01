@@ -55,6 +55,9 @@ class InputGuard {
   }
   same(frame){return this.stamp===frame.stamp&&this.epoch===frame.epoch}
   check(cmd,frame){
+    // A button-up can be necessary even when it changes no pixels. Only
+    // the input driver knows whether this session still owns a down event.
+    if(cmd.action==='release')return;
     if(cmd.action==='move'&&this.lastPoint?.every((v,i)=>cmd.at[i]===v))
       throw Error('pointer_already_there');
     if(!this.same(frame))return;
@@ -64,6 +67,7 @@ class InputGuard {
   record(cmd,before,after){
     if(!this.same(before))this.history=[];
     if(!after||before.stamp!==after.stamp||before.epoch!==after.epoch){this.history=[];return}
+    if(cmd.action==='release')return;
     this.history.push(JSON.stringify(cmd));
     if(this.history.length>6)this.history.shift();
     Object.assign(this,{stamp:after.stamp,epoch:after.epoch});

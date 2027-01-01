@@ -2,6 +2,40 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {leadMs,SerialActions}=require('../FlagDive/plugins/computer/serial.cjs');
+
+test('A live up event follows the owned down even if a drag preview changes pixels',async()=>{
+  for(const mode of ['moving','still','expired','epoch','cancel','suspended','lost']){
+    const gate=Promise.withResolvers(),sent=[],refused=[];
+    let frame={id:41,stamp:'a',epoch:2};
+    const serial=new SerialActions({live:true,signal:new AbortController().signal,
+      note(){},snapshot:()=>frame,refuse:id=>refused.push(id),
+      execute:async id=>{sent.push(id);await gate.promise}});
+    const active=serial.enqueue('down','hold',{control:'42,612'});
+    serial.enqueue('up','release',{});
+    if(mode==='moving')frame={...frame,id:43,stamp:'drag-preview'};
+    if(mode==='expired')serial.queue[0].at-=501;
+    if(mode==='epoch')frame={...frame,epoch:3};
+    if(mode==='cancel')serial.invalidate();
+    if(mode==='suspended')serial.suspend();
+    if(mode==='lost')frame=null;
+    gate.resolve();
+    await active;
+    const valid=['moving','still'].includes(mode);
+    assert.deepEqual(sent,valid?['down','up']:['down']);
+    assert.deepEqual(refused,valid?[]:['up']);
+  }
+});
+
+test('Image-based repeat detection cannot suppress release or reset the down limit',()=>{
+  const {InputGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
+  const guard=new InputGuard(),image={stamp:'still',epoch:1};
+  const down={action:'hold',key:'d'},up={action:'release'};
+  for(const cmd of [down,up,down,up,up,up,up,up,up,up]){
+    guard.check(cmd,image);
+    guard.record(cmd,image,image);
+  }
+  assert.throws(()=>guard.check(down,image),/repeated_without_change/);
+});
 const {verify}=require('../scripts/x11/verify.cjs');
 
 test('recorded endings near the unit boundary move half a unit without trimming',()=>{

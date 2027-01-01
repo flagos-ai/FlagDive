@@ -59,12 +59,14 @@ class SerialActions {
         const {id,name,args,queued,origin,at,generation}=this.queue.shift();
         const frame=this.snapshot();
         if(queued&&this.live){
-          // A short dependent pointer/key proposal can survive only if the
-          // actor has seen a newer frame of the exact same scene.
+          // The live backend only releases its own outstanding input lease.
+          // A changing slider or drag preview must not strand the button.
+          // A release never acquires a new target or outlives its epoch.
           const age=performance.now()-at;
-          if(!origin||!frame||generation!==this.generation||age>500||frame.id<=origin.id||
-              origin.stamp!==frame.stamp||origin.epoch!==frame.epoch||
-              !['click','move','drag','key'].includes(name)){
+          const valid=origin&&frame&&generation===this.generation&&age<=500&&origin.epoch===frame.epoch;
+          const allowed=valid&&(name==='release'||(frame.id>origin.id&&origin.stamp===frame.stamp&&
+            ['click','move','drag','key'].includes(name)));
+          if(!allowed){
             this.refuse(id,name,'Stale dependent action');
             continue;
           }
