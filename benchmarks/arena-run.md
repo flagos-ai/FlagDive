@@ -116,6 +116,7 @@ in the same decoder unit. That delay is not a new inference time.
 | 09b24c3 | 1247 | 702 | 649 | 53 | 53 |
 | a115244 | 1269 | 734 | 660 | 74 | 74 |
 | 353354d | 1337 | 850 | 802 | 48 | 48 |
+| 019b894 | 1210 | 817 | 771 | 46 | 46 |
 
 The last column requires a distinct source report and non-held frame
 between acknowledgment and proposal, accepted within the proposal's
@@ -140,6 +141,8 @@ use the last refusal. A mixed unit contributes once to the positive group.
 | a115244 | Refused | 356 | 339 | 0 | 0 | 17 | 188 |
 | 353354d | Positive | 1059 | 1004 | 0 | 2 | 53 | 987 |
 | 353354d | Refused | 238 | 233 | 0 | 0 | 5 | 209 |
+| 019b894 | Positive | 963 | 931 | 0 | 0 | 32 | 906 |
+| 019b894 | Refused | 716 | 682 | 0 | 0 | 34 | 115 |
 
 Windows cover the remainder of the receiving unit and up to three
 subsequent units. A call here means a parsed proposal, including a
@@ -213,6 +216,35 @@ withheld. No posts conflicted with a finish, no unconfirmed deliveries
 remained and no requests followed local cutoff. These counters concern
 delivery only. In B1, 119 of 141 posted inputs showed no visible change.
 No task-specific prompting, action policy or recovery rule was applied.
+
+## Fifth uniform cohort
+
+[All 13 assignments](arena-uniform-05.csv) ran once with the frozen
+`019b894` controller, patched MiniCPM-o 5.5, 1,000 ms units, 10 video
+slots/s and browser sound. GUI-Owl 4B could supply a point for a click.
+Pi was the sole dispatcher. No AX, additional decision model, microphone,
+prompt substitution or retry. The operator audit and a separate read
+of the saved traces and exports agreed.
+
+**No overall or audio-visual score.** Ten exports validated, including
+five zero scores. Eleven streams drained. Missing reports remain missing.
+
+| Assignment | Observed outcome |
+| --- | --- |
+| D2 | The model requested finish after 12 inputs. All 251 calls received applied receipts. The browser still had no report at the end of the wait. Only three of the 119 proposed clicks posted. The operator rejected 95 for a changed target. |
+| E2 | The image channel closed after 34 accepted slots. The browser also timed out on a screenshot retry. Four of six calls had applied receipts. |
+| E4 | The receiver reported a video stall and the channel closed after 46 accepted slots. There is no proof that the same component caused both interruptions. |
+
+Across 19,516 submitted slots, 19,500 were accepted, including 2,862
+held slots. There were 4,882 applied results for 4,887 parsed calls and
+1,223 confirmed posts for 1,408 host requests. No confirmed input conflicted
+with a finish. No posting outcome was unknown and no request followed
+cutoff. The C2 session alone contained 1,467 finish calls in 327 units
+containing multiple finishes and no other proposal. The longest such
+streak was 97 units. A proposal after a refusal may itself be another
+completion claim. Only 115 of 716 refusal-only windows contained a new
+proposal that posted. No later changes to completion feedback or image
+transfer were active in this run.
 
 ## Setup
 

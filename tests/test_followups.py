@@ -21,6 +21,32 @@ def _ack(key, ms=1100):
 
 
 class FollowupsTests(unittest.TestCase):
+    def test_published_followups_match_every_cohort_including_unscored_rows(self):
+        import csv
+        from pathlib import Path
+        from benchmarks.arena import TASKS
+        root = Path(__file__).parents[1] / "benchmarks"
+        with (root / "arena-continuation.csv").open() as stream:
+            rows = list(csv.DictReader(stream))
+        indexed = {row["run"]: row for row in rows}
+        self.assertEqual(len(rows), len(indexed))
+        for label in ("01", "02", "03", "04b", "05"):
+            with (root / f"arena-uniform-{label}.csv").open() as stream:
+                assignments = list(csv.DictReader(stream))
+            self.assertCountEqual([r["task"] for r in assignments], TASKS.keys())
+            for assignment in assignments:
+                row = indexed.pop(assignment["run"])
+                for key in row.keys() & assignment.keys():
+                    self.assertEqual(row[key], assignment[key])
+                self.assertEqual(int(row["post_ack"]), int(row["same_unit"]) + int(row["later_unit"]))
+                self.assertLessEqual(int(row["later_with_capture"]), int(row["later_unit"]))
+                for prefix in ("", "denied_"):
+                    same, later, silent, short = (int(row[prefix + key]) for key in
+                        ("next_call_same", "next_call_later", "no_call_three", "cut_short"))
+                    self.assertEqual(same + later + silent + short, int(row[prefix + "ack_units"]))
+                    self.assertLessEqual(int(row[prefix + "next_call_posted"]), same + later)
+        self.assertFalse(indexed)
+
     def test_single_post_without_a_later_call_needs_three_complete_following_units(self):
         start = _start() + _submit("a") + _ack("a")
         units = [{"type":"unit.done"}]*4
