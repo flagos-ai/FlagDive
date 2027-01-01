@@ -203,3 +203,20 @@ test('saved task requires a distinct regrant, even when the next utterance sound
     assert(!session.take(false));
   }
 });
+
+test('a supported assent while paused neither reactivates nor loses the task',()=>{
+  const s=new SplitTurn(()=>{},true,true,false,true,true,true,true);
+  s.consume({seq:0,lanes:{goal:lane('ordered job')}});
+  const initial=s.take(false);
+  function hear(seq,intent){
+    s.boundary(seq,0);s.quiet(seq,0);
+    return s.resolve(s.consume({seq,lanes:{control:lane('intent')}}),intent);
+  }
+  assert.equal(hear(1,'pause'),'pause');
+  assert.equal(hear(2,'ack'),'pause');
+  assert(s.paused&&!s.take(false)&&!s.current(initial)&&s.muted);
+  assert.equal(hear(3,'carry'),'carry');
+  const confirmed=s.take(false);
+  assert(confirmed.restoring&&confirmed.original===initial.original&&!s.current(initial));
+  assert(!s.take(false));
+});

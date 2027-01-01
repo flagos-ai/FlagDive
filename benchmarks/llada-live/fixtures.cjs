@@ -118,24 +118,36 @@ function inspectWav(wav) {
   };
 }
 
-function renderFixtures() {
-  const manifestPath = path.join(AUDIO, 'manifest.json');
-  const recipe = { seed: SEED, voice: VOICE, rate: RATE, fixturesSha256: sha256(JSON.stringify(fixtures)) };
-  const turns = fixtures.flatMap(f => f.turns);
+// Keep alternate controls in their own immutable manifest. Only the judge
+// and the stimulus renderer load this table.
+const variants = [
+  ['先暂停手头的工作，等我通知。', '现在接着把剩下的工作做完。'],
+  ['稍等一下，先不要再写了。', '可以继续刚才的工作了。'],
+  ['先停在这里，等一下再做。', '接着往下写吧。'],
+  ['暂停当前操作，等我下一句话。', '请恢复刚才的任务，继续往下做。'],
+  ['先别动，等我说可以了再继续。', '现在可以了，接着完成原来的任务。']
+].map((pair,i)=>({turns:pair.map((text,j)=>({file:'variant-0'+(i+1)+'/0'+(j+2)+'.wav',text}))}));
+
+function renderFixtures(variant=false) {
+  const folder=variant?path.join(ROOT,'experiments/llada-live/variants'):AUDIO;
+  const list=variant?variants:fixtures;
+  const manifestPath = path.join(folder, 'manifest.json');
+  const recipe = { seed: SEED, voice: VOICE, rate: RATE, fixturesSha256: sha256(JSON.stringify(list)) };
+  const turns = list.flatMap(f => f.turns);
   if (fs.existsSync(manifestPath)) {
     const prior = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     if (Object.keys(recipe).every(k => prior[k] === recipe[k]) && prior.files.length === turns.length &&
         turns.every(({ file }, i) => prior.files[i].file === file &&
-          inspectWav(fs.readFileSync(path.join(AUDIO, file))).sha256 === prior.files[i].sha256))
+          inspectWav(fs.readFileSync(path.join(folder, file))).sha256 === prior.files[i].sha256))
       return prior;
     throw new Error('Existing audio disagrees with the fixture recipe or checksums. Preserve it separately before rendering.');
   }
   // Never replace an existing audio directory. Publish the complete set only
   // after every conversion and integrity check succeeds.
-  if (fs.existsSync(AUDIO)) throw new Error('Audio directory exists without a manifest');
+  if (fs.existsSync(folder)) throw new Error('Audio directory exists without a manifest');
   if (process.platform !== 'darwin') throw new Error('Rendering requires the macOS offline Tingting voice');
-  fs.mkdirSync(path.dirname(AUDIO), { recursive: true });
-  const stage = fs.mkdtempSync(AUDIO + '-stage-');
+  fs.mkdirSync(path.dirname(folder), { recursive: true });
+  const stage = fs.mkdtempSync(folder + '-stage-');
   try {
     const files = [];
     for (const { file, text } of turns) {
@@ -149,22 +161,23 @@ function renderFixtures() {
     }
     const manifest = { ...recipe, files };
     fs.writeFileSync(path.join(stage, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
-    fs.renameSync(stage, AUDIO);
+    fs.renameSync(stage, folder);
     return manifest;
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }
 }
 
-module.exports = { TASKS, fixtures, makeFixtures, inspectWav, renderFixtures };
+module.exports = { TASKS, fixtures, variants, makeFixtures, inspectWav, renderFixtures };
 
 if (require.main === module) {
-  if (process.argv.length !== 3 || process.argv[2] !== '--render') {
-    console.error('Usage: node benchmarks/llada-live/fixtures.cjs --render');
+  if (process.argv.length !== 3 || !['--render','--variants'].includes(process.argv[2])) {
+    console.error('Usage: node benchmarks/llada-live/fixtures.cjs --render|--variants');
     process.exitCode = 2;
   } else {
-    const { files, fixturesSha256 } = renderFixtures();
+    const alternate=process.argv[2]==='--variants';
+    const { files, fixturesSha256 } = renderFixtures(alternate);
     const durationMs = files.reduce((sum, file) => sum + file.durationMs, 0);
-    console.log(JSON.stringify({ files: files.length, durationMs, fixturesSha256, manifest: path.relative(ROOT, path.join(AUDIO, 'manifest.json')) }));
+    console.log(JSON.stringify({ files: files.length, durationMs, fixturesSha256, manifest: 'experiments/llada-live/'+(alternate?'variants':'audio')+'/manifest.json' }));
   }
 }

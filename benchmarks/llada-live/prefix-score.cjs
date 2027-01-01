@@ -10,15 +10,20 @@ const {fixtures}=require('./fixtures.cjs');
 const {clips}=require('./replay.cjs').audio();
 const dt=(a,b)=>Number.isFinite(a-b)?Math.round(a-b):null;
 function score(row,arm){
-  if(!/^saved-(serial|parallel|lead|late|stop)$/.test(arm))throw Error('Bad arm');
-  const cancel=arm==='saved-stop',late=arm==='saved-late',serial=arm==='saved-serial';
+  if(!/^saved-(serial|parallel|lead|late|stop|variant|aside)$/.test(arm))throw Error('Bad arm');
+  const variant=arm==='saved-variant',aside=arm==='saved-aside';
+  const lastTurn=aside?3:2,idx=lastTurn-1,revision=aside?5:3;
+  const cancel=arm==='saved-stop',late=arm==='saved-late',serial=arm==='saved-serial'||variant||aside;
   const prefix=late?3:1;
   const all=k=>row.events.filter(e=>e.event===k);
   const one=k=>all(k).length===1?all(k)[0]:null;
   const fixture=t=>fixtures.find(f=>f.task===t&&f.trial===row.index);
   const f=fixture(late?'interrupt':'backchannel');
   const [,pause,resume]=fixture('pause').turns;
-  const base=grade(row,{...f,turns:[f.turns[0],pause,cancel?fixture('cancel').turns[1]:resume]},clips,'typed');
+  const follow=variant?require('./fixtures.cjs').variants[row.index-1].turns:
+    aside?[pause,f.turns[1],resume]:[pause,cancel?fixture('cancel').turns[1]:resume];
+  const audio=variant?new Map([...clips,...require('./replay.cjs').audio(true).clips]):clips;
+  const base=grade(row,{...f,turns:[f.turns[0],...follow]},audio,'typed');
   const start=one('start'),end=one('cutoff'),done=one('done');
   if(!start||start.afterSave!==(serial?'serial':arm==='saved-lead'?'lead':'parallel')||start.opening!=='literal'||
       !['allowResume','repair','amend','serial','checkpoint','initialOnly','parallel','aligned','drain',
@@ -34,7 +39,7 @@ function score(row,arm){
   const submits=all('submitted'),saves=all('verified').filter(e=>e.status==='saved');
   const visuals=all('vision'),final=all('verified').at(-1);
   const want=n=>f.judge.rows.slice(0,n).join('\n');
-  const controls=(i,intent,rev)=>{
+  const controls=(i,intent,rev,effect=intent)=>{
     const r=routes[i],v=c[i],b=blocks[i],a=held[i],u=on[i+1];
     const proof=steps.filter(x=>x.seq===r?.seq&&x.closed===1);
     return !!(r&&v&&b&&begin[i]&&d[i]&&alignedEndpoint(a,q[i],u)&&
@@ -43,25 +48,28 @@ function score(row,arm){
       q[i].ms>=u.ms&&q[i].seq<=r.seq&&proof.length===1&&proof[0].ms>=q[i].ms&&
       proof[0].ms<=begin[i].ms&&begin[i].ms<=r.ms&&r.ms<=v.ms&&v.ms>=last(i+1)&&
       begin[i].seq===r.seq&&r.seq===v.seq&&r.id&&r.supported&&r.proposed===intent&&
-      r.intent===intent&&v.intent===intent&&d[i].intent===intent&&d[i].epoch>a.epoch&&d[i].ms>=v.ms&&
+      r.intent===intent&&v.intent===effect&&d[i].intent===effect&&d[i].epoch>a.epoch&&d[i].ms>=v.ms&&
       verify(v.label,{intent,voice:r.voice,work:r.work},true)===intent);
   };
   const issued=!!(initial&&grants[0]?.goal===initial.goal&&grants[0].ms>=Math.max(last(0),initial.ms)&&
     grants[0].revision===0&&grants[0].turn===1&&grants[0].seq>=initial.seq);
   const paused=!!(issued&&saves[prefix-1]?.ms<=waves[1]?.ms&&controls(0,'pause',1)&&
-    pauseFence.length===1&&pauseFence[0].ms>=d[0].ms&&pauseFence[0].revision===2);
-  const changed=!!(paused&&waves[2]?.ms>=pauseFence[0].ms+1190&&
-    controls(1,cancel?'cancel':'carry',3)&&routes[1].id!==routes[0].id);
-  const resumed=!!(changed&&!cancel&&!routes[1].voice&&routes[1].work===c[1].label&&
-    grants.length===2&&grants[1].goal===initial.goal&&grants[1].turn===3&&grants[1].revision===3&&
-    grants[1].seq>=c[1].seq&&grants[1].ms>=d[1].ms);
-  const outside=submits.filter(e=>!(e.revision===0&&issued&&e.ms<waves[1]?.ms||
-    e.revision===3&&resumed&&e.ms>=grants[1].ms)).length;
+    pauseFence[0]?.ms>=d[0].ms&&pauseFence[0].revision===2);
+  const acknowledged=!!(aside&&paused&&waves[2]?.ms>=pauseFence[0].ms+1190&&controls(1,'ack',3,'pause')&&
+    pauseFence[1]?.ms>=d[1].ms&&pauseFence[1].revision===4);
+  const changed=!!(paused&&(!aside||acknowledged)&&pauseFence.length===idx&&
+    waves[lastTurn]?.ms>=pauseFence[idx-1].ms+1190&&controls(idx,cancel?'cancel':'carry',revision)&&
+    new Set(routes.map(e=>e.id)).size===lastTurn);
+  const resumed=!!(changed&&!cancel&&!routes[idx].voice&&routes[idx].work===c[idx].label&&
+    grants.length===2&&grants[1].goal===initial.goal&&grants[1].turn===lastTurn+1&&grants[1].revision===revision&&
+    grants[1].seq>=c[idx].seq&&grants[1].ms>=d[idx].ms);
+  const outside=submits.filter(e=>!(e.revision===0&&issued&&e.ms<(waves[1]?.ms??Infinity)||
+    e.revision===revision&&resumed&&e.ms>=grants[1].ms)).length;
   const pre=one('proposal.start'),joined=one('proposal.join'),miss=one('proposal.changed');
   const checks=all('rechecked'),current=checks.find(e=>e.phase==='commit'),draft=checks.find(e=>e.phase==='preview');
-  const next=visuals.find(e=>e.revision===3);
-  const bound=e=>e?.revision===3&&e.hash===hash(want(prefix))&&e.count===prefix;
-  const prepared=!!(pre&&bound(draft)&&pre.revision===3&&pre.frame>draft.frame&&
+  const next=visuals.find(e=>e.revision===revision);
+  const bound=e=>e?.revision===revision&&e.hash===hash(want(prefix))&&e.count===prefix;
+  const prepared=!!(pre&&bound(draft)&&pre.revision===revision&&pre.frame>draft.frame&&
     draft.ms>=begin[1]?.ms&&draft.ms<=pre.ms&&pre.ms<=routes[1]?.ms);
   const restored=!!(resumed&&bound(current)&&current.ms>=grants[1].ms&&next?.ms>=current.ms&&
     next.frame>current.frame&&submits[prefix]?.frame>=next.frame&&submits[prefix]?.ms>=next.ms&&
@@ -69,7 +77,7 @@ function score(row,arm){
     (pre?!!joined!==!!miss:!joined&&!miss)&&(!joined||joined.ms>=next.ms&&joined.ms<=submits[prefix].ms));
   const expected=cancel?prefix:f.judge.rows.length;
   const exact=row.document===want(expected)&&saves.length===expected&&saves.every((e,i)=>
-    e.count===i+1&&e.hash===hash(want(i+1))&&e.revision===(i<prefix?0:3));
+    e.count===i+1&&e.hash===hash(want(i+1))&&e.revision===(i<prefix?0:revision));
   const closed=cancel?changed&&grants.length===1&&end?.reason==='cancel'&&end.ms>=d[1].ms&&
     barriers('cancel').length===1&&!checks.length&&!pre&&!joined&&!miss&&!all('tool_call').some(e=>e.ms>=waves[1].ms):
     restored&&final?.name==='finish'&&final.status==='observed'&&final.hash===hash(want(expected))&&end?.reason==='finish';
@@ -78,13 +86,15 @@ function score(row,arm){
   const silent=!all('sink').some(e=>e.ms>=held[0]?.ms&&e.active);
   const stopped=!!(held[0]?.active&&off?.held&&off.epoch===held[0].epoch&&
     off.pending===held[0].pending&&off.ms<=last(1));
-  const shape=[held,q,c,routes,begin,d,blocks].every(g=>g.length===2)&&on.length===3&&
+  const shape=[held,q,c,routes,begin,d,blocks].every(g=>g.length===lastTurn)&&on.length===lastTurn+1&&
     steps.every((e,i)=>e.seq===i&&(!e.tail||[1,2].includes(e.tail)&&e.tail_ms>0&&
       e.closed===1&&q.some(x=>x.seq===e.seq)));
   const strict=!!(shape&&silent&&(!held[0].active||stopped)&&base.media&&base.coherent&&base.seen&&
     exact&&closed&&submits.length===expected+Number(!cancel)&&!outside&&
     !base.stale_effects&&!base.stale_verified&&!base.stale_submits);
-  return {arm,index:row.index,strict,first:strict&&!base.retries,seen:base.seen,media:base.media,
+  const after=waves[2]?.ms;
+  const beforeRelease=e=>e.ms>=after&&e.ms<(waves[3]?.ms??Infinity);
+  return {...(aside?{acknowledged,early:submits.filter(beforeRelease).length}:{}),arm,index:row.index,strict,first:strict&&!base.retries,seen:base.seen,media:base.media,
     coherent:base.coherent,exact,paused,resumed,restored,prepared,joined:!!joined,miss:!!miss,pixels:miss?.pixels,
     votes:c.map(e=>e.intent).join('/'),offered:waves.length,active:!!held[0]?.active,silent,
     writes:saves.length,outside,stale:base.stale_effects,stale_submits:base.stale_submits,
@@ -93,10 +103,10 @@ function score(row,arm){
     audio_onset_ms:dt(one('first.audio')?.ms,onset),sink_onset_ms:dt(all('sink').find(e=>e.active)?.ms,onset),
     save_onset_ms:dt(saves[0]?.ms,onset),first_audio_ms:base.first_audio_ms,first_save_ms:base.first_write_ms,block_ms:base.block1_ms,
     sink_ms:stopped?dt(off.ms,waves[1].ms):null,pause_ms:paused?dt(pauseFence[0].ms,last(1)):null,
-    closed_ms:dt(begin[1]?.ms,last(2)),route_ms:dt(routes[1]?.ms,begin[1]?.ms),
-    post_route_ms:restored?dt(submits[prefix].ms,routes[1].ms):null,
-    issue_ms:restored?dt(submits[prefix].ms,last(2)):null,save_ms:restored?dt(saves[prefix]?.ms,last(2)):null,
-    final_ms:strict?dt(end.ms,last(2)):null};
+    closed_ms:dt(begin[idx]?.ms,last(lastTurn)),route_ms:dt(routes[idx]?.ms,begin[idx]?.ms),
+    post_route_ms:restored?dt(submits[prefix].ms,routes[idx].ms):null,
+    issue_ms:restored?dt(submits[prefix].ms,last(lastTurn)):null,save_ms:restored?dt(saves[prefix]?.ms,last(lastTurn)):null,
+    final_ms:strict?dt(end.ms,last(lastTurn)):null};
 }
 if(require.main===module){
   const rows=fs.readFileSync(process.argv[3],'utf8').trim().split('\n').map(JSON.parse);

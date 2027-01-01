@@ -39,11 +39,17 @@ for(const arm of process.argv.slice(3)){
     tamper('edited file',(_,r)=>r.document+='*');
     tamper('false completion',e=>e('cutoff').reason='error');
     tamper('revived speech',(e,r)=>r.events.push({event:'sink',active:true,ms:e('cutoff').ms}));
+    if(arm==='saved-aside'){
+      tamper('missing assent',e=>e('route.end',1).intent='hold');
+      tamper('renewed too soon',e=>e('clip',3).ms=e('discard',1).ms);
+      tamper('reused third control',e=>e('route.end',2).id=e('route.end',1).id);
+      tamper('unbound third recording',e=>e('clip',3).sha='wrong');
+    }
     if(arm==='saved-stop'){
       tamper('late handoff',(e,r)=>r.events.push({...e('handoff'),revision:3}));
       tamper('cancel with proposal',(e,r)=>r.events.push({event:'proposal.start'}));
     }else{
-      tamper('unquoted carry',e=>e('route.end',1).work='');
+      tamper('unquoted carry',e=>e('route.end',-1).work='');
       tamper('different job',e=>e('handoff',1).goal+='*');
       tamper('no post-resume verification',e=>e('rechecked',-1).phase='unknown');
       tamper('different disk',e=>e('rechecked',-1).hash='unknown');

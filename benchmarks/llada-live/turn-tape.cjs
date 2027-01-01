@@ -33,7 +33,10 @@ function tape(key){
         return;
       }
       if(index===1&&count===1||index===2&&count===3&&key.startsWith("revise-"))play()},
-    paused(){if(index===2&&(key.startsWith("pause-")||process.env.LIVE_RESUME==='yes'))resumeAt=performance.now()+1200},
+    paused(){
+      if(index===2&&(key.startsWith('pause-')||process.env.LIVE_RESUME==='yes')||
+          index===3&&process.env.LIVE_FOURTH==='yes')resumeAt=performance.now()+1200;
+    },
     read(playing){
       if(injectAt&&playing&&performance.now()>=injectAt){injectAt=0;play()}
       if(resumeAt&&performance.now()>=resumeAt&&!clip){resumeAt=0;play()}

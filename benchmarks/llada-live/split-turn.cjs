@@ -136,6 +136,9 @@ class SplitTurn {
     return this.#apply(ticket,intent);
   }
   #apply({seq,label},intent){
+    // A supported acknowledgment while paused keeps the same task paused.
+    // It cannot re-open the write gate, but the next utterance may be heard.
+    if(this.#afterSave&&this.#paused&&intent==='ack')intent='pause';
     // A pause can be cleared only by a new, quoted
     // work grant. An old acknowledgment or a change cannot clear it.
     if(this.#paused&&!['cancel','pause','carry'].includes(intent))intent='hold';

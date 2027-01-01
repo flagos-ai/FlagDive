@@ -11,13 +11,14 @@ const {fixtures,inspectWav,TASKS}=require('./fixtures.cjs');
 const root=path.resolve(__dirname,'../../experiments/llada-live');
 const hash=data=>createHash('sha256').update(data).digest('hex');
 
-function audio(){
-  const data=fs.readFileSync(path.join(root,'audio','manifest.json'));
+function audio(variant=false){
+  const source=variant?require('./fixtures.cjs').variants:fixtures,folder=variant?'variants':'audio';
+  const data=fs.readFileSync(path.join(root,folder,'manifest.json'));
   const manifest=JSON.parse(data);
-  if(manifest.fixturesSha256!==hash(JSON.stringify(fixtures)))throw Error('Wrong materials');
+  if(manifest.fixturesSha256!==hash(JSON.stringify(source)))throw Error('Wrong materials');
   const clips=new Map();
-  for(const {file} of fixtures.flatMap(f=>f.turns)){
-    const wav=fs.readFileSync(path.join(root,'audio',file));
+  for(const {file} of source.flatMap(f=>f.turns)){
+    const wav=fs.readFileSync(path.join(root,folder,file));
     if(inspectWav(wav).sha256!==manifest.files.find(e=>e.file===file)?.sha256)
       throw Error('Wrong recording');
     for(let n=12;n<wav.length;){
