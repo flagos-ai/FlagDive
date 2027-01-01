@@ -641,6 +641,43 @@ test('mixed waits never grant a second input or reuse one from a previous screen
   }
 });
 
+test('a declined mixed finish can advance one reminder but cannot synthesize an action',async()=>{
+  const {reviewedSession}=require('../benchmarks/verified.cjs');
+  for(const mode of ['idle','new','refused','wait','disabled','drain','ordinary']){
+    const streams=[],events=[],cancel=new AbortController(),jpeg='/9j/AA==';
+    const first=mode==='wait'?['wait']:['key',{key:'a'}];
+    const {transport}=serialTransport(streams,[mode==='ordinary'?first:[first,['finish']],
+      mode==='new'?['finish']:null]);
+    const actor=reviewedSession('private task',(type,data)=>events.push({type,...data}),
+      cancel,transport,4,{reviewMixed:mode!=='disabled'});
+    await actor.connect();
+    const input=await actor.snapshot(jpeg);
+    assert.equal(input.name,first[0]);
+    assert.equal(actor.reply(input.id,{posted:mode!=='refused',action:input.name,status:
+      mode==='refused'?'scene_changed':'screen_unchanged'}),true);
+    if(mode!=='drain'){
+      const fresh=await actor.snapshot('/9j/AQ==');
+      if(mode==='new'){
+        assert.equal(fresh.name,'finish');
+        actor.reply(fresh.id,{posted:true,status:'stepped'});
+      }else{
+        assert.equal(fresh,null);
+        assert.equal(await actor.snapshot('/9j/AQ=='),null);
+      }
+    }
+    await actor.finish(jpeg);
+    const reminders=events.filter(e=>e.type==='idle.review');
+    assert.deepEqual(reminders.map(r=>r.unit),mode==='drain'||mode==='new'?[]:[mode==='idle'?2:3]);
+    assert.equal(events.filter(e=>e.type==='finish.reconsider').length,Number(mode==='idle'));
+    if(mode==='idle'){
+      const before=events.slice(0,events.findIndex(e=>e.type==='finish.reconsider'));
+      assert.equal(before.filter(e=>e.type==='tool.applied').length,2);
+      assert.equal(before.filter(e=>e.type==='unit.done').length,2);
+    }
+    assert.equal(streams.length,1);
+  }
+});
+
 test('late feedback grants at most one fresh, live-checked decision in the same connection',async()=>{
   const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');

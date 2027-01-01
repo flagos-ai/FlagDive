@@ -163,13 +163,15 @@ class WriteFence {
 function session(instruction,note,cancel,transport,screenshotSlices,screenshotPolicy,options){
   const review=screenshotPolicy==='bound'&&options?.reviewEffects===true?new ScreenReview():null;
   let next=Promise.withResolvers(),candidate,summary,idle=0,reminders=0;
-  let reminderAt=-Infinity,repair;
+  let reminderAt=-Infinity,repair,conflictId,reviewAt;
   const closed=Promise.withResolvers();
   const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:toolsFor(screenshotPolicy,options),transport,
     hz:1,quiet:true,omni:true,screenshotSlices,
     screenshotPolicy:screenshotPolicy==='bound'&&options?.slotGuidance?'slots':screenshotPolicy,
     emit(type,data){
       if(type==='tool.applied')review?.consumed(data.id);
+      if(options?.reviewMixed&&type==='input.rejected'&&data.name==='finish'&&data.reason==='conflicting_actions')
+        conflictId=candidate?.id;
       if(!['wire','text'].includes(type))note(type,type==='tool_call'?proposalInfo(data):data);
       if(type==='ready'||type==='unit.done')next.resolve();
     },
@@ -206,11 +208,18 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     if(screenshotPolicy==='bound'&&!voice.inputSeal){
       idle=candidate?0:idle+1;
       if(candidate)reminderAt=-Infinity;
-      if(idle===2&&reminders<2&&voice.canRemind&&voice.state==='ready'&&
+      // Use an existing reminder earlier only after the fresh unit consumed
+      // both receipts and made no decision. No old input survives this check.
+      const mixed=idle===1&&reviewAt===voice.units&&!atLimit();
+      if((mixed||idle===2&&reminderAt!==voice.units-1)&&reminders<2&&voice.canRemind&&voice.state==='ready'&&
           [...voice.calls.values()].every(status=>status==='applied')){
+        const text=mixed?
+          'The input was sent. Finish was rejected because it came with another action. Inspect the new screen. If the original request is satisfied, call finish alone. Otherwise choose one next action. Do not repeat completed changes.':
+          'Review the latest screen and the original goal. Choose a fresh action, wait if needed, or finish if verified. Do not repeat a completed change.';
         voice.post({type:'conversation.item.create',item:{type:'message',role:'system',
-          content:[{type:'input_text',text:'Review the latest screen and the original goal. Choose a fresh action, wait if needed, or finish if verified. Do not repeat a completed change.'}]}});
+          content:[{type:'input_text',text}]}});
         reminderAt=voice.units;
+        if(mixed)note('finish.reconsider',{unit:voice.units});
         note('idle.review',{count:++reminders,unit:voice.units});
       }
     }
@@ -247,6 +256,8 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       if(voice.calls.get(id)!=='waiting')return false;
       const hint=review?.sent(id,facts);
       const sent=voice.respond(id,hint?{...facts,review:hint}:facts);
+      if(sent&&id===conflictId&&facts.posted===true&&facts.action!=='wait'&&
+          ['screen_changed','screen_unchanged'].includes(facts.status))reviewAt=voice.units+1;
       if(sent&&facts.posted===false&&['pointer_requires_kind_and_point',
           'pointer_requires_kind_and_target','describe_one_visible_target',
           'use_one_normalized_x_y_point','modifier_only_send_complete_shortcut_in_one_key_call',

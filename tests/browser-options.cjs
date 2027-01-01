@@ -106,7 +106,7 @@ async function trial(page,instruction,options,createRuntime,row){
     if(type==='refused'&&['scene_changed','target_unconfirmed','locator_unavailable'].includes(data.status))
       counts[data.status]=(counts[data.status]||0)+1;
     if(['tool_call','tool.applied','tool.retired','argument.rejected','no_call','idle.review','refused',
-        'finish.review','wait.review'].includes(type))
+        'finish.review','finish.reconsider','wait.review'].includes(type))
       counts[type]=(counts[type]||0)+1;
     if(type==='tool_call')calls.push([data.name,data.shape||'-']);
     if(type==='ready')row.contexts++;
@@ -157,7 +157,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   assert.match(seed,/^[a-f0-9]{16}$/);
   assert.match(rotation,/^(?:[0-3]|grouped)$/);
   assert.ok(['1','4','9'].includes(slices));
-  assert.ok(['off','review','outcome','followup','separate'].includes(effects));
+  assert.ok(['off','review','outcome','followup','separate','mixed'].includes(effects));
   assert.ok(['solo','owl4b'].includes(track));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const {chromium}=require(resolve(folder));
@@ -170,7 +170,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
     for(const arm of arms){
       const context=await browser.newContext({viewport:{width:1920,height:1080},offline:true,
         serviceWorkers:'block',acceptDownloads:false,permissions:[]});
-      const row={seed,arm,track,fixture,separateWait:effects==='separate',
+      const row={seed,arm,track,fixture,separateWait:effects==='separate',reviewMixed:effects==='mixed',
         slices:Number(slices),reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       try{
@@ -189,6 +189,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
           for(const name of ['paste','copy','cut'])document.addEventListener(name,e=>e.preventDefault());
         });
         await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,separateWait:row.separateWait,
+          reviewMixed:row.reviewMixed,
           reviewEffects:row.reviewEffects,reviewOutcome:row.reviewOutcome,followup:row.followup},createRuntime,row);
         initial??=row.initial;
         assert.equal(row.initial,initial);
