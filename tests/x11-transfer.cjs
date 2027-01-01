@@ -35,7 +35,7 @@ function grant(input){
 
 async function run(seed,city,mode,scope='broad'){
   assert.match(seed,/^[a-f0-9]{16}$/);
-  assert.ok(cities.includes(city)&&['base','cold'].includes(mode));
+  assert.ok(cities.includes(city)&&(['base','cold'].includes(mode)||mode==='review'&&scope==='seat'));
   assert.ok(['broad','seat'].includes(scope));
   const binary=process.env.FD_TRANSFER_HOST;
   assert.ok(binary&&isAbsolute(binary));
@@ -55,15 +55,25 @@ async function run(seed,city,mode,scope='broad'){
     if(['tool_call','tool.applied','argument.rejected','ready','no_call','focus.read','tool.retired',
       'idle.review','decision.unsettled','input.rejected'].includes(type))
       row.events[type]=(row.events[type]??0)+1;
-    if(type==='refused')row.failures.push(data.status);
+    if(type==='refused'){
+      row.failures.push(data.status);
+      if(data.status==='verify_after_rejected_input')row.withheldAt=row.posts.length;
+    }
     if(type==='decision.followup')row.followup=data;
     if(type==='decision.restart')row.restart=data;
   };
   const transport=()=>new WebSocket('ws://127.0.0.1:51284/v1/realtime?model='+model,
     {perMessageDeflate:false,followRedirects:false,handshakeTimeout:6000,maxPayload:2097152});
   const matchView=async()=> (await exchange({match:true})).same===true;
-  const options={followup:mode==='cold'?'cold':false,matchView,checkPointer:matchView};
-  if(scope==='seat')Object.assign(options,{splitPointer:true,restrictTools:x11.restrictTools,checkGrant:grant});
+  const options={followup:mode==='cold'?'cold':false,reviewDenied:mode==='review',matchView,checkPointer:matchView};
+  if(scope==='seat')Object.assign(options,{splitPointer:true,restrictTools:x11.restrictTools,
+    checkGrant(input){
+      try{grant(input)}catch(e){
+        const category=input.action==='HOTKEY'&&/^ctrl\+[cvx]$/.test(input.keys.join('+'))?'clipboard':input.action;
+        (row.denials??=[]).push(category);
+        throw e;
+      }
+    }});
   const actor=reviewedSession('请把浏览器里'+city+'的分站编号填入已打开的 Mousepad 文稿并保存，只写编号。',
     note,cancel,transport,4,options);
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});

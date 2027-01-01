@@ -7,7 +7,7 @@ const {spawn}=require('node:child_process');
 const {createInterface}=require('node:readline');
 const {WebSocket}=require('ws');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
-const {ScreenReview,OutcomeReview}=require('../FlagDive/plugins/computer/guards.cjs');
+const {ScreenReview,OutcomeReview,DecisionGuard}=require('../FlagDive/plugins/computer/guards.cjs');
 const {linuxChord}=require('../FlagDive/plugins/computer/key-name.cjs');
 const {tool,point,InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
 const target={point:'x,y normalized from 0,0 (top left) to 1000,1000 (bottom right).'};
@@ -111,7 +111,8 @@ function refusal(proposal,error,descriptive=false){
   // Never include rejected text or arbitrary exception strings in feedback.
   if(['repeated_without_change','duplicate_input_check_focus','field_mismatch_refocus','verify_unchanged_pointer_effect',
       'scene_changed','target_unconfirmed','locator_unavailable','previous_shortcut_already_sent',
-      'terminal_review_only','visible_conflict','expired_input','outside_input_grant'].includes(error.message))return error.message;
+      'terminal_review_only','visible_conflict','expired_input','outside_input_grant',
+      'verify_after_rejected_input'].includes(error.message))return error.message;
   if(name==='pointer'||Object.hasOwn(mouse,name)){
     if(name==='pointer'&&(typeof args?.kind!=='string'||!Object.hasOwn(mouse,args.kind)))
       return descriptive?'pointer_requires_kind_and_target':'pointer_requires_kind_and_point';
@@ -407,8 +408,16 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
   const outcome=options?.reviewOutcome?new OutcomeReview():null;
   let followup=options?.followup===true;
   let cold=options?.followup==='cold',reason;
-  if((outcome||followup||cold)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
-  const open=()=>session(instruction,note,cancel,transport,slices,'bound',options);
+  const denied=options?.reviewDenied?new DecisionGuard():null;
+  if((outcome||followup||cold||denied)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
+  let generation=0;
+  function open(){
+    const owner=++generation;
+    return session(instruction,(type,data)=>{
+      if(denied&&owner===generation&&type==='tool.applied')denied.consumed(data.id);
+      note(type,data);
+    },cancel,transport,slices,'bound',options);
+  }
   let current=open();
   const recent=[];
   let reviewed;
@@ -449,6 +458,10 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     snapshot:jpeg=>current.snapshot(jpeg),
     reply(id,result){
       const sent=current.reply(id,result);
+      if(sent&&denied){
+        if(result.posted)denied.posted();
+        else if(result.status==='outside_input_grant')denied.rejected(generation,id);
+      }
       if(cold){
         // A permission, focus, delivery or unknown failure is terminal for
         // this recovery route. Silence alone cannot arm a restart.
@@ -472,6 +485,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
       if(reviewed&&input.keys?.join('+')===reviewed)throw Error('previous_shortcut_already_sent');
       current.check(input);
       options?.checkGrant?.(input);
+      if(input.action==='DONE'&&denied?.reviewFinish(generation))throw Error('verify_after_rejected_input');
     },
     async reviewGoal(jpeg){
       const stats=await current.finish(jpeg);
@@ -650,7 +664,11 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
       }
       const status=refusal(proposal,err,!!actor.locate);
       note('refused',{step:observation.step,status,attempt,action:proposal.name});
-      actor.reply(proposal.id,{posted:false,status});
+      const sent=actor.reply(proposal.id,{posted:false,status});
+      if(status==='verify_after_rejected_input'){
+        if(!sent||await actor.matchView(observation.jpeg)!==true)return null;
+        signal.throwIfAborted();
+      }
       if(status==='scene_changed'||status==='expired_input')return null; // no further decisions on this stale observation
     }
   }

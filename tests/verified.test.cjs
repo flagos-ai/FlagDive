@@ -958,6 +958,37 @@ test('a declined mixed finish can advance one reminder but cannot synthesize an 
   }
 });
 
+test('one applied grant refusal can challenge a later finish once without replaying the input',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const mode of ['enabled','disabled','stale','intervening','again']){
+    const notes=[],posts=[],streams=[],cancel=new AbortController();
+    const note=(type,data)=>notes.push({type,...data});
+    const script=[['key',{key:'d'}],['finish'],['key',{key:'a'}],['finish']];
+    if(mode==='again')script[2]=['finish'];
+    if(mode==='intervening')script[1]=['key',{key:'a'}];
+    const {transport,isActive}=serialTransport(streams,script);
+    const actor=reviewedSession('private',note,cancel,transport,4,{
+      reviewDenied:mode!=='disabled',matchView:async()=>mode!=='stale',
+      checkGrant(input){if(input.key==='d')throw Error('outside_input_grant')}
+    });
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+    await actor.connect();
+    const jpeg='/9j/AA==';
+    const once=()=>decide({actor,runtime,note,signal:cancel.signal,bound:true,observation:{step:posts.length,jpeg},
+      step(input){posts.push(input.action);return {type:input.action==='DONE'?'ended':'observation',jpeg}}});
+    const first=await once();
+    if(first?.type==='observation')await once();
+    await actor.finish(jpeg);
+    const withheld=notes.filter(e=>e.type==='refused'&&e.status==='verify_after_rejected_input');
+    assert.equal(withheld.length,['disabled','intervening'].includes(mode)?0:1);
+    assert.equal(streams.length,1);
+    assert.equal(isActive(),false);
+    assert.deepEqual(posts,mode==='stale'?[]:mode==='enabled'?['PRESS','DONE']:
+      mode==='intervening'?['PRESS','PRESS']:['DONE']);
+  }
+});
+
 test('one new context may follow cold format errors, only after receipt drain and live checks',async()=>{
   const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
