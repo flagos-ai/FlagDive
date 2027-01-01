@@ -28,7 +28,7 @@ PY
     limit=80
     actor=desk-run.cjs
     if [[ "$2" = rows ]]; then
-      [[ -S /link/venus.sock && "$3" =~ ^(cancel|pause|revise)-0[1-5]$ ]]
+      [[ -S /link/venus.sock && "$3" =~ ^(cancel|pause|revise|backchannel|interrupt)-0[1-5]$ ]]
       actor=rows.cjs
       limit=120
     else

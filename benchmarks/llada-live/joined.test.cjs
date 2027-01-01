@@ -93,3 +93,24 @@ test('strict C-X completion requires the entire delegation to disk chain',()=>{
   }
   assert.equal(check({...row,document:'wrong'}),false);
 });
+
+test('retry only a failed inference, never a desktop mutation or superseded request',async()=>{
+  for(const kind of ['recover','disabled','superseded','device','persistent']){
+    let calls=0,actions=0,current=true,views=0;
+    const error=()=>Object.assign(Error('HTTP 500'),{status:500});
+    const result=plan({goal:'goal',tools,current:()=>current,
+      signal:new AbortController().signal,emit(){},frame:async()=>({frame:++views,png:'AA=='}),
+      recover:kind!=='disabled',ask:async()=>{
+        calls++;
+        if(kind==='superseded')current=false;
+        if(kind==='persistent'||calls===1&&kind!=='device')throw error();
+        return answer('finish','ok');
+      },
+      dispatch:async()=>{actions++;if(kind==='device')throw error();return {status:'observed'}}});
+    if(kind==='recover')await result;
+    else await assert.rejects(result);
+    assert.equal(calls,['recover','persistent'].includes(kind)?2:1);
+    assert.equal(views,calls);
+    assert.equal(actions,['recover','device'].includes(kind)?1:0);
+  }
+});

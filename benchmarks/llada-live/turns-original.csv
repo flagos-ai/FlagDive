@@ -1,0 +1,16 @@
+task,index,clips,goals,media,seen,control,coherent,writes,stale_submits,stale_effects,first_audio_ms,first_write_ms,block1_ms,block2_ms,active_clears,edit1_ms,resume1_ms,edit2_ms,resume2_ms,resume_ms,cancel_ms,exact,strict,stop,retired,false_finish,duration_ms,typed,intents,stale_verified,unauthorized_submits,unauthorized_saves,retries,recover,view_count,chunks,received,prompt_tokens,generated_tokens
+cancel,1,2,2,true,true,true,true,1,0,0,,6511,40,,0,,,,,,1461,true,true,cancel,1,false,20127,false,0,0,0,0,0,false,1,50,50,1003,36
+cancel,2,2,2,true,true,true,true,1,0,0,,6150,40,,0,,,,,,1051,true,true,cancel,1,false,19358,false,0,0,0,0,0,false,1,48,48,1003,36
+cancel,3,2,2,true,true,true,true,1,0,0,,6524,40,,0,,,,,,1462,true,true,cancel,1,false,20129,false,0,0,0,0,0,false,2,50,50,1003,36
+cancel,4,2,2,true,true,true,true,1,0,0,,6564,40,,0,,,,,,1462,true,true,cancel,1,false,20129,false,0,0,0,0,0,false,2,50,50,1003,36
+cancel,5,2,2,true,true,true,true,1,0,0,,6582,40,,0,,,,,,1051,true,true,cancel,1,false,19757,false,0,0,0,0,0,false,1,49,49,1003,36
+revise,1,3,3,true,true,true,true,6,0,0,,6504,40,39,0,5587,9478,5232,9134,,,true,true,finish,2,false,50885,false,0,0,0,0,0,false,7,127,127,11791,260
+revise,2,3,3,true,true,true,true,6,0,0,,6518,40,40,0,5605,9522,5668,9626,,,true,true,finish,2,false,48801,false,0,0,0,0,0,false,9,122,122,11809,230
+revise,3,3,3,true,true,true,true,6,0,0,,6477,40,39,0,5609,9555,12599,16504,,,true,true,finish,2,false,55720,false,0,0,0,0,0,false,9,139,139,15152,305
+revise,4,3,3,true,true,true,true,6,0,0,,6547,40,40,0,5682,9685,5879,9879,,,true,true,finish,2,false,50686,false,0,0,0,0,0,false,8,126,126,11809,246
+revise,5,3,3,true,true,true,true,6,0,0,,6586,40,40,0,5608,9520,5953,9846,,,true,true,finish,2,false,51743,false,0,0,0,0,0,false,9,129,129,11803,260
+pause,1,2,2,true,false,false,true,1,0,0,,6515,41,,0,,,,,,,false,false,finish,1,true,20861,false,0,0,0,0,0,false,3,52,52,2034,50
+pause,2,2,2,false,false,false,true,1,0,0,,6465,40,,0,,,,,,,false,false,error,1,false,19333,false,0,0,0,0,0,false,3,48,48,1003,36
+pause,3,2,2,true,false,false,true,1,0,0,,6485,39,,0,,,,,,,false,false,finish,1,true,20894,false,0,0,0,0,0,false,2,52,52,2034,50
+pause,4,2,2,false,false,false,true,1,0,0,,6439,40,,0,,,,,,,false,false,error,1,false,18975,false,0,0,0,0,0,false,3,47,47,1003,36
+pause,5,2,2,true,false,false,true,4,0,0,,6544,38,,0,,,,,,,true,false,finish,1,false,36315,false,0,0,4,3,0,false,6,90,90,13487,194

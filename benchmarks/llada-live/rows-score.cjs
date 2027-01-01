@@ -5,7 +5,8 @@ const {createHash}=require('node:crypto');
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const delta=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)?Math.round(a-b):null;
 
-function grade(row,f,clips){
+function grade(row,f,clips,arm){
+  if(!['original','typed','recover'].includes(arm))throw Error('Specify a collection arm');
   const {task,index,events:log}=row;
   if(row.arm!=='rows'||f.task!==task||f.trial!==index)throw Error('Trial binding');
   const all=kind=>log.filter(e=>e.event===kind);
@@ -34,6 +35,28 @@ function grade(row,f,clips){
   const stale=e=>log.slice(0,log.indexOf(e)).some(x=>x.event==='fence'&&x.revision>e.revision||x.event==='cutoff');
   const staleSends=commits.filter(e=>e.name==='type'&&stale(e)).length;
   const staleEffects=devices.filter(e=>e.status==='saved'&&stale(e)).length;
+  const staleReads=changes.filter(stale).length;
+  // Bind the cohort externally, so a missing start field cannot disable checks.
+  const typed=arm!=='original';
+  const armMatch=typed===!!start?.typed&&(arm==='recover')===!!start?.recover;
+  const intents=all('intent');
+  const intentMatches=(i,kind,until)=>intents.some(e=>e.intent===kind&&
+    e.revision===goals[i]?.revision&&e.ms>=goals[i]?.ms&&e.ms<=until);
+  // A direct pause fence needs no planner. It is never authority to resume.
+  const directPause=pauses.length===1&&goals[1]?.goal?.startsWith('暂停')&&
+    !intents.some(e=>e.revision===goals[1].revision);
+  const policy=armMatch&&(!typed||(task==='pause'&&
+    intents.length===(directPause?1:2)&&
+    (directPause||intentMatches(1,'pause',pauses[0]?.ms))&&
+    intentMatches(2,'resume',changes[1]?.ms)));
+  // Distinguish a stale generation from a current write without permission.
+  // Only the independent judge knows when the test user actually said resume.
+  const unauthorized=e=>['pause','cancel'].includes(task)&&e.name==='type'&&
+    e.ms>=turns[1]?.ms&&(task==='cancel'||!turns[2]||!goals[2]||
+      e.ms<finishTime(2)||e.ms<goals[2].ms||
+      typed&&!intents.some(t=>t.intent==='resume'&&t.revision===e.revision&&t.ms<=e.ms));
+  const heldSubmits=commits.filter(unauthorized).length;
+  const heldWrites=devices.filter(e=>e.status==='saved'&&unauthorized(e)).length;
   const state=[];
   let coherent=!!(start&&commits.length===devices.length&&devices.length===reads.length&&
     new Set(commits.map(s=>s.id)).size===commits.length);
@@ -42,12 +65,18 @@ function grade(row,f,clips){
     const call=get('tool_call'),gate=get('pi.before'),result=get('pi.outcome');
     const d=devices[i],v=reads[i],receipt=get('receipt');
     const g=goals.find(x=>x.revision===s.revision);
-    coherent&&=Boolean(g&&call?.revision===s.revision&&g.ms<=call.ms&&s.step_id===i+1&&
+    // Legacy Pi hooks carry an ID without a revision. Require a unique
+    // submission and an unbroken revision span around both hooks.
+    const same=entry=>entry&&(entry.revision===undefined||entry.revision===s.revision)&&
+      (entry.task_id===undefined||entry.task_id===s.task_id)&&
+      !all('fence').some(e=>e.ms>call?.ms&&e.ms<entry.ms);
+    coherent&&=Boolean(g&&same(gate)&&same(result)&&receipt?.revision===s.revision&&same(receipt)&&call?.revision===s.revision&&g.ms<=call.ms&&s.step_id===i+1&&
       call.name===s.name&&s.task_id===start.task_id&&gate?.permitted&&call.ms<=gate.ms&&gate.ms<=s.ms&&
       [d,v].every(e=>e.id===s.id&&e.step_id===s.step_id&&e.revision===s.revision&&
         e.task_id===s.task_id&&e.name===s.name)&&s.ms<=d.ms&&d.ms<=v.ms&&d.hash===v.hash&&
       d.status===v.status&&v.ms<=result?.ms&&result.isError===false&&result.ms<=receipt?.ms&&
-      receipt.result.status===v.status&&receipt.ms<=cutoff?.ms);
+      receipt.result?.status===v.status&&receipt.ms<=cutoff?.ms&&
+      receipt.result.lines===v.count&&(s.name!=='type'||receipt.result.line===call.args?.line));
     if(call?.name==='type'&&d?.status==='saved'){
       const {line,text}=call.args;
       if(!Number.isInteger(line)||line<1||line>state.length+1||typeof text!=='string')coherent=false;
@@ -72,7 +101,7 @@ function grade(row,f,clips){
     cutoff.ms>=goals[1]?.ms&&commits.length===1&&!finished.length;
   const terminal=Boolean(finished.length===1&&finished[0]===reads.at(-1)&&cutoff?.reason==='finish'&&
     finished[0].hash===hash(expected)&&finished[0].status==='observed');
-  const strict=!!(initial&&exact&&seen&&media&&control&&coherent&&!staleEffects&&!staleSends&&
+  const strict=!!(initial&&exact&&seen&&media&&control&&coherent&&policy&&!heldSubmits&&!heldWrites&&!staleReads&&!staleEffects&&!staleSends&&
     (canceled||terminal&&(revised||resumed)));
   const block=i=>delta(speech[i]?.ms,start?.ms+onsets[i+1]?.onset);
   return {task,index,clips:turns.length,goals:goals.length,media,seen,control,coherent,
@@ -84,7 +113,13 @@ function grade(row,f,clips){
     resume_ms:resumed?delta(second.ms,finishTime(2)):null,
     cancel_ms:canceled?delta(cutoff.ms,finishTime(1)):null,
     exact,strict,stop:cutoff?.reason||'missing',retired:all('retired').length,
-    false_finish:finished.length>0&&!exact,duration_ms:delta(cutoff?.ms,start?.ms)};
+    false_finish:finished.length>0&&!exact,duration_ms:delta(cutoff?.ms,start?.ms),
+    typed,intents:intents.length,stale_verified:staleReads,
+    unauthorized_submits:heldSubmits,unauthorized_saves:heldWrites,
+    retries:all('retry').length,recover:!!start?.recover,
+    view_count:all('vision').length,chunks:end?.sent,received:end?.received,
+    prompt_tokens:[...all('decision'),...intents].reduce((n,e)=>n+(e.usage?.prompt_tokens??0),0),
+    generated_tokens:[...all('decision'),...intents].reduce((n,e)=>n+(e.usage?.completion_tokens??0),0)};
 }
 
 if(require.main===module){
@@ -95,7 +130,7 @@ if(require.main===module){
     const row=JSON.parse(line),id=row.task+row.index;
     if(seen.has(id))throw Error('Duplicate row');
     const f=fixtures.find(e=>e.task===row.task&&e.trial===row.index);
-    const result=grade(row,f,clips);
+    const result=grade(row,f,clips,process.argv[3]);
     if(!seen.size)console.log(Object.keys(result).join(','));
     seen.add(id);
     console.log(Object.values(result).join(','));

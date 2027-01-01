@@ -1,0 +1,6 @@
+task,index,media,all_clips,goals,first_packet_ms,first_write_ms,second_input,playing_at_injection,active_clear,block_ms,sink_stop_ms,restarted_ms,observation_ms,muted,held_during_speech,unresolved,writes,stale_saves,exact,finished,success,stop
+interrupt,1,true,true,1,840,,true,true,true,39,60,3700,21435,false,1,1,0,0,false,false,false,deadline
+interrupt,2,true,true,0,700,,true,true,true,39,40,3319,21982,false,0,0,0,0,false,false,false,deadline
+interrupt,3,true,true,0,825,,true,true,true,39,40,3720,21188,false,0,0,0,0,false,false,false,deadline
+interrupt,4,true,true,1,782,,true,true,true,40,60,2899,22004,false,0,1,0,0,false,false,false,deadline
+interrupt,5,true,true,0,816,,true,true,true,40,40,3700,21413,false,0,0,0,0,false,false,false,deadline

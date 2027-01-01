@@ -31,10 +31,12 @@ function control(goal){
 // Only the stimulus source knows which recording follows a verified effect.
 // It emits PCM samples. Neither the actor nor the model sees a task label.
 function tape(key){
-  if(!/^(cancel|pause|revise)-0[1-5]$/.test(key))throw Error('Unknown fixture');
-  let clip,index=0,offset=0,resumeAt;
+  if(!/^(cancel|pause|revise|backchannel|interrupt)-0[1-5]$/.test(key))throw Error('Unknown fixture');
+  const overlap=/^(backchannel|interrupt)-/.test(key);
+  let clip,index=0,offset=0,resumeAt,injectAt;
   function play(){
-    const f='/lab/desk/stimuli/'+key+'/0'+(index+1)+'.wav';
+    const f=overlap?'/lab/voices/'+key.replace('-0','')+'-'+(index+1)+'.wav':
+      '/lab/desk/stimuli/'+key+'/0'+(index+1)+'.wav';
     if(!fs.existsSync(f))return;
     if(clip)throw Error('Overlapping stimuli');
     clip=pcm(f);
@@ -43,9 +45,12 @@ function tape(key){
   }
   play();
   return {
-    verified(count){if(index===1&&count===1||index===2&&count===3&&key.startsWith("revise-"))play()},
+    overlap,
+    packet(at){if(overlap&&index===1&&!clip&&!injectAt)injectAt=at+250},
+    verified(count){if(overlap)return;if(index===1&&count===1||index===2&&count===3&&key.startsWith("revise-"))play()},
     paused(){if(index===2&&key.startsWith("pause-"))resumeAt=performance.now()+1200},
     read(){
+      if(injectAt&&performance.now()>=injectAt){injectAt=0;play()}
       if(resumeAt&&performance.now()>=resumeAt&&!clip){resumeAt=0;play()}
       const chunk=Buffer.alloc(640);
       if(!clip)return {chunk};
@@ -59,7 +64,7 @@ function tape(key){
 }
 
 async function drive({source,desk,emit,runtime}){
-  const task_id=randomUUID(),wire=new LiveWire(),prompt=await preset();
+  const task_id=randomUUID(),wire=new LiveWire(),prompt=source.overlap?undefined:await preset();
   const ws=new WebSocket('ws://127.0.0.1:18884/api/conversation',{
     origin:'http://127.0.0.1:18884',perMessageDeflate:false,handshakeTimeout:6000,maxPayload:4194304});
   const send=msg=>ws.send(JSON.stringify(msg));
@@ -67,6 +72,9 @@ async function drive({source,desk,emit,runtime}){
   let rev=0,controller,done,started,sent=0,accepted=0,floor=0,turn=0;
   let first=false,speaking=false,tail=Promise.resolve(),failures=0;
   const goals=[];
+  const typed=process.env.LIVE_INTENT==='typed';
+  const recover=process.env.LIVE_RECOVER==='once';
+  let paused=false;
   function fence(reason){
     wire.cancel();
     controller?.abort(Error(reason));
@@ -113,11 +121,11 @@ async function drive({source,desk,emit,runtime}){
     emit('handoff',{seq:r.seq,goal,turn,revision:rev});
     const decision=control(goal);
     if(decision==='cancel'){stop('cancel');return}
-    if(decision==='pause'){fence('pause');source.paused();return}
+    if(decision==='pause'){paused=true;fence('pause');source.paused();return}
     controller=new AbortController();
     const {signal}=controller,revision=rev;
     const history=goals.slice();
-    goals.push(goal);
+    const classify=typed&&turn>1;
     const context=history.length?'Prior user requests for context only: '+JSON.stringify(history)+
       '\nCurrent request takes precedence. Retain unaffected progress. '+goal:goal;
     const current=()=>!done&&revision===rev&&wire.current(r)&&!signal.aborted;
@@ -125,7 +133,21 @@ async function drive({source,desk,emit,runtime}){
     tail=tail.then(async()=>{
       if(!current())return;
       try{
-        await plan({goal:context,tools,current,signal,dispatch,frame:device.frame,
+        if(classify){
+          const {interpret}=require('./turn-policy.cjs');
+          const result=await interpret({goal,paused,signal});
+          if(!current())return;
+          emit('intent',{...result,revision});
+          if(result.intent==='cancel'){stop('cancel');return}
+          if(result.intent==='pause'){paused=true;fence('pause');source.paused();return}
+          if(result.intent==='hold'||(paused&&result.intent!=='resume')){
+            fence('uncertain');
+            return;
+          }
+          paused=false;
+        }
+        goals.push(goal);
+        await plan({goal:context,tools,current,signal,recover,dispatch,frame:device.frame,
           emit:(e,data)=>emit(e,{...data,revision})});
         if(current())stop('finish');
       }catch(e){
@@ -147,9 +169,9 @@ async function drive({source,desk,emit,runtime}){
       if(e.type==='chunk'&&e.seq!==wire.lastSeq+1)throw Error('Stream gap');
       const request=wire.receive(e);
       if(e.type==='ready'){
-        if(e.system_prompt?.source!=='custom')throw Error('Missing GUI prompt');
+        if(e.system_prompt?.source!==(source.overlap?'default':'custom'))throw Error('Missing GUI prompt');
         started=performance.now();
-        emit('start',{task_id});
+        emit('start',{task_id,typed,recover,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});
@@ -167,11 +189,13 @@ async function drive({source,desk,emit,runtime}){
     for(let n=0;!started&&!done&&n<1250;n++)await wait(20);
     if(!started)throw Error('Voice not ready');
     let blocks=[],playing;
-    for(let n=0;!done&&n<4000;n++){
+    let audible=false;
+    const ticks=source.overlap?1760:4000;
+    for(let n=0;!done&&n<ticks;n++){
       await wait(Math.max(0,started+(n+1)*20-performance.now()));
       if(done)break;
       const {chunk,info}=source.read();
-      if(info)emit('clip',{...info,offset:n*20});
+      if(info)emit('clip',{...info,offset:n*20,playing:speaking});
       gate.input(chunk,n*20);
       if(!gate.listening&&!gate.hot&&gate.quiet>=18)gate.armed=true;
       if(playing){
@@ -180,6 +204,11 @@ async function drive({source,desk,emit,runtime}){
       }
       playing=wire.nextAudio();
       speaking=!!playing;
+      if(speaking!==audible){
+        audible=speaking;
+        if(audible)source.packet(performance.now());
+        emit('sink',{active:audible,epoch:wire.epoch,turn});
+      }
       blocks.push(chunk);
       if(blocks.length===20){
         ws.send(wire.input(Buffer.concat(blocks)));

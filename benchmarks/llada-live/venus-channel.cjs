@@ -45,7 +45,7 @@ function query(payload,signal){
         else chunks.push(chunk);
       });
       res.on('end',()=>{
-        if(res.statusCode!==200)return reject(Error('Planner HTTP '+res.statusCode));
+        if(res.statusCode!==200)return reject(Object.assign(Error('Planner HTTP '+res.statusCode),{status:res.statusCode}));
         try{resolve(JSON.parse(Buffer.concat(chunks)))}catch(e){reject(e)}
       });
     });
@@ -56,7 +56,7 @@ function query(payload,signal){
 
 // A later speech decision invalidates the request even when the words match.
 // Never let the planner or a cached response touch a device directly.
-async function plan({goal,tools,current,signal,frame,dispatch,emit,ask=query}){
+async function plan({goal,tools,current,signal,frame,dispatch,emit,ask=query,recover=false}){
   const history=[],seen=new Set();
   function check(){
     signal.throwIfAborted();
@@ -64,11 +64,25 @@ async function plan({goal,tools,current,signal,frame,dispatch,emit,ask=query}){
   }
   for(let step=1;step<=8;step++){
     check();
-    const image=await frame();
+    let image=await frame();
     check();
-    const prompt=body(goal,image.png,tools,history);
+    let prompt=body(goal,image.png,tools,history);
     emit('vision',{step,frame:image.frame});
-    const reply=await ask(prompt,signal);
+    let reply;
+    try{
+      reply=await ask(prompt,signal);
+    }catch(error){
+      // A vLLM multimodal cache miss can surface as HTTP 500. The API
+      // does not disambiguate 500s. Retry only this read-only inference
+      // and only once. No accepted tool or device error is ever retried.
+      if(!recover||error.status!==500)throw error;
+      check();
+      image=await frame();
+      check();
+      emit('retry',{step,frame:image.frame,status:error.status});
+      prompt=body(goal,image.png,tools,history);
+      reply=await ask(prompt,signal);
+    }
     check();
     emit('decision',{step,reason:reply.choices?.[0]?.finish_reason,
       count:reply.choices?.[0]?.message?.tool_calls?.length??0,usage:reply.usage});
@@ -86,4 +100,4 @@ async function plan({goal,tools,current,signal,frame,dispatch,emit,ask=query}){
   }
   throw Error('Action budget exhausted');
 }
-module.exports={body,model,next,plan};
+module.exports={body,model,next,plan,query};

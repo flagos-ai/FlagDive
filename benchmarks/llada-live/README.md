@@ -24,6 +24,7 @@ a disposable desktop. Reuse existing images and weights read-only when
 possible. Keep GUI-Owl localization, AX, vision-only and different service
 patches in separate cohorts. Keep M4, Bison and GLiDE off. No cloud fallback.
 
+See [the real multi-turn trials](TURNS.md) for two corrections, cancellation, pause and interrupted speech.
 See [the joined C-X experiment](JOINED.md) for real Live-to-Venus transfer trials.
 See [the paired X11 trial](DESKTOP.md) for the first cross-application
 measurements and the separate instruction sensitivity study.
