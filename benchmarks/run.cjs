@@ -62,17 +62,17 @@ async function run(){
     if(!ended&&host.stdin.writable)post({type:'release'});
   }
   let snapshot;
-  function capture(_,frame,active){
+  function capture(_,frame,active,sourceJPEG){
     return new Promise((resolve,reject)=>{
       const clear=()=>{snapshot=null;active.removeEventListener('abort',cancel)};
       const cancel=()=>{clear();reject(Error('snapshot cancelled'))};
       active.addEventListener('abort',cancel,{once:true});
       snapshot=msg=>{
         clear();
-        if(msg.frame===frame&&msg.png)resolve({frame,png:msg.png});
+        if(msg.frame===frame&&(msg.png||msg.jpeg))resolve({frame,png:msg.png,jpeg:msg.jpeg});
         else reject(Error('expired frame'));
       };
-      post({type:'snapshot',frame});
+      post({type:'snapshot',frame,sourceJPEG});
     });
   }
   const locate=owl?require('../scripts/x11/owl/locate.cjs').createLocator('4b-sglang',null,note,capture):null;

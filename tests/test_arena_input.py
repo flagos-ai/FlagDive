@@ -18,6 +18,21 @@ def sample(name, rect=None, created=5):
 
 
 class BrowserControls(TestCase):
+    def test_source_image_preserves_pixels_and_cannot_change_the_reference(self):
+        import hashlib
+        from benchmarks.host import snapshot_payload
+        from scripts.x11.owl.server import decode_image
+        raw = sample('source', (240, 16, 370, 195))[1]
+        digest = hashlib.sha256(raw).hexdigest()
+        jpeg = dict(target='icon', frame=digest, **snapshot_payload(raw, True))
+        png = dict(target='icon', frame=digest, **snapshot_payload(raw, False))
+        self.assertEqual(decode_image(png).tobytes(), decode_image(jpeg, True).tobytes())
+        with self.assertRaises(ValueError):
+            decode_image(jpeg)
+        for invalid in (dict(jpeg, frame='a'*64), dict(jpeg, png=png['png']), dict(jpeg, jpeg='!')):
+            with self.assertRaises(ValueError):
+                decode_image(invalid, True)
+
     def frames(self):
         with mock.patch.dict("sys.modules", {"av": mock.Mock()}), mock.patch("benchmarks.host.encoder"):
             queue = mock.Mock()
