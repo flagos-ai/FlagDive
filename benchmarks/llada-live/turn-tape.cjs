@@ -9,7 +9,8 @@ function tape(key){
   const overlap=/^(backchannel|interrupt)-/.test(key);
   let clip,index=0,offset=0,resumeAt,injectAt;
   function play(){
-    const f=overlap?'/lab/voices/'+key.replace('-0','')+'-'+(index+1)+'.wav':
+    const f=overlap&&index===1&&process.env.LIVE_ALTERNATE==='yes'?
+      '/lab/desk/alternate/'+key+'.wav':overlap?'/lab/voices/'+key.replace('-0','')+'-'+(index+1)+'.wav':
       '/lab/desk/stimuli/'+key+'/0'+(index+1)+'.wav';
     if(!fs.existsSync(f))return;
     if(clip)throw Error('Overlapping stimuli');

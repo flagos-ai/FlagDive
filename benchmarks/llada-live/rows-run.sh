@@ -12,7 +12,10 @@ prefix=
 route=no
 clock=immediate
 context=no
+contrast=no
 case "${1:-original}" in
+  guard-clock|guard-context) tasks=(backchannel interrupt); mode=typed; route=yes; clock=browser; contrast=yes; prefix="$1-"
+    if [[ "$1" = guard-context ]];then context=yes;fi ;;
   context) tasks=(backchannel interrupt); mode=typed; route=yes; clock=browser; context=yes; prefix=context- ;;
   clock) tasks=(backchannel interrupt); mode=typed; route=yes; clock=browser; prefix=clock- ;;
   routed) tasks=(backchannel interrupt); mode=typed; route=yes; prefix=typed- ;;
@@ -34,6 +37,14 @@ for i in 1 2 3 4 5; do
   if [[ "${1:-}" = split-pilot && $i -gt 1 ]]; then break; fi
   for task in "${tasks[@]}"; do
     trial="$task-0$i"
+    if [[ "$contrast" = yes ]];then
+      if [[ "$task" = backchannel ]];then followup=pause;else followup=cancel;fi
+      target="$folder/desk/alternate/$trial.wav"
+      mkdir -p "$folder/desk/alternate"
+      source_wav="$folder/desk/stimuli/$followup-0$i/02.wav"
+      if [[ ! -e "$target" ]];then cp "$source_wav" "$target";fi
+      cmp "$source_wav" "$target"
+    fi
     [[ ! -e "$folder/desk/$prefix$trial" ]]
     for role in venus live; do
       id=$(awk '/^Started /{print $2}' "$folder/$role.log")
@@ -45,7 +56,7 @@ for i in 1 2 3 4 5; do
     split=no; feedback=no
     if [[ "${1:-}" = feedback || "${1:-}" = routed || "$clock" = browser ]];then split=yes;feedback=yes;fi
     if [[ "${1:-}" == split* ]]; then split=yes; fi
-    runner=(nerdctl -n "$nsp" exec -e AB_DISPOSABLE=yes -e LIVE_SPLIT="$split" -e LIVE_ROUTE="$route" -e LIVE_CLOCK="$clock" -e LIVE_CONTEXT="$context" -e LIVE_FEEDBACK="$feedback" -e LIVE_INTENT="$mode" -e LIVE_RECOVER="$recover" "$actor")
+    runner=(nerdctl -n "$nsp" exec -e AB_DISPOSABLE=yes -e LIVE_SPLIT="$split" -e LIVE_ROUTE="$route" -e LIVE_CLOCK="$clock" -e LIVE_ALTERNATE="$contrast" -e LIVE_CONTEXT="$context" -e LIVE_FEEDBACK="$feedback" -e LIVE_INTENT="$mode" -e LIVE_RECOVER="$recover" "$actor")
     "${runner[@]}" curl -fsS --max-time 5 -o /dev/null --unix-socket /link/venus.sock http://localhost/health
     "${runner[@]}" curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:18884/
     "${runner[@]}" bash -ec 'command -v xvfb-run dbus-run-session mousepad >/dev/null; test -x /lab/desk/project/runtime/bin/node'
