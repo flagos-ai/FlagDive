@@ -55,7 +55,8 @@ async function drive({source,desk,emit,runtime}){
   const contextLane=process.env.LIVE_CONTEXT==='yes';
   const browserClock=process.env.LIVE_CLOCK==='browser';
   const route=process.env.LIVE_ROUTE==='yes';
-  const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit,process.env.LIVE_FEEDBACK==='yes',route,contextLane,aligned,amend):null;
+  const allowResume=process.env.LIVE_RESUME==='yes';
+  const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit,process.env.LIVE_FEEDBACK==='yes',route,contextLane,aligned,amend,allowResume):null;
   if(parallel&&!amend)throw Error('Missing revision gate');
   if(amend&&!(serial&&split))throw Error('Missing checkpoint');
   const feedback=split&&process.env.LIVE_FEEDBACK==='yes';
@@ -68,6 +69,7 @@ async function drive({source,desk,emit,runtime}){
   const task_id=randomUUID(),wire=new LiveWire({browserClock}),prompt=amend?'flagdive-split/amend'+(opening?'/'+opening:''):aligned?'flagdive-split/aligned':native?'flagdive-split/native':contextLane?'flagdive-split/3':split?(feedback?'flagdive-split/2':PROFILE):source.overlap?undefined:await preset();
   const drain=process.env.LIVE_DRAIN==='yes';
   const repair=process.env.LIVE_REVIEW==='yes';
+  if(allowResume&&!repair)throw Error('Missing resume guard');
   if(repair&&!drain)throw Error('Missing drain profile');
   if(drain&&!(indexed&&amend&&opening==='literal'))throw Error('Invalid drain profile');
   const ws=new WebSocket('ws://127.0.0.1:18884/api/conversation',{
@@ -188,7 +190,10 @@ async function drive({source,desk,emit,runtime}){
     if(!intent||intent==='ack')return;
     send(wire.stopAudio());
     emit('discard',{turn,epoch:wire.epoch,intent});
-    if(intent==='cancel')stop('cancel');
+    if(intent==='pause'&&split.paused){
+      fence('pause');
+      source.paused();
+    }else if(intent==='cancel')stop('cancel');
     else if(!(amend&&intent==='revise')&&intent!=='mute'&&intent!=='carry')fence(intent);
   }
   async function routeControl(ticket){
@@ -198,7 +203,7 @@ async function drive({source,desk,emit,runtime}){
     const {signal}=routing;
     emit('route.start',{revision,seq:ticket.seq});
     try{
-      if(parallel&&split.original&&require('./row-scope.cjs').target(ticket.label)){
+      if(parallel&&!split.paused&&split.original&&require('./row-scope.cjs').target(ticket.label)){
         const {body}=require('./venus-channel.cjs');
         const {overlap}=require('./overlap-query.cjs');
         await tail;
@@ -213,12 +218,14 @@ async function drive({source,desk,emit,runtime}){
           proposal={revision,ask:overlap(body(request,image.png,tools,[]),signal,note)};
         }
       }
-      const result=await interpret({goal:ticket.label,paused,signal,overlap:true,amend,repair,contextLane,proof:native||aligned,axes:native||aligned});
+      const result=await interpret({goal:ticket.label,paused:paused||split.paused,signal,overlap:true,amend,repair,contextLane,proof:native||aligned,axes:native||aligned});
       if(done||rev!==revision||signal.aborted)return;
       emit('route.end',{revision,seq:ticket.seq,...result});
       const bound=!amend||result.intent!=='revise'||require('./row-scope.cjs').target(ticket.label);
       if(!bound)emit('veto',{seq:ticket.seq,intent:result.intent});
-      applyIntent(split.resolve(ticket,bound?result.intent:'hold'));
+      const permission=!split.paused||result.intent!=='carry'||
+        (result.supported&&!result.voice&&result.work&&result.work===ticket.label);
+      applyIntent(split.resolve(ticket,bound&&permission?result.intent:'hold'));
       const next=split.take(gate.listening||gate.hot);
       if(next&&!done)delegate(next);
     }catch(e){if(!signal.aborted)fail(e)}
@@ -257,7 +264,7 @@ async function drive({source,desk,emit,runtime}){
         if(opening&&(e.opening!==opening||!/^[a-f0-9]{64}$/.test(e.goal_sha)))throw Error('Missing profile proof');
         if(!!e.drain!==drain)throw Error('Wrong endpoint schedule');
         started=performance.now();
-        emit('start',{task_id,browserClock,drain,repair,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,browserClock,drain,repair,allowResume,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});

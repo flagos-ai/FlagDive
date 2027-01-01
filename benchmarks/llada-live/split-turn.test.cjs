@@ -146,3 +146,37 @@ test('the tail budget is distinct from a parser error and both retire pending au
     assert(!t.current(old)&&!t.take(false));
   }
 });
+
+test('pause before first dispatch can only be cleared by a fresh work grant',()=>{
+  for(const intent of ['carry','ack','hold','revise','cancel','mute']){
+    const t=new SplitTurn(()=>{},true,true,false,true,true,true);
+    t.boundary(0,0);
+    t.quiet(0,0);
+    const pause=t.consume({seq:0,lanes:{goal:lane('job'),control:lane('pause')}});
+    t.resolve(pause,'pause');
+    assert(t.paused&&t.muted&&!t.current(null)&&!t.take(false));
+    t.boundary(1,0);
+    assert.throws(()=>t.resolve(pause,'carry'));
+    t.quiet(1,0);
+    const ticket=t.consume({seq:1,lanes:{control:lane('new control')}});
+    t.resolve(ticket,intent);
+    assert(!t.take(true));
+    const grant=t.take(false);
+    assert.equal(Boolean(grant),intent==='carry');
+    if(grant){
+      assert(t.current(grant)&&t.muted);
+      assert.deepEqual(grant.goals,['job']);
+      assert(!t.take(false));
+    }else assert.throws(()=>t.boundary(2,0));
+  }
+});
+test('the deferred goal path cannot repeat an already issued action',()=>{
+  const t=new SplitTurn(()=>{},true,true,false,true,true,true);
+  t.consume({seq:0,lanes:{goal:lane('job')}});
+  const grant=t.take(false);
+  assert(t.current(grant));
+  t.boundary(1,0);t.quiet(1,0);
+  t.resolve(t.consume({seq:1,lanes:{control:lane('wait')}}),'pause');
+  assert(!t.paused&&!t.take(false)&&!t.current(grant));
+  assert.throws(()=>t.boundary(2,0));
+});

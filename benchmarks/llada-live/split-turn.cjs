@@ -16,6 +16,9 @@ class SplitTurn {
   #retired=false;
   #last=-1;
   #issued=false;
+  #issuedOnce=false;
+  #paused=false;
+  #allowResume;
   #endpoint;
   #context;
   #aligned;
@@ -26,7 +29,9 @@ class SplitTurn {
   #amend;
   #patch;
   #turns=0;
-  constructor(emit,feedback=false,route=false,context=false,aligned=false,amend=false){
+  constructor(emit,feedback=false,route=false,context=false,aligned=false,amend=false,allowResume=false){
+    if(allowResume&&!amend)throw Error('Resume requires revision guards');
+    this.#allowResume=allowResume;
     if(amend&&!(feedback&&route&&aligned&&!context))throw Error('Missing amendment proof');
     this.#amend=amend;
     this.#aligned=aligned;
@@ -37,11 +42,12 @@ class SplitTurn {
     for(const w of [this.#goal,this.#ctrl])w.receive({type:'ready',chunk_ms:400,sample_rate:16000});
   }
   get held(){return this.#boundary!==undefined&&!this.#intent}
-  get muted(){return this.#retired||this.held||!!this.#patch||this.#intent==='mute'||this.#intent==='carry'}
-  current(ticket){return !this.#retired&&!this.held&&ticket===this.#permission}
+  get paused(){return this.#paused}
+  get muted(){return this.#retired||this.#paused||this.held||!!this.#patch||this.#intent==='mute'||this.#intent==='carry'}
+  current(ticket){return !!ticket&&!this.#paused&&!this.#retired&&!this.held&&ticket===this.#permission}
   boundary(seq,offset){
     if(this.#retired||this.#turns>=4||this.#boundary!==undefined&&
-        !(this.#amend&&this.#issued&&this.#intent&&!this.#pending)||!Number.isSafeInteger(seq)||seq<=this.#last||
+        !(this.#amend&&(this.#issued||this.#paused)&&this.#intent&&!this.#pending)||!Number.isSafeInteger(seq)||seq<=this.#last||
         !Number.isInteger(offset)||offset<(this.#aligned&&seq?-320:0)||offset>=6400||this.#aligned&&offset%320)throw Error('Unbound boundary');
     if(this.#aligned)this.#shift=(6400-offset)%6400;
     this.#turns++;
@@ -125,15 +131,23 @@ class SplitTurn {
     return this.#apply(ticket,intent);
   }
   #apply({seq,label},intent){
+    // A pause before first dispatch can be cleared only by a new, quoted
+    // work grant. An old acknowledgment or a change cannot clear it.
+    if(this.#paused&&!['cancel','pause','carry'].includes(intent))intent='hold';
+    if(intent==='carry')this.#paused=false;
     if(this.#amend&&intent==='revise')this.#patch=label;
     this.#intent=intent;
     this.emit('classification',{seq,label,intent});
+    if(this.#allowResume&&intent==='pause'&&!this.#issuedOnce&&!this.#patch){
+      this.#paused=true;
+      return intent;
+    }
     if(!(this.#amend&&intent==='revise')&&intent!=='mute'&&intent!=='ack'&&intent!=='carry')this.#retired=true;
     return intent;
   }
   take(listening){
-    if(listening||this.#retired||this.held||this.#issued||!this.#action)return;
-    this.#issued=true;
+    if(listening||this.#paused||this.#retired||this.held||this.#issued||!this.#action)return;
+    this.#issuedOnce=this.#issued=true;
     this.#permission=Object.freeze({goals:this.#patch?Object.freeze([this.#patch]):this.#action.goals,
       original:this.#action.goals[0],seq:this.#last,
       original_seq:this.#action.seq,intent:this.#intent});

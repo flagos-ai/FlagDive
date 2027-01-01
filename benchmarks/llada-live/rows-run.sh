@@ -20,14 +20,16 @@ opening=
 positions=no
 drain=no
 review=no
+resume=no
 follow=
 ready=no
 checkpoint=no
 case "${1:-original}" in
-  listen-drain|listen-proof|guard-listen-proof)
+  listen-resume|listen-drain|listen-proof|guard-listen-proof)
     tasks=(backchannel interrupt); mode=typed; route=yes; clock=browser; native=aligned; prefix="$1-"
     parallel=initial; amend=yes; recover=once; ready=yes; checkpoint=serial
     drain=yes; positions=indexed; opening=literal
+    if [[ $1 = listen-resume ]];then tasks=(backchannel);review=yes;resume=yes;fi
     if [[ $1 = *-proof ]];then review=yes;fi
     if [[ $1 = guard-* ]];then contrast=yes;fi ;;
   duet-warm-other|duet-warm|duet-drain|duet-drain-other|duet-drain-stop|duet-indexed|duet-indexed-other|duet-indexed-stop|duet-positions|duet-positions-other|duet-positions-stop|duet-stock|duet-literal|duet-quote|duet-stock-stop|duet-literal-stop|duet-quote-stop|duet-stock-other|duet-literal-other|duet-quote-other)
@@ -74,6 +76,9 @@ for i in 1 2 3 4 5; do
   if [[ "${1:-}" = split-pilot && $i -gt 1 ]]; then break; fi
   for task in "${tasks[@]}"; do
     trial="$task-0$i"
+    if [[ "$resume" = yes ]];then
+      follow="/lab/desk/stimuli/pause-0$i"
+    fi
     if [[ "$prefix" = duet-* ]];then
       follow="/lab/desk/follow/$prefix$trial"
       dest="$folder/desk/follow/$prefix$trial"
@@ -109,7 +114,7 @@ for i in 1 2 3 4 5; do
     split=no; feedback=no
     if [[ "${1:-}" = feedback || "${1:-}" = routed || "$clock" = browser ]];then split=yes;feedback=yes;fi
     if [[ "${1:-}" == split* ]]; then split=yes; fi
-    runner=(nerdctl -n "$nsp" exec -e LIVE_REVIEW="$review" -e LIVE_DRAIN="$drain" -e LIVE_POSITIONS="$positions" -e LIVE_OPENING="$opening" -e LIVE_PARALLEL="$parallel" -e LIVE_FOLLOW="$follow" -e LIVE_AMEND="$amend" -e AB_DISPOSABLE=yes -e LIVE_SPLIT="$split" -e LIVE_ROUTE="$route" -e LIVE_CLOCK="$clock" -e LIVE_NATIVE="$native" -e LIVE_READY="$ready" -e LIVE_CHECKPOINT="$checkpoint" -e LIVE_ALTERNATE="$contrast" -e LIVE_CONTEXT="$context" -e LIVE_FEEDBACK="$feedback" -e LIVE_INTENT="$mode" -e LIVE_RECOVER="$recover" "$actor")
+    runner=(nerdctl -n "$nsp" exec -e LIVE_RESUME="$resume" -e LIVE_REVIEW="$review" -e LIVE_DRAIN="$drain" -e LIVE_POSITIONS="$positions" -e LIVE_OPENING="$opening" -e LIVE_PARALLEL="$parallel" -e LIVE_FOLLOW="$follow" -e LIVE_AMEND="$amend" -e AB_DISPOSABLE=yes -e LIVE_SPLIT="$split" -e LIVE_ROUTE="$route" -e LIVE_CLOCK="$clock" -e LIVE_NATIVE="$native" -e LIVE_READY="$ready" -e LIVE_CHECKPOINT="$checkpoint" -e LIVE_ALTERNATE="$contrast" -e LIVE_CONTEXT="$context" -e LIVE_FEEDBACK="$feedback" -e LIVE_INTENT="$mode" -e LIVE_RECOVER="$recover" "$actor")
     "${runner[@]}" curl -fsS --max-time 5 -o /dev/null --unix-socket /link/venus.sock http://localhost/health
     "${runner[@]}" curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:18884/
     "${runner[@]}" bash -ec 'command -v xvfb-run dbus-run-session mousepad >/dev/null; test -x /lab/desk/project/runtime/bin/node'
