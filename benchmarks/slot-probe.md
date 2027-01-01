@@ -324,3 +324,48 @@ the locator's standalone accuracy. Repeated arms are correlated, and a
 static form with large visible labels cannot predict results on arbitrary
 desktops, video, small icons or animated controls. Keep the assisted and
 solo results separate.
+
+## Cold-start proposals on a clean desktop
+
+[All 72 sessions](request-probe.csv) used the clean JPEG identified in
+the screenshot section, the same patched service, four slices, quiet
+sampling and a fresh connection per trial. There were eight requests for
+action and four requests to wait without tools, split equally across
+English and Chinese. These are independent diagnostic requests. No
+assignment or answer from either upstream suite is used.
+
+```sh
+node benchmarks/request-probe.cjs clean.jpg 0 12 source
+node benchmarks/request-probe.cjs clean.jpg 0 6 interface
+node benchmarks/request-probe.cjs clean.jpg 6 6 interface
+```
+
+The source control alternated which variant ran first. The interface
+control kept the unmodified request fixed, and rotated arms 0, 1, 3, 2
+by request index modulo four. Each block ran during VM startup before the
+other actor connected. Shared service cache effects remain possible.
+The screenshot session allows three units for a first proposal and its
+usual reminder after two idle units. All calls received negative dry-run
+results, including additional calls in the same unit. 79/79 receipts
+were applied. No Pi dispatch, app input, microphone or audio playback.
+
+| Variant | Active with proposal | First proposal decoded as input | Multiple calls | First proposal P50 / P95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Source, raw | 7/8 | 2/8 | 6/8 | 559 / 1358 |
+| Source, labeled as a complete text request | 4/8 | 1/8 | 3/8 | 1010 / 1523 |
+| 0. Grouped pointer, bound instructions | 7/8 | 2/8 | 6/8 | 562 / 1321 |
+| 1. Separate pointer tools, bound | 8/8 | 7/8 | 8/8 | 562.5 / 1018 |
+| 2. Grouped pointer, slot instructions | 8/8 | 2/8 | 7/8 | 563.5 / 1383 |
+| 3. Separate pointer tools, slot instructions | 8/8 | 8/8 | 3/8 | 1093 / 1501 |
+
+P50 is the median and P95 uses nearest rank among requests with a proposal,
+measured from session ready, including proposals that failed conversion.
+None of the 24 passive sessions emitted a call. In the interface test,
+eight first proposals omitted the grouped pointer kind, and four more
+failed key conversion even though their names had a standard form.
+Splitting the pointer tools changes both schema size and tool names.
+Slot instructions replace the full bound wording. Only 3/8 requests in
+arm 3 had a proposal in the first unit. All its converted inputs were
+clicks. Conversion alone says nothing about target accuracy, authorization
+or completion. Keep this control separate from end-to-end measurements.
+The label and interface variations do not change operating defaults.
