@@ -16,6 +16,7 @@ function editor({desk,runtime,model,emit,verified}){
   let mark=-1,seq=0;
   const expected=()=>hash(lines.join('\n'));
   return {
+    snapshot(){return lines.slice()},
     async frame(){
       for(let i=0;i<25;i++){
         const f=desk.frame();

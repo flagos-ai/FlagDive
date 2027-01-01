@@ -19,7 +19,7 @@ async function setup(){
   const dispatch=driver.bind({signal:ctl.signal,task_id:'test',revision:0});
   let i=0;
   const edit=(line,text)=>dispatch({id:'test'+ ++i,name:'type',args:{line,text}},()=>ctl.signal.throwIfAborted());
-  return {desk,writes,progress,edit,notes,ctl};
+  return {desk,writes,progress,edit,notes,ctl,driver};
 }
 test('only registered single row edits through Pi, no skipped lines or multiline escapes',async()=>{
   const {edit,progress,writes}=await setup();
@@ -136,4 +136,17 @@ test('dirty device never claims success or performs compensating writes',async()
   assert.deepEqual(progress,[]);
   assert.equal(notes.find(e=>e.event==='withheld').diskUnchanged,true);
   assert(!notes.some(e=>e.event==='verified'));
+});
+test('checkpoint context keeps confirmed data isolated from the current goal',async()=>{
+  const {resumeTask}=require('./rows.cjs');
+  assert.equal(resumeTask([],'initial',[]),'initial');
+  const {driver,edit}=await setup();
+  await edit(1,'untouched');
+  await assert.rejects(edit(3,'not submitted'));
+  const verified=driver.snapshot();
+  verified.push('unsaved');
+  assert.deepEqual(driver.snapshot(),['untouched']);
+  const prompt=resumeTask(['initial','previous'],'latest',driver.snapshot());
+  for(const x of ['initial','previous','latest','untouched'])assert(prompt.includes(x));
+  for(const x of ['not submitted','unsaved'])assert(!prompt.includes(x));
 });

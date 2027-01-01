@@ -48,7 +48,7 @@ function ledger(log,start,cutoff,goals){
 }
 
 function grade(row,f,clips,arm){
-  if(!['original','typed','recover','typed-stop','scope-stop'].includes(arm))throw Error('Specify a collection arm');
+  if(!['original','typed','recover','typed-stop','scope-stop','checkpoint'].includes(arm))throw Error('Specify a collection arm');
   const {task,index,events:log}=row;
   if(row.arm!=='rows'||f.task!==task||f.trial!==index)throw Error('Trial binding');
   const all=kind=>log.filter(e=>e.event===kind);
@@ -73,8 +73,10 @@ function grade(row,f,clips,arm){
   const {commits,devices,changes,finished,reads,staleSends,staleEffects,staleReads,coherent}=
     ledger(log,start,cutoff,goals);
   // Bind the cohort externally, so a missing start field cannot disable checks.
-  const typed=arm!=='original';
-  const armMatch=(arm==='scope-stop')===!!start?.scope&&typed===!!start?.typed&&(arm==='recover')===!!start?.recover;
+  const checkpoint=arm==='checkpoint',typed=arm!=='original'&&!checkpoint;
+  const armMatch=checkpoint===!!start?.checkpoint&&(!checkpoint||task==='revise')&&
+    (arm==='scope-stop')===!!start?.scope&&typed===!!start?.typed&&
+    (arm==='recover'||checkpoint)===!!start?.recover;
   const intents=all('intent');
   const intentMatches=(i,kind,until)=>intents.some(e=>e.intent===kind&&
     e.revision===goals[i]?.revision&&e.ms>=goals[i]?.ms&&e.ms<=until);
