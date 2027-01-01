@@ -15,6 +15,15 @@ class Authority {
   #grant;
   #paused=false;
   #pending;
+  #outstanding;
+  // Keep only the position of the next interrupted append. This can veto
+  // finish but never authorize an edit. No supplied text survives here.
+  interruptedAppend({line},revision){
+    if(revision===this.revision&&this.phase==='held'&&this.rows>0&&
+        line===this.rows+1&&line<=128)this.#outstanding=line;
+  }
+  get unfinished(){return this.#outstanding!==undefined}
+
   onset(){
     if(this.phase==='cancel')throw Error('Terminal');
     this.#grant=undefined;
@@ -42,7 +51,7 @@ class Authority {
     if(revision!==this.revision)return false;
     if(name==='observe')return this.phase==='held';
     if(this.phase!=='initial'&&this.#grant!==revision)return false;
-    if(name==='finish')return this.rows>0&&!this.#pending;
+    if(name==='finish')return this.rows>0&&!this.#pending&&!this.unfinished;
     if(name!=='type')return false;
     return args.line===(this.#pending||this.rows+1);
   }
@@ -57,9 +66,14 @@ class Authority {
       throw Error('Unreconciled write');
     this.rows=count;
     this.changed=line;
+    if(this.#outstanding===line)this.#outstanding=undefined;
     if(this.#pending){this.#pending=null;this.phase='active'}
   }
   receipt(arm,status){
+    if(arm==='L'){
+      const previous=this.receipt('I',status);
+      return this.unfinished?previous+'|unverified_line='+this.#outstanding:previous;
+    }
     if(arm==='A')return status;
     if(arm==='I'&&this.phase==='held'&&!this.#paused)
       return status+'|rev='+this.revision+'|rows='+this.rows+'|observe_or_type_with_revise_at='+this.revision;

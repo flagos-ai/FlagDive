@@ -8,7 +8,7 @@ const {desktop,loopback}=require('./desk-run.cjs');
 const {editor,tools:edits}=require('./row-device.cjs');
 const {Authority,observe,inlineTools}=require('./ab-state.cjs');
 const {tape}=require('./turn-tape.cjs');
-const inlineArm=arm=>['I','J','K'].includes(arm);
+const inlineArm=arm=>['I','J','K','L'].includes(arm);
 const declarations=arm=>inlineArm(arm)?inlineTools([...edits,observe]):[...edits,observe];
 
 async function run({arm,source,desk,runtime,note}){
@@ -18,7 +18,7 @@ async function run({arm,source,desk,runtime,note}){
   let queued=0,playing=false,tail=0,notice;
   const device=editor({desk,runtime,model,emit:note,verified:()=>{}});
   const revision=()=>state.revision;
-  const fence=['J','K'].includes(arm)?new (require('./unit-fence.cjs').UnitFence)(note):null;
+  const fence=['J','K','L'].includes(arm)?new (require('./unit-fence.cjs').UnitFence)(note):null;
   function settle(decision){
     if(!decision)return;
     const {id,name,args}=decision.call;
@@ -60,7 +60,7 @@ async function run({arm,source,desk,runtime,note}){
   gate.armed=true;
   function answer(id,name,status,posted=false){
     if(stop)return;
-    const ok=rt.respond(id,{action:name,posted,status:state.receipt(inlineArm(arm)?'I':arm,status)});
+    const ok=rt.respond(id,{action:name,posted,status:state.receipt(arm==='L'?arm:inlineArm(arm)?'I':arm,status)});
     if(!ok)throw Error('Missing result channel');
   }
   // Retain only an ID for the denied action. The original arguments are
@@ -92,7 +92,13 @@ async function run({arm,source,desk,runtime,note}){
     const rev=revision();
     if(stop)return;
     // Never retain a proposal across a speech boundary or queue two edits.
-    if(arm==='K'&&!ending&&job&&name==='finish'&&!Object.keys(args).length&&
+    if(arm==='L'&&name==='type'&&turn>1&&!ready())state.interruptedAppend(args,rev);
+    if(arm==='L'&&name==='finish'&&state.unfinished){
+      note('refused',{id,name,revision:rev,reason:'outstanding'});
+      answer(id,name,'incomplete');
+      return;
+    }
+    if(['K','L'].includes(arm)&&!ending&&job&&name==='finish'&&!Object.keys(args).length&&
        inFlight&&inFlight.revision===rev&&ready()&&!fence.busy){
       ending=deferFinish(id,args,inFlight,controller.signal).catch(error=>rt.close(error.message));
       return;
@@ -227,7 +233,7 @@ async function run({arm,source,desk,runtime,note}){
 }
 
 async function main(){
-  const arm=process.argv[2]?.match(/^turn-([ABIJK])$/)?.[1];
+  const arm=process.argv[2]?.match(/^turn-([ABIJKL])$/)?.[1];
   if(!arm||process.env.AB_ISOLATED!=='yes'||process.env.AB_INSTRUCTIONS)throw Error('Private session required');
   const source=tape(process.argv[3]);
   const {createRuntime}=await import('../../FlagDive/pi/runtime.mjs');

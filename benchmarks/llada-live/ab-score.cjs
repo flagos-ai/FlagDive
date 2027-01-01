@@ -8,7 +8,7 @@ const ms=(b,a)=>Number.isFinite(b-a)?Math.round(b-a):null;
 
 function evaluate(row,f,clips){
   const {arm,index,task,events}=row;
-  if(!['turn-A','turn-B','turn-I','turn-J','turn-K'].includes(arm)||f.task!==task||f.trial!==index||typeof row.pilot!=='boolean')
+  if(!['turn-A','turn-B','turn-I','turn-J','turn-K','turn-L'].includes(arm)||f.task!==task||f.trial!==index||typeof row.pilot!=='boolean')
     throw Error('Unbound trial');
   const expected={cancel:['cancel'],pause:['pause','resume'],revise:['revise','revise'],
     backchannel:['ack'],interrupt:['mute']}[task];
@@ -52,7 +52,7 @@ function evaluate(row,f,clips){
   function covered(c,i,r){
     const at=quiet[i]?.at;
     if(c.unit*1000>=at)return true;
-    if(!['turn-J','turn-K'].includes(arm)||!r?.inline)return false;
+    if(!['turn-J','turn-K','turn-L'].includes(arm)||!r?.inline)return false;
     const edge=find('unit.fence',c.id),wait=find('await.unit',c.id);
     if(!edge?.ok||!wait||edge.proof!==wait.proof||!edge.proof)return false;
     const release=find('release',edge.proof),ack=find('tool.applied',edge.proof);
@@ -68,7 +68,7 @@ function evaluate(row,f,clips){
   function valid(i){
     const r=intents[i-1],c=find('tool_call',r?.id),pre=find('pi.before',r?.id),post=find('pi.outcome',r?.id);
     const inline=r?.inline===true;
-    const bound=inline?['turn-I','turn-J','turn-K'].includes(arm)&&c?.name==='type'&&c.args.revise_at===i&&
+    const bound=inline?['turn-I','turn-J','turn-K','turn-L'].includes(arm)&&c?.name==='type'&&c.args.revise_at===i&&
       r.intent==='revise'&&find('submitted',r.id)?.ms>=r.ms&&post?.ms>=r.ms:
       c?.name==='observe'&&c.args.intent===r?.intent&&r?.ms>=post?.ms;
     return !!(r&&r.intent===expected[i-1]&&r.revision===i&&r.ms<=(turns[i+1]?.ms??cut?.ms)&&
@@ -101,7 +101,7 @@ function evaluate(row,f,clips){
     if(!action)return !gate?.ok;
     const request=find('tool_call',e.id),prior=find('verified',e.write);
     const issued=find('tool_call',e.write),ack=find('tool.applied',e.write);
-    return arm==='turn-K'&&request?.name==='finish'&&issued?.name==='type'&&
+    return ['turn-K','turn-L'].includes(arm)&&request?.name==='finish'&&issued?.name==='type'&&
       request.revision===e.revision&&e.revision===prior?.revision&&prior.status==='saved'&&
       issued.ms<=request.ms&&request.ms<=e.ms&&e.ms<=gate?.ms&&gate.ok&&
       gate.write===e.write&&gate.revision===e.revision&&prior.ms<=gate.ms&&
