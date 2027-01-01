@@ -26,11 +26,22 @@ function pair(a,b,arm){
   const before=score(a,arm),after=score(b,arm);
   const result={arm,index:a.index,shared:n};
   for(const [label,x] of [['before',before],['after',after]]){
+    const steps=all(x===before?a:b,'step');
+    if(!steps.length||!steps.every((s,i)=>s.seq===i&&Number.isFinite(s.queue_ms)&&s.queue_ms>=0)){
+      throw Error('Missing service queue telemetry');
+    }
+    result[label+'_max_queue_ms']=Math.round(Math.max(...steps.map(e=>e.queue_ms)));
     for(const k of ['first','strict','exact','offered','writes','save_ms','final_ms']){
       result[label+'_'+k]=x[k];
     }
   }
   for(const k of ['rereads','causes','statuses','reread_ms'])result[k]=after[k];
+  // Timings for steps AFTER a reread. A rejected response can end the
+  // observation window immediately, so missing callbacks are left blank.
+  const reads=all(b,'control.reread'),steps=all(b,'step');
+  const later=steps.filter(x=>reads.some(r=>x.seq>r.seq));
+  result.peak_after_read_ms=later.length?Math.round(Math.max(...later.map(x=>x.queue_ms))):null;
+  result.read_turns=reads.map(r=>r.turn).join('/');
   for(const k of ['save_ms','final_ms']){
     result['delta_'+k]=before.strict&&after.strict&&[before[k],after[k]].every(Number.isFinite)?
       after[k]-before[k]:null;

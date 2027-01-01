@@ -20,10 +20,20 @@ def report(files):
         if arm in series:
             raise ValueError('Duplicate series')
         rows = list(csv.DictReader(Path(filename).read_text().splitlines()))
-        if [r['index'] for r in rows] != list('12345') or any(r['arm'] != arm for r in rows):
+        expected = arm
+        if arm in ('speaker-no','speaker-yes'):
+            expected = 'saved-speaker'
+            if not rows or ('rereads' in rows[0]) != (arm=='speaker-yes'):
+                raise ValueError('Wrong recovery profile')
+        if [r['index'] for r in rows] != list('12345') or any(r['arm'] != expected for r in rows):
             raise ValueError('Unmatched trial')
         series[arm] = rows
         print(arm)
+        if 'rereads' in rows[0]:
+            if any(r['first']=='true' and (r['strict']!='true' or int(r['rereads'])) for r in rows):
+                raise ValueError('Bad first-pass accounting')
+            print('rereads',sum(int(r['rereads']) for r in rows),
+                  'total ms per affected trial',p(r['reread_ms'] for r in rows if int(r['rereads'])))
         for names in ('strict first exact paused resumed restored prepared joined miss active',
                       'writes outside stale stale_submits stale_reads false_finish retries sent accepted received'):
             def count(key):
