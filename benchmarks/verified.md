@@ -350,7 +350,14 @@ Retired proposals never reach the dispatcher. Failed comparisons include
 timeouts, even when the model connection closes cleanly.
 
 The first-post clock starts when the operator supplies the initial desktop.
-It includes session startup and can end on WAIT. Inter-step delays start at
+It includes session startup and can end on WAIT. The separate input clock
+ends on the first keyboard or mouse submission with a matching environment
+step. It excludes WAIT, DONE and FAIL. A third clock ends at the first
+changed observation following such input. A change may be unrelated. If no
+qualifying event occurred the clock stays blank. On timeout, final refusal
+and no-candidate counts cover only the last unadvanced step. A malformed
+argument can also leave a unit without a candidate. These counts overlap.
+Inter-step delays start at
 the previous observation and end at the next posted attempt. They include
 any renewed context or retries. P50 is the median and P95 uses nearest
 rank. These are within-run latencies. Neither is the time to a verified

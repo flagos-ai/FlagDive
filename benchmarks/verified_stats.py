@@ -23,13 +23,28 @@ def summarize(events):
         raise ValueError("Unknown result")
     if result["status"] != "error" and (len(posts) != len(steps) or len(steps) != result["steps"]):
         raise ValueError("Unconfirmed action count")
-    gaps = []
+    gaps, inputs, changes = [], [], []
+    controls = {"WAIT", "DONE", "FAIL"}
+    for i, (post, step) in enumerate(zip(posts, steps)):
+        if post["step"] != i or step["step"] != i+1 or step["ms"] < post["ms"]:
+            raise ValueError("Unmatched environment step")
+        if post["action"] not in controls:
+            inputs.append(post)
+            if step.get("changed") is True:
+                changes.append(step)
     for i, (post, step) in enumerate(zip(posts[1:], steps), 1):
         if post["step"] != i or step["step"] != i or post["ms"] < step["ms"]:
             raise ValueError("Out-of-order action")
         gaps.append(post["ms"] - step["ms"])
     shortcuts = Counter(p["shortcut"] for p in posts if p.get("shortcut"))
     closed = by["closed"] + by["inspect.closed"]
+    def elapsed(items):
+        if not items or not by["desktop"]:
+            return None
+        return items[0]["ms"] - by["desktop"][0]["ms"]
+
+    last = result["steps"]
+    timed_out = result["status"] == "timeout"
     return dict(
         policy=result["profile"]["screenshotPolicy"], status=result["status"],
         reward=float(result["reward"]), steps=int(result["steps"]),
@@ -40,7 +55,15 @@ def summarize(events):
         idle_reviews=len(by["idle.review"]), typing_posts=sum(p["action"] == "TYPING" for p in posts),
         top_combo_posts=max(shortcuts.values(), default=0) if by["desktop"] and by["desktop"][0].get("audit") else None,
         screen_changes=sum(s.get("changed") is True for s in steps),
-        desktop_to_first_post_ms=posts[0]["ms"] - by["desktop"][0]["ms"] if posts else None,
+        waits=sum(p["action"] == "WAIT" for p in posts),
+        terminal_posts=sum(p["action"] in {"DONE", "FAIL"} for p in posts),
+        input_steps=len(inputs), changed_input_steps=len(changes),
+        no_candidate=len(by["no_call"]), malformed=len(by["argument.rejected"]),
+        pointer_kind_refusals=sum(r["status"] == "pointer_requires_kind_and_point" for r in by["refused"]),
+        final_no_candidate=sum(r.get("step") == last for r in by["no_call"]) if timed_out else None,
+        final_refusals=sum(r.get("step") == last for r in by["refused"]) if timed_out else None,
+        desktop_to_first_post_ms=elapsed(posts), desktop_to_first_input_ms=elapsed(inputs),
+        desktop_to_changed_input_obs_ms=elapsed(changes),
         next_post_p50_ms=median(gaps) if gaps else None,
         next_post_p95_ms=sorted(gaps)[math.ceil(.95 * len(gaps))-1] if gaps else None,
         elapsed_ms=int(result["ms"]), output_packets=sum(c["output_packets"] for c in closed) if closed else None,

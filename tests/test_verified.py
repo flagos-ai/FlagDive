@@ -108,6 +108,41 @@ class Operator(unittest.TestCase):
 
 
 class Diagnostics(unittest.TestCase):
+    def test_wait_and_finish_do_not_advance_the_input_clock(self):
+        from benchmarks.verified_stats import summarize
+        events = [dict(type="boot"), dict(type="desktop", ms=100)]
+        for i, action in enumerate(("WAIT", "CLICK", "PRESS", "DONE")):
+            events.extend([dict(type="post", step=i, action=action, ms=200+100*i),
+                           dict(type="stepped", step=i+1, changed=i in (0, 2), ms=250+100*i)])
+        events.append(dict(type="result", status="evaluated", steps=4, reward=0, ms=720,
+                           profile=dict(screenshotPolicy="bound")))
+        row = summarize(events)
+        self.assertEqual((row["waits"], row["terminal_posts"], row["input_steps"], row["changed_input_steps"]),
+                         (1, 1, 2, 1))
+        self.assertEqual((row["desktop_to_first_post_ms"], row["desktop_to_first_input_ms"],
+                          row["desktop_to_changed_input_obs_ms"]), (100, 200, 350))
+        self.assertIsNone(row["final_no_candidate"])
+        events[3]["step"] = 2
+        with self.assertRaises(ValueError):
+            summarize(events)
+
+    def test_timeout_diagnostics_do_not_count_a_wait_or_an_unconfirmed_write_as_input(self):
+        from benchmarks.verified_stats import summarize
+        events = [dict(type="boot"), dict(type="desktop", ms=5), dict(type="no_call", step=0),
+                  dict(type="post", step=0, action="WAIT", ms=20),
+                  dict(type="stepped", step=1, changed=True, ms=30),
+                  dict(type="refused", step=1, status="pointer_requires_kind_and_point"),
+                  dict(type="argument.rejected"), dict(type="no_call", step=1)]
+        end = dict(type="result", status="timeout", steps=1, ms=50, reward=0, profile=dict(screenshotPolicy="bound"))
+        data = summarize(events + [end])
+        self.assertEqual((data["no_candidate"], data["malformed"], data["pointer_kind_refusals"]), (2, 1, 1))
+        self.assertEqual((data["final_no_candidate"], data["final_refusals"]), (1, 1))
+        self.assertIsNone(data["desktop_to_first_input_ms"])
+        events.append(dict(type="post", step=1, action="CLICK", ms=48))
+        data = summarize(events + [dict(end, status="error")])
+        self.assertEqual(data["input_steps"], 0)
+        self.assertIsNone(data["desktop_to_changed_input_obs_ms"])
+
     def test_serial_sessions_and_private_columns(self):
         from benchmarks.verified_stats import summarize
         events = [
