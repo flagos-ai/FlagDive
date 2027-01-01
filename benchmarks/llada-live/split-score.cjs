@@ -8,16 +8,21 @@ const delta=(b,a)=>Number.isFinite(b-a)?Math.round(b-a):null;
 const peak=values=>values.length&&values.every(Number.isFinite)?Math.ceil(Math.max(...values)):null;
 
 function score(row,arm){
+  const drain=arm==='listen-drain';
   const f=fixtures.find(x=>x.trial===row.index&&x.task===row.task);
-  if(!f||!['backchannel','interrupt'].includes(row.task)||!['web','split','feedback','routed','clock','context','native','aligned'].includes(arm))
+  if(!f||!['backchannel','interrupt'].includes(row.task)||!drain&&!['web','split','feedback','routed','clock','context','native','aligned'].includes(arm))
     throw Error('Unknown trial');
   const base=grade(row,f,clips,'typed');
   const all=k=>row.events.filter(e=>e.event===k);
   const one=k=>all(k).length===1?all(k)[0]:undefined;
   const start=one('start'),split=arm!=='web',mute=row.task==='interrupt';
-  const aligned=arm==='aligned',native=aligned||arm==='native',context=arm==='context',timed=native||context||arm==='clock',routed=timed||arm==='routed';
+  const aligned=drain||arm==='aligned',native=aligned||arm==='native',context=arm==='context',timed=native||context||arm==='clock',routed=timed||arm==='routed';
   const feedback=arm==='feedback'||routed;
-  if(start&&(!!start.split!==split||!!start.aligned!==aligned||!!start.native!==(native&&!aligned)||!!start.contextLane!==context||!!start.browserClock!==timed||!!start.route!==routed||!!start.feedback!==feedback||!start.typed||start.recover))throw Error('Wrong cohort');
+  if(start&&(!!start.split!==split||!!start.aligned!==aligned||!!start.native!==(native&&!aligned)||!!start.contextLane!==context||!!start.browserClock!==timed||!!start.route!==routed||!!start.feedback!==feedback||!start.typed||!!start.recover!==drain||!!start.drain!==drain))throw Error('Wrong cohort');
+  if(drain&&(!start?.indexed||!start.positions||!start.amend||!start.initialOnly||!start.parallel||
+     !start.serial||!start.checkpoint||start.opening!=='literal'||
+     start.goal_sha!=='dbe436926ba8a50a08a9579abbc98315138c43b2fbf095b6826389845a558a43'))
+    throw Error('Wrong speech profile');
   const clip=all('clip')[1],end=one('cutoff'),at=start?.ms+clip?.offset;
   const until=at+clip?.samples/16;
   const onset=all('onset')[1],fences=all('fence').filter(e=>e.reason==='speech');
@@ -99,7 +104,11 @@ function score(row,arm){
     first_sink_ms:delta(firstSink?.ms,start?.ms+all('clip')[0]?.offset+all('clip')[0]?.samples/16)
   }:{};
   const route=feedback?{covered,routeOK,route_ms:delta(routeEnd?.ms,routeStart?.ms),early:all('early.control').length}:{};
-  return {...evidence,...route,...(aligned?{shifted,delay_ms:((6400-held?.offset)%6400)/16}:{}),...(native?{proposal:routeEnd?.proposed,proofOK,carry,
+  const flush=steps.filter(e=>e.tail!==undefined||e.tail_ms!==undefined);
+  if(flush.length&&(!drain||flush.length!==1||flush[0].seq!==quiet?.seq||
+    ![1,2].includes(flush[0].tail)||!(flush[0].tail_ms>0)||flush[0].closed!==1))throw Error('Bad flush');
+  return {...(drain?{flushed:flush[0]?.tail??0,retries:base.retries,false_finish:base.false_finish,
+    stale_submits:base.stale_submits,stale_reads:base.stale_verified}:{}),...evidence,...route,...(aligned?{shifted,delay_ms:((6400-held?.offset)%6400)/16}:{}),...(native?{proposal:routeEnd?.proposed,proofOK,carry,
     outside,workOnly:!!(media&&carry&&tail&&fileOK&&silence&&one('discard').epoch>held.epoch)}:{}),arm,task:row.task,index:row.index,media,seen:base.seen,overlap,playing:!!clip?.playing,active_hold:!!held?.active,
     goal:!!candidate,ordered_colors:split?ordered(candidate):all('handoff').some(ordered),
     control_steps:controls.length,quiet_steps:controls.filter(e=>e.control==='silence').length,
@@ -135,6 +144,6 @@ if(require.main===module){
     keys.add(k);
     console.log(Object.values(r).join(','));
   }
-  if(['feedback','routed','clock','context','native','aligned'].includes(process.argv[2]))requireBlock(keys);
+  if(['feedback','routed','clock','context','native','aligned','listen-drain'].includes(process.argv[2]))requireBlock(keys);
 }
 module.exports={score,requireBlock,alignedEndpoint};

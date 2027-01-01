@@ -23,6 +23,10 @@ follow=
 ready=no
 checkpoint=no
 case "${1:-original}" in
+  listen-drain)
+    tasks=(backchannel interrupt); mode=typed; route=yes; clock=browser; native=aligned; prefix="$1-"
+    parallel=initial; amend=yes; recover=once; ready=yes; checkpoint=serial
+    drain=yes; positions=indexed; opening=literal ;;
   duet-warm-other|duet-warm|duet-drain|duet-drain-other|duet-drain-stop|duet-indexed|duet-indexed-other|duet-indexed-stop|duet-positions|duet-positions-other|duet-positions-stop|duet-stock|duet-literal|duet-quote|duet-stock-stop|duet-literal-stop|duet-quote-stop|duet-stock-other|duet-literal-other|duet-quote-other)
     tasks=(backchannel); mode=typed; route=yes; clock=browser; native=aligned; prefix="$1-"
     parallel=initial; amend=yes; recover=once; ready=yes; checkpoint=serial
