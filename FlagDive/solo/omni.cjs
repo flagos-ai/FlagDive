@@ -40,6 +40,8 @@ function receipt({action,posted,window_changed,point,local_change,status,verific
   const facts={action,posted,window_changed,point,local_change,status};
   if(review==='check_goal'&&(status==='screen_changed'||(status==='screen_unchanged'&&action==='wait')))
     facts.review=review;
+  if(action==='wait'&&['screen_changed','screen_unchanged'].includes(status)&&
+      review==='wait_only_no_input_sent_choose_one_on_current_screen')facts.review=review;
   if(local_change===true||status==='save_sent')facts.next='finish_if_complete';
   return facts;
 }

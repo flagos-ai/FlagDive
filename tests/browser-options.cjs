@@ -28,13 +28,19 @@ function form(seed,fixture='checks'){
       '<select size="4">'+g.map(v=>'<option>'+v+'</option>').join('')+'</select></label>').join('')+'</main>';
     return {instruction,content,targets};
   }
-  assert.equal(fixture,'checks');
+  assert.ok(['checks','loading'].includes(fixture));
   const targets=order(labels,'request').slice(0,2);
   const instruction='Select only '+targets.join(' and ')+' on this form. Leave all other options unchecked.';
   const content='<style>body{margin:80px;font:44px sans-serif;color:#222}main{display:grid;'+
     'grid-template-columns:repeat(2,1fr);gap:22px}label{padding:44px;background:#f1f3f4;'+
     'border:2px solid #999}input{width:38px;height:38px;margin-right:28px}</style>'+
     '<h2>Options</h2><main>'+labels.map(v=>'<label><input type="checkbox" value="'+v+'">'+v+'</label>').join('')+'</main>';
+  if(fixture==='loading'){
+    // The page changes on its own clock, independent of actor proposals.
+    const loading=content.replace('<main>','<p>Loading options…</p><main style="display:none">')+
+      '<script>setTimeout(()=>{document.querySelector("p").remove();document.querySelector("main").style.display=""},2000)</script>';
+    return {instruction,content:loading,targets};
+  }
   return {instruction,content,targets};
 }
 
@@ -143,7 +149,7 @@ async function trial(page,instruction,options,createRuntime,row){
     if(type==='refused'&&['scene_changed','target_unconfirmed','locator_unavailable'].includes(data.status))
       counts[data.status]=(counts[data.status]||0)+1;
     if(['tool_call','tool.applied','tool.retired','argument.rejected','no_call','idle.review','refused',
-        'finish.review','finish.reconsider','wait.review'].includes(type))
+        'finish.review','finish.reconsider','wait.review','wait.conflict'].includes(type))
       counts[type]=(counts[type]||0)+1;
     if(type==='tool_call')calls.push([data.name,data.shape||'-']);
     if(type==='ready')row.contexts++;
@@ -171,10 +177,13 @@ async function trial(page,instruction,options,createRuntime,row){
         async step(input){
           postUnits.push(ends.length-1);
           posts.push(input.action);
+          if(row.fixture==='loading')(row.postTimes??=[]).push(Math.round(performance.now()-start));
           if(['DONE','FAIL'].includes(input.action))return {type:'ended'};
           if(input.action!=='WAIT')row.first_input_ms??=Math.round(performance.now()-start);
           await post(page,input);
-          return image(page,posts.length);
+          const next=await image(page,posts.length);
+          if(row.fixture==='loading')(row.frames??=[]).push(hash(next.jpeg));
+          return next;
         }});
       if(!next||next.type==='ended')break;
       observation=next;
@@ -240,7 +249,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   assert.match(rotation,/^(?:[0-3]|grouped)$/);
   assert.ok(['6','12'].includes(limit));
   assert.ok(['1','4','9'].includes(slices));
-  assert.ok(['off','review','outcome','followup','separate','mixed','nav'].includes(effects));
+  assert.ok(['off','review','outcome','followup','separate','mixed','nav','waitFeedback'].includes(effects));
   assert.ok(['solo','owl4b'].includes(track));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const {chromium}=require(resolve(folder));
@@ -253,7 +262,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
     for(const arm of arms){
       const context=await browser.newContext({viewport:{width:1920,height:1080},offline:true,
         serviceWorkers:'block',acceptDownloads:false,permissions:[]});
-      const row={seed,arm,track,fixture,audit,limit:Number(limit),navigation:effects==='nav',separateWait:effects==='separate',reviewMixed:effects==='mixed',
+      const row={seed,arm,track,fixture,audit,limit:Number(limit),navigation:effects==='nav',separateWait:effects==='separate',reviewMixed:effects==='mixed',reviewWait:effects==='waitFeedback',
         slices:Number(slices),reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       try{
@@ -276,13 +285,14 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
           for(const name of ['paste','copy','cut'])document.addEventListener(name,e=>e.preventDefault());
         });
         const readings=await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,separateWait:row.separateWait,
-          reviewMixed:row.reviewMixed,auditKeys:true,navigation:row.navigation?new Navigation():undefined,
+          reviewMixed:row.reviewMixed,reviewWait:row.reviewWait,auditKeys:true,navigation:row.navigation?new Navigation():undefined,
           reviewEffects:row.reviewEffects,reviewOutcome:row.reviewOutcome,followup:row.followup},createRuntime,row);
         initial??=row.initial;
         assert.equal(row.initial,initial);
         const [checked,changes,hits,selections]=await page.evaluate(()=>[
           [...document.querySelectorAll('input:checked,select')].map(el=>el.value),window.changes,window.hits,window.selections]);
         Object.assign(row,judge(targets,checked,changes,hits,row.posts));
+        if(fixture==='loading')row.finalSelection=hash(JSON.stringify([...checked].sort()));
         if(readings){
           const options=await page.evaluate(()=>[...document.querySelectorAll('input,option')].map(el=>el.value));
           for(const policy of ['blind','brief'])Object.assign(row[policy],mentions(readings[policy],options,checked,targets));

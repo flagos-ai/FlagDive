@@ -169,6 +169,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
   const review=screenshotPolicy==='bound'&&options?.reviewEffects===true?new ScreenReview():null;
   let next=Promise.withResolvers(),candidate,summary,idle=0,reminders=0;
   let reminderAt=-Infinity,repair,conflictId,reviewAt,closing=false;
+  let waitConflict;
   const closed=Promise.withResolvers();
   const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:toolsFor(screenshotPolicy,options),transport,
     hz:1,quiet:true,omni:true,screenshotSlices,
@@ -190,6 +191,10 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       // Only the isolated navigation diagnostic can retain a tentative
       // key. The regular operator always refuses subsequent calls.
       if(!closing&&navigation?.hold(candidate,{id,name,args}))return;
+      // Remember the wait ID, never an action or its arguments. An input
+      // proposed alongside a wait is not authorized on the next screen.
+      if(!closing&&options?.reviewWait&&candidate.name==='wait'&&
+          !['wait','finish','fail'].includes(name))waitConflict=candidate.id;
       const separate=options?.separateWait&&(candidate.name==='wait'||name==='wait');
       const status=separate?'wait_must_be_alone_reassess_next_screen':'one_action_per_step';
       voice.respond(id,{posted:false,status});
@@ -218,6 +223,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     if(held)return held;
     next=Promise.withResolvers();
     candidate=null;
+    waitConflict=undefined;
     if(!closing)navigation?.begin(voice.calls);
     voice.screenshot(jpeg);
     await next.promise;
@@ -298,7 +304,10 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     },
     reply(id,facts){
       if(voice.calls.get(id)!=='waiting')return false;
-      const hint=review?.sent(id,facts);
+      const waited=id===waitConflict&&facts.posted===true&&facts.action==='wait'&&
+        ['screen_changed','screen_unchanged'].includes(facts.status);
+      const reminder=review?.sent(id,facts);
+      const hint=waited?'wait_only_no_input_sent_choose_one_on_current_screen':reminder;
       const sent=voice.respond(id,hint?{...facts,review:hint}:facts);
       if(navigation&&(!sent||!facts.posted||facts.status!=='screen_changed'))declineTail();
       if(sent&&id===conflictId&&facts.posted===true&&facts.action!=='wait'&&
@@ -307,7 +316,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
           'pointer_requires_kind_and_target','describe_one_visible_target',
           'use_one_normalized_x_y_point','modifier_only_send_complete_shortcut_in_one_key_call',
           'unsupported_key_choose_another_control'].includes(facts.status))repair=facts.status;
-      if(sent&&hint)note('wait.review',{unit:voice.units});
+      if(sent&&hint)note(waited?'wait.conflict':'wait.review',{unit:voice.units});
       if(sent&&screenshotPolicy==='bound'&&facts.posted&&facts.action==='type'&&
           facts.status==='field_pending'){
         voice.post({type:'conversation.item.create',item:{type:'message',role:'system',

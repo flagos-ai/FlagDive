@@ -729,6 +729,43 @@ test('mixed waits never grant a second input or reuse one from a previous screen
   }
 });
 
+test('wait conflicts report only a known completed wait, without reusing an old input',async()=>{
+  const {reviewedSession}=require('../benchmarks/verified.cjs');
+  const wait=['wait'],key=['key',{key:'down'}];
+  for(const mode of ['off','same','changed','refused','unknown','justWait','reversed','finish','cancel']){
+    const streams=[],cancel=new AbortController(),events=[];
+    const batch=mode==='justWait'?[wait,wait]:mode==='reversed'?[key,wait]:
+      mode==='finish'?[wait,['finish']]:[wait,key,wait];
+    const {transport}=serialTransport(streams,[batch,['key',{key:'tab'}],wait]);
+    const actor=reviewedSession('private task',t=>events.push(t),cancel,transport,4,{reviewWait:mode!=='off'});
+    await actor.connect();
+    const jpeg='/9j/AA==',first=await actor.snapshot(jpeg);
+    if(mode==='cancel'){
+      cancel.abort();
+      await assert.rejects(async()=>actor.snapshot(jpeg),/abort/i);
+      assert.ok(!events.includes('wait.conflict'));
+      continue;
+    }
+    const status=mode==='changed'?'screen_changed':mode==='unknown'?'stepped':'screen_unchanged';
+    assert.equal(actor.reply(first.id,{posted:mode!=='refused',action:first.name,status}),true);
+    const fresh=await actor.snapshot(jpeg);
+    assert.deepEqual(fresh.args,{key:'tab'});
+    actor.reply(fresh.id,{posted:true,action:'key',status:'screen_changed'});
+    const last=await actor.snapshot(jpeg);
+    actor.reply(last.id,{posted:true,action:'wait',status:'screen_unchanged'});
+    assert.equal((await actor.finish(jpeg)).errors,0);
+    const replies=streams[0].filter(e=>e.item?.call_id);
+    assert.deepEqual(replies.map(r=>r.item.call_id),[...batch.map((_,i)=>'unit-0'+(i?'-'+i:'')),'unit-1','unit-2']);
+    const outputs=replies.map(e=>JSON.parse(e.item.output));
+    assert.ok(outputs.slice(1,batch.length).every(r=>r.posted===false));
+    const expected=['changed','same'].includes(mode);
+    assert.equal(events.filter(t=>t==='wait.conflict').length,Number(expected));
+    assert.equal(outputs[0].review,expected?'wait_only_no_input_sent_choose_one_on_current_screen':undefined);
+    assert.ok(outputs.slice(1).every(r=>!r.review));
+    assert.ok(!JSON.stringify(outputs).includes('down'));
+  }
+});
+
 test('last observation can report a single terminal claim but cannot submit another input',async()=>{
   const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
   const {Navigation}=require('./browser-options.cjs');
