@@ -7,6 +7,8 @@ const {pcm}=require('./desk-run.cjs');
 function tape(key){
   if(!/^(cancel|pause|revise|backchannel|interrupt)-0[1-5]$/.test(key))throw Error('Unknown fixture');
   const overlap=/^(backchannel|interrupt)-/.test(key);
+  const after=Number(process.env.LIVE_INTERRUPT_AFTER||0);
+  if(!Number.isInteger(after)||after<0||after>128)throw Error('Invalid stimulus');
   let clip,index=0,offset=0,resumeAt,injectAt;
   function play(){
     const dir=process.env.LIVE_FOLLOW;
@@ -22,9 +24,10 @@ function tape(key){
   play();
   return {
     overlap,
-    packet(at){if(overlap&&index===1&&!clip&&!injectAt)injectAt=at+250},
+    packet(at){if(!after&&overlap&&index===1&&!clip&&!injectAt)injectAt=at+250},
     verified(count){
       if(overlap){
+        if(after&&index===1&&!clip&&count===after)play();
         // In the pause arm only a pause receipt may trigger the third recording.
         if(process.env.LIVE_RESUME!=='yes'&&process.env.LIVE_FOLLOW&&index===2&&count===3&&!clip)play();
         return;

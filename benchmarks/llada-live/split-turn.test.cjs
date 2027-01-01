@@ -180,3 +180,26 @@ test('the deferred goal path cannot repeat an already issued action',()=>{
   assert(!t.paused&&!t.take(false)&&!t.current(grant));
   assert.throws(()=>t.boundary(2,0));
 });
+test('saved task requires a distinct regrant, even when the next utterance sounds positive',()=>{
+  for(const intent of ['carry','ack','mute','hold','revise','cancel']){
+    const session=new SplitTurn(()=>{},true,true,false,true,true,true,true);
+    session.consume({seq:0,lanes:{goal:lane('first task')}});
+    const old=session.take(false);
+    assert(old&&!old.restoring);
+    function hear(seq,label,intent){
+      session.boundary(seq,0);session.quiet(seq,0);
+      const ticket=session.consume({seq,lanes:{control:lane(label)}});
+      session.resolve(ticket,intent);
+      assert(!session.current(old));
+      return ticket;
+    }
+    const p=hear(1,'pause','pause');
+    assert(session.paused&&!session.take(false));
+    hear(2,'new grant',intent);
+    assert.throws(()=>session.resolve(p,'carry'));
+    const next=session.take(false);
+    assert.equal(Boolean(next),intent==='carry');
+    if(next)assert(next.restoring&&next.original===old.original&&session.current(next));
+    assert(!session.take(false));
+  }
+});

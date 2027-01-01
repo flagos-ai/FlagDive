@@ -19,6 +19,8 @@ class SplitTurn {
   #issuedOnce=false;
   #paused=false;
   #allowResume;
+  #afterSave;
+  #restoring=false;
   #endpoint;
   #context;
   #aligned;
@@ -29,7 +31,9 @@ class SplitTurn {
   #amend;
   #patch;
   #turns=0;
-  constructor(emit,feedback=false,route=false,context=false,aligned=false,amend=false,allowResume=false){
+  constructor(emit,feedback=false,route=false,context=false,aligned=false,amend=false,allowResume=false,afterSave=false){
+    if(afterSave&&!allowResume)throw Error("Missing pause guard");
+    this.#afterSave=afterSave;
     if(allowResume&&!amend)throw Error('Resume requires revision guards');
     this.#allowResume=allowResume;
     if(amend&&!(feedback&&route&&aligned&&!context))throw Error('Missing amendment proof');
@@ -51,6 +55,7 @@ class SplitTurn {
         !Number.isInteger(offset)||offset<(this.#aligned&&seq?-320:0)||offset>=6400||this.#aligned&&offset%320)throw Error('Unbound boundary');
     if(this.#aligned)this.#shift=(6400-offset)%6400;
     this.#turns++;
+    this.#restoring=false;
     this.#endpoint=undefined;
     this.#intent=undefined;
     this.#boundary=seq;
@@ -131,14 +136,17 @@ class SplitTurn {
     return this.#apply(ticket,intent);
   }
   #apply({seq,label},intent){
-    // A pause before first dispatch can be cleared only by a new, quoted
+    // A pause can be cleared only by a new, quoted
     // work grant. An old acknowledgment or a change cannot clear it.
     if(this.#paused&&!['cancel','pause','carry'].includes(intent))intent='hold';
-    if(intent==='carry')this.#paused=false;
+    if(intent==='carry'){
+      this.#restoring=this.#paused&&this.#issuedOnce;
+      this.#paused=false;
+    }
     if(this.#amend&&intent==='revise')this.#patch=label;
     this.#intent=intent;
     this.emit('classification',{seq,label,intent});
-    if(this.#allowResume&&intent==='pause'&&!this.#issuedOnce&&!this.#patch){
+    if(this.#allowResume&&intent==='pause'&&(!this.#issuedOnce||this.#afterSave)&&!this.#patch){
       this.#paused=true;
       return intent;
     }
@@ -150,7 +158,7 @@ class SplitTurn {
     this.#issuedOnce=this.#issued=true;
     this.#permission=Object.freeze({goals:this.#patch?Object.freeze([this.#patch]):this.#action.goals,
       original:this.#action.goals[0],seq:this.#last,
-      original_seq:this.#action.seq,intent:this.#intent});
+      original_seq:this.#action.seq,intent:this.#intent,restoring:this.#restoring});
     return this.#permission;
   }
 }

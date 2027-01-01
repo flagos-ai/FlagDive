@@ -20,7 +20,7 @@ function order(original){
   const parts=lists[0][1].replace(/[一二三四五六七八九十\d]+(?:种|项|个|条|行)[\p{Script=Han}]*$/u,'').split('、').map(x=>x.trim());
   if(parts.length>=2&&parts.every(v=>v&&v.length<=128))return parts;
 }
-function scoped(dispatch,patch,original,snapshot,ordered=false){
+function scoped(dispatch,patch,original,snapshot,ordered=false,restoring=false){
   const items=ordered&&order(original);
   if(items&&patch?.line>items.length)throw Error('Outside original list');
   function supported(line,text){
@@ -31,11 +31,15 @@ function scoped(dispatch,patch,original,snapshot,ordered=false){
     // An abbreviated list may share a unit present in both delegations.
     // Never add that unit locally. Only validate what Venus sent.
     const unit=text.slice(item.length);
-    return items.every(x=>x.length===1)&&text.startsWith(item)&&unit.length===1&&
+    return !restoring&&items.every(x=>x.length===1)&&text.startsWith(item)&&unit.length===1&&
       original.includes(unit)&&patch.text.endsWith(unit);
   }
-  if(!patch||patch.line>snapshot().length+1)throw Error('Unbound edit');
-  let pending=true;
+  if(restoring){
+    const saved=snapshot();
+    if(patch||!items||!saved.length||saved.length>=items.length||saved.some((v,i)=>v!==items[i]))
+      throw Error('Unbound saved prefix');
+  }else if(!patch||patch.line>snapshot().length+1)throw Error('Unbound edit');
+  let pending=!restoring;
   function accepts({name,args}){
     if(name==='finish')return !pending&&(!items||snapshot().length===items.length);
     if(name!=='type'||!Number.isInteger(args?.line)||typeof args.text!=='string')return false;
@@ -50,7 +54,7 @@ function scoped(dispatch,patch,original,snapshot,ordered=false){
     const result=await dispatch(call,check,({line,text})=>{
       if(!accepts({name:'type',args:{line,text}}))throw Error('Outside edit scope');
     });
-    if(result.status!=='saved'||snapshot()[patch.line-1]!==patch.text)throw Error('Unverified change');
+    if(result.status!=='saved'||snapshot()[call.args.line-1]!==call.args.text)throw Error('Unverified change');
     pending=false;
     return result;
   }

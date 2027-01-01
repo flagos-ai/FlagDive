@@ -56,7 +56,9 @@ async function drive({source,desk,emit,runtime}){
   const browserClock=process.env.LIVE_CLOCK==='browser';
   const route=process.env.LIVE_ROUTE==='yes';
   const allowResume=process.env.LIVE_RESUME==='yes';
-  const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit,process.env.LIVE_FEEDBACK==='yes',route,contextLane,aligned,amend,allowResume):null;
+  const afterSave=process.env.LIVE_AFTER_SAVE||'off';
+  if(!['off','serial','parallel'].includes(afterSave))throw Error('Invalid resume mode');
+  const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit,process.env.LIVE_FEEDBACK==='yes',route,contextLane,aligned,amend,allowResume,afterSave!=='off'):null;
   if(parallel&&!amend)throw Error('Missing revision gate');
   if(amend&&!(serial&&split))throw Error('Missing checkpoint');
   const feedback=split&&process.env.LIVE_FEEDBACK==='yes';
@@ -69,6 +71,7 @@ async function drive({source,desk,emit,runtime}){
   const task_id=randomUUID(),wire=new LiveWire({browserClock}),prompt=amend?'flagdive-split/amend'+(opening?'/'+opening:''):aligned?'flagdive-split/aligned':native?'flagdive-split/native':contextLane?'flagdive-split/3':split?(feedback?'flagdive-split/2':PROFILE):source.overlap?undefined:await preset();
   const drain=process.env.LIVE_DRAIN==='yes';
   const repair=process.env.LIVE_REVIEW==='yes';
+  if(afterSave!=='off'&&!(allowResume&&split&&parallel&&indexed))throw Error('Missing prefix guard');
   if(allowResume&&!repair)throw Error('Missing resume guard');
   if(repair&&!drain)throw Error('Missing drain profile');
   if(drain&&!(indexed&&amend&&opening==='literal'))throw Error('Invalid drain profile');
@@ -150,6 +153,10 @@ async function drive({source,desk,emit,runtime}){
     tail=tail.then(async()=>{
       if(!current())return;
       try{
+        if(r.restoring){
+          await device.recheck(()=>{if(!current())throw Error('Superseded')},revision);
+          if(!current())return;
+        }
         if(classify){
           const {interpret}=require('./turn-policy.cjs');
           const result=await interpret({goal,paused,signal,scope});
@@ -167,14 +174,17 @@ async function drive({source,desk,emit,runtime}){
         const request=checkpoint?resumeTask(history,goal,device.snapshot(),parallel,positions,indexed):context;
         if(amend&&r.intent==='revise'&&!goals.length)goals.push(r.original);
         let acceptFirst;
-        if(amend&&r.intent==='revise'){
+        if(r.restoring){
+          dispatch=require('./row-scope.cjs').scoped(dispatch,null,r.original,device.snapshot,true,true);
+          acceptFirst=dispatch.accepts;
+        }else if(amend&&r.intent==='revise'){
           const {scoped,target}=require('./row-scope.cjs');
           const bound=target(goal);
           dispatch=scoped(dispatch,bound,r.original,device.snapshot,parallel);
           if(initialOnly)acceptFirst=call=>call.name==='type'&&call.args.line===bound.line&&call.args.text===bound.text;
         }
         goals.push(goal);
-        const ask=r.intent==='revise'&&proposal?.revision===revision?proposal.ask:undefined;
+        const ask=(r.intent==='revise'||r.restoring)&&proposal?.revision===revision?proposal.ask:undefined;
         proposal=undefined;
         await plan({goal:request,tools,current,signal,recover,serial,dispatch,frame:device.frame,ask,acceptFirst,
           acceptNext:positions?dispatch.accepts:undefined,
@@ -203,16 +213,21 @@ async function drive({source,desk,emit,runtime}){
     const {signal}=routing;
     emit('route.start',{revision,seq:ticket.seq});
     try{
-      if(parallel&&!split.paused&&split.original&&require('./row-scope.cjs').target(ticket.label)){
+      // Read-only speculation. Never send a tool or resume a job until
+      // the speaker's intent, live document and current pixels all match.
+      const preview=afterSave==='parallel'&&split.paused&&split.original&&
+        require('./route-proof.cjs').verify(ticket.label,{intent:'carry',voice:'',work:ticket.label},true)==='carry';
+      if(preview||parallel&&!split.paused&&split.original&&require('./row-scope.cjs').target(ticket.label)){
         const {body}=require('./venus-channel.cjs');
         const {overlap}=require('./overlap-query.cjs');
         await tail;
         if(done||rev!==revision||signal.aborted)return;
         const state=device.snapshot();
-        if(!initialOnly||!state.length){
+        if(preview?state.length:!initialOnly||!state.length){
+          if(preview)await device.recheck(()=>signal.throwIfAborted(),revision,'preview');
           const image=await device.frame();
           if(done||rev!==revision||signal.aborted)return;
-          const request=resumeTask(goals.length?goals:[split.original],ticket.label,state,true,positions,indexed);
+          const request=resumeTask(goals.length?goals:[split.original],preview?split.original:ticket.label,state,true,positions,indexed);
           const note=(e,data)=>emit(e,{...data,revision});
           note('proposal.start',{frame:image.frame});
           proposal={revision,ask:overlap(body(request,image.png,tools,[]),signal,note)};
@@ -264,7 +279,7 @@ async function drive({source,desk,emit,runtime}){
         if(opening&&(e.opening!==opening||!/^[a-f0-9]{64}$/.test(e.goal_sha)))throw Error('Missing profile proof');
         if(!!e.drain!==drain)throw Error('Wrong endpoint schedule');
         started=performance.now();
-        emit('start',{task_id,browserClock,drain,repair,allowResume,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,browserClock,drain,repair,allowResume,afterSave,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});

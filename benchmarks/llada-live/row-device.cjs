@@ -17,6 +17,15 @@ function editor({desk,runtime,model,emit,verified}){
   const expected=()=>hash(lines.join('\n'));
   return {
     snapshot(){return lines.slice()},
+    async recheck(check,revision,phase='commit'){
+      check();
+      const state=await desk.issue('observe');
+      check();
+      if(state.app!=='editor'||state.status!=='observed'||state.hash!==expected())
+        throw Error('Unverified resume state');
+      mark=desk.frame().frame;
+      emit('rechecked',{phase,revision,count:lines.length,hash:state.hash,frame:mark});
+    },
     async frame(after=-1){
       for(let i=0;i<25;i++){
         const f=desk.frame();

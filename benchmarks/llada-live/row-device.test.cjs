@@ -157,3 +157,42 @@ test('checkpoint context keeps confirmed data isolated from the current goal',as
   for(const x of ['initial','previous','latest','untouched'])assert(prompt.includes(x));
   for(const x of ['not submitted','unsaved'])assert(!prompt.includes(x));
 });
+
+test('resume reads the document and waits for a new view, rejects changes of focus or contents',async()=>{
+  const {driver,edit,desk,notes,writes}=await setup();
+  await edit(1,'A');
+  const check=()=>{};
+  await driver.recheck(check,3);
+  const mark=notes.find(e=>e.event==='rechecked');
+  assert(mark.count===1&&mark.hash===hash('A')&&mark.phase==='commit');
+  assert((await driver.frame()).frame>mark.frame);
+  for(const field of [{app:'browser'},{status:'dirty'},{hash:hash('B')}]){
+    desk.issue=async()=>({status:'observed',hash:hash('A'),app:'editor',...field});
+    await assert.rejects(driver.recheck(check,3),/Unverified/);
+  }
+  let lost=false;
+  desk.issue=async()=>{lost=true;return {status:'observed',app:'editor',hash:hash('A')}};
+  await assert.rejects(driver.recheck(()=>{if(lost)throw Error('Lost')},3),/Lost/);
+  assert.deepEqual(writes,['A']);
+  assert.equal(notes.filter(e=>e.event==='rechecked').length,1);
+});
+test('resumed Pi action may only extend a matching prefix, including duplicate entries',async()=>{
+  const {scoped}=require('./row-scope.cjs');
+  const {driver,edit,writes,ctl,desk}=await setup();
+  await edit(1,'A');
+  const dispatch=driver.bind({signal:ctl.signal,task_id:'test',revision:3});
+  const from=goal=>scoped(dispatch,null,goal,driver.snapshot,true,true);
+  for(const s of ['unknown','依次是B、A','依次是A'])assert.throws(()=>from(s),/prefix/);
+  const run=from('依次是A、A、B。');
+  const call=(line,text)=>({name:'type',args:{line,text},id:'edit'+line});
+  const finish={name:'finish',args:{},id:'end'};
+  for(const c of [call(1,'A'),call(3,'B'),call(2,'X'),finish])assert(!run.accepts(c));
+  assert(run.accepts(call(2,'A')));
+  await run(call(2,'A'),()=>{});
+  assert(!run.accepts(call(2,'A'))&&!run.accepts(finish));
+  await run(call(3,'B'),()=>{});
+  assert(run.accepts(finish));
+  assert.deepEqual(writes,['A','A\nA','A\nA\nB']);
+  await desk.issue('type',{text:'user'});
+  await assert.rejects(run(finish,()=>{}),/takeover/);
+});

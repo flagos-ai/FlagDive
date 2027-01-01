@@ -177,6 +177,8 @@ def run(folder, rows, procs, stop):
         current=front()
         if result in ('visible','saved'):
             capture().save(folder/('effect-'+str(op['seq'])+'.png'))
+        if ready and current=='editor' and result=='observed' and '*' in x('getwindowname',windows['editor']):
+            raise RuntimeError('Dirty editor')
         emit(seq=op['seq'], app=current, changed=prior!=current, status=result, edges=edges,
              hash=hashlib.sha256(doc.read_bytes()).hexdigest())
     stop.set()
