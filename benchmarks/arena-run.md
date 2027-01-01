@@ -4,6 +4,38 @@ This is a research runner. A prepared lobby, a completed media stream and a
 scored ladder are three separate outcomes. Read the [protocol](README.md) first.
 The live desktop app is unaffected.
 
+## First uniform cohort
+
+[Per-attempt counters and export digests](arena-uniform-01.csv) from
+`1af243d`, before the guard changes. All 13 assignments used the same
+patched MiniCPM-o 5.5 actor, Pi, GUI-Owl 4B for click coordinates only,
+browser sound and pixels at 10 slots/s and 1,000 ms units. M4 and additional
+decision models were disabled. Actor and declaration fingerprints each had
+one distinct value across the 13 runs. A1 and B1 had prior live attempts.
+
+**No overall or audio-visual score.** Eight detailed reports passed
+independent format and arithmetic checks, including three zero scores.
+The scorer rejected the incomplete set. All eight scores and all five
+missing reports are retained. No retry filled a gap.
+
+- B2 hit an RTC pacing stall. D2 drained 6,010 slots and reached the time
+  budget without an export. E2 had a screenshot timeout and a closed data
+  channel. E3 and E4 failed during connection setup before a model unit.
+  The operator stopped after E2 and E3, checked the service and guest, then
+  attempted only E4, the unstarted remainder. An HTTP health check passed
+  before E4 but the WebSocket handshake still failed.
+- Across 2,786 calls, there were 588 confirmed browser posts, 2,191 refusal
+  events and zero new requests after local cutoff. The largest refusal
+  categories were stale queued proposals (1,043), changed targets (499)
+  and a full queue (358). A confirmed browser post only establishes
+  delivery. Event counts do not measure successful decisions.
+- On D2 a rejection loop kept the idle timer from firing. In a local
+  trace replay, the fourth receipt of five in unit 133 confirmed repeated
+  refusals. The last receipt cleared the outstanding work. A guard that
+  checked only the decisive receipt missed that opportunity. The same-batch
+  fix in `a115244` would allow a single new decision request at that point.
+  This replay cannot establish whether the model would recover.
+
 ## Setup
 
 Use an isolated Linux guest with a disposable account named `fdtrial`. The
