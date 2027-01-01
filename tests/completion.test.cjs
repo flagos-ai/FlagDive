@@ -115,10 +115,10 @@ for(const scope of ['verified','live-input']){
     call('a','finish');
     call('b','key','{"key":"g"}');
     assert.deepEqual(actions,[]);
-    assert.deepEqual(replies(),scope==='verified'?[]:['b']);
+    assert.deepEqual(replies(),[]);
     unit();
     assert.deepEqual(actions,[]);
-    assert.deepEqual(replies(),scope==='verified'?['a','b']:['b','a']);
+    assert.deepEqual(replies(),['a','b']);
     assert.equal(events.filter(e=>e.type==='input.rejected'&&e.reason==='conflicting_actions').length,2);
     begin();
     for(const id of ['a','b']){ack(id,false);ack(id,true)}
@@ -136,6 +136,81 @@ for(const scope of ['verified','live-input']){
     assert.deepEqual(actions.at(-1),['e','finish']);
   });
 }
+
+for(const omni of [false,true]){
+  test('live results stay in proposal order without pausing media, omni='+omni,t=>{
+    const {voice,actions,call,unit,sent,ack}=session(t,'live-input',omni);
+    voice.frames=17;
+    call('first','key','{"key":"g"}');
+    call('next','key','{"key":"x"}');
+    call('invalid','key','[');
+    assert.deepEqual(actions,[['first','key'],['next','key']]);
+    assert.equal(voice.respond('next',{posted:false,status:'repeated_without_change'}),true);
+    assert.equal(voice.respond('next',{posted:true}),false);
+    assert.deepEqual(sent,[]);
+    assert.throws(()=>ack('next',true),/unexpected result receipt/);
+    unit();
+    assert.deepEqual(sent,[]);
+    voice.event({type:'sglang.input_image.accepted'});
+    assert.equal(voice.accepted,1);
+    voice.respond('first',{posted:true,status:'screen_unchanged',action:'key'});
+    assert.deepEqual(sent.map(e=>e.item.call_id),['first','next','invalid']);
+    const results=sent.map(e=>JSON.parse(e.item.output));
+    assert.equal(results[0].posted,true);
+    assert.equal(results[1].status,'repeated_without_change');
+    assert.notEqual(results[2].posted,true);
+    for(const id of ['first','next','invalid']){ack(id,false);ack(id,true)}
+    call('later','key');
+    voice.respond('later',{posted:true});
+    assert.equal(sent.at(-1).item.call_id,'later');
+  });
+}
+
+test('live results have bounded backlog and never skip an unresolved head',t=>{
+  const {call,voice,actions,sent}=session(t);
+  call('first','key');
+  for(let i=1;i<32;i++){
+    call('denial-'+i,'key');
+    voice.respond('denial-'+i,{posted:false,status:'expired_input'});
+  }
+  assert.throws(()=>call('overflow','key'),/too many pending tool results/);
+  assert.equal(voice.calls.has('overflow'),false);
+  assert.equal(actions.length,32);
+  assert.deepEqual(sent,[]);
+  voice.respond('first',{posted:true,action:'key'});
+  assert.equal(sent.length,32);
+  assert.equal(sent[0].item.call_id,'first');
+});
+
+for(const omni of [false,true]){
+  test('direct end keeps an outstanding input uncertain and a deferred finish unposted, omni='+omni,t=>{
+    const {voice,call,sent,actions}=session(t,'live-input',omni);
+    call('unresolved','key','{"key":"g"}');
+    call('held','finish');
+    assert.deepEqual(actions,[['unresolved','key']]);
+    voice.end();
+    assert.deepEqual(sent.map(e=>e.item?.call_id??e.type),['unresolved','held','sglang.input_audio.end']);
+    assert.deepEqual(JSON.parse(sent[0].item.output),{status:'posting_unknown'});
+    const claim=JSON.parse(sent[1].item.output);
+    assert.equal(claim.posted,false);
+    assert.equal(claim.status,'cancelled');
+    assert.equal(voice.respond('unresolved',{posted:true}),false);
+  });
+}
+
+test('a live cutoff retires a blocked head before forwarding an already resolved rejection',t=>{
+  const {voice,call,sent}=session(t);
+  call('writing','key');
+  call('declined','key');
+  voice.respond('declined',{posted:false,status:'expired_input'});
+  voice.sealInputs();
+  const {retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
+  retirePending(voice,new Set(),'writing');
+  voice.end();
+  assert.deepEqual(sent.map(e=>e.item?.call_id??e.type),['writing','declined','sglang.input_audio.end']);
+  assert.deepEqual(JSON.parse(sent[0].item.output),{status:'posting_unknown'});
+  assert.deepEqual(JSON.parse(sent[1].item.output),{posted:false,status:'expired_input'});
+});
 
 test('a late receipt cannot inform an earlier completion claim',t=>{
   const {voice,call,unit,ack,actions,events}=session(t);
