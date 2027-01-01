@@ -48,10 +48,10 @@ async function run(){
       require.resolve('../FlagDive/plugins/computer/serial.cjs'),require.resolve('../FlagDive/pi/runtime.mjs'),
       path.join(__dirname,'host.py')])policyHash.update(fs.readFileSync(src));
   const actor_sha256=policyHash.digest('hex');
-  const omni=service==='patched',config={revision,model,track,policy,actor_sha256,quiet:omni,service,lang:'en',viewport:[1280,800],
+  const omni=service==='patched',config={revision,model,track,policy,actor_sha256,quiet:omni,service,source,lang:'en',viewport:[1280,800],
     model_size:omni?[1280,800]:[1024,640],
     actions:'mouse+keyboard',input:'screen+audio',hz:10,unit_ms:1000,seconds};
-  note('trial',{...config,code,content,source});
+  note('trial',{...config,code,content});
   const abort=new AbortController(),signal=abort.signal;
   // Bind tools before the operator starts or supplies any instructions.
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>controls}],note});

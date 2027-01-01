@@ -18,7 +18,10 @@ def sample(name, rect=None, created=5):
 
 
 class BrowserControls(TestCase):
-    def frames(self, view=None):
+    def frames(self):
+        return self.make_frames(None)
+
+    def make_frames(self, view):
         with mock.patch.dict("sys.modules", {"av": mock.Mock()}), mock.patch("benchmarks.host.encoder"):
             queue = mock.Mock()
             queue.revoked.return_value = False
@@ -26,7 +29,7 @@ class BrowserControls(TestCase):
             return BrowserFrames(mock.Mock(), queue, mock.Mock(return_value=True), view)
 
     def test_display_scope_loss_is_permanent_even_if_a_popup_closes_during_drag(self):
-        frames = self.frames(mock.Mock())
+        frames = self.make_frames(mock.Mock())
         held = HeldInput(frames.page, frames.checkpoint)
         frames.n = 1
         frames.cache.append(("first", b"", 1))
@@ -43,7 +46,7 @@ class BrowserControls(TestCase):
         frames.view.capture.assert_not_called()
 
     def test_display_rechecks_exclusive_geometry_before_input(self):
-        frames = self.frames(mock.Mock())
+        frames = self.make_frames(mock.Mock())
         frames.view.verify.side_effect = RuntimeError("new window")
         held = mock.Mock()
         with self.assertRaisesRegex(RuntimeError, "new window"):
