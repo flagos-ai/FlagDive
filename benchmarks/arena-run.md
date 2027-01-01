@@ -456,6 +456,29 @@ image still have separate IDs.
 - `rtc.stall` records clock skew and the oldest outstanding slot age at
   failure, with separate clock and queue flags. The time limits are unchanged.
 
+### Browser read intervals
+
+Add `--intervals` to the trace command to group adjacent browser image
+completions by acknowledged input. This view includes all source reads,
+including startup and drain, for each attempt. It uses the browser host's
+monotonic timestamps. A post marked `through = n` belongs between source
+images n and n+1. Consecutive posts in one interval count once under
+`multiple`. Unconfirmed requests never count as posts. A post after the
+last available image has no measurable duration and appears under `open`.
+
+The [fourth cohort audit](arena-source-intervals.csv) covers all 13 runs,
+including the four without a validated score. Of 14,096 complete intervals,
+137 lasted at least 300 ms. Those comprised 131/178 drag intervals, 3/28
+click intervals, 1/792 key intervals and 2/12,747 intervals without a
+confirmed post. The final click in E2 lacks a following image. The timing
+table omits coordinates and key contents.
+
+All 131 slow drag intervals came from A2 (131/147, median 411.023 ms over
+all 147). Neither C2 (0/27) nor D2 (0/4) showed that pattern. The browser
+serializes input and screenshots. The elapsed time includes work such as
+rendering and waiting for a frame request. It cannot isolate input cost or
+network delay. The audit runs after shutdown and changes no task policy.
+
 ## Independent input check
 
 This optional test never loads a benchmark, contacts a model or starts a

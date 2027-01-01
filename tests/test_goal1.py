@@ -113,6 +113,27 @@ class Verified(unittest.TestCase):
 
 
 class TraceAudit(unittest.TestCase):
+    def test_source_intervals_preserve_empty_mixed_and_open_spans(self):
+        from benchmarks.arena_trace import source_intervals
+        def pair(n, serial):
+            return [dict(type="input.request", seq=n, id=str(n), action="drag", text="private"),
+                    dict(type="input.posted", seq=n, id=str(n), through=serial)]
+        images = [dict(type="source.image", serial=i, ready_us=t)
+                  for i, t in enumerate([1, 300001, 599999, 705000])]
+        events = [images[0], *pair(1, 0), images[1], pair(2, 1)[0], images[2],
+                  *pair(3, 2), *pair(4, 2), images[3], *pair(5, 3)]
+        rows = {r["group"]: r for r in source_intervals(events)}
+        self.assertEqual(sum(r["intervals"] for r in rows.values()), 3)
+        self.assertEqual(rows["drag"]["at_least_300_ms"], 1)
+        self.assertEqual(rows["no_post"]["at_least_300_ms"], 0)
+        self.assertEqual(rows["multiple"]["intervals"], 1)
+        self.assertIsNone(rows["open"]["p95_ms"])
+        self.assertEqual(rows["open"]["trailing_posts"], 1)
+        self.assertNotIn("private", str(rows))
+        for invalid in [pair(1, 0), [images[0], *pair(1, True)], [images[0], pair(1, 0)[1]]]:
+            with self.assertRaises(ValueError):
+                list(source_intervals(invalid))
+
     def test_source_clock_joins_by_original_serial_and_counts_held_frames(self):
         from benchmarks.arena_trace import source_clock
         images = [dict(serial=i, ready_us=t) for i, t in enumerate([10_000, 50_000, 280_000])]

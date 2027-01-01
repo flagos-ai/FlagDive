@@ -82,6 +82,39 @@ def source_clock(images, audio, captures, frames):
                 audio_slot_max_ms=max(intervals, default=None))
 
 
+def source_intervals(events):
+    """Join successive browser reads to confirmed posts by serial, never wall clock."""
+    images, requests, posts = [], {}, collections.defaultdict(list)
+    for e in events:
+        if e["type"] == "source.image":
+            images.append(e)
+        elif e["type"] == "input.request":
+            require(e["seq"] not in requests, "Repeated request")
+            requests[e["seq"]] = e
+        elif e["type"] == "input.posted":
+            req = requests.pop(e["seq"], None)
+            require(req and req["id"] == e["id"] and req["action"] in
+                    ("move", "drag", "type", "key", "click", "hold", "release"), "Unbound post")
+            serial = e.get("through")
+            require(type(serial) is int and 0 <= serial < len(images), "Missing post serial")
+            posts[serial].append(req["action"])
+    require(images, "No source timestamps")
+    source_clock(images, [], [], [])
+    counts = collections.defaultdict(list)
+    for i, (a, b) in enumerate(zip(images, images[1:])):
+        actions = posts.get(i, [])
+        key = "no_post" if not actions else actions[0] if len(actions) == 1 else "multiple"
+        counts[key].append((b["ready_us"] - a["ready_us"]) / 1000)
+    # A terminal post without a successor image has no measurable span.
+    tail = posts.get(len(images)-1, [])
+    if tail:
+        counts["open"] = []
+    for key, spans in sorted(counts.items()):
+        p50, p95 = quantiles(spans)
+        yield dict(group=key, intervals=len(spans), at_least_300_ms=sum(d >= 300 for d in spans),
+                   median_ms=p50, p95_ms=p95, trailing_posts=len(tail) if key == "open" else 0)
+
+
 def followups(events):
     """Adjacent confirmed inputs. Never credit a proposal already in the queue."""
     calls, posts, source, slots, reviews = {}, {}, {}, {}, {}
@@ -286,23 +319,29 @@ def metrics(events, entry=None):
                 **source_clock(grouped["source.image"], grouped["source.pcm"], grouped["capture"], frames))
 
 
-def row(label, commit, directory):
+def row(label, commit, directory, *, intervals=False):
     require(re.fullmatch(r"[a-zA-Z0-9_-]{1,24}", label) and re.fullmatch(r"[0-9a-f]{7,40}", commit),
             "Expected a neutral trial ID and git revision")
     root = Path(directory)
     entry = root / "entry.json"
     raw = entry.read_bytes() if entry.is_file() else None
     with (root/"events.jsonl").open() as stream:
-        data = metrics(list(map(json.loads, stream)), json.loads(raw) if raw else None)
+        events = list(map(json.loads, stream))
+    data = metrics(events, json.loads(raw) if raw else None)
+    if intervals:
+        return [dict(run=label, revision=commit, task=data["task"], **part) for part in source_intervals(events)]
     return dict(run=label, revision=commit, **data, export_sha256=hashlib.sha256(raw).hexdigest() if raw else None)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--intervals", action="store_true", help="Group browser read intervals by posted action")
     parser.add_argument("--run", nargs=3, metavar=("LABEL","COMMIT","DIRECTORY"), action="append", required=True)
     args = parser.parse_args()
-    rows = [row(*spec) for spec in args.run]
-    require(len({r["run"] for r in rows}) == len(rows), "Duplicate labels")
+    require(len({spec[0] for spec in args.run}) == len(args.run), "Duplicate labels")
+    rows = ([item for spec in args.run for item in row(*spec, intervals=True)] if args.intervals
+            else [row(*spec) for spec in args.run])
+    require(rows, "No intervals")
     writer = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]), lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
