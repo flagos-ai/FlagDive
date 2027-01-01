@@ -102,6 +102,35 @@ ties. A later send cannot convert a queued proposal into a fresh call.
   the probability of continuation or success. Keep all assignments in the
   trial ledger, including missing and incomplete reports.
 
+## Third uniform cohort
+
+[All 13 attempts at a115244](arena-uniform-03.csv) used one actor
+fingerprint and one tool fingerprint. Same patched MiniCPM-o 5.5, GUI-Owl
+4B only for click coordinates, Pi, 10 slots/s and 1,000 ms units. No M4
+or additional decision models. This was a repeat on previously seen
+environments. The run predates the font change, the subsequent action and
+finish checks, and the source-side input deadline. It does not validate them.
+
+**No overall or audio-visual score.** Ten complete reports passed the
+independent checks, including six zeros. All three audio-visual reports
+scored zero individually. The scorer rejected the incomplete set.
+
+| Missing report | Observed stopping point |
+| --- | --- |
+| D2 | Move delivered, dependent click withheld. Both receipts consumed. A cancelled response was followed by a model finish. The actor stopped at 118 s. No report by 605 s. |
+| E2 | Screenshot timeout at 1,200 ms. The RTC channel closed after 26 of 34 submitted slots were accepted. |
+| E4 | Receiver reported stalled video. 40 of 48 submitted slots were accepted. |
+
+The service accepted 16,316 of 16,332 submitted image slots, including
+1,644 held slots. Eleven streams drained. The client logged 3,036 tool
+proposals and 3,030 consumed receipts. Of 1,508 host requests, 1,282 were
+posted and 226 were explicitly withheld. No request followed local cutoff.
+One input was already posted in a unit with a conflicting finish. Across
+1,269 adjacent delivered pairs, 382 next proposals preceded receipt,
+153 crossed an interruption and 734 followed receipt without an intervening
+break. In just 74 of the latter pairs the next proposal's view included a
+capture made after that receipt. None of these counts measures task success.
+
 ## Setup
 
 Use an isolated Linux guest with a disposable account named `fdtrial`. The
