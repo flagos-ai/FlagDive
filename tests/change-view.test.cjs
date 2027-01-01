@@ -54,3 +54,36 @@ test('a changed value, an overinclusive readout and the complete set are separat
   assert.equal(measure(undefined).clean,false);
   assert.equal(score('Fir',labels,undefined).clean,null);
 });
+
+test('the blind ledger preserves the frozen schedule and keeps unavailable changes unscored',()=>{
+  const {createHash}=require('node:crypto');
+  const {readFileSync}=require('node:fs');
+  const file=require.resolve('../benchmarks/browser-changes.csv');
+  const [fields,...rows]=readFileSync(file,'utf8').trim().split(/\r?\n/).map(s=>s.split(','));
+  assert.equal(rows.length,40);
+  const plan=rows.map((values,i)=>{
+    assert.equal(fields.length,values.length);
+    const r=Object.fromEntries(fields.map((field,j)=>[field,values[j]]));
+    assert.equal(+r.index,i);
+    assert.match(r.initial,/^[a-f0-9]{64}$/);
+    assert.ok(+r.exact<=+r.everMatched);
+    assert.equal(+r.unverified_done,Number(r.posts.endsWith('DONE')&&!+r.exact));
+    if(r.after)assert.equal(r.posts.split(' ')[0],'CLICK');
+    if(r.area)assert.ok(r.after&&+r.area>=.25&&+r.area<1);
+    for(const mode of ['full','crop']){
+      const field=k=>r[mode+'_'+k];
+      assert.equal(!!field('ms'),!!r.area);
+      if(!+r.firstChange||!r.area){
+        for(const k of ['contains','clean','all'])assert.equal(field(k),'');
+        continue;
+      }
+      assert.ok(+field('all')<=+field('clean'));
+      assert.ok(+field('clean')<=+field('contains'));
+      assert.ok(+field('contains')<=+field('returned'));
+    }
+    return {fixture:r.fixture,order:r.order,seed:r.seed};
+  });
+  assert.equal(new Set(plan.map(x=>x.seed)).size,40);
+  assert.equal(createHash('sha256').update(JSON.stringify(plan)+'\n').digest('hex'),
+    '84807a0de139c347aa68fdcc4754ec94f58b15897d79fdf54cad528afa31f76d');
+});
