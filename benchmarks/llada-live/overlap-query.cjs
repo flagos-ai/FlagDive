@@ -14,7 +14,8 @@ function overlap(prompt,signal,emit,ask=query){
     if(spent)return ask(request,current);
     spent=true;
     if(JSON.stringify(request)!==key){
-      emit('proposal.changed',{});
+      const view=x=>x.messages?.at(-1)?.content?.[1]?.image_url?.url;
+      emit('proposal.changed',{pixels:view(request)!==view(prompt)});
       return ask(request,current);
     }
     const {reply,error}=await prediction;

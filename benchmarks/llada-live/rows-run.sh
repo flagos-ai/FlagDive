@@ -27,13 +27,14 @@ follow=
 ready=no
 checkpoint=no
 case "${1:-original}" in
-  saved-serial|saved-parallel|saved-stop|saved-late|listen-resume|listen-drain|listen-proof|guard-listen-proof)
+  saved-serial|saved-lead|saved-parallel|saved-stop|saved-late|listen-resume|listen-drain|listen-proof|guard-listen-proof)
     tasks=(backchannel interrupt); mode=typed; route=yes; clock=browser; native=aligned; prefix="$1-"
     parallel=initial; amend=yes; recover=once; ready=yes; checkpoint=serial
     drain=yes; positions=indexed; opening=literal
     if [[ $1 = listen-resume || $1 = saved-* ]];then tasks=(backchannel);review=yes;resume=yes;fi
     if [[ $1 = saved-* ]];then
       after=1;restore=parallel
+      if [[ $1 = saved-lead ]];then restore=lead;fi
       if [[ $1 = saved-serial ]];then restore=serial;fi
       if [[ $1 = saved-late ]];then after=3;tasks=(interrupt);fi
     fi

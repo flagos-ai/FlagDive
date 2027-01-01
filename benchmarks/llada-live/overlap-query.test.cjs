@@ -56,3 +56,13 @@ test('HTTP failure is delivered once, a real retry queries the model again',asyn
   await assert.rejects(ask({},c.signal),{status:500});
   assert.equal(await ask({},c.signal),'fresh');
 });
+test('proposal miss reports whether the current view changed without logging the screen',async()=>{
+  const c=new AbortController();
+  const body=(url,label)=>({messages:[{content:[{text:label},{image_url:{url}}]}]});
+  for(const pixels of [false,true]){
+    const events=[];
+    const ask=overlap(body('before','job'),c.signal,(k,data)=>events.push([k,data]),async()=>1);
+    await ask(body(pixels?'after':'before','other'),c.signal);
+    assert.deepEqual(events,[['proposal.changed',{pixels}]]);
+  }
+});

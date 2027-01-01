@@ -57,7 +57,7 @@ async function drive({source,desk,emit,runtime}){
   const route=process.env.LIVE_ROUTE==='yes';
   const allowResume=process.env.LIVE_RESUME==='yes';
   const afterSave=process.env.LIVE_AFTER_SAVE||'off';
-  if(!['off','serial','parallel'].includes(afterSave))throw Error('Invalid resume mode');
+  if(!['off','serial','parallel','lead'].includes(afterSave))throw Error('Invalid resume mode');
   const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit,process.env.LIVE_FEEDBACK==='yes',route,contextLane,aligned,amend,allowResume,afterSave!=='off'):null;
   if(parallel&&!amend)throw Error('Missing revision gate');
   if(amend&&!(serial&&split))throw Error('Missing checkpoint');
@@ -215,8 +215,13 @@ async function drive({source,desk,emit,runtime}){
     try{
       // Read-only speculation. Never send a tool or resume a job until
       // the speaker's intent, live document and current pixels all match.
-      const preview=afterSave==='parallel'&&split.paused&&split.original&&
+      const classify=()=>interpret({goal:ticket.label,paused:paused||split.paused,signal,overlap:true,amend,repair,contextLane,proof:native||aligned,axes:native||aligned});
+      const preview=(afterSave==='parallel'||afterSave==='lead')&&split.paused&&split.original&&
         require('./route-proof.cjs').verify(ticket.label,{intent:'carry',voice:'',work:ticket.label},true)==='carry';
+      // Classification uses only the delegation. When given priority it can
+      // run during readback. A cancelled preview may abandon the promise.
+      const pending=preview&&afterSave==='lead'?classify():null;
+      pending?.catch(()=>{});
       if(preview||parallel&&!split.paused&&split.original&&require('./row-scope.cjs').target(ticket.label)){
         const {body}=require('./venus-channel.cjs');
         const {overlap}=require('./overlap-query.cjs');
@@ -233,7 +238,7 @@ async function drive({source,desk,emit,runtime}){
           proposal={revision,ask:overlap(body(request,image.png,tools,[]),signal,note)};
         }
       }
-      const result=await interpret({goal:ticket.label,paused:paused||split.paused,signal,overlap:true,amend,repair,contextLane,proof:native||aligned,axes:native||aligned});
+      const result=await (pending||classify());
       if(done||rev!==revision||signal.aborted)return;
       emit('route.end',{revision,seq:ticket.seq,...result});
       const bound=!amend||result.intent!=='revise'||require('./row-scope.cjs').target(ticket.label);
