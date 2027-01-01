@@ -514,6 +514,32 @@ Eight solo and six assisted attempts stopped before the first post.
 All 29 tool calls in that subset had applied receipts. This includes
 refusals and discarded proposals. The prefix is not a cohort score.
 
+Add `--batches` to count waits that shared a decision unit with at
+least one pointer, keyboard, typing or scroll proposal refused as
+`one_action_per_step`. Count each such wait once. Check the next
+primary unit on the same connection for a new input proposal, including
+proposals refused again. Separately find the next post in the episode,
+which may occur several units later. A post can be a wait or termination.
+The audit never exports tool arguments, infers equivalent intent from
+tool names or executes a deferred proposal.
+
+[First 16 assignments per track](verified-wait-batches.csv), pinned
+at `377dbbe`, include all 32 attempts. These overlap the earlier prefix.
+
+| Track | Positive reward | Applied / calls | Waits with refused input / waits | Next unit proposed input | Next post input / wait / end or none | New proposal AND next post wait |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Solo | 0/16 | 441/441 | 47/50 | 43/47 | 22 / 23 / 2 | 20/47 |
+| Coordinate assistance | 1/16 | 323/323 | 5/12 | 5/5 | 4 / 0 / 1 | 0/5 |
+
+The 47 solo events came from six assignments, including 16 from one.
+The 20 overlaps show why a visible wait can coexist with a new proposal.
+They do not establish whether any refused input would have been valid,
+safe to issue later, or useful. The assisted track's assignment 16
+hit the guest readiness deadline before its first screenshot. The
+recorded zero and setup error remain in the denominator. Both prefixes
+were checked against the frozen plans and event logs before continuing
+at assignment 17. No assignment was rerun. This is an interim diagnostic.
+
 Add `--flow` to classify every `no_call` marker. [The first pilot](verified-pilot-01-flow.csv)
 had 68 such markers across 50 attempts. The columns partition these
 markers, not attempts, and a connection can span many units.

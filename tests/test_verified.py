@@ -160,6 +160,33 @@ class Operator(unittest.TestCase):
 
 
 class Diagnostics(unittest.TestCase):
+    def test_wait_batches_separate_new_proposals_from_actual_input(self):
+        from benchmarks.verified_stats import batch_evidence
+
+        def wait(extra):
+            return [dict(type="tool_call", name="wait", id="a"),
+                    dict(type="tool_call", name=extra, id="b", args="private text"),
+                    dict(type="unit.done"), dict(type="post", action="WAIT"),
+                    dict(type="tool_result", id="a", result=dict(posted=True)),
+                    dict(type="tool_result", id="b", result=dict(posted=False, status="one_action_per_step"))]
+
+        events = wait("key") + wait("type") + [dict(type="unit.done"),
+                  dict(type="tool_call", name="pointer", id="c"), dict(type="unit.done"),
+                  dict(type="post", action="CLICK")] + wait("finish")
+        row = batch_evidence(events)
+        self.assertEqual(row, dict(single_step_refusals=3, waits_with_input=2,
+                                   next_unit_proposed_input=1, next_post_input=1,
+                                   next_post_wait=1, next_post_stop_or_none=0, next_unit_input_then_wait=1))
+        self.assertNotIn("private", str(row))
+        ended = batch_evidence(wait("type") + [dict(type="tool.retired", name="type")])
+        self.assertEqual(ended["next_post_stop_or_none"], 1)
+        self.assertEqual(ended["next_unit_proposed_input"], 0)
+        resumed = batch_evidence(wait("scroll") + [dict(type="closed")] + wait("click"))
+        self.assertEqual(resumed["next_unit_proposed_input"], 0)
+        self.assertEqual(resumed["next_post_wait"], 1)
+        with self.assertRaises(ValueError):
+            batch_evidence([dict(type="post", action="WAIT")])
+
     def test_last_decision_distinguishes_refusal_reminder_and_drain(self):
         from benchmarks.verified_stats import stop_evidence
         idle = dict(type="no_call")

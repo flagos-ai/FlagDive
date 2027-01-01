@@ -61,6 +61,59 @@ def decision_flow(events):
             "locator_replies": totals["located"], "locator_no_point": totals["missing"]}
 
 
+def batch_evidence(events):
+    """Trace waits with unexecuted input proposals, without retaining arguments."""
+    inputs = {"key", "pointer", "type", "scroll", "click", "double_click", "right_click", "move", "drag_to"}
+    units, posts, pending, calls = [], [], {}, []
+    current = None
+    dropped = 0
+    for event in events:
+        kind = event["type"]
+        if kind == "tool_call":
+            call = [event["name"], False]
+            calls.append(call)
+            pending[event["id"]] = call
+        elif kind == "unit.done":
+            current = len(units)
+            units.append(calls)
+            calls = []
+        elif kind == "tool_result":
+            item = pending.pop(event.get("id"), None)
+            result = event.get("result") or {}
+            if item and result.get("status") == "one_action_per_step" and result.get("posted") is False:
+                item[1] = True
+                dropped += 1
+        elif kind == "post":
+            if current is None:
+                raise ValueError("Post without a decision unit")
+            posts.append((current, event["action"]))
+            current = None
+        elif kind == "closed":
+            pending.clear()
+            calls, current = [], None
+            units.append([])  # Do not join the last unit to the next session.
+
+    counts = Counter()
+    for i, (index, action) in enumerate(posts):
+        if action != "WAIT" or not any(name in inputs and refused for name, refused in units[index]):
+            continue
+        counts["total"] += 1
+        proposed = index + 1 < len(units) and any(name in inputs for name, _ in units[index + 1])
+        counts["proposed"] += proposed
+        following = posts[i + 1][1] if i + 1 < len(posts) else None
+        if following == "WAIT":
+            counts["wait"] += 1
+            counts["proposed_but_wait"] += proposed
+        elif following in {"DONE", "FAIL", None}:
+            counts["stop"] += 1
+        else:
+            counts["input"] += 1
+    return dict(single_step_refusals=dropped, waits_with_input=counts["total"],
+                next_unit_proposed_input=counts["proposed"], next_post_input=counts["input"],
+                next_post_wait=counts["wait"], next_post_stop_or_none=counts["stop"],
+                next_unit_input_then_wait=counts["proposed_but_wait"])
+
+
 def phase_times(by, result):
     # The client and operator have independent monotonic clocks. Never
     # subtract a timestamp from one machine from a timestamp on the other.
@@ -127,8 +180,8 @@ def stop_evidence(events):
                 followup_posted=int(submitted))
 
 
-def summarize(events, flow=False, stops=False):
-    if flow or stops:
+def summarize(events, flow=False, stops=False, batches=False):
+    if flow or stops or batches:
         events = list(events)
     by = defaultdict(list)
     batch, pending = [], {}
@@ -209,6 +262,7 @@ def summarize(events, flow=False, stops=False):
         elapsed_ms=int(result["ms"]), output_packets=sum(c["output_packets"] for c in closed) if closed else None,
         actor_contexts=len(by["closed"]), read_contexts=len(by["inspect.closed"]),
         **(decision_flow(events) if flow else {}),
+        **(batch_evidence(events) if batches else {}),
         **evidence,
         **(phase_times(by, result) if flow else {}))
 
@@ -217,6 +271,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--flow", action="store_true", help="Include unit-level receipt and pointer diagnostics")
     parser.add_argument("--stops", action="store_true", help="Include final decision markers and follow-up checks")
+    parser.add_argument("--batches", action="store_true", help="Track input proposals refused alongside a wait")
     parser.add_argument("--run", nargs=3, action="append", required=True, metavar=("LABEL", "REVISION", "DIR"))
     writer = None
     args = parser.parse_args()
@@ -224,7 +279,7 @@ def main():
         if not re.fullmatch("[a-z][a-z0-9-]{0,35}", label) or not re.fullmatch("[0-9a-f]{7,40}", revision):
             parser.error("Use a neutral label and Git revision")
         with (Path(folder) / "events.jsonl").open() as f:
-            data = dict(trial=label, revision=revision, **summarize(map(json.loads, f), args.flow, args.stops))
+            data = dict(trial=label, revision=revision, **summarize(map(json.loads, f), args.flow, args.stops, args.batches))
         if writer is None:
             writer = csv.DictWriter(sys.stdout, fieldnames=list(data), lineterminator="\n")
             writer.writeheader()
