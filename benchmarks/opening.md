@@ -109,3 +109,72 @@ the handoff checks, excluding the final input check. `new_proposals` and
 All input and result counts are for the entire attempt. A different image
 after posting is not evidence that the user's objective was achieved.
 Only the independent upstream evaluator can supply a passing reward.
+
+## Frozen solo comparison
+
+The [earlier controller](opening-solo-transitions.csv) at `377dbbe` and
+the [adaptive controller](opening-adaptive.csv) at `dbd67df` each made
+one attempt per assignment. The review sheet (41 internal, 9 user-network),
+assignment order, upstream revision and task-spec digest matched. Both used
+patched MiniCPM-o 5.5 alone, the 2 GB guest, four screenshot slices, bound
+typing and pointer checks. Neither used a locator, AX input to the actor,
+an additional decision model or a follow-up extension. These are screenshot
+trials with written instructions. They cannot measure voice or video latency.
+
+| Outcome | Earlier | Adaptive |
+| --- | ---: | ---: |
+| At least one actual input | 29/50 | 42/50 |
+| At least one changed observation after input | 28/50 | 42/50 |
+| At least two consecutive real posts across a receipt | 20/50 | 28/50 |
+| Local stop, zero credit without upstream evaluation | 39/50 | 37/50 |
+| Upstream evaluated, zero reward | 11/50 | 12/50 |
+| Strict passes on all assignments | 0/50 | 1/50 |
+
+The only pass (trial 46) had three keyboard inputs, WAIT and DONE. It did
+not renew the connection. The upstream evaluator checks broad presence
+conditions in the final application state. A passing reward does not certify
+the exact value of every field. This pilot is incomplete for claims about
+the full suite. The 37 local stops include eight trials without real input.
+No secondary evaluator ran on them.
+
+| Client interval, P50 / P95 in ms (sample size) | Earlier | Adaptive |
+| --- | ---: | ---: |
+| Desktop to first actual input | 1,514 / 5,738 (29) | 1,791 / 8,281 (42) |
+| Desktop to first changed observation after input | 4,751.5 / 9,604 (28) | 4,967.5 / 11,173 (42) |
+| Boot to result including setup and cleanup | 149,314 / 315,211 (50) | 155,523.5 / 286,610 (50) |
+
+P50 uses the median and P95 uses nearest rank. Missing events remain
+blank. Across the 29 pairs with inputs on both sides the median difference
+to first input was +38 ms. Leading WAITs grew from 3 to 17 (13,335 to
+81,655 ms of confirmed wait intervals). All 29 earlier tasks with input
+still had input. Only one of the 13 additional starts involved renewal.
+The replacement ran four times, produced input once and earned no passes.
+Operator instrumentation and controller revisions changed between runs.
+These data cannot establish a benefit from renewal. Keep it opt-in.
+
+### Continuation after each input
+
+Re-run the last command above with `--transitions` on each private batch.
+The audit joins Pi dispatch and permission to the step, successful outcome,
+positive post result, receipt and application in a completed unit. It
+excludes terminal steps with no further observation. It scans from the
+application event (including the same unit) until the next post or
+connection boundary. Event order cannot establish that feedback caused
+the next decision.
+
+| Input transitions | Earlier | Adaptive |
+| --- | ---: | ---: |
+| Real posts with a new observation | 308/317 | 375/383 |
+| Subsequent tool proposal | 305/308 | 371/375 |
+| Matching Pi dispatch | 305/308 | 371/375 |
+| At least one non-passive dispatch before argument validation | 245/308 | 302/375 |
+| Next post was an actual input on the same connection | 197/308 | 259/375 |
+
+All 1,545 admitted proposals in the adaptive cohort had an applied result.
+Another 158 calls retired separately. Among 29 timeouts after input, 25
+had another dispatch after the last real input receipt and 19 had a
+non-passive dispatch. The final markers were 13 changed scenes, 7 idle,
+4 other refusals, 2 unchanged repeats, 2 pointer format errors and 1
+key format error. These markers locate the last observed barrier. They
+cannot establish why the task failed. The `last_*` columns describe the
+last physical input, independently of later waits or the stop marker.

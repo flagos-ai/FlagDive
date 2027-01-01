@@ -8,6 +8,51 @@ from benchmarks.verified import command, episode
 
 
 class OpeningAudit(unittest.TestCase):
+    @staticmethod
+    def confirmed():
+        def event(kind, **fields):
+            return dict(type=kind, id="private-id", **fields)
+        return [event("pi.dispatch", name="key"), event("pi.before", permitted=True),
+                dict(type="post", action="PRESS", step=0), dict(type="stepped", step=1, changed=False),
+                event("pi.after", isError=False), event("pi.outcome", isError=False),
+                event("tool_result", result=dict(posted=True, status="private")),
+                event("tool.received"), event("tool.applied", unit_id="u")]
+
+    def test_continuation_keeps_the_original_connection_and_receipt_boundary(self):
+        from benchmarks.opening_stats import continuation
+        prefix = self.confirmed()
+        done = dict(type="unit.done", unit_id="u")
+        call = dict(type="tool_call", id="new", name="key")
+        dispatch = dict(call, type="pi.dispatch")
+        other = dict(call, id="extra", name="wait")
+        for tail, counts in [
+                ([dict(type="tool.retired"), done, dict(type="closed"), call, dispatch], (0, 0, 0)),
+                ([dict(call, type="inspect.tool_call"), done, dispatch], (0, 0, 0)),
+                ([call, done], (1, 0, 0)),
+                ([call, done, dict(dispatch, id="old")], (1, 0, 0)),
+                ([other, call, done, dict(other, type="pi.dispatch")], (1, 1, 0)),
+                ([call, other, done, dispatch], (1, 1, 1))]:
+            row = continuation(prefix + tail)
+            self.assertEqual((row["last_call"], row["last_dispatch"], row["last_input"]), counts)
+            self.assertEqual(row["next_real_post"], 0)
+            self.assertNotIn("private", str(row))
+        new = [dispatch, dict(type="pi.before", id="new", permitted=True),
+               dict(type="post", step=1, action="PRESS"), dict(type="stepped", step=2)]
+        row = continuation(prefix + [call, done] + new)
+        self.assertEqual((row["observed_inputs"], row["next_real_post"], row["last_call"]), (1, 1, None))
+        self.assertEqual(continuation(prefix[:-1] + [call, prefix[-1], done])["after_ack_calls"], 0)
+
+    def test_continuation_fails_closed_on_missing_or_mixed_proof(self):
+        from benchmarks.opening_stats import continuation
+        prefix = self.confirmed() + [dict(type="unit.done", unit_id="u")]
+        for i in (0, 1, 3, 4, 5, 6, 7, 8, 9):
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                continuation(prefix[:i]+prefix[i+1:])
+        for index, changes in [(1, dict(permitted=False)), (6, dict(result=dict(posted=False))),
+                               (8, dict(id="unrelated")), (9, dict(unit_id="different"))]:
+            with self.subTest(i=index), self.assertRaises(ValueError):
+                continuation(prefix[:index]+[dict(prefix[index], **changes)]+prefix[index+1:])
+
     def test_leading_wait_intervals_exclude_later_waits_and_model_time(self):
         from benchmarks.opening_stats import audit
         es = [{"type": "boot"}, {"type": "desktop", "ms": 100}]
