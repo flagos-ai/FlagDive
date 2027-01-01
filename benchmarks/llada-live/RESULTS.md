@@ -62,6 +62,6 @@ network paths. It invoked no providers, including MiniMax M4, Bison or GLiDE.
 This scope excludes activity in unrelated processes and package installation.
 
 Real A, B, C and D trials are pending. No usable dedicated GPU allocation
-was verified. First audible response, first visible action, physical stop,
+was verified during this offline run. See [GPU probes](PROBES.md) for subsequent isolated work. First audible response, first visible action, physical stop,
 semantic revision and continuation latency, GPU memory, service cost and
 real application success remain unmeasured. No end-to-end gain is claimed.

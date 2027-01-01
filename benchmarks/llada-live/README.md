@@ -29,7 +29,7 @@ Upstream [example at 4b77a08](https://github.com/inclusionAI/LLaDA3.0-Live/tree/
 [Live model card](https://huggingface.co/inclusionAI/LLaDA3.0-Live/blob/b084919936022d849b9405ed1f2bdbe54efb313f/README.md),
 [Venus model card](https://huggingface.co/inclusionAI/Agent-Venus-35BA3B/blob/f9604f120965577fa23fd3197cc1bd4ceaa011bd/README.md)
 and [GUI contract](https://github.com/inclusionAI/Agent-Venus/tree/d7ea1fa7e4b6bb62796eea1857d590e5d517fa60/codebook/osworld-verified)
-identify reviewed references. No checkpoint was loaded.
+identify reviewed references. See the [isolated deployment](DEPLOYMENT.md) and [transport evidence](PROBES.md) for the separate GPU experiments.
 
 - [Bridge](https://github.com/inclusionAI/LLaDA3.0-Live/blob/4b77a081c4961773ef9ccb68ee59fcdae41bf46e/examples/agent_venus/bridge.py#L19-L53).
   [LiveWire](wire.cjs) keeps a sequence watermark even for non-task chunks,

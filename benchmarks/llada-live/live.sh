@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Run only in a private offline container with a dedicated Python environment.
+set -euo pipefail
+umask 077
+cd /lab/hfenv
+export HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 HF_HOME=/lab/hfenv/cache
+export PYTHONNOUSERSITE=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+export OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=4 MKL_NUM_THREADS=2
+export PATH=/lab/hfenv/py/bin:/usr/local/cuda/bin:$PATH
+export CUDA_HOME=/usr/local/cuda
+site=/lab/hfenv/py/lib/python3.12/site-packages
+export LD_LIBRARY_PATH="$site/nvidia/cu13/lib:$site/nvidia/cudnn/lib:$site/nvidia/nccl/lib:$site/nvidia/cusparselt/lib:$site/nvidia/nvshmem/lib:${LD_LIBRARY_PATH:-}"
+case "$1" in
+  install)
+    [[ ! -d py ]]
+    python3 -m venv py
+    py/bin/python -m pip install --no-index --no-deps --no-cache-dir wheels/*.whl
+    py/bin/python -m pip check
+    py/bin/python -m pip freeze > installed.lock
+    ;;
+  serve)
+    cd /lab/livehf
+    /lab/hfenv/py/bin/python -c 'import torch; assert torch.cuda.device_count() == 1; print(torch.cuda.get_device_name(0))'
+    exec /lab/hfenv/py/bin/python -Bu hf/hf_duplex.py --model /weights/thinker --port 18777 --prompt-preset gui
+    ;;
+  *) exit 2 ;;
+esac
