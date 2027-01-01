@@ -48,7 +48,12 @@ def results(cases, rows):
     """Exactly one attempt per assigned task. Partial rewards never count as passes."""
     pending = {(d, uid) for d, ids in cases.items() for uid in ids}
     total, passed, failed, reward = len(pending), 0, [], 0.
+    profile = None
     for row in rows:
+        current = row.get("profile", {})
+        if not isinstance(current, dict) or (profile is not None and profile != current):
+            raise ValueError("Mixed OSWorld profiles")
+        profile = current
         pair = row["domain"], row["id"]
         if pair not in pending:
             raise ValueError(f"Duplicate or unassigned trial {pair}")
@@ -66,7 +71,7 @@ def results(cases, rows):
         passed += value == 1
     if pending or not total:
         raise ValueError(f"Incomplete cohort ({len(pending)} missing)")
-    return dict(passed=passed, assigned=total, strict=passed/total, mean_reward=reward/total,
+    return dict(profile=profile or None, passed=passed, assigned=total, strict=passed/total, mean_reward=reward/total,
                 unevaluated=failed, fully_evaluated=not failed)
 
 

@@ -132,11 +132,12 @@ async function decide({actor,runtime,signal,observation,step,note,guard}){
 
 async function main(){
   const [key,dir,slices,...rest]=process.argv.slice(2),guest=process.env.FD_GUEST;
-  const screenshotSlices=slices===undefined?undefined:Number(slices);
+  const screenshotSlices=Number(slices??'1');
   const screenshotPolicy=process.env.FD_OSWORLD_POLICY??'baseline';
   if(!['baseline','slots'].includes(screenshotPolicy))throw Error('Invalid screenshot policy');
   const ram=process.env.FD_OSWORLD_RAM??'2560M';
   if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
+  const profile={ram,model,service:'patched',track:'solo',screenshotSlices,screenshotPolicy};
   const [domain,id]=String(key).split('/');
   if(!dir||rest.length||(slices!==undefined&&!['1','4','9'].includes(slices))||
     !path.isAbsolute(guest||'')||key!==domain+'/'+id||
@@ -147,6 +148,11 @@ async function main(){
   const log=fs.openSync(path.join(dir,'events.jsonl'),'wx',0o600);
   const start=performance.now();
   function note(type,data={}){fs.writeSync(log,JSON.stringify({...data,type,ms:Math.round(performance.now()-start)})+'\n')}
+  function audit(obs){
+    if(process.env.FD_OSWORLD_AUDIT!=='1')return;
+    const filename='step-'+String(obs.step).padStart(2,'0')+'.jpg';
+    fs.writeFileSync(path.join(dir,filename),Buffer.from(obs.jpeg,'base64'),{flag:'wx',mode:0o600});
+  }
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>declarations}],note});
   const cancel=new AbortController(),{signal}=cancel;
   const cmd='cd ~/goal1/osworld && PYTHONPATH=upstream env/bin/python -Bu verified.py Ubuntu.qcow2 --ram '+ram+' --case '+key;
@@ -167,11 +173,12 @@ async function main(){
   let steps=0,actor;
   let outcome={domain,id,reward:0,steps,status:'error'};
   try{
-    note('boot',{domain,id,ram,model,service:'patched',track:'solo',screenshotSlices,screenshotPolicy});
+    note('boot',{domain,id,...profile});
     let obs=await read();
     signal.throwIfAborted();
     if(obs.type!=='observation'||obs.step!==0)throw Error('invalid initial state');
-    note('desktop');
+    note('desktop',{audit:process.env.FD_OSWORLD_AUDIT==='1'});
+    audit(obs);
     actor=session(obs.instruction,note,cancel,()=>new WebSocket(
       'ws://127.0.0.1:51284/v1/realtime?model='+model,
       {perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152}),screenshotSlices,screenshotPolicy);
@@ -184,6 +191,7 @@ async function main(){
         const reply=await read();
         if(reply.step!==steps+1||!['observation','ended'].includes(reply.type))throw Error('unknown action outcome');
         steps++;
+        if(reply.type==='observation')audit(reply);
         note('stepped',{step:steps,changed:reply.jpeg?reply.jpeg!==obs.jpeg:undefined});
         return reply;
       }});
@@ -203,6 +211,7 @@ async function main(){
     if(!child.stdin.writableEnded)child.stdin.end();
     if(outcome.status==='error')stop();
     outcome.steps=steps;
+    outcome.profile=profile;
     note('result',outcome);
     fs.writeFileSync(path.join(dir,'outcome.json'),JSON.stringify(outcome)+'\n',{flag:'wx',mode:0o600});
     console.log(JSON.stringify(outcome));

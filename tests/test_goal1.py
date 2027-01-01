@@ -75,3 +75,18 @@ class Verified(unittest.TestCase):
                         [*rows[:2],dict(rows[2],reward=True)], [*rows[:2],dict(rows[2],reward=float("nan"))]]:
             with self.assertRaises(ValueError):
                 osworld.results(tasks, altered)
+
+    def test_incompatible_osworld_runs_never_merge(self):
+        tasks = {"os": ["a", "b"]}
+        base = dict(ram="2G", model="MiniCPM-o-5_5", service="patched", track="solo",
+                    screenshotSlices=1, screenshotPolicy="slots")
+        a, b = [dict(domain="os", id=k, reward=0, status="timeout", steps=1, profile=base)
+                for k in tasks["os"]]
+        self.assertEqual(osworld.results(tasks, [a, b])["profile"], base)
+        for change in ({"ram": "4G"}, {"service": "upstream"}, {"track": "owl4b"},
+                       {"screenshotSlices": 4}, {"screenshotPolicy": "baseline"}):
+            with self.assertRaises(ValueError):
+                osworld.results(tasks, [a, dict(b, profile={**base, **change})])
+        del b["profile"]
+        with self.assertRaises(ValueError):
+            osworld.results(tasks, [a, b])

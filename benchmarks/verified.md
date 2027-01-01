@@ -96,3 +96,16 @@ These attempts are outside the frozen scoring cohorts.
 Set `FD_OSWORLD_POLICY=slots` to test the explicit [non-spoken slot
 instructions](slot-probe.md). The baseline remains the default. Always
 separate the two policies in results.
+
+The runner pins one slice unless specified. New outcomes include a profile
+with the RAM allocation, service, model, track, slice setting and instruction
+policy. The scorer rejects mixed profiles, including a mix of legacy and
+profiled rows. A legacy cohort without profiles cannot establish comparable
+conditions. Record the exact commits and environment separately.
+
+For post-run diagnosis on disposable, non-sensitive fixtures only, set
+`FD_OSWORLD_AUDIT=1`. This keeps the identical JPEGs already supplied to
+the actor in the private trial directory (0600 files). Each numbered frame
+precedes its corresponding zero-based action. No new screenshot, evaluator
+output or additional instruction is supplied to the actor. The option is off
+by default. Keep images out of public logs and repositories.
