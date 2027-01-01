@@ -8,7 +8,7 @@ const ms=(b,a)=>Number.isFinite(b-a)?Math.round(b-a):null;
 
 function evaluate(row,f,clips){
   const {arm,index,task,events}=row;
-  if(!['turn-A','turn-B','turn-I'].includes(arm)||f.task!==task||f.trial!==index||typeof row.pilot!=='boolean')
+  if(!['turn-A','turn-B','turn-I','turn-J'].includes(arm)||f.task!==task||f.trial!==index||typeof row.pilot!=='boolean')
     throw Error('Unbound trial');
   const expected={cancel:['cancel'],pause:['pause','resume'],revise:['revise','revise'],
     backchannel:['ack'],interrupt:['mute']}[task];
@@ -47,15 +47,33 @@ function evaluate(row,f,clips){
         out.result?.posted===(info.accepted??true)&&info.revision===c.revision);
   })&&all('tool_result').length===calls.length;
   const intents=all('intent').filter(e=>e.accepted);
+  // In J only, a proposal in the in-progress unit may cross the media
+  // fence after the associated server event, never on elapsed time alone.
+  function covered(c,i,r){
+    const at=quiet[i]?.at;
+    if(c.unit*1000>=at)return true;
+    if(arm!=='turn-J'||!r?.inline)return false;
+    const edge=find('unit.fence',c.id),wait=find('await.unit',c.id);
+    if(!edge?.ok||!wait||edge.proof!==wait.proof||!edge.proof)return false;
+    const release=find('release',edge.proof),ack=find('tool.applied',edge.proof);
+    const prior=find('defer.result',edge.proof),out=find('tool_result',edge.proof);
+    return prior?.revision===i&&prior.ms<=release?.ms&&release.revision===i&&release.at===at&&
+      release.ms>=until(i)&&release.ms<=out?.ms&&out.result?.posted===false&&
+      out.ms<=ack?.ms&&ack.unit_id==='unit_'+c.unit&&ack.ms<=c.ms&&c.ms<=wait.ms&&
+      wait.at===at&&wait.revision===i&&wait.unit===c.unit&&wait.ms<=edge.ms&&edge.ms<=r.ms&&
+      edge.ms-wait.ms<=1250&&edge.revision===i&&edge.unit===c.unit&&edge.index===c.unit&&
+      edge.unit_id===ack.unit_id&&edge.start_ms===1000*c.unit&&edge.start_ms+1000>=at&&
+      r.unit===c.unit+1&&find('submitted',c.id)?.ms>=edge.ms;
+  }
   function valid(i){
     const r=intents[i-1],c=find('tool_call',r?.id),pre=find('pi.before',r?.id),post=find('pi.outcome',r?.id);
     const inline=r?.inline===true;
-    const bound=inline?arm==='turn-I'&&c?.name==='type'&&c.args.revise_at===i&&
+    const bound=inline?['turn-I','turn-J'].includes(arm)&&c?.name==='type'&&c.args.revise_at===i&&
       r.intent==='revise'&&find('submitted',r.id)?.ms>=r.ms&&post?.ms>=r.ms:
       c?.name==='observe'&&c.args.intent===r?.intent&&r?.ms>=post?.ms;
     return !!(r&&r.intent===expected[i-1]&&r.revision===i&&r.ms<=(turns[i+1]?.ms??cut?.ms)&&
       bound&&c.revision===i&&c.args.line===r.line&&
-      c.ms>=until(i)&&c.ms>=quiet[i]?.ms&&c.unit*1000>=quiet[i].at&&
+      c.ms>=until(i)&&c.ms>=quiet[i]?.ms&&covered(c,i,r)&&
       pre?.permitted&&pre.ms>=c.ms&&post?.isError===false&&post.ms>=pre.ms&&r.ms>=pre.ms&&
       (task!=='revise'||r.line===(i===1?1:3)));
   }
@@ -101,7 +119,7 @@ function evaluate(row,f,clips){
     !staleEffects&&!staleReads&&!staleSends&&!all('failure').length);
   // Diagnostic only. The runtime has neither the expected edit nor its
   // transcript. A correct but refused proposal is still a failed action.
-  const fresh=c=>c.revision===1&&c.ms>=until(1)&&c.ms>=quiet[1]?.ms&&c.unit*1000>=quiet[1].at;
+  const fresh=c=>c.revision===1&&c.ms>=until(1)&&c.ms>=quiet[1]?.ms&&covered(c,1,find('intent',c.id));
   const after=calls.filter(fresh);
   const proposed=after.filter(c=>c.name==='type');
   const right=task==='revise'&&proposed[0]?.args?.line===1&&proposed[0].args.text===rows[0];
@@ -124,7 +142,8 @@ function evaluate(row,f,clips){
     strict,stop:cut?.reason||'missing',frames:end?.frames,max_age:end?.maxAge,
     elapsed_ms:ms(cut?.ms,start?.ms),after_calls:after.length,after_types:proposed.length,
     right_edit:!!right,denied_edit:!!deniedEdit,proposed_sequence:!!proposedSequence,
-    proposed_edit_ms:right?lag(proposed[0],1):null};
+    proposed_edit_ms:right?lag(proposed[0],1):null,waits:all('await.unit').length,
+    released_units:all('unit.fence').filter(x=>x.ok).length};
 }
 if(require.main===module){
   const {fixtures}=require('./fixtures.cjs');

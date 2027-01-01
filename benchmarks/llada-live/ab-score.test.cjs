@@ -144,3 +144,40 @@ test('both inline corrections require revision, Pi authorization, matching effec
     assert(!x.read().strict);
   }
 });
+
+function waited(){
+  const x=corrected();
+  x.row.arm='turn-J';
+  const rows=x.events;
+  for(const e of rows){
+    if(e.arm)e.arm='J';
+    if(e.event==='tool_call'&&e.id==='c5')e.unit=6;
+    if(e.event==='intent'&&e.id==='c5')e.unit=7;
+    if(e.event==='quiet'&&e.turn===3){e.at=6020;e.ms=6021}
+  }
+  const id='prior',revision=2;
+  rows.push(
+    {ms:5500,event:'tool_call',name:'type',args:{line:4,text:'丁'},id,revision,unit:5},
+    {ms:5500,event:'refused',id,revision,reason:'listening'},
+    {ms:5501,event:'defer.result',id,revision},
+    {ms:6020,event:'release',id,revision,at:6020},
+    {ms:6020,event:'tool_result',id,revision,result:{posted:false}},
+    {ms:6021,event:'tool.received',id},
+    {ms:7099,event:'tool.applied',id,unit_id:'unit_6'},
+    {ms:7100,event:'await.unit',id:'c5',proof:id,revision,unit:6,at:6020},
+    {ms:7105,event:'unit.fence',id:'c5',proof:id,revision,unit:6,index:6,start_ms:6000,unit_id:'unit_6',ok:true}
+  );
+  rows.sort((a,b)=>a.ms-b.ms);
+  return x;
+}
+test('only the exact server receipt followed by matching unit completion can count',()=>{
+  assert(waited().read().strict);
+  for(const patch of [
+    ['unit.fence',{unit_id:'unit_7'}],['unit.fence',{ms:7130}],['unit.fence',{ok:false}],
+    ['await.unit',{proof:'other'}],['release',{at:5990}],['defer.result',{revision:1}]
+  ]){
+    const x=waited();
+    Object.assign(x.events.find(e=>e.event===patch[0]),patch[1]);
+    assert(!x.read().strict);
+  }
+});

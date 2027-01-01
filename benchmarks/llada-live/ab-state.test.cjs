@@ -39,3 +39,32 @@ test('cancellation irrevocably stops both variants, only B sends verified counts
   assert(!s.authorize({intent:'resume'},s.revision));
   assert.throws(()=>s.onset());
 });
+
+test('an active software packet notifies the stimulus source before its next read',async t=>{
+  const {Realtime}=require('../../FlagDive/solo/realtime.cjs');
+  const {run}=require('./ab-turns.cjs');
+  const sounds=[],edges=[];
+  const source={
+    packet:()=>sounds.push('active'),
+    read:playing=>{
+      if(playing)sounds.push('read-while-playing');
+      return {chunk:Buffer.alloc(640)};
+    }
+  };
+  // Local fake transport only. Tests actual actor event wiring without a
+  // network, playback device, microphone, desktop or model.
+  t.mock.method(Realtime.prototype,'connect',function(){
+    this.localPackets=0;
+    this.receipts=true;
+    this.emit('ready',{});
+    this.onAudio(Buffer.alloc(480*2*3).toString('base64'));
+  });
+  t.mock.method(Realtime.prototype,'picture',()=>{});
+  t.mock.method(Realtime.prototype,'input',function(){
+    if(++this.localPackets>=4)this.onClose({errors:0});
+  });
+  await run({arm:'A',source,desk:{frame:()=>({wall:Date.now()})},runtime:null,
+    note:(name,data)=>{if(name==='sink')edges.push(data.active)}});
+  assert.deepEqual(sounds,['active','read-while-playing','read-while-playing','read-while-playing']);
+  assert.deepEqual(edges,[true,false]);
+});

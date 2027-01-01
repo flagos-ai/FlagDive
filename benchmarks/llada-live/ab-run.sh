@@ -8,6 +8,7 @@ folder=$root/$AB_DIRECTORY
 case "${1:-}" in
   pilot|pilot2) tasks=(cancel); trials=(b1); prefix=$1 ;;
   turns) tasks=(cancel pause revise); trials=(a1 b1 b2 a2 a3 b3 b4 a4 a5 b5); prefix=test ;;
+  fenced) tasks=(revise); trials=(j1 j2 j3 j4 j5); prefix=test ;;
   inline) tasks=(revise); trials=(i1 i2 i3 i4 i5); prefix=test ;;
   overlap) tasks=(backchannel interrupt); trials=(a1 b1 b2 a2 a3 b3 b4 a4 a5 b5); prefix=test ;;
   *) exit 2 ;;

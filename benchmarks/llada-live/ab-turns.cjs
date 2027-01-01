@@ -8,7 +8,8 @@ const {desktop,loopback}=require('./desk-run.cjs');
 const {editor,tools:edits}=require('./row-device.cjs');
 const {Authority,observe,inlineTools}=require('./ab-state.cjs');
 const {tape}=require('./turn-tape.cjs');
-const declarations=arm=>arm==='I'?inlineTools([...edits,observe]):[...edits,observe];
+const inlineArm=arm=>arm==='I'||arm==='J';
+const declarations=arm=>inlineArm(arm)?inlineTools([...edits,observe]):[...edits,observe];
 
 async function run({arm,source,desk,runtime,note}){
   const task_id=randomUUID(),state=new Authority(),done=Promise.withResolvers();
@@ -17,10 +18,21 @@ async function run({arm,source,desk,runtime,note}){
   let queued=0,playing=false,tail=0,notice;
   const device=editor({desk,runtime,model,emit:note,verified:()=>{}});
   const revision=()=>state.revision;
+  const fence=arm==='J'?new (require('./unit-fence.cjs').UnitFence)(note):null;
+  function settle(decision){
+    if(!decision)return;
+    const {id,name,args}=decision.call;
+    if(decision.ok)call(id,name,args);
+    else{
+      note('refused',{id,name,revision:revision(),reason:'unbound'});
+      answer(id,name,'stale');
+    }
+  }
   const ready=()=>turn>0&&!gate.listening&&!gate.hot&&!stop;
   function cutoff(reason){
     if(stop)return;
     flushNotice();
+    settle(fence?.retire());
     stop=reason;
     controller?.abort(Error(reason));
     rt.inputSeal={retired:new Set()};
@@ -30,6 +42,7 @@ async function run({arm,source,desk,runtime,note}){
     turn++;
     if(turn>1){
       flushNotice();
+      settle(fence?.retire());
       controller.abort(Error('speech'));
       state.onset();
       note('fence',{task_id,reason:'speech',revision:revision()});
@@ -47,7 +60,7 @@ async function run({arm,source,desk,runtime,note}){
   gate.armed=true;
   function answer(id,name,status,posted=false){
     if(stop)return;
-    const ok=rt.respond(id,{action:name,posted,status:state.receipt(arm,status)});
+    const ok=rt.respond(id,{action:name,posted,status:state.receipt(arm==='J'?'I':arm,status)});
     if(!ok)throw Error('Missing result channel');
   }
   // Retain only an ID for the denied action. The original arguments are
@@ -56,16 +69,19 @@ async function run({arm,source,desk,runtime,note}){
     if(!notice)return;
     const {id,name}=notice;
     notice=null;
-    note('release',{id,revision:revision()});
+    note('release',{id,revision:revision(),at:quietAfter});
+    if(ready()&&Number.isFinite(quietAfter))fence?.issued(id,revision(),quietAfter);
     answer(id,name,'stale');
   }
   function call(id,name,args){
     const rev=revision();
     if(stop)return;
     // Never retain a proposal across a speech boundary or queue two edits.
-    const atomic=arm==='I'&&name==='type'&&Object.hasOwn(args,'revise_at');
+    const atomic=inlineArm(arm)&&name==='type'&&Object.hasOwn(args,'revise_at');
     const eligible=atomic?state.inline(rev,args):state.permits(rev,name,args);
-    if(job||!ready()||turn>1&&rt.units*1000<quietAfter||!eligible){
+    if(fence&&atomic&&eligible&&ready()&&!job&&fence.wait({id,name,args},{
+      revision:rev,unit:rt.units,at:quietAfter,now:performance.now()}))return;
+    if(job||fence?.busy||!ready()||turn>1&&rt.units*1000<quietAfter||!eligible){
       const reason=job?'busy':!ready()?'listening':rt.units*1000<quietAfter?'early':'unauthorized';
       note('refused',{id,name,revision:rev,reason});
       if(arm!=='A'&&reason==='listening'&&turn>1&&!notice){
@@ -147,7 +163,11 @@ async function run({arm,source,desk,runtime,note}){
         if(!gate.listening&&!gate.hot&&gate.quiet>=18)gate.armed=true;
         const active=queued>0;
         queued=Math.max(0,queued-480);
-        if(active!==playing){playing=active;note('sink',{active,turn})}
+        if(active!==playing){
+          playing=active;
+          if(active)source.packet(performance.now());
+          note('sink',{active,turn});
+        }
       }
       rt.input(chunk);
       sample++;
@@ -161,6 +181,9 @@ async function run({arm,source,desk,runtime,note}){
     if(['ready','tool_call','tool_result','tool.received','tool.applied','first.audio','failure',
       'drained','tool.retired','session.done','argument.rejected'].includes(kind))
       note(kind,{...event,unit:rt.units,revision:revision()});
+    if(kind==='tool.applied')fence?.applied(event.id,event.unit_id);
+    if(kind==='unit.done'&&fence?.busy)settle(fence.finish(event,{
+      revision:revision(),ready:ready()&&!job,at:quietAfter,now:performance.now()}));
     if(kind==='ready'){
       if(!rt.receipts){rt.close('Missing receipts');return}
       origin=performance.now();
@@ -180,7 +203,7 @@ async function run({arm,source,desk,runtime,note}){
 }
 
 async function main(){
-  const arm=process.argv[2]?.match(/^turn-([ABI])$/)?.[1];
+  const arm=process.argv[2]?.match(/^turn-([ABIJ])$/)?.[1];
   if(!arm||process.env.AB_ISOLATED!=='yes'||process.env.AB_INSTRUCTIONS)throw Error('Private session required');
   const source=tape(process.argv[3]);
   const {createRuntime}=await import('../../FlagDive/pi/runtime.mjs');
