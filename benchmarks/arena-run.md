@@ -85,6 +85,25 @@ with a full ladder. Keep raw events and exports private.
   `events.jsonl`. A failed drain or missing log must be reported even when
   one of them succeeded. An operator cutoff is not model-initiated completion.
 
+## Independent input check
+
+This optional test never loads a benchmark, contacts a model or starts a
+microphone. It sends six mouse holds at random positions and six key holds
+through Pi and the live scheduler. A blank, offline Chromium page changes
+color on press and records actual down/up events. A cleanup release is a
+failed pair. Both plugin revisions receive the same generated controls.
+The reference argument selects trusted local code and can be omitted.
+
+```sh
+ref=$(mktemp -d)
+git archive 1af243d FlagDive/plugins/computer | tar -xf - -C "$ref"
+node tests/browser-lease.cjs experiments/runs/goal1/pw/bin/python "$ref/FlagDive/plugins/computer"
+```
+
+On macOS with Playwright 1.61.0, the archived plugin completed 0/12 pairs
+without cleanup and bdea6f1 completed 12/12. This isolates the scheduler
+and driver using fixed tool proposals. It measures no model or task success.
+
 ## Initial integration diagnostics
 
 [First 14 B1 probes](arena-diagnostics.csv) include startup failures. None of
