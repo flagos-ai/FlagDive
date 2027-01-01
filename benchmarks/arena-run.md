@@ -102,6 +102,60 @@ ties. A later send cannot convert a queued proposal into a fresh call.
   the probability of continuation or success. Keep all assignments in the
   trial ledger, including missing and incomplete reports.
 
+### Did the actor get another decision unit?
+
+The [continuation ledger](arena-continuation.csv) rechecks the same archived
+attempts. No action was dispatched. Export hashes, task IDs, available
+scores and input counts were checked against the original trial tables.
+Keep these cohorts separate. A local call can arrive just after an ACK
+in the same decoder unit. That delay is not a new inference time.
+
+| Revision | Adjacent posts | After ACK without interruption | Same unit | Later unit | Later with new capture |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1af243d | 577 | 336 | 267 | 69 | 69 |
+| 09b24c3 | 1247 | 702 | 649 | 53 | 53 |
+| a115244 | 1269 | 734 | 660 | 74 | 74 |
+| 353354d | 1337 | 850 | 802 | 48 | 48 |
+
+The last column requires a distinct source report and non-held frame
+between acknowledgment and proposal, accepted within the proposal's
+media horizon. A late frame report cannot fill that gap. The later-unit
+P50 and P95 columns are conditional on a later call. The traces cannot
+show whether the model reasoned about the new image or used a result.
+
+Adjacent pairs exclude attempts with no second post. To include those,
+start a second count at the last qualifying positive acknowledgment
+in each decoder unit. Count a positive only after a confirmed input,
+outgoing positive result, receipt and explicit consumption in the same
+generation. For units with only qualifying negative acknowledgments,
+use the last refusal. A mixed unit contributes once to the positive group.
+
+| Revision | Result group | Units | First call in same unit | First call later | No call through three later units | Cut short | Any new call posted |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1af243d | Positive | 407 | 394 | 0 | 0 | 13 | 364 |
+| 1af243d | Refused | 656 | 621 | 0 | 0 | 35 | 144 |
+| 09b24c3 | Positive | 976 | 899 | 0 | 0 | 77 | 831 |
+| 09b24c3 | Refused | 291 | 286 | 0 | 0 | 5 | 123 |
+| a115244 | Positive | 934 | 896 | 1 | 0 | 37 | 847 |
+| a115244 | Refused | 356 | 339 | 0 | 0 | 17 | 188 |
+| 353354d | Positive | 1059 | 1004 | 0 | 2 | 53 | 987 |
+| 353354d | Refused | 238 | 233 | 0 | 0 | 5 | 209 |
+
+Windows cover the remainder of the receiving unit and up to three
+subsequent units. A call here means a parsed proposal, including a
+terminal proposal. A cutoff, cancellation, gap or short trace before
+the observation window closes without a proposal is inconclusive.
+The last column counts windows in which at least one new proposal
+was eventually posted in the same generation. It excludes queued calls
+made before the ACK. Windows can overlap. They are diagnostic counts,
+not independent trials or proof of task success.
+
+These recordings frequently show calls after a refusal. Investigate
+which proposals were admissible and what effect they had before
+attributing stalls to silence. Recompute with `arena_trace.py --run`
+using the private attempt directories and the revisions above. The
+reporter is never imported by the actor.
+
 ## Third uniform cohort
 
 [All 13 attempts at a115244](arena-uniform-03.csv) used one actor
