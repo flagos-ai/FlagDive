@@ -4,13 +4,20 @@ from pathlib import Path
 import re
 import sys
 
+# dbus-run-session merges the two dconf activation notices into stdout.
+# Reject other non-JSON lines. Keep the raw file unchanged.
+notice = re.compile(r"dbus-daemon\[\d+\]: \[session uid=\d+ pid=\d+\] "
+                    r"(?:Activating service name='ca.desrt.dconf' requested by .+"
+                    r"|Successfully activated service 'ca.desrt.dconf')")
+
 for trial in sys.argv[1:]:
     binding = re.fullmatch(r'[a-z0-9-]+-([ab])([1-5])', trial)
     if not binding:
         raise ValueError(trial)
     folder = Path(trial)
-    events = [json.loads(line) for line in (folder/'events.jsonl').read_text().splitlines()]
+    events = [json.loads(line) for line in (folder/'events.jsonl').read_text().splitlines()
+              if not notice.fullmatch(line)]
     print(json.dumps(dict(arm=binding[1].upper(), index=int(binding[2]), events=events,
-                          document=(folder/'Note.txt').read_text() if (folder/'Note.txt').exists() else None,
+                          document=(folder/'Note.txt').read_bytes().decode('utf-8') if (folder/'Note.txt').exists() else None,
                           status=int((folder/'status').read_text()) if (folder/'status').exists() else None),
                      ensure_ascii=False))

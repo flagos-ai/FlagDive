@@ -97,3 +97,119 @@ the local ignored trace directory. Run `node benchmarks/llada-live/desk-score.cj
 standard WAV fixtures. Retain failures and separate retries. A missing log
 or an aborted session is a failed attempt. Do not compare these numbers
 directly to the handoff probes or an official desktop benchmark.
+
+## January 1 paired study
+
+The scored original sessions used actor commit `0298faa` on the pinned
+client. An earlier, unscored A-X pilot with input 1 got the correct bytes
+and timed out without a finish. The preceding device checks included a
+failed one-shot clipboard paste. Keeping the selection owner available
+through paste fixed that prior to any scored attempt. The browser and
+editor ran as container root on a disposable display. No host display
+was mounted. A new home directory on each run introduced a random temporary
+path in each title bar, so the underlying table and PCM match across arms
+but PNG hashes can differ. Inputs 3 and 5 share speech and have different
+tables.
+
+After the initial ten, a separate exploratory block changes only the
+session instruction in both arms. The original instruction explicitly asks
+the agent to wait for the complete utterance. The second allows early
+focus changes when the goal is clear, retains the write gate and explicitly
+requests a finish call on verified completion. To reproduce, stage the newer
+actor and add `-e AB_INSTRUCTIONS=responsive` to the exec options, using
+`prompt-$row` output folders and the same order. Do not pool the two blocks
+for a causal estimate. Prompt order was fixed and the changes to timing
+and finish guidance were delivered together.
+
+The independent collector discards only dconf service activation notices
+mixed into dbus-run-session stdout. All other non-JSON lines fail collection.
+The scoring files order each pair A then B regardless of execution order.
+Each block has ten sessions, not ten independent speech recordings. The
+fixed-time server window was shared with no other trial. No session received
+a retry or the content of any earlier session.
+
+### Original instructions
+
+[Original scores](desk-original.csv). Times are nearest-rank P50 / P95
+in milliseconds after the end of the recording. First audio means the first
+output packet received by the client. It did not reach a physical speaker.
+Only verified correct saves contribute to the save column.
+
+| Arm | First correct write | Exact final file | Strict | First audio | First effect | Correct save |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A-X | 4/5 | 4/5 | 1/5 | 1888 / 1918 | 3909 / 4883 | 6389 / 7229 |
+| B-X | 4/5 | 4/5 | 2/5 | 1857 / 1921 | 3900 / 4884 | 7211 / 18375 |
+
+All ten sessions completed media drain. 2670/2670 frames were accepted
+and the maximum capture age at send was 64 ms. All 24 tool results were
+acknowledged, including a rejection. A1, B1, A3, B3 and A5 had correct
+saves but hit the deadline 9.0–21.1 seconds later. A4 proposed an empty
+argument object for type and Pi denied it. B5 called finish after writing
+a seven-character ID instead of the eight-character source. The same
+incorrect value had already appeared in its note before the switch.
+There were no observed post-cutoff saves. The first calls in all ten trials
+were focus changes, at least 1917 ms after input ended. The experiment did
+not exercise early admission.
+
+Original collected JSONL SHA-256
+`4b26090b8e3412b046e4415fbf31c33f005e0a79af1e7a15bbe036ad94a98561`.
+Raw timing and session identifiers vary across runs. Original logs,
+screenshots and PCM stay in the private lab.
+
+### Responsive instructions
+
+[Responsive scores](desk-responsive.csv). The same timing convention and
+unchanged permissions apply. The two single successful saves have no
+meaningful tail estimate. First effect excludes one untriggered case.
+
+| Arm | First correct write | Exact final file | Strict | First audio | First effect | Correct save |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A-X | 1/5 | 1/5 | 1/5 | 1874 / 1886 | 4017 / 4966 (5) | 12319 (1) |
+| B-X | 1/5 | 1/5 | 1/5 | 1879 / 1910 | 4041 / 4874 (4) | 12323 (1) |
+
+A1 and B1 finished correctly. A2 and B2 recorded the correct source ID
+in the tool note, switched successfully, received acknowledgement and
+never submitted text. A3 switched without a note and stalled. B3 failed
+on an undeclared tool before a valid proposal. A4 and B4 wrote wrong IDs.
+A4 finished and B4 timed out. Both attempts at input 5 transposed the
+same two characters and called finish. Model-requested finishes on
+incorrect files therefore rose from 1/10 to 3/10, despite instructions
+to check the screen. These are structured signals, not a transcript score.
+
+2724/2724 submitted frames were accepted, with maximum age 65 ms at send.
+Only 9/10 sessions completed drain. B3 ended after 124 submitted frames
+and 11 complete units. All 20 valid calls received acknowledgements. No
+post-cutoff save was observed. No call preceded WAV end, including the
+earliest valid proposal at +729 ms. These tasks do not establish an
+interrupt response time or an absence of late writes after user takeover.
+
+Responsive collected JSONL SHA-256
+`4179407a8d736e2d12fcec3083cf8735850cd0cc473b8688e9a0fd5b03a0132a`.
+
+### Decision and limits
+
+Keep the original instruction by default. In this small run, allowing an
+earlier action in the scheduler did not elicit in-speech switching. The
+stronger prompt coincided with weaker copying and did not reliably close
+the task. This cannot distinguish sampling variation, prompt order, model
+behavior or a server-side defect. Acknowledgement delivery alone did not
+ensure continuation. The switch receipt contains action facts but does
+not return the model's note. Next isolate retaining the model's own short
+note across focus changes, with no access to the judge. Test a separate
+bounded re-observation if progress stops. Never promote matching the
+requested bytes alone to semantic success.
+
+Two H100s served one isolated MiniCPM-o endpoint from approximately
+14:49:45 to 15:04:02 CST, including warmup, staging and pilot. That is
+about 0.48 allocated GPU-hours, with snapshots of 70,215 and 10,065 MiB
+in use. The two measured blocks took 291 and 296 wall seconds including
+inter-trial gaps. No tariff or peak memory measurement was available.
+Inference used container loopback with external networking disabled.
+Only the MiniCPM-o client and server ran. There were zero M4, Bison or
+GLiDE requests from this experiment. The separate DSH code and score
+review had no connection to inference or device control. The lab released
+both devices after the runs.
+
+The speech source was synthesized. No microphone or speaker test, Live
+or Realtime-Venus desktop session, second decision agent, GUI-Owl or
+independent official benchmark is included in these results.

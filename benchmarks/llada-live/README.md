@@ -24,6 +24,9 @@ a disposable desktop. Reuse existing images and weights read-only when
 possible. Keep GUI-Owl localization, AX, vision-only and different service
 patches in separate cohorts. Keep M4, Bison and GLiDE off. No cloud fallback.
 
+See [the paired X11 trial](DESKTOP.md) for the first cross-application
+measurements and the separate instruction sensitivity study.
+
 See [Realtime-Venus](REALTIME.md) for the isolated 500 ms path. The
 `ask_backend` request is a planning candidate. FlagDive must independently
 authorize, execute through Pi and verify effects before confirming them.

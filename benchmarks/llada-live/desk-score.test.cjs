@@ -17,7 +17,8 @@ function fixture(){
   action('a',1100,'switch_app',{changed:true,status:'visible'});
   action('b',2200,'type',{changed:false,status:'saved'});
   action('c',3400,'finish',{changed:false,status:'observed'});
-  events.push({event:'cutoff',ms:4500,reason:'finish'},{event:'drained',accepted:50},
+  events.push({event:'cutoff',ms:4500,reason:'finish'},{event:'drained',accepted:50,units:5},
+    {event:'session.done',samples:80000,unapplied:0,unconfirmed:0},
     {event:'done',ms:5100,units:5,frames:50,accepted:50,errors:0});
   return {arm:'A',index:1,events,document:'target',status:0};
 }
@@ -37,6 +38,25 @@ test('desktop judge rejects stale, incomplete or unbound effects',()=>{
     x=>x.events=x.events.filter(e=>e.name!=='finish'),
     x=>x.events=x.events.filter(e=>e.name!=='type'),
     x=>x.events.find(e=>e.event==='device'&&e.name==='finish').hash=sha('wrong')
+  ]){
+    const x=fixture();
+    tweak(x);
+    assert.equal(score(x,'target',pcm).completed,false);
+  }
+});
+
+test('no success without a bound finish, acknowledgement and cutoff',()=>{
+  for(const tweak of [
+    x=>x.events=x.events.filter(e=>e.event!=='cutoff'),
+    x=>x.events.find(e=>e.event==='session.done').unapplied=1,
+    x=>x.events.find(e=>e.event==='session.done').samples=0,
+    x=>x.events.find(e=>e.event==='session.done').unconfirmed=1,
+    x=>x.events.find(e=>e.event==='tool.applied').ms=1,
+    x=>x.events.find(e=>e.event==='cutoff').reason='deadline',
+    x=>x.events.find(e=>e.event==='cutoff').ms=3300,
+    x=>x.events.find(e=>e.event==='device'&&e.name==='finish').ms=2210,
+    ...['tool_call','pi.before','pi.outcome','tool.applied'].flatMap(event=>
+      ['finish','type'].map(name=>x=>x.events=x.events.filter(e=>e.event!==event||e.name!==name)))
   ]){
     const x=fixture();
     tweak(x);

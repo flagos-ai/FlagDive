@@ -1,0 +1,11 @@
+arm,index,stream,calls,applied,first_effect_ms,first_audio_ms,first_call_ms,save_ms,save_to_cutoff_ms,finish_ms,writes,stale,claimed_wrong,exact,first_write_ok,completed,frames,accepted,changed,reused,max_age_ms,stop
+A,1,true,3,3,4017,1886,3879,12319,2057,12956,1,0,false,true,true,true,220,220,19,0,64,finish
+B,1,true,3,3,4041,1910,3908,12323,2053,12950,1,0,false,true,true,true,220,220,19,0,62,finish
+A,2,true,1,1,4877,1874,4743,,,,0,0,false,false,false,false,350,350,19,0,63,deadline
+B,2,true,1,1,4874,1875,4739,,,,0,0,false,false,false,false,350,350,19,0,65,deadline
+A,3,true,1,1,3979,1882,3846,,,,0,0,false,false,false,false,350,350,19,0,63,deadline
+B,3,false,0,0,,1881,,,,,0,0,false,false,false,false,124,124,0,0,61,closed
+A,4,true,3,3,1986,1851,1851,,,25989,1,0,true,false,false,false,350,350,26,0,62,finish
+B,4,true,2,2,864,1808,729,,,,1,0,false,false,false,false,350,350,33,0,63,deadline
+A,5,true,3,3,4966,1868,4832,,,9926,1,0,true,false,false,false,190,190,13,0,61,finish
+B,5,true,3,3,4856,1879,4722,,,12745,1,0,true,false,false,false,220,220,17,0,62,finish
