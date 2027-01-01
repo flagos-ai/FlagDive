@@ -170,7 +170,7 @@ def phase_times(by, result):
     # subtract a timestamp from one machine from a timestamp on the other.
     phases = result.get("operator_ms", {})
     expected = {"setup", "interaction", "cleanup"}
-    if result["status"] == "evaluated":
+    if result["status"] == "evaluated" or "timeout_check" in result:
         expected.update(("settlement", "evaluation"))
     if "operator_ms" in result and (not isinstance(phases, dict) or set(phases) != expected or
                                     any(type(v) is not int or v < 0 for v in phases.values())):

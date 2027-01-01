@@ -147,6 +147,8 @@ def main():
         digest.update((args.upstream / "evaluation_examples" / "examples" / (key+".json")).read_bytes())
     plan = dict(revision=osworld.REV, specs=digest.hexdigest(), full=args.full, order=keys,
                 review=choices, profile=profile())
+    if plan["profile"].get("timeoutAudit") and "run" in choices.values():
+        parser.error("Timeout audit requires isolated guests for every runnable assignment")
 
     def execute(key, folder):
         if profile() != plan["profile"]:

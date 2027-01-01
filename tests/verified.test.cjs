@@ -4,6 +4,43 @@ const {EventEmitter}=require('node:events');
 const {session,command,decide,declarations}=require('../benchmarks/verified.cjs');
 const {model}=require('../FlagDive/solo/realtime.cjs');
 
+test('only isolated audit mode defers the timeout signal until a clean drain',async()=>{
+  const {closeEpisode}=require('../benchmarks/verified.cjs');
+  for(const mode of ['default','evaluated','audit','cancel','drain-error']){
+    const events=[],ctl=new AbortController(),pipe={end:msg=>events.push(msg?JSON.parse(msg):'eof')};
+    const actor={async finish(jpeg){
+      events.push(jpeg);
+      if(mode==='cancel')ctl.abort();
+      return {errors:Number(mode==='drain-error')};
+    }};
+    const closing=closeEpisode(actor,'drain',pipe,ctl.signal,mode!=='evaluated',2,mode!=='default');
+    if(['cancel','drain-error'].includes(mode)){
+      await assert.rejects(closing,/abort|incomplete drain/i);
+      assert.deepEqual(events,['drain']);
+    }else{
+      await closing;
+      const stop={step:2,stop:true};
+      assert.deepEqual(events,mode==='default'?[stop,'drain']:mode==='audit'?['drain',stop]:['eof','drain']);
+    }
+  }
+});
+
+test('timeout diagnostics require a separate explicit profile',()=>{
+  const {profileFor}=require('../benchmarks/verified.cjs');
+  const key='FD_OSWORLD_TIMEOUT_AUDIT',before=process.env[key];
+  try{
+    delete process.env[key];
+    assert.equal(profileFor().timeoutAudit,false);
+    process.env[key]='1';
+    assert.equal(profileFor().timeoutAudit,true);
+    process.env[key]='yes';
+    assert.throws(()=>profileFor(),/Invalid timeout audit/);
+  }finally{
+    if(before===undefined)delete process.env[key];
+    else process.env[key]=before;
+  }
+});
+
 test('diagnostic pointer shapes carry no argument values or executable guesses',()=>{
   const {proposalInfo}=require('../benchmarks/verified.cjs');
   for(const [args,shape] of [
