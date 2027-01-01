@@ -65,6 +65,16 @@ class OverlapActions extends TableActions {
       /切(?:换)?回文本编辑(?:[，。,.]|替换|用|把|将|$)/.test(text);
   }
 
+  unchangedFocus(app,status){
+    this.unchanged(status+':'+app);
+    // A redundant focus is not a correction. Revalidate the outstanding
+    // selector before reporting it again. Never repurpose it as an input.
+    const row=this.conflict;
+    if(row&&this.rowCheck.stable&&row===this.rowCheck.tag&&this.extract(row))
+      return {...refuse('row_conflict'),requested_row:row,app};
+    return {ok:true,status,app,display:this.value};
+  }
+
   get waitForEditorFrame(){return true}
   shown(f){super.shown(f);this.latest=f}
   fresh(){return this.latest&&performance.now()-this.latest.captured<450}
@@ -84,13 +94,11 @@ class OverlapActions extends TableActions {
       if(!this.allowed.includes(app)||(app==='TextEdit'&&(!this.seenSource||
           (this.allowed.includes('Calculator')&&!this.computed))))return refuse('scope');
       if(this.returned&&app!=='TextEdit'&&state.app==='TextEdit'&&(this.value||this.extract(this.rowCheck.tag))){
-        this.unchanged('retained:'+app);
-        return {ok:true,status:'source_retained',app:state.app,display:this.value};
+        return this.unchangedFocus(state.app,'source_retained');
       }
       if(state.app===app){
         if(app!=='TextEdit')this.seenSource=true;
-        this.unchanged('visible:'+app);
-        return {ok:true,status:'already_visible',app,display:this.value};
+        return this.unchangedFocus(app,'already_visible');
       }
       await this.focus(app,true);
       this.idle.length=0;
@@ -100,6 +108,7 @@ class OverlapActions extends TableActions {
     if(name==='save_table'){
       if(!this.table||!this.canWrite())return refuse('listening');
       const selected=this.extract(args.row);
+      this.conflict=null;
       this.note('table_selection',{origin:'tool',model_tag:rowTag(args.row),frames:this.observations.map(x=>x.id)});
       if(!selected){
         // Include only a stable spoken selector which exists in both
@@ -110,8 +119,10 @@ class OverlapActions extends TableActions {
         this.repeats=this.rejected===rejected?this.repeats+1:1;
         this.rejected=rejected;
         if(this.repeats>=3)this.stalled='repeated_selector';
-        if(requested&&this.extract(requested))
+        if(requested&&this.extract(requested)){
+          this.conflict=requested;
           return {...refuse('row_conflict'),requested_row:requested};
+        }
         return refuse('spoken_row_label_required');
       }
       this.note('cells_verified',selected);
@@ -174,10 +185,10 @@ class Continuation {
     if(kind==='response.created')this.speaking=id;
     if(kind==='response.done'&&this.speaking===id)this.speaking=null;
   }
-  result(result,at){
+  result(result,at,unchanged=false){
     this.after=at;
     this.denied=!result.ok;
-    this.noChange=['already_visible','source_retained'].includes(result.status);
+    this.noChange=unchanged||result.status==='source_retained';
   }
   applied(unit){
     // Omni may emit a new FC *after* the receipt in the same decode unit.

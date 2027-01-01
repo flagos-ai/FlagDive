@@ -211,6 +211,7 @@ class Realtime {
  }
  respond(id,result){
    if(this.state!=='ready'||this.calls.get(id)!=='waiting')return false;
+   const unchanged=this.overlap&&result.status==='already_visible';
    if(this.overlap){
      // Keep a verified numeric observation across the window switch.
      // Never forward AX text, table contents, error details or editor data.
@@ -219,14 +220,14 @@ class Realtime {
      const requested_row=result.ok===false&&result.status==='row_conflict'&&
        typeof result.requested_row==='string'&&/^[A-Z][0-9]{1,4}$/.test(result.requested_row)
        ?result.requested_row:undefined;
-     result={ok:result.ok===true,status:result.status??'rejected',app:result.app,display,requested_row};
+     result={ok:result.ok===true,status:unchanged?'visible':result.status??'rejected',app:result.app,display,requested_row};
    }
    else if(this.omni)result=require('./omni.cjs').receipt(result);
    this.post({type:'conversation.item.create',item:{type:'function_call_output',call_id:id,output:JSON.stringify(result)}});
    // Older Omni deployments lack explicit receipts. This records only
    // local submission. Never synthesize tool.applied or release an active call.
    this.calls.set(id,this.omni&&!this.receipts?'unconfirmed':'sent');
-   this.emit('tool_result',{id,result});
+   this.emit('tool_result',{id,result,...(unchanged?{unchanged:true}:{})});
    return true;
  }
  sealFinish(id){

@@ -209,7 +209,7 @@ test('a confirmed redundant focus allows just one fast follow-up even during spe
   const due=(fresh=true)=>c.due(voice,{ended:64000,source:true,fresh});
   assert.equal(due(),'rtc.resume');
   c.response({kind:'response.created',response_id:'speaking'});
-  c.result({ok:true,status:'already_visible'},110);
+  c.result({ok:true,status:'visible'},110,true);
   c.applied('unit_5');
   assert.equal(due(),undefined);
   voice.units++;
@@ -262,4 +262,30 @@ test('verified evidence may release a previously stable return but never a withd
   actions.hypothesis(request,1300);
   actions.tryReturn();
   assert.equal(returns,1);
+});
+
+test('redundant focus cannot erase an unresolved row conflict or reveal a changed selector',async()=>{
+  const {actions,run}=setup();
+  actions.conflict='A7';
+  actions.rowCheck={stable:true,tag:'A7'};
+  actions.extract=()=>({text:'not in the model receipt'});
+  assert.deepEqual(await run('switch_app',{app:'预览'}),
+    {ok:false,status:'row_conflict',requested_row:'A7',app:'Preview'});
+  actions.rowCheck.tag='A8';
+  assert.equal((await run('switch_app',{app:'预览'})).requested_row,undefined);
+  actions.rowCheck.tag='A7';
+  actions.extract=()=>undefined;
+  assert.equal((await run('switch_app',{app:'预览'})).requested_row,undefined);
+});
+
+test('no-op detection is local and keeps a known visible receipt on the wire',()=>{
+  let local,remote;
+  const v=new Realtime({scope:'overlap',hz:10,omni:true,transport:()=>{},tools:overlapTools(),
+    emit:(kind,data)=>{if(kind==='tool_result')local=data}});
+  v.state='ready';
+  v.ws={readyState:1,bufferedAmount:0,send:s=>{remote=JSON.parse(JSON.parse(s).item.output)}};
+  v.calls.set('x','waiting');
+  v.respond('x',{ok:true,status:'already_visible',app:'Calculator'});
+  assert.equal(local.unchanged,true);
+  assert.deepEqual(remote,{ok:true,status:'visible',app:'Calculator'});
 });

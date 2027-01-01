@@ -76,7 +76,7 @@ function note(event,data={}){
  }
  if(overlap&&event==='frame'&&data.app==='Mask')actions.latest=null;
  if(overlap&&event==='wire')continuation.response(data);
- if(overlap&&event==='tool_result')continuation.result(data.result,performance.now());
+ if(overlap&&event==='tool_result')continuation.result(data.result,performance.now(),data.unchanged);
  if(overlap&&event==='tool.applied')continuation.applied(data.unit_id);
  const msg=record(event,data);
  progress?.observe(msg);
@@ -244,7 +244,7 @@ process.once('SIGINT',()=>stop('cancelled'));process.once('SIGTERM',()=>stop('ca
            if(!early)note('voice_fed',{sent_ms:pcm.length/32});
          }
        },
-       terminalPending:()=>overlap&&actions.saved&&voice.receipts,
+       terminalPending:()=>overlap&&voice.receipts&&(actions.saved||actions.stalled||progress.terminal),
        onSilence:overlap?()=>advance():guarded?(buf,elapsed)=>reminder.fill(buf,elapsed,
          early.ended&&actions.seenSource&&!working&&!actions.written&&!actions.saved&&!stopped&&!progress?.terminal):undefined,
        finish:n=>{
@@ -256,7 +256,13 @@ process.once('SIGINT',()=>stop('cancelled'));process.once('SIGTERM',()=>stop('ca
            if(continuation.drained(voice,doneTool&&!working,clock()-lastReply))return true;
            if(progress.phase!=='failed')return false;
          }
-         if(progress?.phase==='failed'&&!working)return true;
+         if(progress?.phase==='failed'&&!working){
+           if(!overlap)return true;
+           // Refuse and acknowledge late requests while the last unit is
+           // still open. A failed attempt can drain, but never become a pass.
+           continuation.failedAt??=clock();
+           return voice.units===n&&continuation.drained(voice,true,clock()-continuation.failedAt);
+         }
          if(n>=90)return true;
          if(working)return false;
          return actions.saved&&doneTool&&clock()-lastReply>=2800;
