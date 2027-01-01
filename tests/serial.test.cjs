@@ -23,6 +23,25 @@ test('The denial loop sees only confirmed negative results in different units',(
   assert.equal(loop.stalled,false);
 });
 
+test('a second matching no-effect refusal can carry feedback only after the first is consumed',()=>{
+  const {DenialLoop}=require('../FlagDive/plugins/computer/serial.cjs');
+  for(const reason of ['repeated_without_change','invalid input','target_changed','scene_changed','nothing_held']){
+    const loop=new DenialLoop();
+    const retry=(id,unit,key='a')=>loop.rejected(id,'key',{key},reason,unit);
+    assert.equal(retry('first',1),false);
+    assert.equal(retry('unsent',1),false);
+    assert.equal(loop.consumed('first',2,'unit_2'),false);
+    assert.equal(loop.atBoundary(2,'unit_2'),false);
+    assert.equal(retry('other',2,'b'),false);
+    assert.equal(retry('old',1),false);
+    assert.equal(retry('expired',7),false);
+    assert.equal(retry('matching',2),reason==='repeated_without_change');
+    assert.equal(loop.stalled,false);
+    loop.reset();
+    assert.equal(retry('retired',3),false);
+  }
+});
+
 test('The Freefall cycle check survives argument order but respects progress and scope',()=>{
   const {DenialLoop}=require('../FlagDive/plugins/computer/serial.cjs');
   for(const mode of ['alternate','progress','cancel','idle','different','unknown','backlog']){
