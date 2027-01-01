@@ -10,9 +10,9 @@ const {fixtures}=require('./fixtures.cjs');
 const {clips}=require('./replay.cjs').audio();
 const dt=(a,b)=>Number.isFinite(a-b)?Math.round(a-b):null;
 function score(row,arm){
-  if(!/^saved-(serial|parallel|lead|late|stop|variant|aside|clarify|speaker)$/.test(arm))throw Error('Bad arm');
+  if(!/^saved-(serial|parallel|lead|late|stop|variant|aside|clarify|guard|speaker)$/.test(arm))throw Error('Bad arm');
   const speaker=arm==='saved-speaker',variant=speaker||arm==='saved-variant';
-  const clarify=arm==='saved-clarify',aside=clarify||arm==='saved-aside';
+  const guard=arm==='saved-guard',clarify=guard||arm==='saved-clarify',aside=clarify||arm==='saved-aside';
   const lastTurn=aside?3:2,idx=lastTurn-1,revision=aside?5:3;
   const cancel=arm==='saved-stop',late=arm==='saved-late',serial=arm==='saved-serial'||variant||aside;
   const prefix=late?3:1;
@@ -26,7 +26,7 @@ function score(row,arm){
   const audio=variant?new Map([...clips,...require('./replay.cjs').audio(speaker?'speaker':true).clips]):clips;
   const base=grade(row,{...f,turns:[f.turns[0],...follow]},audio,'typed');
   const start=one('start'),end=one('cutoff'),done=one('done');
-  if(!start||!!start.clarify!==clarify||clarify&&!start.branch||start.afterSave!==(serial?'serial':arm==='saved-lead'?'lead':'parallel')||start.opening!=='literal'||
+  if(!start||!!start.guard!==guard||!!start.clarify!==clarify||clarify&&!start.branch||start.afterSave!==(serial?'serial':arm==='saved-lead'?'lead':'parallel')||start.opening!=='literal'||
       !['allowResume','repair','amend','serial','checkpoint','initialOnly','parallel','aligned','drain',
         'indexed','positions','recover','feedback','route','browserClock','typed','split'].every(k=>start[k])||
       start.goal_sha!=='dbe436926ba8a50a08a9579abbc98315138c43b2fbf095b6826389845a558a43')
@@ -63,15 +63,17 @@ function score(row,arm){
   const acknowledged=!!(aside&&paused&&waves[2]?.ms>=pauseFence[0].ms+1190&&controls(1,'ack',3,'pause')&&
     pauseFence[1]?.ms>=d[1].ms&&pauseFence[1].revision===4);
   const renewed=clarifications[0],denied=steps[refusal?.seq];
+  const guarded=guard&&refusal?.errors===0&&
+    (refusal.reason==='overlap'||refusal.reason==='expired'&&refusal.seq===q[1]?.seq+2);
   const reasked=!!(clarify&&paused&&question&&refusal&&clarifications.length===1&&
     waves[2]?.ms>=pauseFence[0].ms+1190&&waves[2].ms<=blocks[1]?.ms&&
     blocks[1].ms<=held[1]?.ms&&held[1].ms<=on[2]?.ms&&on[2].ms<=last(2)&&
     alignedEndpoint(held[1],q[1],on[2])&&held[1].turn===3&&on[2].turn===3&&
     [blocks[1],q[1],on[2]].every(e=>e.revision===3)&&q[1].ms>=on[2].ms&&
-    refusal.lane==='control'&&refusal.calls===0&&refusal.errors===1&&
+    refusal.lane==='control'&&refusal.calls===0&&(guarded||refusal.errors===1)&&
     refusal.seq>=q[1].seq&&refusal.ms>=Math.max(last(2),q[1].ms)&&
     denied?.seq===refusal.seq&&denied.closed===0&&denied.ms>=refusal.ms&&
-    (refusal.reason==='tail-limit'?refusal.tail===2&&denied.tail===2:
+    (guarded?refusal.tail===(denied.tail||0):refusal.reason==='tail-limit'?refusal.tail===2&&denied.tail===2:
       refusal.reason==='protocol'&&refusal.tail===0)&&
     d[1]?.intent==='clarify'&&d[1].turn===3&&d[1].ms>=denied.ms&&d[1].epoch>held[1].epoch&&
     renewed.revision===4&&renewed.ms>=d[1].ms&&question.revision===4&&question.turn===3&&
@@ -131,7 +133,7 @@ function score(row,arm){
         (!start.branch||forks.some(f=>f.turn===r.turn&&f.ms<=r.ms&&f.prep_ms+r.elapsed_ms<=step.latency_ms+1))&&
         r.elapsed_ms>0&&r.elapsed_ms<=step.latency_ms+1;
     });
-  const shape=schedule&&(!reasked||refusal.seq!==q[1].seq||repeats.some(x=>x.turn===3))&&
+  const shape=schedule&&(!reasked||guarded||refusal.seq!==q[1].seq||repeats.some(x=>x.turn===3))&&
     [c,routes,begin].every(g=>g.length===routeIndex+1)&&[held,q,d,blocks].every(g=>g.length===lastTurn)&&on.length===lastTurn+1&&
     steps.every((e,i)=>e.seq===i&&(!e.tail||[1,2].includes(e.tail)&&e.tail_ms>0&&
       (e.closed===1||reasked&&e===denied)&&q.some(x=>x.seq===e.seq)));

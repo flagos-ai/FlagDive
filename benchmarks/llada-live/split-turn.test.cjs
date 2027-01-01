@@ -275,3 +275,24 @@ test('even during pause a corrupt or early message cannot request clarification'
     assert(!s.current(initial)&&!s.take(false));
   }
 });
+
+test('only an empty, bound guard veto may preserve a paused task',()=>{
+  for(const [veto,delta,calls,valid] of [
+    ['overlap',0,[],true],['expired',2,[],true],['expired',1,[],false],
+    ['overlap',0,['continue'],false],['unknown',0,[],false]
+  ]){
+    const s=new SplitTurn(()=>{},true,true,false,true,true,true,true,true);
+    s.consume({seq:0,lanes:{goal:lane('original')}});
+    const old=s.take(false);
+    s.boundary(1,0);
+    s.quiet(1,0);
+    s.resolve(s.consume({seq:1,lanes:{control:lane('pause')}}),'pause');
+    s.boundary(2,0);
+    s.quiet(2,0);
+    for(let i=0;i<delta;i++)s.consume({seq:2+i,lanes:{}});
+    const receive=()=>s.consume({seq:2+delta,lanes:{control:{veto,delegations:calls,protocol_errors:[]}}});
+    if(valid)assert.equal(receive(),'clarify');
+    else assert.throws(receive);
+    assert(!s.current(old)&&!s.take(false)&&s.muted);
+  }
+});

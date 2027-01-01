@@ -92,11 +92,15 @@ class SplitTurn {
         event.origin>seq||event.origin<this.#boundary))throw Error('Invalid control origin');
       const errors=event.protocol_errors===undefined?[]:event.protocol_errors;
       const calls=event.delegations;
-      if(!Array.isArray(errors)||errors.length||!Array.isArray(calls)||calls.length>1||
+      const veto=event.veto;
+      if(veto!==undefined||!Array.isArray(errors)||errors.length||!Array.isArray(calls)||calls.length>1||
          calls.some(x=>typeof x!=='string'||!x.trim())){
         // Retire pending permissions even if a host catches the exception.
         this.#permission=null;
-        const reason=Array.isArray(errors)&&errors.length?
+        const local=key==='control'&&Array.isArray(errors)&&!errors.length&&
+          Array.isArray(calls)&&!calls.length&&this.#endpoint!==undefined&&
+          (veto==='overlap'&&seq>=this.#endpoint||veto==='expired'&&seq===this.#endpoint+2);
+        const reason=local?veto:Array.isArray(errors)&&errors.length?
           (errors.length===1&&errors[0]==='Unsettled endpoint'?'tail-limit':'protocol'):'malformed';
         const tail=Number.isInteger(event.tail)&&event.tail>=1&&event.tail<=2?event.tail:0;
         this.emit('lane.rejected',{seq,lane:key,reason,tail,errors:Array.isArray(errors)?errors.length:null,
@@ -105,8 +109,8 @@ class SplitTurn {
         // inside a previously confirmed pause with no outstanding work.
         if(this.#clarify&&this.#paused&&this.#issuedOnce&&!this.#asked&&!this.#pending&&
             !this.#intent&&key==='control'&&seq>=this.#endpoint&&
-            Array.isArray(calls)&&calls.length===0&&Array.isArray(errors)&&errors.length===1&&
-            ['Unsettled endpoint','unclosed_delegation_at_turn_end'].includes(errors[0])){
+            (local||veto===undefined&&Array.isArray(calls)&&calls.length===0&&Array.isArray(errors)&&errors.length===1&&
+            ['Unsettled endpoint','unclosed_delegation_at_turn_end'].includes(errors[0]))){
           this.#asked=true;
           this.#intent='clarify';
           return 'clarify';

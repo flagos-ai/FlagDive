@@ -244,5 +244,30 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(s.boundary, (1, 20))
 
 
+class VetoTest(unittest.TestCase):
+    def test_feedback_overlap_only_after_hint(self):
+        from split_web import guard_control, QUERY
+        cue = QUERY.split('。')[0][-12:]
+        call = dict(state='response',delegations=['请 '+cue+'。'],protocol_errors=[])
+        self.assertIs(guard_control(call,-1,QUERY),call)
+        for age in range(3):
+            e = guard_control(call,age,QUERY)
+            self.assertEqual(e['veto'],'overlap')
+            self.assertEqual(e['delegations'],[])
+        self.assertTrue(call['delegations'])
+        for label in ('好','取消任务','暂停当前任务，等待用户继续'):
+            valid = dict(call,delegations=[label])
+            self.assertIs(guard_control(valid,1,QUERY),valid)
+        for invalid in (dict(call,protocol_errors=['invalid']),dict(call,delegations=['x','y'])):
+            self.assertIs(guard_control(invalid,2,QUERY),invalid)
+
+    def test_no_silent_grant(self):
+        from split_web import guard_control, QUERY
+        event = dict(state='listen',delegations=[],protocol_errors=[])
+        for i in (0,1):
+            self.assertIs(guard_control(event,i,QUERY),event)
+        self.assertEqual(guard_control(event,2,QUERY),dict(event,veto='expired'))
+
+
 if __name__ == '__main__':
     unittest.main()

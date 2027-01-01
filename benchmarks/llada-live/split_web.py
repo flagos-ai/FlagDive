@@ -17,6 +17,7 @@ AMEND = 'flagdive-split/amend'
 DRAIN = AMEND+'/literal/drain'
 REREAD = DRAIN+'/reread'
 BRANCH = REREAD+'/branch'
+GUARD = BRANCH+'/guard'
 OPENINGS = {AMEND+'/'+p: p for p in ('stock', 'literal', 'quote')}
 QUERY = ('桌面状态：用户刚才在任务进行中插话，执行已冻结。请根据本轮语音向后台委派且只委派一个控制词。'
          '仅表示在听或赞同用“附和”，要求停止播报但继续工作用“静音继续”，其余用“暂停”、“取消”、“修改”或“待确认”。'
@@ -35,9 +36,25 @@ def project(event):
                 protocol_errors=event.get('protocol_errors', []))
 
 
+def guard_control(event, delta, hint):
+    # This can only remove a delegation or retire a silent lane. Never
+    # turn absent evidence into a user intent. Ignore the speech channel.
+    if delta < 0 or event['protocol_errors']:
+        return event
+    calls = event['delegations']
+    if not calls and delta >= 2:
+        return dict(event, veto='expired')
+    if len(calls)==1:
+        clean = lambda s: ''.join(c for c in s if c.isalnum())
+        cue, label = clean(hint), clean(calls[0])
+        if any(cue[i:i+10] in label for i in range(len(cue)-9)):
+            return dict(event, delegations=[], veto='overlap')
+    return event
+
+
 class Split(ExitStack):
     """Shared weights, independent ordered KV state, same inference worker."""
-    def __init__(self, model, tokenizer, options, gui, feedback=False, context=False, native=False, aligned=False, amend=False, opening=None, drain=False, reread=False, branch=False):
+    def __init__(self, model, tokenizer, options, gui, feedback=False, context=False, native=False, aligned=False, amend=False, opening=None, drain=False, reread=False, branch=False, guard=False):
         super().__init__()
         self.start = lambda prompt: self.enter_context(model.new_duplex_session(
             tokenizer, system_prompt=prompt, **options))
@@ -51,6 +68,9 @@ class Split(ExitStack):
                     raise ValueError('Branch requires bounded reread')
                 from speech_branch import check_source
                 check_source()
+            if guard and not branch:
+                raise ValueError('Missing guarded branch')
+            self.guard = guard
             self.branch = branch
             self.reread = reread
             self.buffer = None
@@ -163,8 +183,10 @@ class Split(ExitStack):
                 if self.buffer:
                     event = self.buffer.finish(event, self.fresh, project)
                     self.buffer = None
+            if self.guard and name=='control' and self.endpoint is not None:
+                event = guard_control(event,seq-self.endpoint,QUERY)
             parts[name] = event
-            if event['delegations'] or event['protocol_errors']:
+            if event['delegations'] or event['protocol_errors'] or 'veto' in event:
                 if name == 'control':
                     self.buffer = None
                 setattr(self, name, None)
@@ -221,7 +243,8 @@ def install(web, gui):
 
         async def run(self, model, options):
             def create(tokenizer, *, system_prompt, **kwargs):
-                branch = system_prompt == BRANCH
+                guard = system_prompt == GUARD
+                branch = guard or system_prompt == BRANCH
                 reread = branch or system_prompt == REREAD
                 drain = reread or system_prompt == DRAIN
                 opening = 'literal' if drain else OPENINGS.get(system_prompt)
@@ -234,14 +257,14 @@ def install(web, gui):
                 self.split = Split(model, tokenizer, kwargs, gui, system_prompt != PROFILE,
                                    context=system_prompt == CONTEXT, native=system_prompt == NATIVE,
                                    aligned=system_prompt in (ALIGNED, AMEND), amend=system_prompt == AMEND,
-                                   opening=opening, drain=drain, reread=reread, branch=branch)
+                                   opening=opening, drain=drain, reread=reread, branch=branch, guard=guard)
                 return self.split
             await super().run(SimpleNamespace(new_duplex_session=create), options)
 
         async def send(self, kind, **fields):
             if kind == 'ready' and self.split and self.split.opening:
                 fields.update(opening=self.split.opening, goal_sha=self.split.goal_sha, drain=self.split.drain,
-                              reread=self.split.reread, branch=self.split.branch)
+                              reread=self.split.reread, branch=self.split.branch, guard=self.split.guard)
             if kind == 'accepted':
                 self.accepted += 1
             if kind == 'chunk' and self.split:

@@ -18,10 +18,10 @@ for(const arm of process.argv.slice(3)){
     const binding=get('clip').map(e=>e.sha);
     if(arm==='saved-serial')pairs.set(row.index,binding);
     if(['saved-parallel','saved-lead'].includes(arm)&&pairs.has(row.index))assert.deepEqual(binding,pairs.get(row.index));
-    if(arm==='saved-aside'||arm==='saved-clarify'){
-      const {task_id,ms,clarify,...profile}=get('start')[0];
+    if(['saved-aside','saved-clarify','saved-guard'].includes(arm)){
+      const {task_id,ms,clarify,guard,...profile}=get('start')[0];
       const clips=get('clip').map(({sha,samples})=>({sha,samples}));
-      if(arm==='saved-aside')assents.set(row.index,{profile,clips});
+      if(arm==='saved-aside'||arm==='saved-clarify'&&!assents.has(row.index))assents.set(row.index,{profile,clips});
       else if(assents.has(row.index)){
         const prev=assents.get(row.index);
         assert.deepEqual(profile,prev.profile);
@@ -57,7 +57,7 @@ for(const arm of process.argv.slice(3)){
       tamper('wrong branch',e=>e('control.branch').turn++);
       tamper('wrong audio span',e=>e('control.branch').blocks--);
       tamper('old revision',e=>e('control.branch').revision--);
-      tamper('unexpected checkpoint',e=>delete e('start').branch,arm==='saved-clarify');
+      tamper('unexpected checkpoint',e=>delete e('start').branch,['saved-clarify','saved-guard'].includes(arm));
       tamper('invalid checkpoint timing',e=>e('control.branch').prep_ms=-1);
       tamper('late checkpoint',e=>e('control.branch').ms=e('cutoff').ms);
     }
@@ -75,13 +75,14 @@ for(const arm of process.argv.slice(3)){
       assert(!outcome.strict&&!outcome.first&&!outcome.acknowledged&&!outcome.early);
       tamper('wrong clarification turn',e=>e('clarification.requested').turn--);
       tamper('late clarification',e=>e('clarification.requested').ms=e('clip',3).ms);
+      if(arm==='saved-guard')tamper('unattributed refusal',e=>e('lane.rejected').reason='unknown');
       tamper('partial command',e=>e('lane.rejected').calls++);
       tamper('pre-endpoint rejection',e=>e('lane.rejected').seq=e('quiet',1).seq-1);
       tamper('rejected authority',e=>e('discard',1).intent='carry');
       tamper('unexpected route',(e,r)=>r.events.push({...e('route.end')}));
       tamper('wrong fourth clip',e=>e('clip',3).sha='wrong');
       tamper('unauthorized regrant',e=>e('handoff',1).revision--);
-    }else if(arm==='saved-aside'||arm==='saved-clarify'){
+    }else if(['saved-aside','saved-clarify','saved-guard'].includes(arm)){
       tamper('missing assent',e=>e('route.end',1).intent='hold');
       tamper('renewed too soon',e=>e('clip',3).ms=e('discard',1).ms);
       tamper('reused third control',e=>e('route.end',2).id=e('route.end',1).id);
