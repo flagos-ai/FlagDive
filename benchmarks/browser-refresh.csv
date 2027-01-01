@@ -1,0 +1,7 @@
+sample,seed,fixture,posts,hits,changes,stale,reobserved,contexts,applied,proposals,no_candidate,exact,elapsed_ms,initial_sha256,final_selection_sha256
+repeat,001dafded4871363,loading,WAIT SCROLL WAIT,,0,1,1,1,9,9,3,0,6973,413aa42919055e6e13d6de4406a40081c16d5516d4f19134fd9ef8a67e79ac6f,4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945
+new,13af8bc542d062e2,loading,WAIT CLICK CLICK WAIT,requested requested,2,0,0,1,9,9,3,1,6901,413aa42919055e6e13d6de4406a40081c16d5516d4f19134fd9ef8a67e79ac6f,c2dd5d2119c41ba2339f86a8a690abf586844c932b0533908438ec672a0aa4bc
+new,2237a08d3d0890e5,loading,WAIT CLICK CLICK,requested requested,2,0,0,1,7,7,3,1,5309,413aa42919055e6e13d6de4406a40081c16d5516d4f19134fd9ef8a67e79ac6f,8f6c93ba57f5c6d3cbf36415308d57b523f842448d7a31214eaa4acb9581b6e7
+new,1262acbef1996d90,loading,WAIT CLICK CLICK DONE,requested requested,2,0,0,1,4,4,3,1,6179,413aa42919055e6e13d6de4406a40081c16d5516d4f19134fd9ef8a67e79ac6f,5f28c2ac363484b52516d3c38c01a811e958b15a1e0a602cc9a7c234a4efe3c8
+new,f9805e5f346c13b6,loading,WAIT CLICK CLICK WAIT,requested requested,2,0,0,1,9,9,3,1,7200,413aa42919055e6e13d6de4406a40081c16d5516d4f19134fd9ef8a67e79ac6f,efec3c04a7d33718d2192befa84f4b13f29e27503aa8ffe96893755efe1f988d
+new,f2113f2d0ff52b52,loading,WAIT CLICK CLICK WAIT,requested requested,2,0,0,1,9,9,3,1,7033,413aa42919055e6e13d6de4406a40081c16d5516d4f19134fd9ef8a67e79ac6f,dbd17deb3aed06a2a52f6b3236c0674df45b97b7eb863ad9743b88935e7e97b8

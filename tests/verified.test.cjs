@@ -176,6 +176,25 @@ test('delayed option trials conserve actions, receipts and the independently che
   }
 });
 
+test('a fresh observation is not a post or a successful recovery',()=>{
+  const {form}=require('./browser-options.cjs');
+  const prior=browserLedger('loading-owl4b'),rows=browserLedger('refresh');
+  assert.equal(rows.length,6);
+  assert.equal(rows[0].seed,prior[13].seed);
+  assert.equal(new Set(rows.map(r=>r.seed)).size,rows.length);
+  for(const r of rows){
+    assert.equal(r.sample,prior.some(p=>p.seed===r.seed)?'repeat':'new');
+    const targets=form(r.seed,r.fixture).targets.sort();
+    const goal=require('node:crypto').createHash('sha256').update(JSON.stringify(targets)).digest('hex');
+    assert.equal(+r.exact,Number(goal===r.final_selection_sha256));
+    assert.equal(r.initial_sha256,prior[13].initial_sha256);
+    assert.equal(r.contexts,'1');
+    assert.equal(r.applied,r.proposals);
+    assert.ok(+r.reobserved<=1&&+r.reobserved<=+r.stale);
+    assert.ok(r.posts.split(' ').length<=6);
+  }
+});
+
 test('closing diagnostics preserve the independent score across readers and never post a late claim',()=>{
   const {form}=require('./browser-options.cjs');
   const baseline=browserLedger('navigation-contrast').filter(r=>r.mode==='nav');

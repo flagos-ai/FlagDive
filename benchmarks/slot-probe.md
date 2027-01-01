@@ -773,3 +773,19 @@ image check before submission. An unknown input outcome, cancellation,
 an unchanged or unstable image or another stale proposal ends the
 opportunity. A refresh uses the existing unit budget and never adds to
 the six-post allowance. Select `observeWait` to disable recovery.
+
+[Six diagnostic sessions](browser-refresh.csv) used the driver in
+`842104e`, with the working snapshot taken on top of `c1ede17` before
+an unrelated robot change landed upstream. Same Mac and patched service,
+silent units, four slices, Pi and GUI-Owl 4B for coordinates only.
+
+* First, the previously failed zero-based pair 13 was repeated on
+  purpose. The driver refused a stale pointer after scrolling and sent
+  one changed screen in the same session. The model chose wait on that
+  screen and produced no candidate for three units. No click was posted.
+  The original failure stands and the retry also failed. All nine calls
+  had applied receipts.
+* Five new random layouts then yielded five exact final selections,
+  ten hits in ten clicks, one DONE and 38/38 applied receipts. None
+  triggered a stale refusal. These five attempts cannot establish that
+  the refresh improved accuracy. Only the first session exercised it.
