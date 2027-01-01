@@ -401,6 +401,15 @@ change and did not involve model decisions.
   At the limit the control remains unchanged for two posts. The next nine
   repeats are refused, one annotated. A new direction still works. The
   test simulates acknowledgment timing and reads actual browser state.
+  The same offline check interrupts 20 passive observations immediately
+  after issuing a screenshot request on a real Chromium page. On the Mac,
+  all 20 promises rejected before scheduling a second read. The slider
+  value stayed unchanged. [Local timings](browser-wait-abort.csv) from
+  AbortController.abort to rejection had a median of 0.060 ms and a
+  nearest-rank P95 of 0.343 ms. The capture itself can finish later.
+  These are repeated checks on one page, without speech, inference,
+  network transport, playback or an in-flight desktop write. They cannot
+  establish the end-to-end interruption target.
 - The operator watches only for the final log download control. Its appearance
   irrevocably blocks browser inputs. No score or hint is sent to the actor.
   A model finish must stand alone in its native unit, with prior tool results

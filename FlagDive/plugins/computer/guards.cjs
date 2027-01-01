@@ -157,16 +157,26 @@ class OutcomeReview {
 async function observeWait(signal,before,capture){
   if(!before?.stamp||before.epoch==null)throw Error('missing_wait_origin');
   const {observeAfterInput}=require('../../../third_party/desktop-feedback/stream.cjs');
+  signal.throwIfAborted();
+  const active=AbortSignal.any([signal,AbortSignal.timeout(2000)]);
+  const stopped=Promise.withResolvers();
+  const stop=()=>stopped.reject(active.reason);
+  active.addEventListener('abort',stop,{once:true});
   const started=performance.now();
   let last,samples=0,settled=false;
-  await observeAfterInput(signal,capture,frame=>{
+  const observe=observeAfterInput(active,()=>capture(active),frame=>{
     if(!frame?.stamp||frame.epoch!==before.epoch)throw Error('scene_changed');
     samples++;
     settled=frame.stamp!==before.stamp&&last?.stamp===frame.stamp;
     last=frame;
     return settled||performance.now()-started>=1500;
   },Array(15).fill(100));
-  signal.throwIfAborted();
-  return {frame:last,samples,settled};
+  try{
+    // Browser and OS capture calls do not always support cancellation.
+    // Discard late pixels, even if the read completes after ownership changed.
+    await Promise.race([observe,stopped.promise]);
+    active.throwIfAborted();
+    return {frame:last,samples,settled};
+  }finally{active.removeEventListener('abort',stop)}
 }
 module.exports={barriers,DecisionGuard,ScreenReview,OutcomeReview,observeWait};

@@ -4,7 +4,7 @@
 const assert=require('node:assert/strict');
 const {createHash,randomUUID}=require('node:crypto');
 const {resolve}=require('node:path');
-const {barriers,DecisionGuard}=require('../FlagDive/plugins/computer/guards.cjs');
+const {barriers,DecisionGuard,observeWait}=require('../FlagDive/plugins/computer/guards.cjs');
 const {DenialLoop}=require('../FlagDive/plugins/computer/serial.cjs');
 const {receipt}=require('../FlagDive/solo/omni.cjs');
 const {FinishReview}=require('../third_party/desktop-feedback/history.cjs');
@@ -126,6 +126,30 @@ async function run(){
     assert.deepEqual(advisories,[6]);
     assert.equal(loop.stalled,false);
     console.log('9 ineffective repeats refused, one negative review on attempt 6, new direction accepted');
+    // Stop after handing a real screenshot request to Chromium. Measure
+    // guard rejection only. The browser may still finish its passive read.
+    const latencies=[];
+    for(let i=0;i<20;i++){
+      const ctrl=new AbortController(),started=Promise.withResolvers();
+      let calls=0,pending;
+      const wait=observeWait(ctrl.signal,{epoch:page,stamp},async()=>{
+        calls++;
+        pending=page.screenshot({timeout:1800});
+        started.resolve();
+        const pixels=await pending;
+        return {epoch:page,stamp:createHash('sha256').update(pixels).digest('hex')};
+      });
+      await started.promise;
+      const start=performance.now();
+      ctrl.abort();
+      const status=await wait.then(()=>'returned',e=>e.name);
+      latencies.push(performance.now()-start);
+      assert.equal(status,'AbortError');
+      await pending;
+      assert.equal(calls,1);
+      assert.equal(await range.inputValue(),'19');
+    }
+    console.log(JSON.stringify({abort_ms:latencies.map(v=>+v.toFixed(3))}));
   }finally{await browser.close()}
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

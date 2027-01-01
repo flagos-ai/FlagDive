@@ -30,6 +30,24 @@ test('a passive wait cannot outlive its scope, cancellation or polling budget',a
   assert.equal(calls,1);
 });
 
+test('a blocked capture cannot delay revocation or run the next poll',async()=>{
+  const ctrl=new AbortController(),entered=Promise.withResolvers(),blocked=Promise.withResolvers();
+  let calls=0;
+  const next=observeWait(ctrl.signal,{stamp:'initial',epoch:1},signal=>{
+    calls++;
+    entered.resolve(signal);
+    return blocked.promise;
+  });
+  const capture=await entered.promise;
+  ctrl.abort();
+  assert.equal(capture.aborted,true);
+  const state=await Promise.race([next.then(()=>'returned',e=>e.name),
+    new Promise(resolve=>setImmediate(()=>resolve('still waiting')))]);
+  blocked.resolve({stamp:'late',epoch:1});
+  assert.equal(state,'AbortError');
+  assert.equal(calls,1);
+});
+
 test('uncertain and malformed outcome reports stop without granting any input or terminal authority',()=>{
   for(const state of ['uncertain','unavailable','invalid',true,undefined]){
     const review=new OutcomeReview();
