@@ -131,6 +131,35 @@ One input was already posted in a unit with a conflicting finish. Across
 break. In just 74 of the latter pairs the next proposal's view included a
 capture made after that receipt. None of these counts measures task success.
 
+## Fourth uniform cohort
+
+[All 13 attempts at 353354d](arena-uniform-04b.csv) used one configuration
+with the patched MiniCPM-o 5.5 service, Pi, GUI-Owl 4B click localization,
+10 video slots/s and one-second units. These environments had been seen
+before. No alternative decision model ran. The initial staging directory
+was superseded before launch. Only the closed run is counted here.
+
+**No overall or audio-visual score.** Nine exports passed validation, down
+from ten in the previous cohort. The scorer rejected the incomplete set.
+B1, B2 and B3 each scored zero. The other validated reports were A1 (0),
+A2 (108), C1 (163), D1 (0), E1 (29) and E3 (0). For comparison, A1 and
+E3 lost earlier positive scores while A2 and C1 improved. No missing score
+is imputed or carried forward from another run.
+
+| Missing | Observed failure |
+| --- | --- |
+| C2 | The operator's original-page or single-page assertion failed. The host exited at 80 s without a report. |
+| D2 | Input stopped on model finish at 118 s. The media drained. Waiting for settlement ended without a report at 606 s. |
+| E2, E4 | The receiver reported stalled video and the data channel closed. The operator also exhausted the 300 ms screenshot attempt and its remaining 896 ms retry. Logs cannot isolate a renderer, host or network cause. |
+
+Ten streams drained. The service accepted 16,377 of 16,394 submitted slots.
+The receiver marked 2,480 held slots. Of 3,239 tool proposals, 3,230 had
+consumed receipts. Of 1,587 host requests, 1,350 were posted and 237
+withheld. No posts conflicted with a finish, no unconfirmed deliveries
+remained and no requests followed local cutoff. These counters concern
+delivery only. In B1, 119 of 141 posted inputs showed no visible change.
+No task-specific prompting, action policy or recovery rule was applied.
+
 ## Setup
 
 Use an isolated Linux guest with a disposable account named `fdtrial`. The
