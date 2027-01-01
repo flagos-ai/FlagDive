@@ -126,6 +126,21 @@ class Diagnostics(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize(events)
 
+    def test_receipt_order_resets_between_contexts_and_excludes_inspection(self):
+        from benchmarks.verified_stats import summarize
+        batch = [dict(type="tool_call", id="private-first"), dict(type="argument.rejected", id="other")]
+        later = dict(type="tool_result", id="other")
+        first = dict(type="tool_result", id="private-first")
+        unit = dict(type="unit.done")
+        row = summarize([dict(type="boot"), *batch, later, unit, first,
+                         dict(type="tool_call", id="unfinished"), dict(type="closed", output_packets=0),
+                         *batch, unit, first, later, dict(type="inspect.tool_result", id="other"),
+                         dict(type="result", status="timeout", steps=0, ms=200, reward=0,
+                              profile=dict(screenshotPolicy="bound"))])
+        self.assertEqual((row["multi_call_units"], row["results"], row["early_results"],
+                          row["overtaking_results"]), (2, 4, 1, 1))
+        self.assertNotIn("private", str(row))
+
     def test_timeout_diagnostics_do_not_count_a_wait_or_an_unconfirmed_write_as_input(self):
         from benchmarks.verified_stats import summarize
         events = [dict(type="boot"), dict(type="desktop", ms=5), dict(type="no_call", step=0),

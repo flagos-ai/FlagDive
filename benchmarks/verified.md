@@ -346,6 +346,15 @@ Keep the private trial directories outside Git. The CSV records counts and
 timing, omitting raw keys, text, images, file paths and provider IDs.
 A proposal counts even if Pi refuses it. Applied counts include receipts
 for refusals and extra calls. Inspection calls have their own counters.
+The screenshot client follows the [Omni lock-step protocol](https://sgl-project.github.io/sglang-omni/cookbook/minicpm_o_5_5.html).
+It buffers replies until `sglang.unit.done`, then sends each result in
+proposal order. A refusal cannot pass an unresolved action. New screenshots
+and a normal end require all admitted results to have been sent. Cancellation
+closes the connection without inventing an outcome. Live streaming keeps
+its independent timing. For the primary actor, count completed units with
+multiple admitted calls, results before the unit boundary, and results sent
+ahead of an earlier outstanding call. Malformed arguments also need replies.
+These counts can overlap. Call IDs are used only within a connection.
 Retired proposals never reach the dispatcher. Failed comparisons include
 timeouts, even when the model connection closes cleanly.
 

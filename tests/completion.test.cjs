@@ -69,13 +69,23 @@ function session(t,scope='live-input',omni=true){
 for(const scope of ['verified','live-input']){
   test(scope+' holds only finish, rejects a mixed unit and allows a fresh decision',t=>{
     const {voice,call,unit,actions,events,sent,ack}=session(t,scope);
+    const begin=()=>{
+      if(scope==='verified'){
+        voice.maxBytes=524288;
+        voice.screenshot('/9j/AA==');
+      }
+    };
+    const replies=()=>sent.filter(e=>e.item?.type==='function_call_output').map(e=>e.item.call_id);
+    begin();
     call('a','finish');
     call('b','key','{"key":"g"}');
     assert.deepEqual(actions,[]);
+    assert.deepEqual(replies(),scope==='verified'?[]:['b']);
     unit();
     assert.deepEqual(actions,[]);
-    assert.equal(sent.length,2);
+    assert.deepEqual(replies(),scope==='verified'?['a','b']:['b','a']);
     assert.equal(events.filter(e=>e.type==='input.rejected'&&e.reason==='conflicting_actions').length,2);
+    begin();
     for(const id of ['a','b']){ack(id,false);ack(id,true)}
     call('c','key','{"key":"w"}');
     assert.deepEqual(actions,[['c','key']]);
@@ -83,6 +93,7 @@ for(const scope of ['verified','live-input']){
     call('d','finish');
     unit();
     assert.equal(actions.length,1);
+    begin();
     for(const id of ['c','d']){ack(id,false);ack(id,true)}
     call('e','finish');
     assert.equal(actions.length,1);

@@ -12,8 +12,24 @@ import sys
 
 def summarize(events):
     by = defaultdict(list)
+    batch, pending = [], {}
+    early = overtaking = multi = 0
     for event in events:
-        by[event["type"]].append(event)
+        kind, call = event["type"], event.get("id")
+        by[kind].append(event)
+        if kind in {"tool_call", "argument.rejected"} and call:
+            batch.append(call)
+            pending[call] = None
+        elif kind == "unit.done":
+            multi += len(batch) > 1
+            batch.clear()
+        elif kind == "tool_result" and call in pending:
+            early += call in batch
+            overtaking += next(iter(pending)) != call
+            del pending[call]
+        elif kind == "closed":
+            batch.clear()
+            pending.clear()
     if len(by["boot"]) != 1 or len(by["result"]) != 1:
         raise ValueError("Expected a single completed trial")
     result = by["result"][0]
@@ -49,6 +65,7 @@ def summarize(events):
         policy=result["profile"]["screenshotPolicy"], status=result["status"],
         reward=float(result["reward"]), steps=int(result["steps"]),
         proposals=len(by["tool_call"]), applied=len(by["tool.applied"]), retired=len(by["tool.retired"]),
+        multi_call_units=multi, results=len(by["tool_result"]), early_results=early, overtaking_results=overtaking,
         inspections=len(by["focus.read"]), inspection_receipts=len(by["inspect.tool.applied"]),
         refusals=len(by["refused"]), refused_repeats=sum(
             r["status"] == "repeated_without_change" for r in by["refused"]),

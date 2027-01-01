@@ -46,6 +46,9 @@ class Realtime {
        taskPrompt.length>0&&taskPrompt.length<8000,'invalid benchmark session');
      this.taskPrompt=taskPrompt;
      this.verified=verified;
+     // Lock-step screenshot clients admit one unit at a time. Other
+     // transports, including continuous duplex input, stay asynchronous.
+     if(scope==='verified')this.batchReplies=new Map();
      if(tools.some(t=>t.name==='finish')){
        const {FinishReview}=require('../../third_party/desktop-feedback/history.cjs');
        this.finishReview=new FinishReview();
@@ -215,6 +218,7 @@ class Realtime {
        else this.onCall(claim.id,claim.name,claim.args);
      }
      this.emit('unit.done',{unit_id:e.unit_id,index:this.units++,start_ms:m.t_start_ms,images_accepted:this.accepted});
+     this.flushReplies();
      if(this.state!=='closed')this.arm();
    }else if(t==='response.output_audio_transcript.delta'){
      if(this.transcript){
@@ -267,6 +271,11 @@ class Realtime {
      ensure(id&&typeof id==='string'&&id.length<240,'invalid tool call: invalid call id');
      ensure(!this.calls.has(id),'invalid tool call: duplicate call id');
      ensure(this.tools.some(x=>x.name===e.name),'invalid tool call: undeclared tool');
+     if(this.batchReplies){
+       ensure(this.frames===this.units+1,'tool call outside screenshot unit');
+       ensure(this.batchReplies.size<32,'too many calls in screenshot unit');
+       this.batchReplies.set(id,null);
+     }
      this.calls.set(id,'waiting');
      let args;
      try{if(typeof e.arguments==='string'&&e.arguments.length<=this.argumentLimit)args=JSON.parse(e.arguments)}catch{}
@@ -315,6 +324,9 @@ class Realtime {
    this.respond(id,{posted:false,status:reason});
  }
  screenshot(jpeg,pcm){
+   // A synchronous unit.done listener may request the next frame.
+   this.flushReplies();
+   ensure(!this.batchReplies?.size,'pending screenshot result');
    ensure(pcm===undefined||(this.voiceControl&&Buffer.isBuffer(pcm)&&pcm.length===this.unitMs*32),
      'invalid voice media');
    ensure(this.verified&&this.state==='ready'&&this.frames===this.units&&
@@ -368,12 +380,29 @@ class Realtime {
      }
    }
    else if(this.omni)result=require('./omni.cjs').receipt(result);
+   if(this.batchReplies){
+     ensure(this.batchReplies.has(id),'unknown screenshot result');
+     this.batchReplies.set(id,result);
+     this.calls.set(id,'queued');
+     this.flushReplies();
+   }else this.sendReply(id,result,unchanged);
+   return true;
+ }
+ flushReplies(){
+   // Never let an immediate refusal overtake the outcome of a Pi action.
+   if(!this.batchReplies?.size||this.frames!==this.units||this.state!=='ready')return;
+   for(const [id,result] of this.batchReplies){
+     if(result===null)break;
+     this.batchReplies.delete(id);
+     this.sendReply(id,result);
+   }
+ }
+ sendReply(id,result,unchanged){
    this.post({type:'conversation.item.create',item:{type:'function_call_output',call_id:id,output:JSON.stringify(result)}});
    // Older Omni deployments lack explicit receipts. This records only
    // local submission. Never synthesize tool.applied or release an active call.
    this.calls.set(id,this.omni&&!this.receipts?'unconfirmed':'sent');
    this.emit('tool_result',{id,result,...(unchanged?{unchanged:true}:{})});
-   return true;
  }
  sealFinish(id){
    if(this.omni&&this.receipts&&this.state==='ready'&&this.calls.get(id)==='applied')
@@ -393,6 +422,7 @@ class Realtime {
  }
  end(){
    if(this.state!=='ready')return;
+   ensure(!this.batchReplies?.size,'pending screenshot result');
    if(this.taskPrompt)this.sealInputs();
    for(const [id,status] of this.calls)if(status==='waiting')this.respond(id,{ok:false,reason:'time limit'});
    this.state='draining';this.arm();this.post({type:'sglang.input_audio.end'});

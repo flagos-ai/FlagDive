@@ -100,11 +100,17 @@ test('one screenshot gets one candidate, no speech actions, and a sealed receipt
   event('response.output_audio_transcript.delta',{delta:'wait()'});
   call('a');
   call('b');
+  const results=()=>wire.filter(e=>e.item?.type==='function_call_output').map(e=>e.item.call_id);
+  assert.deepEqual(results(),[]);
   frame(0);
   assert.deepEqual(await prediction,{id:'a',name:'wait',args:{}});
-  client.reply('a',{posted:true});
+  assert.deepEqual(results(),[]);
+  assert.equal(client.reply('b',{posted:true}),false);
+  assert.equal(client.reply('a',{posted:true}),true);
+  assert.deepEqual(results(),['a','b']);
+  assert.equal(client.reply('a',{posted:true}),false);
   const finished=client.finish('/9j/AA==');
-  for(const id of ['b','a']){
+  for(const id of ['a','b']){
     const item={type:'function_call_output',call_id:id,status:'completed'};
     event('conversation.item.added',{item});
     event('conversation.item.done',{item,sglang:{unit_id:'unit_1'}});
@@ -120,6 +126,64 @@ test('one screenshot gets one candidate, no speech actions, and a sealed receipt
   assert.equal(wire.filter(e=>e.item?.type==='function_call_output').length,2);
   assert.equal(notes.filter(s=>s==='tool.retired').length,1);
   assert.equal(new Set(wire.map(e=>e.event_id)).size,wire.length);
+});
+
+function lockStep(){
+  const {Realtime}=require('../FlagDive/solo/realtime.cjs');
+  const trace=[],actions=[];
+  const actor=new Realtime({scope:'verified',taskPrompt:'Inspect.',tools:declarations,
+    hz:1,quiet:true,omni:true,transport(){},emit(type){if(type==='unit.done')trace.push(type)},
+    onCall(id){actions.push(id)},onClose(){}});
+  Object.assign(actor,{state:'ready',maxBytes:524288,receipts:true,arm(){},
+    post(e){if(e.item?.call_id)trace.push(e.item.call_id)}});
+  const frame=()=>actor.screenshot('/9j/AA==');
+  const propose=(id,name='wait',args='{}')=>actor.event({
+    type:'response.function_call_arguments.done',call_id:id,name,arguments:args});
+  const done=()=>actor.event({type:'sglang.unit.done',unit_id:'unit_'+actor.units,
+    sglang:{media_time:{t_start_ms:actor.units*1000,duration_ms:1000}}});
+  return {actor,frame,propose,done,trace,actions};
+}
+
+test('a malformed argument and a conflicting finish wait for the unit boundary',()=>{
+  const {actor,frame,propose,done,trace,actions}=lockStep();
+  frame();
+  propose('bad','wait','{');
+  propose('stop','finish');
+  propose('other');
+  assert.deepEqual(trace,[]);
+  assert.throws(()=>actor.event({type:'conversation.item.added',
+    item:{type:'function_call_output',call_id:'bad'}}),/unexpected result/);
+  done();
+  assert.deepEqual(actions,[]);
+  assert.deepEqual(trace,['unit.done','bad','stop','other']);
+  assert.ok([...actor.calls.values()].every(v=>v==='sent'));
+});
+
+test('no speculative receipt, EOS or additional frame for an unknown action outcome',()=>{
+  const {actor,frame,propose,done,trace,actions}=lockStep();
+  assert.throws(()=>propose('early'),/outside screenshot/);
+  frame();
+  propose('first');
+  propose('bad','wait','{');
+  done();
+  assert.throws(()=>propose('late'),/outside screenshot/);
+  assert.throws(frame,/pending screenshot/);
+  assert.throws(()=>actor.end(),/pending screenshot/);
+  actor.close('cancelled');
+  assert.equal(actor.respond('first',{posted:true}),false);
+  assert.deepEqual(actions,['first']);
+  assert.deepEqual(trace,['unit.done']);
+});
+
+test('synchronous refusal with a fresh screenshot still sends outcomes first',()=>{
+  const {actor,frame,propose,done,trace}=lockStep();
+  actor.emit=type=>{if(type==='unit.done'){trace.push(type);frame();trace.push('next')}};
+  frame();
+  propose('dry');
+  assert.ok(actor.respond('dry',{posted:false}));
+  assert.deepEqual(trace,[]);
+  done();
+  assert.deepEqual(trace,['unit.done','dry','next']);
 });
 
 test('Pi does not replay uncertain inputs or send a dummy FAIL when idle',async()=>{
