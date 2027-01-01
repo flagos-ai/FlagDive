@@ -113,7 +113,10 @@ class Operator(unittest.TestCase):
         inputs = io.StringIO("".join(json.dumps(dict(step=i,input={"action":"WAIT"}))+"\n" for i in range(31)))
         outputs = []
         judge = Judge()
-        result = episode(judge, dict(instruction="instruction",evaluator="secret"), outputs.append, inputs)
+        phases = []
+        result = episode(judge, dict(instruction="instruction",evaluator="secret"), outputs.append, inputs,
+                         mark=phases.append)
+        self.assertEqual(phases, ["setup", "interaction", "settlement", "evaluation"])
         self.assertEqual(result,dict(reward=.5,steps=30,status="evaluated"))
         self.assertEqual(judge.actions, [("WAIT",2)]*30)
         self.assertEqual(inspect.call_args_list, [call(b"image")]*30)
@@ -129,8 +132,10 @@ class Operator(unittest.TestCase):
         from unittest.mock import Mock
         judge = Mock()
         judge._get_obs.return_value = dict(screenshot=b"image")
+        phases = []
         result = episode(judge, dict(instruction="instruction"), lambda _: None,
-                         io.StringIO('{"step":0,"stop":true}\n'))
+                         io.StringIO('{"step":0,"stop":true}\n'), mark=phases.append)
+        self.assertEqual(phases, ["setup", "interaction"])
         self.assertEqual(result, dict(reward=0, status="timeout", steps=0))
         judge.step.assert_not_called()
         judge.evaluate.assert_not_called()
@@ -155,6 +160,33 @@ class Operator(unittest.TestCase):
 
 
 class Diagnostics(unittest.TestCase):
+    def test_slow_evaluation_is_separate_from_the_action_clock(self):
+        from benchmarks.verified import OperatorClock
+        from benchmarks.verified_stats import summarize
+        ticks = [10, 110, 430, 20430, 122430, 123430]
+        with patch("benchmarks.verified.time.monotonic_ns", side_effect=[t*1_000_000 for t in ticks]):
+            clock = OperatorClock()
+            for phase in ("setup", "interaction", "settlement", "evaluation", "cleanup"):
+                clock.end(phase)
+        events = [dict(type="boot"), dict(type="desktop", ms=500),
+                  dict(type="closed", ms=890, output_packets=0),
+                  dict(type="result", status="evaluated", steps=0, reward=0, ms=123900,
+                       profile=dict(screenshotPolicy="bound"))]
+        before = summarize(events, flow=True)
+        self.assertIsNone(before["operator_evaluation_ms"])
+        events[-1]["operator_ms"] = clock.ms
+        row = summarize(events, flow=True)
+        self.assertEqual((row["operator_setup_ms"], row["operator_interaction_ms"],
+                          row["operator_settlement_ms"], row["operator_evaluation_ms"],
+                          row["operator_cleanup_ms"]), (100, 320, 20000, 102000, 1000))
+        self.assertEqual((row["desktop_to_closed_ms"], row["closed_to_result_ms"]), (390,123010))
+        clock.ms["cleanup"] = -1
+        with self.assertRaisesRegex(ValueError, "Invalid operator phase"):
+            summarize(events, flow=True)
+        events[-1]["status"] = "timeout"
+        events[-1]["operator_ms"] = dict(setup=1, interaction=1, cleanup=2)
+        self.assertIsNone(summarize(events, flow=True)["operator_settlement_ms"])
+
     def test_candidate_gaps_bind_to_matching_units_only(self):
         from benchmarks.verified_stats import decision_flow
 

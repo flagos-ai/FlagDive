@@ -467,6 +467,27 @@ stream and final drain. The same flag reports view comparisons, mismatches,
 location replies and null points without exporting target descriptions or
 coordinates. Leave the flag off to reproduce the original CSV schema.
 
+The flow report also separates the client interval from the first desktop
+to the last model connection closing, and the tail between that close and
+the final result. The tail may include settlement, evaluator downloads
+and guest shutdown. Older logs cannot separate these phases.
+
+The original pilot had a client desktop-to-close P50 / P95 of
+120,686 / 176,201 ms on its 15 evaluated trials and 8,040 / 72,361 ms on
+the 35 local timeouts. The corresponding close-to-result tails were
+29,218 / 41,237 ms and 3,031 / 3,754 ms. Both intervals include failed
+attempts. A short time to a local timeout is not evidence of better speed.
+
+New operators return five monotonic durations only in the final result.
+Setup starts before guest creation and includes reset and the first
+screenshot. Interaction includes connection, proposal, tool and step
+latency through the terminal message. Settlement is the upstream 20-second
+wait. Evaluation covers the unmodified scorer, including any reference
+downloads. Cleanup covers leaving the guest context. An unevaluated local
+timeout has no settlement or evaluation duration. Do not add the client
+intervals to the operator durations. They overlap, and their clocks are
+independent. Missing samples stay blank.
+
 The optional [screen review experiment](slot-probe.md#pointer-hit-audit)
 is disabled for the standard operator. A second
 consecutive wait on identical pixels can attach a single `check_goal` hint

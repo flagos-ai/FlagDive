@@ -61,6 +61,27 @@ def decision_flow(events):
             "locator_replies": totals["located"], "locator_no_point": totals["missing"]}
 
 
+def phase_times(by, result):
+    # The client and operator have independent monotonic clocks. Never
+    # subtract a timestamp from one machine from a timestamp on the other.
+    phases = result.get("operator_ms", {})
+    expected = {"setup", "interaction", "cleanup"}
+    if result["status"] == "evaluated":
+        expected.update(("settlement", "evaluation"))
+    if "operator_ms" in result and (not isinstance(phases, dict) or set(phases) != expected or
+                                    any(type(v) is not int or v < 0 for v in phases.values())):
+        raise ValueError("Invalid operator phase measurements")
+    times = {"operator_" + key + "_ms": phases.get(key) for key in
+             ("setup", "interaction", "settlement", "evaluation", "cleanup")}
+    desktop = by["desktop"][0].get("ms") if by["desktop"] else None
+    closed = by["closed"][-1].get("ms") if by["closed"] else None
+    if closed is not None and desktop is not None and not desktop <= closed <= result["ms"]:
+        raise ValueError("Out of order actor clock")
+    times["desktop_to_closed_ms"] = closed - desktop if closed is not None and desktop is not None else None
+    times["closed_to_result_ms"] = result["ms"] - closed if closed is not None else None
+    return times
+
+
 def summarize(events, flow=False):
     if flow:
         events = list(events)
@@ -139,7 +160,8 @@ def summarize(events, flow=False):
         next_post_p95_ms=sorted(gaps)[math.ceil(.95 * len(gaps))-1] if gaps else None,
         elapsed_ms=int(result["ms"]), output_packets=sum(c["output_packets"] for c in closed) if closed else None,
         actor_contexts=len(by["closed"]), read_contexts=len(by["inspect.closed"]),
-        **(decision_flow(events) if flow else {}))
+        **(decision_flow(events) if flow else {}),
+        **(phase_times(by, result) if flow else {}))
 
 
 def main():

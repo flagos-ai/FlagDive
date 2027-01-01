@@ -206,7 +206,19 @@ def receive_step(env, message, send, incoming, check_pointer, locator):
     raise ValueError("View budget exhausted")
 
 
-def episode(env, spec, send, incoming, check_pointer=False, locator=False):
+class OperatorClock:
+    """Elapsed phases on the guest clock. Never sent in an observation."""
+    def __init__(self):
+        self.previous = time.monotonic_ns()
+        self.ms = {}
+
+    def end(self, phase):
+        now = time.monotonic_ns()
+        self.ms[phase] = (now - self.previous) // 1_000_000
+        self.previous = now
+
+
+def episode(env, spec, send, incoming, check_pointer=False, locator=False, mark=lambda _: None):
     # Match lib_run_single.run_single_example at the pinned OSWorld revision.
     # The observation returned by reset may predate the first application paint.
     env.reset(task_config=spec)
@@ -218,18 +230,24 @@ def episode(env, spec, send, incoming, check_pointer=False, locator=False):
         message = dict(type="observation", step=steps, jpeg=screenshot(image))
         if not steps:
             message["instruction"] = spec["instruction"]
+            mark("setup")
         send(message)
         proposal = receive_step(env, message, send, incoming, check_pointer, locator)
         if proposal.get("stop") is True:
+            mark("interaction")
             return dict(reward=0, steps=steps, status="timeout")
         observation, _, done, _ = env.step(command(proposal["input"]), 2)
         steps += 1
         if done:
             break
     send(dict(type="ended", step=steps))
+    mark("interaction")
     # No actor round-trip after evaluation. Never synthesize FAIL on exhaustion.
     time.sleep(20)
-    return dict(reward=float(env.evaluate()), steps=steps, status="evaluated")
+    mark("settlement")
+    reward = float(env.evaluate())
+    mark("evaluation")
+    return dict(reward=reward, steps=steps, status="evaluated")
 
 
 def main():
@@ -265,10 +283,11 @@ def main():
         if uid not in cases[domain]:
             raise ValueError("Unassigned case")
         spec = json.loads((root/"evaluation_examples"/"examples"/domain/(uid+".json")).read_bytes())
+    clock = OperatorClock()
     with contextlib.redirect_stdout(sys.stderr), desktop(args.disk, args.ram, args.isolated) as session:
         image = ready_screen(session.controller)
         if spec:
-            result = episode(session, spec, send, sys.stdin, args.check_pointer, args.locator)
+            result = episode(session, spec, send, sys.stdin, args.check_pointer, args.locator, clock.end)
             result.update(domain=domain, id=uid)
         else:
             if args.probe_output:
@@ -276,6 +295,9 @@ def main():
                 with os.fdopen(fd, "wb") as capture:
                     capture.write(image)
             result = dict(probe=True, screen=[1920,1080], image_bytes=len(image))
+    if spec:
+        clock.end("cleanup")
+        result["operator_ms"] = clock.ms
     result["ram"] = args.ram
     result["guest_network"] = "internal" if args.isolated else "user"
     send(result)
