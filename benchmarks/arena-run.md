@@ -270,10 +270,22 @@ separate measurement.
   must have a newer accepted image in its own media horizon. A late proposal
   cannot borrow a frame sampled for a future unit. The same check applies
   to reminders. An owned release remains possible after transport recovery.
+  A repeated confirmed action can also deserve a review when unrelated
+  screen content keeps changing. After the same physical input has had
+  four changed-screen receipts consumed in distinct units, the next
+  identical changed-screen result may carry `review: "check_goal"`.
+  This uses the existing idle reminder allowance. It adds no action,
+  rejection, extra message or model call. It requires the negotiated
+  feedback channel. A different posted input, a media interruption,
+  an inconclusive or unchanged review, or over four units of inactivity
+  clears the evidence. Only a command digest and at most four pending
+  IDs are retained for this comparison.
   To exercise the same Pi gate offline, run
   `node tests/guard-navigation.cjs /absolute/path/to/playwright` with the
   Playwright JS module directory. This checks a two-tab switch and return
-  with identical final pixels, without running a decision model.
+  with identical final pixels, without running a decision model. An
+  independent range control also verifies that twelve intentional identical
+  key presses all advance the slider with one advisory on the fifth post.
 - The operator watches only for the final log download control. Its appearance
   irrevocably blocks browser inputs. No score or hint is sent to the actor.
   A model finish must stand alone in its native unit, with prior tool results

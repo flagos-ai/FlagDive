@@ -23,7 +23,7 @@ function configureOmni(session,overlap=false){
 }
 // The duplex decoder may echo prose in function_call_output verbatim.
 // Forward only internal action facts. A posted key is not proof of a save.
-function receipt({action,posted,window_changed,point,local_change,status,verification}){
+function receipt({action,posted,window_changed,point,local_change,status,verification,review}){
   if(verification==='pending')return {verification};
   if(status==='posting_unknown')return {status};
   if(posted===false){
@@ -33,6 +33,7 @@ function receipt({action,posted,window_changed,point,local_change,status,verific
   }
   if(posted!==true)return {posted:false,status:status||'rejected'};
   const facts={action,posted,window_changed,point,local_change,status};
+  if(review==='check_goal'&&status==='screen_changed')facts.review=review;
   if(local_change===true||status==='save_sent')facts.next='finish_if_complete';
   return facts;
 }

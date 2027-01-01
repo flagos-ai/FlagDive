@@ -4,9 +4,9 @@
 const assert=require('node:assert/strict');
 const {createHash,randomUUID}=require('node:crypto');
 const {resolve}=require('node:path');
-const {barriers}=require('../FlagDive/plugins/computer/guards.cjs');
+const {barriers,DecisionGuard}=require('../FlagDive/plugins/computer/guards.cjs');
 const {FinishReview}=require('../third_party/desktop-feedback/history.cjs');
-const {tools,action}=require('../FlagDive/plugins/computer/live-input.cjs');
+const {tools,action,InputGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
 
 async function run(){
   const {chromium}=require(resolve(process.argv[2]));
@@ -63,6 +63,32 @@ async function run(){
       assert.deepEqual(await read(),[i+1,0]);
     }
     console.log('12 stale and 12 conflicting clicks withheld, 12 fresh clicks posted, 0 unintended clicks');
+    // Legitimate repeated inputs should continue even after the review hint.
+    const page=tabs[0],input=new InputGuard(),decisions=new DecisionGuard(),checks=[];
+    await page.setContent('<input type="range" min="0" max="20" value="0" style="width:80vw">');
+    const range=page.locator('input');
+    await range.focus();
+    await sample(page);
+    for(let i=0;i<12;i++){
+      const id=randomUUID();
+      await pi.dispatch({id,name:'key',args:{key:'ArrowRight'},model:'test-driver',
+        signal:new AbortController().signal,preflight:()=>barriers({fresh:tab===page}),
+        execute:async args=>{
+          const command=action('key',args),before={stamp,epoch:1};
+          input.check(command,before);
+          await page.keyboard.press(command.key);
+          input.posted(command);
+          await sample(page);
+          assert.notEqual(stamp,before.stamp);
+          input.record(command,before,{stamp,epoch:1});
+          if(decisions.changed(id,command,i))checks.push(i+1);
+          return {posted:true};
+        }});
+      decisions.consumed(id,i);
+      assert.equal(await range.inputValue(),String(i+1));
+    }
+    assert.deepEqual(checks,[5]);
+    console.log('12/12 intentional slider advances confirmed, one advisory on post 5');
   }finally{await browser.close()}
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

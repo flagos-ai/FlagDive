@@ -6,6 +6,47 @@ const {barriers,DecisionGuard}=require('../FlagDive/plugins/computer/guards.cjs'
 const {EffectReview}=require('../FlagDive/plugins/computer/live-input.cjs');
 const {DenialLoop}=require('../FlagDive/plugins/computer/serial.cjs');
 
+test('changing pixels warrant one goal review only after distinct consumed results',()=>{
+  const g=new DecisionGuard(),cmd={action:'key',key:'ArrowRight'};
+  for(let n=0;n<8;n++){
+    assert.equal(g.changed('a'+n,cmd,2),false);
+    g.consumed('a'+n,2);
+  }
+  for(let n=3;n<=5;n++){
+    assert.equal(g.changed('b'+n,cmd,n),false);
+    g.consumed('b'+n,n);
+    g.consumed('b'+n,n+1);
+  }
+  assert.equal(g.changed('next',cmd,5),true);
+  assert.equal(g.changed('later',cmd,6),false);
+  assert.equal(g.request(1,{idle:true},()=>({fresh:true})),undefined);
+  assert.equal(g.canRetry,true);
+  assert.equal(JSON.stringify(g),'{}');
+});
+
+test('a different input, stale receipt, long silence, or lost frame cancels repeat evidence',()=>{
+  for(const reason of ['different','stale','gap','long','reminded']){
+    const g=new DecisionGuard(),cmd={action:'click',at:[25,31]};
+    for(let i=0;i<4;i++){
+      assert.equal(g.changed(i,cmd,i),false);
+      if(reason!=='stale')g.consumed(i,i);
+    }
+    if(reason==='different')g.changed('other',{action:'click',at:[25,30]},4);
+    if(reason==='gap')g.resetSeries();
+    if(reason==='reminded')assert.equal(g.request(1,{idle:true},()=>({fresh:true})).type,'rtc.remind');
+    for(let n=0;n<4;n++)g.consumed(n,n);
+    assert.equal(g.changed('next',cmd,reason==='long'?20:4),false,reason);
+  }
+});
+
+test('a review can only annotate a confirmed changed receipt with a constant value',()=>{
+  const {receipt}=require('../FlagDive/solo/omni.cjs');
+  const r={posted:true,status:'screen_changed',review:'check_goal',action:'key'};
+  assert.equal(receipt(r).review,'check_goal');
+  for(const override of [{posted:false},{review:'invented'},{status:'effect_unknown'}])
+    assert.equal(receipt({...r,...override}).review,undefined);
+});
+
 test('the last receipt in a busy batch can surface a withheld hint exactly once',()=>{
   const loop=new DenialLoop(),guard=new DecisionGuard();
   const receive=(id,pending)=>guard.request(1,{cycle:loop.consumed(id,5,'batch-5')},

@@ -136,6 +136,7 @@ async function run(){
     // Transport catch-up can precede the model's first post-gap image.
     recovery=new FrameBoundary(captureSerial);
     denials.reset();
+    decisions.resetSeries();
     serial.invalidate();
     release();
   }
@@ -195,8 +196,10 @@ async function run(){
         const changed=fresh()&&generation===serial.generation?review.changed:undefined;
         inputGuard.record(cmd,before,changed===undefined?null:shown);
         note('input.review',{id,from:before.id,to:shown.id,changed,first_slot:review.first});
+        const check=voice.canRemind&&changed&&decisions.changed(id,cmd,voice.units);
+        if(!changed)decisions.resetSeries();
         return {posted:true,action:name,point:name==='click'?proposed.point:undefined,status:changed===false?'screen_unchanged':
-          changed?'screen_changed':'effect_unknown'};
+          changed?'screen_changed':'effect_unknown',...(check?{review:'check_goal'}:{})};
       }});
       if(!ended&&!terminal){
         if(generation===serial.generation)decisions.posted();
@@ -243,6 +246,7 @@ async function run(){
         let cycle=false;
         if(type==='tool.applied'){
           lastAck=voice.units;
+          decisions.consumed(data.id,voice.units);
           cycle=denials.consumed(data.id,voice.units,data.unit_id)===true;
         }
         const idle=type==='unit.done'&&voice.units-Math.max(lastCall,lastAck)>=4;

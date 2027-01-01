@@ -18,11 +18,37 @@ class DecisionGuard {
   #reminded=false;
   #retried=false;
   #refusal;
+  #series;
   get canRetry(){return !this.#retried}
   rejected(generation){this.#refusal=generation}
   posted(){this.#refusal=undefined}
-  // No action payload or call ID is retained. A blocked hint spends
-  // neither budget. Changing generation invalidates the refusal only.
+  resetSeries(){this.#series=undefined}
+  // A changing screen may be animated. Repeated, confirmed inputs warrant
+  // at most one advisory in a real result, never a synthetic action or denial.
+  changed(id,input,unit){
+    if(this.#reminded)return false;
+    const key=require('node:crypto').createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    if(this.#series?.key!==key||unit-this.#series.unit>4)
+      this.#series={key,pending:new Set(),count:0,unit};
+    const s=this.#series;
+    s.latest=unit;
+    if(s.count>=4){
+      this.#reminded=true;
+      this.resetSeries();
+      return true;
+    }
+    s.pending.add(id);
+    if(s.pending.size>4)s.pending.delete(s.pending.values().next().value);
+    return false;
+  }
+  consumed(id,unit){
+    const s=this.#series;
+    if(!s?.pending.delete(id)||!Number.isSafeInteger(unit)||unit<s.latest||unit<s.unit)return;
+    if(s.count&&unit===s.unit)return;
+    s.count=unit-s.unit>4?1:s.count+1;
+    s.unit=unit;
+  }
+  // A blocked hint spends neither budget.
   request(generation,{idle,cycle},snapshot){
     const retry=this.canRetry&&this.#refusal===generation;
     const remind=idle&&!this.#reminded;
@@ -35,7 +61,7 @@ class DecisionGuard {
     if(result.action!=='inject')return;
     const {reason,owner}=result.hints[0];
     if(reason==='retry')this.#retried=true;
-    else this.#reminded=true;
+    else {this.#reminded=true;this.resetSeries()}
     return {type:'rtc.'+reason,owner,retry:reason==='retry'};
   }
 }
