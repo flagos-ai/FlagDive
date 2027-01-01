@@ -33,7 +33,14 @@ async function host(folder){
     const page=await browser.newPage({viewport:{width:1920,height:1080},offline:true,permissions:[],
       serviceWorkers:'block',acceptDownloads:false});
     page.setDefaultTimeout(2200);
-    let field,goal,count=0;
+    let field,goal,count=0,lease;
+    const selection=()=>field.evaluate(f=>f===document.activeElement&&f.isConnected&&!f.readOnly&&!f.disabled?
+      [window.editVersion,f.selectionStart,f.selectionEnd,f.selectionDirection]:null);
+    async function current(){
+      if(!lease||performance.now()>=lease.until)return false;
+      const now=await selection();
+      return now!==null&&JSON.stringify(now)===lease.stamp&&performance.now()<lease.until;
+    }
     for await(const line of lines){
       const cmd=JSON.parse(line);
       if(!field){
@@ -50,6 +57,9 @@ async function host(folder){
         assert.equal(await field.inputValue(),initial);
         await page.evaluate(()=>{
           const f=document.querySelector('textarea');
+          window.editVersion=0;
+          for(const name of ['blur','input','compositionstart','pointerdown'])
+            document.addEventListener(name,()=>window.editVersion++,true);
           window.historyStates=[];
           for(const name of ['input','selectionchange'])document.addEventListener(name,()=>{
             historyStates.push([f.value,f.selectionStart,f.selectionEnd]);
@@ -63,7 +73,7 @@ async function host(folder){
       assert.equal(page.context().pages().length,1);
       if(cmd.read){
         const jpeg=await page.screenshot({type:'jpeg',quality:92,caret:'initial'});
-        send({jpeg:jpeg.toString('base64')});
+        send(cmd.check&&!await current()?{revoked:true}:{jpeg:jpeg.toString('base64')});
       }else if(cmd.judge){
         const states=await field.evaluate(f=>[...historyStates,[f.value,f.selectionStart,f.selectionEnd]]);
         const ok=([value,a,b])=>value===goal.expected&&(!goal.select||a===0&&b===value.length);
@@ -72,7 +82,16 @@ async function host(folder){
         return;
       }else{
         assert.ok(++count<=6);
+        if(cmd.tail)assert.ok(await current());
+        lease=undefined;
+        const before=cmd.guard?await selection():null;
+        const start=performance.now();
         await post(page,cmd.input);
+        if(before&&!cmd.tail){
+          const after=await selection();
+          if(after&&before[0]===after[0]&&JSON.stringify(before)!==JSON.stringify(after))
+            lease={stamp:JSON.stringify(after),until:start+500};
+        }
         send({posted:true});
       }
     }
@@ -85,7 +104,8 @@ async function run(seed,task,mode){
   const {trial}=require('./browser-options.cjs');
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   material(seed,task);
-  assert.ok(['base','keys'].includes(mode));
+  assert.ok(['base','keys','burst'].includes(mode));
+  const navigation=mode==='burst'?new (require('./edit-batch.cjs').EditBatch)():undefined;
   const binary=process.env.FD_EDIT_HOST;
   assert.ok(binary&&binary===resolve(binary));
   const child=spawn(binary,[],{stdio:['pipe','pipe','inherit']});
@@ -100,13 +120,19 @@ async function run(seed,task,mode){
   }
   try{
     assert.equal((await exchange({seed,task})).ready,true);
-    await trial(null,requests[task],{describeKeys:mode==='keys'},createRuntime,row,{
+    await trial(null,requests[task],{describeKeys:mode==='keys',navigation},createRuntime,row,{
       async image(_,step){
         const {jpeg}=await exchange({read:true});
         assert.equal(typeof jpeg,'string');
         return {type:'observation',step,jpeg};
       },
-      async post(_,action){assert.equal((await exchange({input:action})).posted,true)}
+      async matchView(jpeg){
+        return navigation?.held===true&&(await exchange({read:true,check:true})).jpeg===jpeg;
+      },
+      async post(_,action){
+        const tail=navigation?.held===true;
+        assert.equal((await exchange({input:action,guard:!!navigation?.tail.length,tail})).posted,true);
+      }
     });
     const result=await exchange({judge:true});
     assert.equal(result.count,row.posts.filter(v=>!['DONE','FAIL'].includes(v)).length);

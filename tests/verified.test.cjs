@@ -328,6 +328,25 @@ test('Screenshot inputs use native display extents and the restricted keyboard',
     assert.throws(()=>command(name,args));
 });
 
+test('key diagnostics distinguish parsed names from allowed operations without disclosing operands',()=>{
+  const {proposalInfo,toolsFor}=require('../benchmarks/verified.cjs');
+  for(const [key,shape] of [
+    ['ctrl+shift+z','standard_name'],['Control+Return','normalized_name'],
+    ['control+shift','modifier_only'],['meta+z','invalid_modifier'],['a+b','invalid_modifier'],
+    ['private','unsupported_name'],['Ctrl+Alt+T','restricted_chord'],['alt+F2','restricted_chord'],
+    ['Alt+Ctrl+Del','restricted_chord'],['ctrl++a','invalid_syntax'],[null,'invalid_syntax']
+  ]){
+    assert.deepEqual(proposalInfo({id:'k',name:'key',args:{key}}),{id:'k',name:'key',shape});
+    if(shape==='standard_name'||shape==='normalized_name')assert.equal(command('key',{key}).action,'HOTKEY');
+    else assert.throws(()=>command('key',{key}));
+  }
+  const plain=toolsFor('bound'),described=toolsFor('bound',{describeKeys:true});
+  assert.notDeepEqual(plain,described);
+  const argument=list=>list.find(t=>t.name==='key').parameters.properties.key;
+  argument(described).description=argument(plain).description;
+  assert.deepEqual(plain,described);
+});
+
 test('Linux key aliases preserve physical chords, permission checks and private diagnostics',()=>{
   const {proposalInfo}=require('../benchmarks/verified.cjs');
   for(const [alias,canonical] of [['Control+S','ctrl+s'],['Shift+ArrowRight','shift+right'],

@@ -142,7 +142,7 @@ async function trial(page,instruction,options,createRuntime,row,io){
     });
   }
   if(options.reviewOutcome||options.followup||options.navigation||row.audit==='boundary')
-    options.matchView=async jpeg=>jpeg===(await image(page,0)).jpeg;
+    options.matchView=io?.matchView??(async jpeg=>jpeg===(await image(page,0)).jpeg);
   const actor=reviewedSession(instruction,note,cancel,transport,row.slices,options);
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
   const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
