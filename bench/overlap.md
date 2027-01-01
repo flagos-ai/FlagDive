@@ -2,6 +2,66 @@
 
 [Per-trial timing and outcomes](overlap-trials.csv) · [Scoring](score_rtc.py) · [Voice fixtures](fixtures/spoken.json)
 
+## Incremental action follow-up
+
+Same Mac mini, native apps, fixed recordings, assisted profile, Pi runtime, 1000 ms units and 10 FPS. Skydive is the **historical** reference below. Each new row set uses the same three fresh documents in A2, B2, C3 order with no audio replay. No raw transcript, expected result or prior call is supplied to MiniCPM-o. M4 is off, and there is no separate decision model. The original Mac recognizer and two local Vision reads are still enabled. The table tool takes a row selected by the model and resolves the requested fields locally. Speech and file accuracy can disagree.
+
+### Source review and changes
+
+- [Valen stream](https://github.com/Valen-Team/Valen-Skydive/blob/8a688622415578dbceab9693b37a0c119ae222e1/src/planning-turn.mjs#L97-L150) checks candidates as they arrive and binds a stream to its owner. Here a complete native function call is the smallest executable unit. No partial JSON, text response or speech transcript is ever interpreted as an action. The [post-input observation loop](https://github.com/Valen-Team/Valen-Skydive/blob/8a688622415578dbceab9693b37a0c119ae222e1/src/session.mjs#L642-L689) is adapted for slow native calculator readback.
+- [Freefall Live](https://github.com/walidboulanouar/freefall/blob/fa158a33c32015ba89e0bc81e23e38678ca09824/src/freefall/live/agent.py#L1349-L1407) preserves executed work and gates the remaining actions. [Its provider](https://github.com/walidboulanouar/freefall/blob/fa158a33c32015ba89e0bc81e23e38678ca09824/src/freefall/live/openai.py#L228-L237) requests another response after a tool result. Omni instead consumes receipts inside continuous media units. We wait for the consuming unit to close, with a post-result frame and no outstanding call, before nudging. Repeated foreground requests can trigger a single earlier reminder. The [Freefall repetition check](https://github.com/walidboulanouar/freefall/blob/fa158a33c32015ba89e0bc81e23e38678ca09824/src/freefall/brain/recover.py#L184-L188) is ported to bounded action keys.
+- [Two small ports and licenses](../third_party/desktop-feedback/README.md) require no new package, model or service. One dependent call may wait at most 1.5 s. The executor verifies a fresh view and the previous effect before dispatch. A new response, a cancelled pending proposal or a different capture generation invalidates the dependency. Pre-end saves cannot queue. Transient failures and expired actions never authorize a local substitute write.
+- The independent scorer now checks marker order using both application receipts and actual unit boundaries. It reports time from the last consumed receipt in a burst to the next model proposal, excluding post-save and terminal traffic. Same-unit gaps can be tiny. They do not establish how much inference took place after the receipt.
+
+### Results in chronological order
+
+Seconds from audio onset to source focus and from speech end to independently observed correct bytes. No write or a wrong value is a miss. No three-task mean for incomplete sets. A clean session requires a full drain and video within the age limits. A session can drain without achieving its task.
+
+| Run | Revision | Mean first focus | A2 | B2 | C3 | Mean disk | Correct | Clean session |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Skydive | historical | 7.545 | 7.636 | 4.646 | 0.476 | 4.253 | 3/3 | — |
+| g1 | 24b947a | 5.317 | 3.767 | 2.628 | 2.999 | 3.131 | 3/3 | 2/3 |
+| g2 | 24b947a | 5.328 | 3.871 | 2.659 | 12.968 | 6.499 | 3/3 | 3/3 |
+| s1 | 26954ca | 5.338 | 5.880 | miss | miss | — | 1/3 | 2/3 |
+| r1 | eaefccf | 5.313 | 5.761 | 2.640 | miss | — | 2/3 | 3/3 |
+| p1 | early cue experiment | 5.320 | 4.796 | miss | 7.884 | — | 2/3 | 3/3 |
+| p2 | a4b3cbe | 5.318 | 5.797 | miss | 7.984 | — | 2/3 | 2/3 |
+| h1 | 9013513 | 5.321 | 4.882 | 2.662 | miss | — | 2/3 | 2/3 |
+| j1 | 9c50113 | 5.315 | 2.890 | 2.527 | miss | — | 2/3 | 3/3 |
+| k1 | 1edbdb0 | 5.317 | 2.881 | 6.556 | 6.907 | 5.448 | 3/3 | 3/3 |
+| k2 | 1edbdb0 | 5.311 | 6.766 | 10.553 | miss | — | 2/3 | 2/3 |
+| l1 | e2f628b | 5.314 | 6.777 | 8.769 | 5.794 | 7.113 | 3/3 | 2/3 |
+| l2 | e2f628b | 5.328 | 3.952 | 2.645 | 10.896 | 5.831 | 3/3 | 3/3 |
+
+- s1 exposed two regressions. B2 lost the unresolved row conflict behind a no-op focus and a late request arrived during close. C3 verified the display while the user was speaking but made no save call.
+- r1 kept the conflict visible on redundant focus and waited for failed attempts to drain. B2 self-corrected with no retry prompt. C3 still failed to save.
+- p1 was an uncommitted timing experiment on eaefccf. It allowed the speech-end cue in the final audio unit even when there was no earlier model receipt. C3 finished, B2 did not. To reproduce the cue condition on a4b3cbe, omit the prior-receipt requirement only in the final PCM check. p2 required an earlier acknowledged action. B2 repeated its choice and the terminal drain timed out.
+- h1 added explicit receipt semantics to the system instruction. B2 reached the correct file but still generated post-save proposals and timed out draining. C3 claimed completion with no write. j1 separates task progress from per-call outcomes and allows a matching focus request to join a local switch.
+
+- On j1 C3 the model supplied the correct number twice without operating Calculator. The client refused both requests. On 1edbdb0 the receipt distinguishes a missing calculator operation from a mismatch with the observed display. k1 and k2 ran back to back without edits to code, configuration or prompts.
+
+### Why 1edbdb0 missed a task
+
+- Both B2 runs returned to TextEdit about two seconds **before** speech ended. Their first save requests came 3.860 s and 8.763 s **after** speech ended, initially selecting B1 and A1 respectively. No input was sent on conflict. After receiving the requested row label from the client, the model submitted B2. The request-to-request gaps were 1.894 s and 1.059 s. Measured from server consumption of the refusal, the next proposals arrived 921 ms and 0 ms later. The latter is a same-unit event and cannot establish a causal response to the receipt. Both files contain the verified value, once. The generated speech text still included other rows, even with a request to skip explanations.
+- The first A2 switch was early in both runs. In k2 the client signaled the speech boundary within 17 ms, but a new focus call arrived at +4.185 s and the first save request at +6.034 s. Prompt delivery alone does not guarantee prompt action.
+- k2 B2 spent about seven seconds generating narration after speech input had stopped. The old reminder logic waited for that response to finish. This was a client delay, even with explicit receipt support.
+- On k1 C3 the model requested an actual calculation and the app verified the result at +3.282 s. On k2 C3 all 360 video slots arrived but the stream paused once for 98 ms. Five slots exceeded the 650 ms capture age limit (maximum 1026 ms). k2 C3 fails the media gate. Its source timing and relative events use nominal WAV duration, including the stall in elapsed wall time. A stale switch and a premature return failed, then Calculator focus was confirmed. The model sent a clear in one call and a complete expression in each of two later calls. The executor required both in one call and rejected all three. No key was pressed. All six receipts were consumed and the client timed out without a write. The scorer now reports stale slots as an incomplete trial while retaining the same age limits and other checks.
+- The k sets had 5/6 correct files, 20/20 consumed calls, zero post-verification calls and no deferred operations released. The earlier g sets had 6/6 correct files, 28/30 consumed calls and eight calls after verified saves. Fewer redundant requests did not improve file accuracy.
+
+### Split inputs and a bounded reminder on e2f628b
+
+A clear can be a complete action on the disposable calculator. The client observes zero, checks a fresh view of the same capture generation and requires the next expression to be complete. The clear expires after 15 seconds. A standalone clear cannot authorize a write. The client does not concatenate partial digits or invent an expression. When the active response is producing speech, the client may use the one remaining reminder after three idle units. It still checks pending results, the closed unit, the latest frame, cancellation and in-flight work. Speech content is never executed.
+
+In the CSV, `clean_drain` also requires valid media timing. For the paired baseline and all follow-ups, `first_save_rel` is the first save proposal relative to the nominal WAV end, even if refused. `receipt_to_proposal_ms` lists gaps in event order including user speech, excluding terminal traffic. `refused` counts unsuccessful tool responses including redundant requests after saving. `stale_slots` counts samples outside the existing age limits. `pause_ms` sums recorded transport recovery pauses. Empty timings mean no corresponding observation.
+
+- l1 A2 joined a local switch after 491 ms and avoided another focus change. l1 B2 corrected a rejected B1 selection, wrote once and then generated **12 additional save requests**. All 12 were refused. Two refusal receipts remained unconsumed at timeout. The file passed and the session failed. Aggregate latency based on bytes omits this subsequent timeout.
+- l1 C3 exercised the split path in a real run. The model's clear was read back as zero, the next request supplied the full expression, and a save request arrived during calculator readback. That request waited **113 ms**. It proceeded only after the native expression and display matched, before server consumption of the calculation receipt. The local effect and server acknowledgment are separate events. The file contained 2268 at +5.794 s. Generated speech text wrongly claimed a permissions failure after an early switch was denied. This is a feedback error even though the file passed.
+- l2 A2 held the save for 88 ms while returning to the editor. l2 B2 rejected B1 and received the B2 proposal 37 ms after the rejection receipt. Both l runs corrected the selector before any typed text. The generated B2 speech in l2 still mentioned B1. In l2 C3 the expression followed consumption of the clear by 2.282 s. A dependent return to the editor waited 76 ms and the file reached disk at +10.896 s. Both C3 runs used actual clear and expression calls, both after speech ended. Early source focus was assisted in all six trials.
+
+**Decision.** Keep this opt-in for evaluation. On e2f628b both consecutive sets saved the right bytes exactly once per file (6/6), with 5/6 clean sessions, 36/38 model calls acknowledged and no M4 traffic. Across the six trials there were 1430 accepted slots at 9.992–9.998 decoded FPS, 94 masked slots and 34 held samples. These counts are not independent screen changes. Five sessions with final RTP statistics reported 33 lost packets in total. l1 B2 has no final RTP loss report.
+
+Mean first focus was 5.321 s from speech onset. Mean correct file latency was **6.472 s** after speech ended, 1.657 s slower than 24b947a and 2.219 s slower than historical Skydive. A2, B2 and C3 averaged 5.364, 5.707 and 8.345 s respectively. Four pending calls were safely released in 76–491 ms, but the time until the model proposed an effective action still dominated. There is no evidence of a net speedup. This small sample combines scheduling, feedback and tool changes and cannot isolate their effects. Next isolate model speech suppression and the transition after a committed write, with tool consumption and final file scoring kept separate.
+
 ## Results on 24b947a
 
 Two consecutive sets ran with the same code and task order. This build limits repeated failures and can return a verified row label after a conflict. All three applications were native macOS apps. Neither a model response nor a driver receipt is a pass without the independent observer.
