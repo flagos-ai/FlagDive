@@ -28,7 +28,7 @@ const declarations=[
   tool('finish','Stop after checking the result.'),
   tool('fail','Stop if the task is impossible.')
 ];
-function toolsFor(policy,{splitPointer=false,locate,separateWait=false}={}){
+function toolsFor(policy,{splitPointer=false,locate,separateWait=false,restrictTools}={}){
   if(policy==='readback')return [tool('readback','Read visible controls without acting.',{
     values:'Current label and displayed value pairs, or unknown if unclear.'
   })];
@@ -54,7 +54,8 @@ function toolsFor(policy,{splitPointer=false,locate,separateWait=false}={}){
     .map(t=>locate?tool(t.name,t.description,position):t):[pointer];
   const rest=declarations.filter(t=>['wait','finish','fail','scroll'].includes(t.name))
     .map(t=>separateWait&&t.name==='wait'?tool('wait','Only while the screen is loading. Call alone. Each input already returns a new screen.'):t);
-  return [key,type,...rest,...pointing];
+  const inputs=[key,type,...rest,...pointing];
+  return restrictTools?restrictTools(inputs):inputs;
 }
 
 // Diagnostic categories only. Never log model argument values or turn
@@ -110,7 +111,7 @@ function refusal(proposal,error,descriptive=false){
   // Never include rejected text or arbitrary exception strings in feedback.
   if(['repeated_without_change','duplicate_input_check_focus','field_mismatch_refocus','verify_unchanged_pointer_effect',
       'scene_changed','target_unconfirmed','locator_unavailable','previous_shortcut_already_sent',
-      'terminal_review_only','visible_conflict','expired_input'].includes(error.message))return error.message;
+      'terminal_review_only','visible_conflict','expired_input','outside_input_grant'].includes(error.message))return error.message;
   if(name==='pointer'||Object.hasOwn(mouse,name)){
     if(name==='pointer'&&(typeof args?.kind!=='string'||!Object.hasOwn(mouse,args.kind)))
       return descriptive?'pointer_requires_kind_and_target':'pointer_requires_kind_and_point';
@@ -470,6 +471,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     check(input){
       if(reviewed&&input.keys?.join('+')===reviewed)throw Error('previous_shortcut_already_sent');
       current.check(input);
+      options?.checkGrant?.(input);
     },
     async reviewGoal(jpeg){
       const stats=await current.finish(jpeg);

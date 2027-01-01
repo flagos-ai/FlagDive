@@ -84,14 +84,17 @@ def serve(folder, state):
         if not isinstance(command, dict) or set(command) - {'action', 'key', 'x', 'y', 'text'}:
             raise ValueError('unexpected input envelope')
         if count >= 8 or screen(seat) != (stamp, jpeg):
-            send(blocked=True)
+            send(blocked='stale_or_limit')
             continue
         if command != {'action': 'wait'}:
             switch = command['action'] == 'key' and command.get('key') == 'alt+tab'
+            if command['action'] in ('type', 'key') and not switch and seat.check()[0] != editor:
+                send(blocked='read_only_window')
+                continue
             command = {**command, 'seen': now(), 'stamp': stamp,
                        'requireFocus': command['action'] != 'click' and not switch}
             if seat.input(command) is not True:
-                send(blocked=True)
+                send(blocked='seat_veto')
                 continue
         count += 1
         time.sleep(.30)

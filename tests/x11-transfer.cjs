@@ -10,6 +10,7 @@ const {createInterface}=require('node:readline');
 const {isAbsolute}=require('node:path');
 const {WebSocket}=require('ws');
 const {model}=require('../FlagDive/solo/realtime.cjs');
+const x11=require('../FlagDive/plugins/computer/x11.cjs');
 const {InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
 const {reviewedSession,decide,toolsFor,WriteFence}=require('../benchmarks/verified.cjs');
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -25,9 +26,17 @@ function translate(input){
   }
 }
 
-async function run(seed,city,mode){
+function grant(input){
+  if(['DONE','FAIL','WAIT','CLICK'].includes(input.action))return;
+  const command=translate(input);
+  if(command?.action==='key'&&command.key==='alt+tab')return;
+  try{x11.command(command.action,command)}catch{throw Error('outside_input_grant')}
+}
+
+async function run(seed,city,mode,scope='broad'){
   assert.match(seed,/^[a-f0-9]{16}$/);
   assert.ok(cities.includes(city)&&['base','cold'].includes(mode));
+  assert.ok(['broad','seat'].includes(scope));
   const binary=process.env.FD_TRANSFER_HOST;
   assert.ok(binary&&isAbsolute(binary));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
@@ -41,7 +50,7 @@ async function run(seed,city,mode){
     return JSON.parse(reply.value);
   }
   const cancel=new AbortController(),signal=cancel.signal;
-  const row={seed,city,mode,posts:[],events:{},failures:[]};
+  const row={seed,city,mode,scope,posts:[],events:{},failures:[]};
   const note=(type,data)=>{
     if(['tool_call','tool.applied','argument.rejected','ready','no_call','focus.read','tool.retired',
       'idle.review','decision.unsettled','input.rejected'].includes(type))
@@ -53,9 +62,11 @@ async function run(seed,city,mode){
   const transport=()=>new WebSocket('ws://127.0.0.1:51284/v1/realtime?model='+model,
     {perMessageDeflate:false,followRedirects:false,handshakeTimeout:6000,maxPayload:2097152});
   const matchView=async()=> (await exchange({match:true})).same===true;
+  const options={followup:mode==='cold'?'cold':false,matchView,checkPointer:matchView};
+  if(scope==='seat')Object.assign(options,{splitPointer:true,restrictTools:x11.restrictTools,checkGrant:grant});
   const actor=reviewedSession('请把浏览器里'+city+'的分站编号填入已打开的 Mousepad 文稿并保存，只写编号。',
-    note,cancel,transport,4,{followup:mode==='cold'?'cold':false,matchView,checkPointer:matchView});
-  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}],note});
+    note,cancel,transport,4,options);
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
   const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
   try{
     const first=await exchange({seed});
@@ -72,7 +83,11 @@ async function run(seed,city,mode){
           }
           const command=translate(input),sent=elapsed();
           const after=command?await exchange({input:command}):{blocked:true};
-          if(after.blocked){row.veto=input.action;return {type:'not_posted'}}
+          if(after.blocked){
+            row.veto=input.action;
+            row.reason=['stale_or_limit','read_only_window','seat_veto'].includes(after.blocked)?after.blocked:'unspecified';
+            return {type:'not_posted'};
+          }
           assert.equal(typeof after.jpeg,'string');
           if(input.action!=='WAIT'){
             row.first_ms??=sent;
@@ -101,4 +116,4 @@ async function run(seed,city,mode){
   }finally{cancel.abort();child.stdin.end();if(child.exitCode===null)child.kill()}
 }
 if(require.main===module)run(...process.argv.slice(2)).catch(e=>{console.error(e.name);process.exitCode=1});
-module.exports={translate};
+module.exports={translate,grant};
