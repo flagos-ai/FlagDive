@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {changedRegion}=require('../FlagDive/plugins/computer/change-view.cjs');
-const {score}=require('./browser-changes.cjs');
+const {score,selectedScore}=require('./browser-changes.cjs');
 
 function frames(width=200,height=120){
   const a=new Uint8ClampedArray(width*height*4);
@@ -53,6 +53,19 @@ test('a changed value, an overinclusive readout and the complete set are separat
   assert.equal(measure('first').contains,false);
   assert.equal(measure(undefined).clean,false);
   assert.equal(score('Fir',labels,undefined).clean,null);
+});
+
+test('typed selection readback requires an exact label and counts unseen extras',()=>{
+  const first={value:'Red',values:['Red','Light Blue']};
+  assert.equal(selectedScore(['Red','Light Blue'],first).all,true);
+  assert.equal(selectedScore(['Red','Invented'],first).clean,false);
+  assert.equal(selectedScore(['Red is checked'],first).contains,false);
+  assert.equal(selectedScore(['Red'],first).clean,true);
+  assert.equal(selectedScore(['Red'],first).all,false);
+  assert.equal(selectedScore([],first).returned,true);
+  assert.equal(selectedScore(undefined,first).returned,false);
+  assert.equal(selectedScore(undefined,first).contains,false);
+  assert.equal(selectedScore(['Red'],undefined).all,null);
 });
 
 test('the blind ledger preserves the frozen schedule and keeps unavailable changes unscored',()=>{
