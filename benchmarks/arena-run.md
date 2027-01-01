@@ -197,6 +197,40 @@ Press Ctrl-C or create `stop` in the trial directory to cancel. The time limit
 is a ceiling in seconds. A shorter probe is ineligible for direct comparison
 with a full ladder. Keep raw events and exports private.
 
+### A single attempt per environment
+
+Use a clean checkout and an isolated guest as above. Redirect the lobby
+preflight to a private file. It opens all 13 original lobbies offline,
+without starting any tasks. The operator uses those prompt digests for
+post-run checks only. They do not select a policy or generate model input.
+
+```sh
+python3 -B benchmarks/arena.py --preflight "$MINISKYDIVE" > "$LAB/prompts.tsv"
+node benchmarks/run.cjs --profile patched owl4b
+python3 -B benchmarks/arena_batch.py "$LAB/run-01" --prompts "$LAB/prompts.tsv" --service patched --track owl4b
+python3 -B benchmarks/arena_batch.py "$LAB/run-01" --audit
+```
+
+The profile command has no guest or inference side effects. Choose
+`upstream` or `patched` explicitly and use `solo` for unassisted pointing.
+Each new directory has one service, track and actor fingerprint. The
+fingerprint now covers the locator client when used, the dependency lock,
+the gateway and duplex helpers, and the lobby implementation. Record
+remote service and environment versions separately. The operator runs
+the fixed registry order with a 600 second ceiling per attempt.
+There is no automatic retry or resume. Creating `stop` at the run root
+or inside the current attempt cancels the run. Preserve interrupted runs.
+
+Keep the console, events and downloads private. The offline audit
+compares each attempt with the plan, validates detailed reports and
+checks the media clock and actuator dispositions. A missing report,
+incomplete media drain, unknown input result, conflicting post or late
+request withholds both aggregate scores. A corrupt log or changed
+profile aborts the batch. An exit code of zero requires a complete
+cohort. Audit source provenance and permissions separately before
+making any comparison. Output from `arena.py --score` alone checks
+report arithmetic without the operational evidence.
+
 ### Live capture prerequisite
 
 Since operator protocol 3 the same monotonic clock measures screenshot readiness
