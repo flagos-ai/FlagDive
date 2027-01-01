@@ -277,6 +277,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
   let reviewed;
   return {
     locate:options?.locate,
+    checkPointer:options?.checkPointer,
     connect:()=>current.connect(),
     snapshot:jpeg=>current.snapshot(jpeg),
     reply:(id,result)=>current.reply(id,result),
@@ -329,6 +330,10 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
           args=grouped?{kind:args.kind,point}:{point};
         }
         const input=command(proposal.name,args);
+        if(actor.checkPointer&&(proposal.name==='pointer'||Object.hasOwn(mouse,proposal.name))){
+          if(!await actor.checkPointer(observation.jpeg))throw Error('scene_changed');
+          authorize();
+        }
         actor.check?.(input);
         writes?.check(input);
         if(bound&&input.action==='TYPING'){
@@ -385,8 +390,10 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
 }
 
 // No assignment, image, task text or expected result belongs in this identity.
-function fingerprint(policy){
-  const digest=require('node:crypto').createHash('sha256').update(JSON.stringify(toolsFor(policy)));
+function fingerprint(policy,track='solo',checkPointer=false){
+  const digest=require('node:crypto').createHash('sha256').update(JSON.stringify({
+    tools:toolsFor(policy,{locate:track==='owl4b'}),track,checkPointer}));
+  if(track==='owl4b')digest.update(fs.readFileSync(require.resolve('../scripts/x11/owl/locate.cjs')));
   for(const source of [__filename,require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
       require.resolve('../FlagDive/plugins/computer/guards.cjs'),
       require.resolve('../third_party/desktop-feedback/history.cjs'),
@@ -402,12 +409,15 @@ function profileFor(slices='1'){
   const screenshotSlices=Number(slices);
   const screenshotPolicy=process.env.FD_OSWORLD_POLICY??'baseline';
   if(!['baseline','slots','focus','bound'].includes(screenshotPolicy))throw Error('Invalid screenshot policy');
+  const track=process.env.FD_OSWORLD_TRACK??'solo';
+  const checkPointer=track==='owl4b'||process.env.FD_OSWORLD_CHECK_POINTER==='1';
+  if(!['solo','owl4b'].includes(track)||checkPointer&&screenshotPolicy!=='bound')throw Error('Invalid pointer profile');
   const ram=process.env.FD_OSWORLD_RAM??'2560M';
   if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
   const operatorHash=require('node:crypto').createHash('sha256')
     .update(fs.readFileSync(path.join(__dirname,'verified.py'))).digest('hex');
-  return {ram,model,service:'patched',track:'solo',screenshotSlices,screenshotPolicy,writeFence:true,operatorHash,
-    actorHash:fingerprint(screenshotPolicy)};
+  return {ram,model,service:'patched',track,checkPointer,screenshotSlices,screenshotPolicy,writeFence:true,operatorHash,
+    actorHash:fingerprint(screenshotPolicy,track,checkPointer)};
 }
 
 function assignment(key,full){
@@ -445,10 +455,13 @@ async function main(){
     const filename='step-'+String(obs.step).padStart(2,'0')+'.jpg';
     fs.writeFileSync(path.join(dir,filename),Buffer.from(obs.jpeg,'base64'),{flag:'wx',mode:0o600});
   }
-  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor(screenshotPolicy)}],note});
+  const assisted=profile.track==='owl4b';
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor(screenshotPolicy,{locate:assisted})}],note});
   const cancel=new AbortController(),{signal}=cancel;
-  const cmd='cd ~/goal1/osworld && echo "'+operatorHash+'  verified.py" | sha256sum --check --status && '+
-    'PYTHONPATH=upstream env/bin/python -Bu verified.py Ubuntu.qcow2 --ram '+ram+(full?' --full':'')+
+  const cmd='cd ~/goal1/osworld && op=verified-'+operatorHash+'.py && '+
+    'if [ ! -f "$op" ]; then op=verified.py; fi && echo "'+operatorHash+'  $op" | sha256sum --check --status && '+
+    'PYTHONPATH=upstream env/bin/python -Bu "$op" Ubuntu.qcow2 --ram '+ram+(full?' --full':'')+
+    (profile.checkPointer?' --check-pointer':'')+(assisted?' --locator':'')+
     (isolated?' --isolated':'')+' --case '+key;
   const child=spawn(guest,[cmd],{stdio:['pipe','pipe',fs.openSync(path.join(dir,'operator.log'),'wx',0o600)]});
   const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
@@ -459,9 +472,9 @@ async function main(){
   process.once('SIGINT',stop);
   process.once('SIGTERM',stop);
   const timer=setTimeout(stop,600000);
-  async function read(){
+  async function read(limit=800000){
     const {done,value}=await lines.next();
-    if(done||value.length>800000)throw Error('operator unavailable');
+    if(done||value.length>limit)throw Error('operator unavailable');
     return JSON.parse(value);
   }
   let steps=0,actor;
@@ -476,7 +489,31 @@ async function main(){
     const transport=()=>new WebSocket(
       'ws://127.0.0.1:51284/v1/realtime?model='+model,
       {perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152});
-    actor=screenshotPolicy==='bound'?reviewedSession(obs.instruction,note,cancel,transport,screenshotSlices):
+    const options={};
+    if(profile.checkPointer){
+      async function view(kind){
+        signal.throwIfAborted();
+        child.stdin.write(JSON.stringify({step:steps,view:kind})+'\n');
+        const reply=await read(kind==='png'?4000000:256);
+        if(reply.step!==steps||reply.type!==kind)throw Error('Out of order view check');
+        return reply;
+      }
+      async function checkPointer(jpeg){
+        const same=jpeg===obs.jpeg&&(await view('match')).same===true;
+        note('pointer.checked',{step:steps,same});
+        return same;
+      }
+      if(assisted)options.locate=require('../scripts/x11/owl/locate.cjs').screenshotLocator({
+        note,
+        encode:async jpeg=>{
+          if(jpeg!==obs.jpeg)throw Error('scene_changed');
+          return (await view('png')).png;
+        },
+        read:async()=>await checkPointer(obs.jpeg)?obs.jpeg:null
+      });
+      else options.checkPointer=checkPointer;
+    }
+    actor=screenshotPolicy==='bound'?reviewedSession(obs.instruction,note,cancel,transport,screenshotSlices,options):
       session(obs.instruction,note,cancel,transport,screenshotSlices,screenshotPolicy);
     await actor.connect();
     const guard=new InputGuard(),writes=new WriteFence(),bound=screenshotPolicy==='bound';

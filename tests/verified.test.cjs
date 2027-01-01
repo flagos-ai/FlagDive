@@ -111,6 +111,36 @@ test('batch boundaries do not change the screenshot actor or accept command frag
   assert.throws(()=>profileFor('2'));
 });
 
+test('profile freezes view checks, grounding authority and argument surface separately',()=>{
+  const {fingerprint}=require('../benchmarks/verified.cjs');
+  const profiles=[fingerprint('bound'),fingerprint('bound','solo',true),fingerprint('bound','owl4b',true)];
+  assert.equal(new Set(profiles).size,3);
+  const script=require.resolve('../benchmarks/verified.cjs');
+  const run=(track,policy='bound')=>require('node:child_process').spawnSync(
+    process.execPath,[script,'--profile','4'],{encoding:'utf8',
+      env:{...process.env,FD_OSWORLD_TRACK:track,FD_OSWORLD_POLICY:policy,FD_OSWORLD_CHECK_POINTER:'0'}});
+  assert.equal(JSON.parse(run('solo').stdout).checkPointer,false);
+  assert.equal(JSON.parse(run('owl4b').stdout).actorHash,profiles[2]);
+  assert.notEqual(run('unknown').status,0);
+  assert.notEqual(run('owl4b','baseline').status,0);
+});
+
+test('direct and named points never commit after a negative view check',async()=>{
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const {toolsFor}=require('../benchmarks/verified.cjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+  let observed;
+  const replies=[];
+  const actor={snapshot:async()=>({name:'pointer',id:'p',args:{kind:'double_click',point:'450,100'}}),
+    checkPointer:async jpeg=>{observed=jpeg;return false},
+    reply:(id,facts)=>replies.push(facts)};
+  const next=await decide({actor,runtime,signal:new AbortController().signal,
+    observation:{step:0,jpeg:'original'},step:assert.fail,note(){}});
+  assert.equal(observed,'original');
+  assert.equal(next,null);
+  assert.deepEqual(replies,[{posted:false,status:'scene_changed'}]);
+});
+
 test('Screenshot inputs use native display extents and the restricted keyboard',()=>{
   assert.deepEqual(command('click',{point:'[1000, 1000]'}),{action:'CLICK',x:1919,y:1079});
   assert.deepEqual(command('move',{point:'500,500'}),{action:'MOVE_TO',x:960,y:540});

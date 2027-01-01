@@ -58,6 +58,20 @@ class Batch(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"changed"):
             self.batch()
 
+    def test_paired_boundary_never_resamples_or_scores_a_partial_cohort(self):
+        def advance(n):
+            with contextlib.redirect_stdout(io.StringIO()):
+                return run(self.cases, self.root, self.plan, self.actor, n)
+        for n in (0, 5):
+            with self.assertRaises(ValueError):
+                advance(n)
+        for n in (1, 1, 3, 2):
+            self.assertIsNone(advance(n))
+            self.assertFalse((self.root/"outcomes.jsonl").exists())
+        self.assertEqual(self.invoked, self.keys[:3])
+        self.assertEqual(advance(4)["assigned"], 4)
+        self.assertEqual(self.invoked, self.keys)
+
     def test_no_retry_on_interruption_or_result_mismatch(self):
         def interrupt(key, folder):
             self.actor(key, folder)

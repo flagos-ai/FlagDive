@@ -191,6 +191,35 @@ After the pilot, use `--full` on the sheet, batch and scoring commands
 with new paths for the independent cohort. The guest checks full membership
 before boot. Keep the same authority and safety checks for both cohorts.
 
+### Separate direct and assisted tracks
+
+The default is `FD_OSWORLD_TRACK=solo`. For a controlled comparison, use
+`FD_OSWORLD_POLICY=bound` and `FD_OSWORLD_CHECK_POINTER=1` in **both**
+directories. Set `FD_OSWORLD_TRACK=owl4b` only in the assisted directory
+with a private GUI-Owl 4B point service forwarded to 127.0.0.1:51282.
+This track always requires the view check. The profile, tool declarations
+and actor hash distinguish the runs. Never pool scores or substitute
+assisted trials for missing solo assignments.
+
+On a named pointer proposal the operator converts only the current JPEG
+to a 1600×900 PNG. The point service receives this and the short target
+description. The model retains the decision to click, move or drag.
+There is no fallback point. Before a pointer action in either checked
+track, the operator compares a new screenshot against the original JPEG.
+Only a match flag returns to the controller. No new pixels, DOM or score
+reach the actor. A mismatch stops the attempt before posting. This is
+conservative on changing screens. A change after the check is still possible.
+These checks take time but do not call `env.step`. Disclose this extra
+operator read separately from ordinary screenshot-only trials.
+
+To interleave two fresh, separately pinned batches, use the same reviewed
+sheet and `--through N` with each batch command. Start with 1, increment
+after both controllers finish that assignment and alternate which runs
+first. This never chooses a task by content. A partial batch has no score.
+The operator can be installed beside the existing launcher as
+`verified-<sha256-of-verified.py>.py`. The client verifies the selected
+file before every launch.
+
 The optional third argument requests a maximum slice count (1, 4 or 9). The
 operator logs the negotiated value and fails on a mismatch. FD_OSWORLD_RAM
 selects a fixed VM memory profile (2G, 2560M, 3G or 4G). Keep it constant for

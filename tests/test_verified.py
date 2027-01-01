@@ -8,6 +8,53 @@ from benchmarks.verified import command, episode
 
 
 class Operator(unittest.TestCase):
+    @patch("benchmarks.verified.screenshot", side_effect=["actor", "changed"])
+    @patch("benchmarks.verified.time.sleep")
+    def test_changed_pointer_context_supplies_only_a_verdict_and_cannot_post(self, _, capture):
+        from unittest.mock import Mock
+        judge = Mock()
+        judge._get_obs.return_value = {"screenshot":"original"}
+        output = []
+        stream = io.StringIO('{"step":0,"view":"match"}\n{"step":0,"input":{"action":"CLICK","x":9,"y":7}}\n')
+        with self.assertRaisesRegex(ValueError, "Stale observation"):
+            episode(judge, {"instruction":"test"}, output.append, stream, check_pointer=True)
+        judge.step.assert_not_called()
+        judge.evaluate.assert_not_called()
+        self.assertEqual(capture.call_count, 2)
+        self.assertEqual(output[-1], {"type":"match", "step":0, "same":False})
+
+    @patch("benchmarks.verified.screenshot", return_value="changed")
+    def test_failed_match_cannot_be_rechecked_or_replaced_by_a_key(self, _):
+        from benchmarks.verified import receive_step
+        from unittest.mock import Mock
+        def after_mismatch(**fields):
+            stream = io.StringIO('{"step":0,"view":"match"}\n' + json.dumps(dict(step=0, **fields)))
+            return receive_step(Mock(), dict(step=0, jpeg="before"), lambda _: None, stream, True, True)
+        for action in [dict(view="match"), dict(input={"action":"PRESS"}), dict(stop=True, view="png")]:
+            with self.assertRaisesRegex(ValueError, "Stale observation"):
+                after_mismatch(**action)
+        self.assertEqual(after_mismatch(stop=True), dict(step=0, stop=True))
+
+    def test_locator_conversion_and_view_check_are_scoped_to_one_observation(self):
+        from benchmarks.verified import receive_step
+        from unittest.mock import Mock
+        judge, output = Mock(), []
+        msg = dict(jpeg="original", step=0, instruction="private")
+        lines = ['{"step":0,"view":"png"}', '{"step":0,"view":"match"}',
+                 '{"step":0,"input":{"action":"CLICK","x":9,"y":7}}']
+        with patch("benchmarks.verified.locator_png", return_value="converted") as encode, \
+             patch("benchmarks.verified.screenshot", return_value="original"):
+            received = receive_step(judge, msg, output.append, io.StringIO("\n".join(lines)), True, True)
+            encode.assert_called_once_with("original")
+            self.assertEqual(received, json.loads(lines[-1]))
+            self.assertEqual(output, [dict(type="png", step=0, png="converted"),dict(type="match", step=0, same=True)])
+            for commands, check, locator in [(lines, False, False),(lines, True, False),
+                    (lines[-1:], True, True),([lines[1]]*10, True, False),
+                    (['{"step":1,"view":"match"}'],True,True)]:
+                with self.assertRaises(ValueError):
+                    receive_step(judge, msg, output.append, io.StringIO("\n".join(commands)), check, locator)
+        judge.step.assert_not_called()
+
     def test_internal_guest_requires_exclusive_unpublished_network(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

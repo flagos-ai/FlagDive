@@ -62,7 +62,10 @@ def read_row(folder, key, decision, profile):
     return row
 
 
-def run(cases, root, plan, execute):
+def run(cases, root, plan, execute, through=None):
+    keys = order(cases)
+    if through is not None and not 1 <= through <= len(keys):
+        raise ValueError("Assignment boundary outside cohort")
     # Use a single writer even if two operators resume the same directory.
     root.mkdir(mode=0o700, exist_ok=True)
     with (root / ".lock").open("a") as lock:
@@ -75,8 +78,9 @@ def run(cases, root, plan, execute):
         if json.loads(pinned.read_text()) != plan:
             raise ValueError("Cohort, operator, actor or review changed")
         rows = []
-        keys = order(cases)
         for n, key in enumerate(keys, 1):
+            if through is not None and n > through:
+                return None
             folder = root / f"{n:03d}"
             decision = plan["review"][key]
             if not folder.exists():
@@ -117,6 +121,7 @@ def main():
     parser.add_argument("--slices", choices=("1", "4", "9"), default="1")
     parser.add_argument("--review", type=Path)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--through", type=int, help="Pause after this one-based assignment without scoring a partial cohort")
     args = parser.parse_args()
     os.umask(0o077)
     cases = osworld.cohort(args.upstream)
@@ -152,7 +157,7 @@ def main():
         # must reconcile with its event log or remain unresolved.
         subprocess.run(invocation, check=True, stdout=subprocess.DEVNULL)
 
-    result = run(cases, args.out, plan, execute)
+    result = run(cases, args.out, plan, execute, args.through)
     if result is not None:
         print(json.dumps(result))
 

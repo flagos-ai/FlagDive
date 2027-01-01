@@ -160,7 +160,53 @@ def command(msg):
     return {"action_type":verb, "parameters":args}
 
 
-def episode(env, spec, send, incoming):
+def locator_png(jpeg):
+    """Change only the format and scale of the actor's existing observation."""
+    from PIL import Image
+    with Image.open(io.BytesIO(base64.b64decode(jpeg, validate=True)), formats=["JPEG"]) as im:
+        if im.size != (1920, 1080):
+            raise ValueError("Unexpected input size")
+        out = io.BytesIO()
+        im.resize((1600, 900), Image.Resampling.LANCZOS).save(out, "PNG", compress_level=1)
+    return base64.b64encode(out.getvalue()).decode()
+
+
+def receive_step(env, message, send, incoming, check_pointer, locator):
+    # Out-of-band checks never advance the guest or supply new pixels.
+    checked = False
+    stale = False
+    for _ in range(9):  # at most four proposals, each with a conversion and check
+        raw = incoming.readline(4096)
+        if not raw:
+            raise EOFError("Actor disconnected")
+        proposal = json.loads(raw)
+        if not isinstance(proposal, dict) or type(proposal.get("step")) is not int or proposal["step"] != message["step"]:
+            raise ValueError("Out of order")
+        if stale:
+            if set(proposal) == {"step", "stop"} and proposal["stop"] is True:
+                return proposal
+            raise ValueError("Stale observation requires stop")
+        if "view" in proposal:
+            if not check_pointer or set(proposal) != {"step", "view"}:
+                raise ValueError("Invalid view request")
+            checked = False
+            if proposal["view"] == "png" and locator:
+                send(dict(type="png", step=proposal["step"], png=locator_png(message["jpeg"])))
+            elif proposal["view"] == "match":
+                checked = screenshot(env.controller.get_screenshot()) == message["jpeg"]
+                stale = not checked
+                send(dict(type="match", step=proposal["step"], same=checked))
+            else:
+                raise ValueError("Unregistered view request")
+            continue
+        if check_pointer and proposal.get("input", {}).get("action") in (
+                "CLICK", "RIGHT_CLICK", "DOUBLE_CLICK", "MOVE_TO", "DRAG_TO") and not checked:
+            raise ValueError("Missing pointer view confirmation")
+        return proposal
+    raise ValueError("View budget exhausted")
+
+
+def episode(env, spec, send, incoming, check_pointer=False, locator=False):
     # Match lib_run_single.run_single_example at the pinned OSWorld revision.
     # The observation returned by reset may predate the first application paint.
     env.reset(task_config=spec)
@@ -173,12 +219,7 @@ def episode(env, spec, send, incoming):
         if not steps:
             message["instruction"] = spec["instruction"]
         send(message)
-        raw = incoming.readline(4096)
-        if not raw:
-            raise EOFError("Actor disconnected")
-        proposal = json.loads(raw)
-        if proposal.get("step") != steps or type(proposal["step"]) is not int:
-            raise ValueError("Out of order")
+        proposal = receive_step(env, message, send, incoming, check_pointer, locator)
         if proposal.get("stop") is True:
             return dict(reward=0, steps=steps, status="timeout")
         observation, _, done, _ = env.step(command(proposal["input"]), 2)
@@ -200,8 +241,12 @@ def main():
     run.add_argument("--case", help="Operator-selected domain/uuid")
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--isolated", action="store_true", help="No external guest route or published ports")
+    parser.add_argument("--check-pointer", action="store_true")
+    parser.add_argument("--locator", action="store_true")
     parser.add_argument("--probe-output", type=Path)
     args = parser.parse_args()
+    if args.locator and not args.check_pointer:
+        parser.error("Point localization requires a view check")
     if args.probe_output and not args.probe:
         parser.error("Only --probe can save a startup image")
     output = sys.stdout
@@ -223,7 +268,7 @@ def main():
     with contextlib.redirect_stdout(sys.stderr), desktop(args.disk, args.ram, args.isolated) as session:
         image = ready_screen(session.controller)
         if spec:
-            result = episode(session, spec, send, sys.stdin)
+            result = episode(session, spec, send, sys.stdin, args.check_pointer, args.locator)
             result.update(domain=domain, id=uid)
         else:
             if args.probe_output:
