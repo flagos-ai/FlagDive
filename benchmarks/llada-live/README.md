@@ -22,7 +22,8 @@ only after independently reading the result?
 | D | LLaDA3.0-Live | MiniCPM-o 5.5 | [Independent Live + MiniCPM-o trials](HYBRID.md) |
 | E | Realtime-Venus-Omni-1.5 | Native synchronized video and optional external planner | Separate pa and omni probes, no desktop dispatch |
 
-See [incomplete Live voice controls and recovery](REREAD.md) for the latest C-X results.
+See [incomplete voice controls](REREAD.md) and the [C-X endpoint branch
+and fresh authorization experiment](BRANCH.md) for the latest trials.
 See [paired Venus cache trials and unseen controls](CACHE.md) for the preceding study.
 See [resuming a verified prefix](PREFIX.md) for the preceding baseline.
 See [short interruption recovery](BRIEF.md) for the pre-dispatch study.

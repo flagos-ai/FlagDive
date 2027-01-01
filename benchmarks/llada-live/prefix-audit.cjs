@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const {score}=require('./prefix-score.cjs');
-const ids=new Set(),actions=new Set(),pairs=new Map();
+const ids=new Set(),actions=new Set(),pairs=new Map(),assents=new Map();
 for(const arm of process.argv.slice(3)){
   const rows=fs.readFileSync(path.join(process.argv[2],'ps1-all-'+arm+'.log'),'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(rows.map(x=>x.index).join(),'1,2,3,4,5');
@@ -18,14 +18,27 @@ for(const arm of process.argv.slice(3)){
     const binding=get('clip').map(e=>e.sha);
     if(arm==='saved-serial')pairs.set(row.index,binding);
     if(['saved-parallel','saved-lead'].includes(arm)&&pairs.has(row.index))assert.deepEqual(binding,pairs.get(row.index));
+    if(arm==='saved-aside'||arm==='saved-clarify'){
+      const {task_id,ms,clarify,...profile}=get('start')[0];
+      const clips=get('clip').map(({sha,samples})=>({sha,samples}));
+      if(arm==='saved-aside')assents.set(row.index,{profile,clips});
+      else if(assents.has(row.index)){
+        const prev=assents.get(row.index);
+        assert.deepEqual(profile,prev.profile);
+        assert.deepEqual(clips.slice(0,prev.clips.length),prev.clips);
+      }
+    }
     const outcome=score(row,arm);
     if(!outcome.strict&&!outcome.fresh)continue;
     if(outcome.strict)passes++;else fresh++;
-    const tamper=(name,make)=>{
+    const tamper=(name,make,unbound=false)=>{
       const test=structuredClone(row);
       make((k,i=0)=>test.events.filter(e=>e.event===k).at(i),test);
-      const r=score(test,arm);
-      assert(!r.strict&&!r.fresh,name);
+      if(unbound)assert.throws(()=>score(test,arm),/^Error: Unbound profile$/,name);
+      else{
+        const r=score(test,arm);
+        assert(!r.strict&&!r.fresh,name);
+      }
       rejected++;
     };
     tamper('wrong audio',e=>e('clip',2).sha='wrong');
@@ -44,7 +57,7 @@ for(const arm of process.argv.slice(3)){
       tamper('wrong branch',e=>e('control.branch').turn++);
       tamper('wrong audio span',e=>e('control.branch').blocks--);
       tamper('old revision',e=>e('control.branch').revision--);
-      tamper('unexpected checkpoint',e=>delete e('start').branch);
+      tamper('unexpected checkpoint',e=>delete e('start').branch,arm==='saved-clarify');
       tamper('invalid checkpoint timing',e=>e('control.branch').prep_ms=-1);
       tamper('late checkpoint',e=>e('control.branch').ms=e('cutoff').ms);
     }
