@@ -1,0 +1,6 @@
+arm,index,strict,no_retry,exact,overlap,grant1,grant2,clips,first,second,matched,writes,stop,media,seen,ledger,stale,stale_submits,outside,prepared,joined,changed,coverage,false_finish,retries,first_audio_ms,sink_ms,block1_ms,block2_ms,silence_ms,closed1_ms,route1_ms,edit1_ms,resume1_ms,closed2_ms,route2_ms,edit2_ms,resume2_ms,final_ms,duration_ms,chunks,received,prompt,generated
+duet,1,true,true,true,true,true,true,3,revise,revise,5,5,finish,true,true,true,0,0,0,0,0,0,true,false,0,1101,1321,40,40,40,1638,2223,4621,5192,1438,957,3734,4292,4835,31482,78,78,12741,329
+duet,2,true,true,true,true,true,true,3,revise,revise,5,5,finish,true,true,true,0,0,0,0,0,0,true,false,0,1027,1244,40,40,40,1874,327,2704,3299,1007,310,1806,2355,2863,27327,68,68,12746,322
+duet,3,true,true,true,true,true,true,3,revise,revise,5,5,finish,true,true,true,0,0,0,0,0,0,true,false,0,805,1022,40,40,40,1853,312,2661,3202,1366,307,2158,2689,3145,27472,68,68,12657,329
+duet,4,false,false,false,true,true,true,3,revise,revise,1,6,finish,true,true,true,0,0,0,0,0,0,true,true,1,901,1116,39,40,39,1938,328,2766,,1416,311,,,,27904,69,69,16442,324
+duet,5,false,false,false,true,true,false,2,revise,,0,0,error,false,false,true,0,0,0,0,0,0,true,false,0,978,1196,40,,40,1857,322,,,,,,,,18950,47,47,1570,83
