@@ -26,6 +26,8 @@ def plan(service, track, prompts):
     arena.require(lobbies.keys() == arena.TASKS.keys(), "Incomplete preflight")
     profile = json.loads(subprocess.check_output(["node", ACTOR, "--profile", service, track]))
     arena.fields(profile["config"], service=service, track=track, policy="uniform", seconds=600)
+    arena.require(profile["config"].get("source") in ("browser", "display") and
+                  re.fullmatch("[0-9a-f]{64}", profile.get("controls_sha256", "")), "Incomplete live profile")
     return dict(order=list(arena.TASKS), lobbies=lobbies, **profile)
 
 
@@ -42,6 +44,13 @@ def review(folder, spec):
     arena.require(bool(events), "Empty attempt")
     arena.fields(events[0], type="trial", code=code, content=spec["content"], **spec["config"])
     arena.fields(events[-1], type="result", code=code)
+    # The first cohort format predates the selectable frame source.
+    if "source" in events[0] or "controls_sha256" in spec:
+        expected = spec.get("controls_sha256")
+        controls = [e.get("sha256") for e in events if e["type"] == "controls"]
+        arena.require(spec["config"].get("source") in ("browser", "display") and
+                      isinstance(expected, str) and re.fullmatch("[0-9a-f]{64}", expected)
+                      and controls == [expected], "Live control profile differs from preflight")
     file = folder / "entry.json"
     entry = json.loads(file.read_text()) if file.exists() else None
     data = arena_trace.metrics(events, entry)
@@ -55,8 +64,11 @@ def review(folder, spec):
         arena.require(len(ready) == 1, "Extra model session")
         arena.fields(ready[0], input_hz=16000, video_hz=10, unit_ms=1000, model=spec["config"]["model"])
     ends = [e.get("samples") for e in events if e["type"] == "session.done"]
+    units = [(e.get("index"), e.get("start_ms")) for e in events if e["type"] == "unit.done"]
     data["complete"] = bool(lobbies and ready and events[-1].get("status") == 0
                             and data["ending"] in {"terminal", "finish", "budget"}
+                            and all(type(idx) is int and type(ms) is int and (idx, ms) == (i, i*1000)
+                                    for i, (idx, ms) in enumerate(units))
                             and ends == [data["units"] * 16000] and data["source_slots"] == data["frames"])
     return data, entry
 

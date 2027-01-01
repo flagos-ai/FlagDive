@@ -65,6 +65,8 @@ async def control(captures):
                 points.extend(msg["value"])
             elif kind == "lobby":
                 ready.set()
+            elif kind in ("blocked", "retired"):
+                raise AssertionError(("drag withheld", kind, msg.get("reason"), msg.get("seq")))
             else:
                 assert kind == "incomplete", kind
 
@@ -97,6 +99,11 @@ async def control(captures):
         start = time.monotonic()
         for i in range(100):
             await asyncio.sleep(max(0, start + i/10 - time.monotonic()))
+            # A failed bridge stops forwarding frames. Report its cause
+            # before a secondary stale-video error hides the first failure.
+            if pump.done():
+                pump.result()
+                raise AssertionError("operator closed before the last video slot")
             await rx.at_slot(dc, i, i*100)
             if i in range(5, 90, 15):
                 assert len(receipts) == len(ends) and rx.previous > max(receipts, default=-1)

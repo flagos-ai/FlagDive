@@ -32,12 +32,15 @@ class Arena(unittest.TestCase):
         from benchmarks import arena_batch as batch
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
+            for entry in self.rows:
+                entry["config"]["source"] = "display"
             cfg = self.rows[0]["config"]
-            batch.write(root/"plan.json", dict(order=list(arena.TASKS), config=cfg, content="f"*64,
+            batch.write(root/"plan.json", dict(order=list(arena.TASKS), config=cfg, content="f"*64, controls_sha256="c"*64,
                                                lobbies={k:"b"*64 for k in arena.TASKS}))
 
             def trace(code):
                 rows = [dict(type="trial", code=code, content="f"*64, **cfg),
+                        dict(type="controls", sha256="c"*64),
                         dict(type="lobby", prompt_sha256="b"*64),
                         dict(type="ready", input_hz=16000, video_hz=10, unit_ms=1000, model=cfg["model"])]
                 for i in range(10):
@@ -47,7 +50,7 @@ class Arena(unittest.TestCase):
                                  dict(type="frame", index=i, t_ms=i*100, held=False, age_ms=2,
                                       capture_id=i, slot_rtt_ms=1, received=i+1),
                                  dict(type="image.accepted", index=i)])
-                return rows + [dict(type="unit.done"), dict(type="input.end", terminal=True),
+                return rows + [dict(type="unit.done", index=0, start_ms=0), dict(type="input.end", terminal=True),
                                dict(type="drained"), dict(type="session.done", samples=16000, unapplied=0),
                                dict(type="closed", frames=10, accepted=10, errors=0),
                                dict(type="export"), dict(type="result", ms=1100, code=code, exported=True, status=0)]
@@ -62,12 +65,14 @@ class Arena(unittest.TestCase):
                 batch.write(root/code/"entry.json", entry)
                 log(code, trace(code))
             self.assertEqual(batch.audit(root)["score"], arena.aggregate(self.rows))
-            for change in ("clock", "drain", "unknown", "late", "exit"):
+            for change in ("clock", "drain", "unknown", "late", "exit", "wrong_unit"):
                 rows = trace(code)
                 if change == "clock":
                     rows[-4]["samples"] -= 1
                 elif change == "drain":
                     del rows[-5]
+                elif change == "wrong_unit":
+                    next(e for e in rows if e["type"] == "unit.done")["start_ms"] = 1000
                 elif change == "unknown":
                     rows.insert(2, dict(type="input.request", id="x", action="key"))
                 elif change == "late":
@@ -78,7 +83,22 @@ class Arena(unittest.TestCase):
                 log(code, rows)
                 self.assertIsNone(batch.audit(root)["score"], change)
             rows = trace(code)
-            rows[1]["prompt_sha256"] = "0"*64
+            next(e for e in rows if e["type"] == "image.accepted")["index"] = 1
+            log(code, rows)
+            with self.assertRaisesRegex(ValueError, "Missing image receipt"):
+                batch.audit(root)
+            rows = trace(code)
+            rows[1]["sha256"] = "0"*64
+            log(code, rows)
+            with self.assertRaisesRegex(ValueError, "control profile"):
+                batch.audit(root)
+            rows = trace(code)
+            rows[0]["source"] = "browser"
+            log(code, rows)
+            with self.assertRaisesRegex(ValueError, "source"):
+                batch.audit(root)
+            rows = trace(code)
+            rows[2]["prompt_sha256"] = "0"*64
             log(code, rows)
             with self.assertRaisesRegex(ValueError, "Prompt differs"):
                 batch.audit(root)
@@ -99,7 +119,7 @@ class Arena(unittest.TestCase):
         import tempfile
         from unittest.mock import patch
         from benchmarks import arena_batch as batch
-        profile = dict(config=self.rows[0]["config"], content="c"*64)
+        profile = dict(config=dict(self.rows[0]["config"], source="display"), content="c"*64, controls_sha256="c"*64)
         lines = [f"{key} {name} {'a'*64}" for key, name in arena.TASKS.items()]
         with tempfile.TemporaryDirectory() as tmp, patch.object(batch.subprocess, "check_output",
                                                                return_value=json.dumps(profile)) as actor:

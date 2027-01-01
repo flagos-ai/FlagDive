@@ -304,6 +304,14 @@ python3 -B benchmarks/arena_batch.py "$LAB/run-01" --audit
 
 The profile command has no guest or inference side effects. Choose
 `upstream` or `patched` explicitly and use `solo` for unassisted pointing.
+For a display trial, follow the [isolated display setup](display-capture.md)
+and export `FD_BROWSER_CAPTURE=display` before profiling and launching.
+During initialization the controller checks actual Pi declarations against
+the selected track before opening the guest. The batch checks the recorded
+declaration digest against preflight and checks every unit index and
+start time. Plans predating capture selection lack the independent
+declaration check. Keep legacy results separate.
+
 Each new directory has one service, track and actor fingerprint. The
 fingerprint now covers the locator client when used, the dependency lock,
 the gateway and duplex helpers, and the lobby implementation. Record
