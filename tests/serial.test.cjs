@@ -3,6 +3,42 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {leadMs,SerialActions}=require('../FlagDive/plugins/computer/serial.cjs');
 
+test('The denial loop sees only confirmed negative results in different units',()=>{
+  const {DenialLoop}=require('../FlagDive/plugins/computer/serial.cjs');
+  const loop=new DenialLoop();
+  const reject=id=>loop.rejected(id,'click',{target:'private name'},'target_changed');
+  for(const id of ['a','b','c'])reject(id);
+  assert.equal(loop.stalled,false);
+  for(const id of ['a','b','c'])loop.consumed(id,2);
+  loop.consumed('c',3);
+  assert.equal(loop.stalled,false);
+  reject('d');loop.consumed('d',3);
+  reject('e');
+  assert.equal(loop.stalled,false);
+  loop.consumed('e',4);
+  assert.equal(loop.stalled,true);
+  assert.equal(JSON.stringify(loop),'{}');
+  loop.reset();
+  assert.equal(loop.stalled,false);
+});
+
+test('The Freefall cycle check survives argument order but respects progress and scope',()=>{
+  const {DenialLoop}=require('../FlagDive/plugins/computer/serial.cjs');
+  for(const mode of ['alternate','progress','cancel','idle','different','unknown','backlog']){
+    const loop=new DenialLoop();
+    for(let i=0;i<4;i++){
+      const dest=mode==='different'?i:i%2;
+      const args=i<2?{start:'q',end:dest}:{end:dest,start:'q'};
+      const reason=mode==='unknown'?'posting_unknown':mode==='backlog'?'Queue full':'scene_changed';
+      loop.rejected(String(i),'drag',args,reason);
+      if(mode==='cancel'&&i===1)loop.reset();
+      loop.consumed(String(i),i+(i>=2&&mode==='idle'?5:0));
+      if(mode==='progress'&&i===2)loop.reset();
+    }
+    assert.equal(loop.stalled,mode==='alternate',mode);
+  }
+});
+
 test('A live up event follows the owned down even if a drag preview changes pixels',async()=>{
   for(const mode of ['moving','still','expired','epoch','cancel','suspended','lost']){
     const gate=Promise.withResolvers(),sent=[],refused=[];

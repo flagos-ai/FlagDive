@@ -74,8 +74,15 @@ with a full ladder. Keep raw events and exports private.
   on the first such frame. An unchanged view requires two distinct captures.
   A timeout leaves the effect unknown. Finish after a write requires a fresh
   slot within the model's input horizon. A screen change does not prove success. An unchanged
-  screen limits repeated identical inputs. One capability-gated reminder can
-  request a new decision. No replay of the prior action or input audio.
+  screen limits repeated identical inputs. There is one idle reminder and
+  one retry request after a refusal. The latter also covers continuous
+  rejected proposals that prevent an idle timeout. The existing
+  [Freefall comparison](../third_party/desktop-feedback/stream.cjs) detects
+  identical or alternating refusals across distinct receipt units. Only
+  known unposted actions qualify. A dispatch, generation change or video
+  gap clears the evidence. A request needs a fresh frame, an idle writer,
+  explicit consumed receipts and a negotiated text channel. It cannot
+  authorize input or replay the prior action or audio.
 - The operator watches only for the final log download control. Its appearance
   irrevocably blocks browser inputs. No score or hint is sent to the actor.
   A model finish must stand alone in its native unit, with prior tool results

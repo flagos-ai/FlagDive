@@ -8,7 +8,7 @@ const {createInterface}=require('node:readline');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {RTCTransport}=require('../FlagDive/rtc/transport.cjs');
 const {tools,action,EffectReview,InputGuard,retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
-const {SerialActions}=require('../FlagDive/plugins/computer/serial.cjs');
+const {SerialActions,DenialLoop}=require('../FlagDive/plugins/computer/serial.cjs');
 const revision='55382bfa4b0734debf00c2dde039a44ac342f878';
 const content='93a2986d845071e4d61031bb8e1a06905b27562c019f58ae7f82bffb7b06ff24';
 
@@ -34,6 +34,7 @@ async function run(){
       require.resolve('../FlagDive/rtc/transport.cjs'),require.resolve('../FlagDive/rtc/peer.py'),
       require.resolve('./relay.cjs'),
       require.resolve('../third_party/desktop-feedback/history.cjs'),
+      require.resolve('../third_party/desktop-feedback/stream.cjs'),
       require.resolve('../FlagDive/solo/omni.cjs'),require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
       require.resolve('../FlagDive/plugins/computer/key-name.cjs'),
       require.resolve('../FlagDive/plugins/computer/serial.cjs'),require.resolve('../FlagDive/pi/runtime.mjs'),
@@ -115,7 +116,7 @@ async function run(){
   function fresh(){
     return !signal.aborted&&!rtc.lagging&&shown&&performance.now()-shown.captured<600;
   }
-  const inputGuard=new InputGuard();
+  const inputGuard=new InputGuard(),denials=new DenialLoop();
   let captureSerial=-1,review;
   function refuse(id,name,reason){
     note('input.rejected',{id,name,reason});
@@ -125,6 +126,11 @@ async function run(){
   }
   const serial=new SerialActions({signal,live:true,note,refuse,execute:dispatch,
     snapshot:()=>fresh()?shown:null});
+  function invalidate(){
+    denials.reset();
+    serial.invalidate();
+    release();
+  }
   function onCall(id,name,args){
     lastCall=voice.units;
     // Freeze the model's horizon before Pi yields to a later media unit.
@@ -161,6 +167,7 @@ async function run(){
           post({type:'input',seq:n,...cmd,reference});
         });
         issued.add(id);
+        denials.reset();
         inputGuard.posted(cmd);
         note('input.posted',{id,seq:n,through});
         review=new EffectReview(before,through);
@@ -180,7 +187,11 @@ async function run(){
       }
     }catch(e){
       if(issued.has(id))note('review.retired',{id,name});
-      else refuse(id,name,e.message);
+      else{
+        if(voice.canRemind&&!retried&&generation===serial.generation&&!ended&&!terminal)
+          denials.rejected(id,name,args,e.message);
+        refuse(id,name,e.message);
+      }
     }
   }
   function connect(msg){
@@ -192,22 +203,27 @@ async function run(){
       transport:()=>rtc=new RTCTransport({arena:true,binary:path.join(__dirname,'relay.cjs'),
         doc:sock,image:'arena',omni,shown:(f,slot)=>{shown=f;review?.observe(f,slot)},note:(type,data)=>{
           if(type==='frame'&&String(data.model_size)!==String(config.model_size))throw Error('unexpected model input size');
-          if(type==='rtc.gap'||type==='rtc.backpressure'){voice.finishReview?.invalidate();serial.invalidate();release()}
+          if(type==='rtc.gap'||type==='rtc.backpressure'){voice.finishReview?.invalidate();invalidate()}
           note(type,data);
         }}),
       emit(type,data){
         note(type,data);
         if(type==='input.rejected'){lastCall=voice.units;refused=true}
-        if(type==='wire'&&data.kind==='response.done'&&data.status==='cancelled'){serial.invalidate();release()}
-        if(type==='tool.applied')lastAck=voice.units;
+        if(type==='wire'&&data.kind==='response.done'&&data.status==='cancelled')invalidate();
+        if(type==='tool.applied'){
+          lastAck=voice.units;
+          denials.consumed(data.id,voice.units);
+        }
         const retry=refused&&!retried;
-        if(type==='unit.done'&&voice.canRemind&&voice.state==='ready'&&(!reminded||retry)&&!serial.running&&!pending&&!finish&&fresh()&&
-            voice.units-Math.max(lastCall,lastAck)>=4&&[...voice.calls.values()].every(v=>v==='applied')){
+        const cycle=type==='tool.applied'&&retry&&denials.stalled;
+        const idle=type==='unit.done'&&voice.units-Math.max(lastCall,lastAck)>=4;
+        if((cycle||idle)&&voice.canRemind&&voice.state==='ready'&&(!reminded||retry)&&!serial.running&&!pending&&!finish&&fresh()&&
+            [...voice.calls.values()].every(v=>v==='applied')){
           if(retry)retried=true;
           else reminded=true;
           lastCall=voice.units;
           voice.post({type:retry?'rtc.retry':'rtc.remind'});
-          note('decision.request',{unit:voice.units,retry});
+          note('decision.request',{unit:voice.units,retry,cycle});
         }
         if(type==='ready')post({type:'listen'});
         if(type==='tool.applied'&&data.id===finish)voice.sealFinish(finish);

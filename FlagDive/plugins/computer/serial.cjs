@@ -90,6 +90,43 @@ class SerialActions {
     }finally{this.running=false;this.queue.length=0}
   }
 }
+// A busy loop can keep resetting an inactivity timer. Compare only
+// definitively unposted actions across distinct consumed receipt units.
+// Never retain payloads or use a failed proposal as a retry command.
+class DenialLoop {
+  #waiting=new Map();
+  #recent=[];
+  #unit;
+  reset(){
+    this.#waiting.clear();
+    this.#recent=[];
+    this.#unit=undefined;
+  }
+  rejected(id,name,args,reason){
+    if(!['target_changed','scene_changed','expired_target','repeated_without_change',
+      'pointer_already_there','release_required','nothing_held','invalid point','invalid input'].includes(reason))return;
+    const fields=Object.keys(args).sort().map(k=>[k,args[k]]);
+    const digest=require('node:crypto').createHash('sha256').update(JSON.stringify([name,fields,reason])).digest('hex');
+    this.#waiting.set(id,digest);
+    if(this.#waiting.size>8)this.#waiting.delete(this.#waiting.keys().next().value);
+  }
+  consumed(id,unit){
+    const key=this.#waiting.get(id);
+    this.#waiting.delete(id);
+    if(!key||!Number.isSafeInteger(unit)||unit<0)return;
+    if(this.#unit!==undefined){
+      if(unit<=this.#unit)return;
+      if(unit-this.#unit>4)this.#recent=[];
+    }
+    this.#unit=unit;
+    this.#recent.push(key);
+    if(this.#recent.length>4)this.#recent.shift();
+  }
+  get stalled(){
+    return require('../../../third_party/desktop-feedback/stream.cjs').sameActions(this.#recent);
+  }
+}
+
 // Independent single-use budgets for ordinary receipts and observed focus
 // progress. Never retain a proposed action, coordinates, text or audio.
 class ReceiptWatch {
@@ -151,4 +188,4 @@ class ReceiptWatch {
     return w.id;
   }
 }
-module.exports={SerialActions,leadMs,ReceiptWatch};
+module.exports={SerialActions,leadMs,ReceiptWatch,DenialLoop};
