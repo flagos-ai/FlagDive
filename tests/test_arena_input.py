@@ -38,7 +38,7 @@ class BrowserControls(TestCase):
         frames.page.mouse.down.side_effect = popup
         with mock.patch("benchmarks.host.time.monotonic", return_value=1.1):
             with self.assertRaises(InterruptedError):
-                frames.dispatch(held, dict(action="drag", at=[0, 1], end=[100, 101], observed=0))
+                frames.dispatch(held, dict(action="drag", at=[0, 1], end=[100, 101], observed=0, basis=0))
         frames.page.mouse.up.assert_called_once()
         frames.page.mouse.move.assert_called_once_with(0, 1)
         with self.assertRaisesRegex(ValueError, "Lost display scope"):
@@ -50,7 +50,7 @@ class BrowserControls(TestCase):
         frames.view.verify.side_effect = RuntimeError("new window")
         held = mock.Mock()
         with self.assertRaisesRegex(RuntimeError, "new window"):
-            frames.dispatch(held, dict(action="click", at=[12, 3], observed=0))
+            frames.dispatch(held, dict(action="click", at=[12, 3], observed=0, basis=0))
         held.dispatch.assert_not_called()
 
     def test_inflight_images_need_demand_and_cannot_authorize_input(self):

@@ -56,7 +56,8 @@ def measure(pw, display):
         with patch.object(host, "send", sink):
             for x, y in ((3, 4), (1276, 796)):
                 frames.read()
-                assert frames.dispatch(held, dict(action="click", at=[x, y], observed=frames.n-1)) is None
+                assert frames.dispatch(held, dict(action="click", at=[x, y], observed=frames.n-1,
+                                                  basis=frames.n-1)) is None
             assert page.evaluate("clicks") == [[3, 4, True], [1276, 796, True]]
             packets.clear()
             frames.n = 0
@@ -78,10 +79,11 @@ def measure(pw, display):
                 assert frames.during(page.locator("div").is_visible)
                 blocked = time.monotonic() - start
                 through = frames.n
-                assert frames.dispatch(held, dict(action="click", at=[300, 400], observed=0)) == "expired_input"
+                assert frames.dispatch(held, dict(action="click", at=[300, 400], observed=0, basis=0)) == "expired_input"
                 if display:
                     assert through > 1 and not frames.cache
-                    assert frames.dispatch(held, dict(action="click", at=[300, 400], observed=through-1)) == "expired_input"
+                    assert frames.dispatch(held, dict(action="click", at=[300, 400], observed=through-1,
+                                                      basis=through-1)) == "expired_input"
                 while len(packets) < 17:
                     if not requests.queue:
                         requests.read(2)
