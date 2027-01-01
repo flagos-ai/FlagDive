@@ -35,7 +35,8 @@ function grant(input){
 
 async function run(seed,city,mode,scope='broad'){
   assert.match(seed,/^[a-f0-9]{16}$/);
-  const review=['review','limits','reserve'].includes(mode);
+  const reserve=mode==='reserve'||mode==='resume';
+  const review=['review','limits'].includes(mode)||reserve;
   assert.ok(cities.includes(city)&&(['base','cold'].includes(mode)||review&&scope==='seat'));
   assert.ok(['broad','seat'].includes(scope));
   const binary=process.env.FD_TRANSFER_HOST;
@@ -55,6 +56,7 @@ async function run(seed,city,mode,scope='broad'){
   const audit=process.env.FD_TRACE_SLOTS==='1'?require('./slot-audit.cjs').observe(row.slots=[]):null;
   const note=(type,data)=>{
     audit?.note(type,data);
+    if(type==='field.resume')(row.resume??=[]).push({same:data.same,agrees:data.agrees});
     if(type==='decision.challenge')row.challenge={...data,proposals:0,idle:0,refused:0};
     if(row.challenge&&!row.challenge.advanced){
       if(type==='pi.dispatch')row.challenge.proposals++;
@@ -80,7 +82,7 @@ async function run(seed,city,mode,scope='broad'){
   };
   const matchView=async()=> (await exchange({match:true})).same===true;
   const options={followup:mode==='cold'?'cold':false,reviewDenied:review,matchView,checkPointer:matchView,
-    reserveReview:mode==='reserve',keyDenial:mode==='reserve'||mode==='limits'?x11.keyDenial:undefined};
+    reserveReview:reserve,resumeField:mode==='resume',keyDenial:reserve||mode==='limits'?x11.keyDenial:undefined};
   if(scope==='seat')Object.assign(options,{splitPointer:true,restrictTools:x11.restrictTools,
     checkGrant(input){
       try{grant(input)}catch(e){

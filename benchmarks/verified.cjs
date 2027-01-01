@@ -418,7 +418,8 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
   let followup=options?.followup===true;
   let cold=options?.followup==='cold',reason;
   const denied=options?.reviewDenied?new DecisionGuard():null;
-  if((outcome||followup||cold||denied)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
+  const resume=options?.resumeField===true;
+  if((outcome||followup||cold||denied||resume)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
   let generation=0;
   function open(){
     const owner=++generation;
@@ -516,15 +517,27 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
         '. A screen check found a possible conflict. Recheck what remains. Do not repeat completed changes.');
       return state;
     },
-    async inspect(jpeg){
+    async inspect(jpeg,purpose){
       const stats=await current.finish(jpeg);
       if(stats.errors)throw Error('failed to close before review');
       const role=await inspectField(jpeg,transport,slices,cancel.signal,note);
+      // Carry a validated destination category only. No draft, coordinates,
+      // deferred call or authorization crosses the connection boundary.
+      const pending=resume&&roles.includes(purpose);
+      if(pending){
+        const same=await options.matchView(jpeg);
+        cancel.signal.throwIfAborted();
+        note('field.resume',{same:same===true,agrees:role===purpose});
+        if(same!==true)return null;
+      }
       current=open();
       reviewed=recent.at(-1);
-      await current.connect('Continue the task. Already sent: '+(recent.join(', ')||'none')+
-        '. Do not repeat the last shortcut. Typing was withheld. Current focus estimate: '+role+
-        '. Decide again from the image. Change focus first if it does not match the intended destination.');
+      const facts='Continue the task. Already sent: '+(recent.join(', ')||'none')+
+        '. Do not repeat the last shortcut. Typing was withheld. Current focus estimate: '+role+'.';
+      await current.connect(facts+(pending?
+        ' Pending intent: type into '+purpose+'. Recheck the screen. If already focused, avoid refocusing. '+
+        'Make a fresh proposal using the original task and current view. Otherwise reassess the destination.':
+        ' Decide again from the image. Change focus first if it does not match the intended destination.'));
       return role;
     }
   };
@@ -668,7 +681,8 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         if(!actor.reply(proposal.id,{posted:false,status:'review_before_typing'}))throw Error('review receipt missing');
         const start=performance.now();
         note('focus.defer',{step:observation.step,attempt});
-        focus=await actor.inspect(observation.jpeg);
+        focus=await actor.inspect(observation.jpeg,proposal.args.purpose);
+        if(focus===null)return null;
         writes?.remember(observation.jpeg,focus);
         signal.throwIfAborted();
         note('focus.read',{step:observation.step,role:focus,ms_read:Math.round(performance.now()-start)});

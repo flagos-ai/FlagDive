@@ -1488,6 +1488,33 @@ test('serial review drains the first call, hides task and payload and requires a
   assert.equal(resumed.filter(e=>e.item?.role==='user').length,1);
 });
 
+test('a pending field role still needs a live view and a fresh decision, never a saved text payload',async()=>{
+  const {reviewedSession}=require('../benchmarks/verified.cjs');
+  for(const [purpose,same] of [['search',true],['file',true],['content',false],['private draft',true]]){
+    const streams=[],notes=[],cancel=new AbortController();
+    const {transport}=serialTransport(streams);
+    const actor=reviewedSession('goal',(t,d)=>notes.push([t,d]),cancel,transport,4,
+      {resumeField:true,matchView:async()=>same});
+    const jpeg='/9j/AA==';
+    await actor.connect();
+    const first=await actor.snapshot(jpeg);
+    actor.reply(first.id,{posted:false,status:'review_before_typing'});
+    const focus=await actor.inspect(jpeg,purpose);
+    if(!same){
+      assert.equal(focus,null);
+      assert.equal(streams.length,2);
+    }else{
+      assert.equal(focus,'search');
+      assert.equal(await actor.snapshot(jpeg),null);
+      const context=streams[2].find(e=>e.item?.role==='system').item.content[0].text;
+      assert.equal(context.includes('Pending intent: type into '+purpose),purpose!=='private draft');
+      assert.doesNotMatch(JSON.stringify(streams[2]),/private marker|private draft/);
+    }
+    assert.equal(notes.filter(([t])=>t==='field.resume').length,Number(purpose!=='private draft'));
+    assert.equal((await actor.finish(jpeg)).errors,0);
+  }
+});
+
 test('screenshot sessions stop before sending task or media if text input is not granted',async()=>{
   const {reviewedSession}=require('../benchmarks/verified.cjs');
   const streams=[],cancel=new AbortController();

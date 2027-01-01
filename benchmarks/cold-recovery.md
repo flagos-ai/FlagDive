@@ -246,6 +246,22 @@ using scope `seat`. The offline test in `tests/test_x11.py` regenerates
 the expected digits, checks file digests and reconciles each challenge
 against the recorded posts and remaining budget.
 
+### Following an unsubmitted typing proposal
+
+The additional `resume` diagnostic uses the same grants and last-slot
+policy as `reserve`. An independent focus check still closes the original
+connection. On a matching live view, the new connection can receive the
+previously proposed field category alongside the ordinary focus estimate.
+Only five fixed categories can cross this boundary. The previous text,
+pointer, call ID and input authority cannot. A changed view ends the
+attempt. The actor must propose a new action and pass the ordinary Pi,
+role, freshness, focus and operator checks. The default is unchanged.
+
+For diagnostic runs with access to the worker, use the
+[optional call counters](../deploy/sglang-omni/README.md#optional-offline-call-counters)
+to distinguish a pending wrapper from a fully delivered no-action unit.
+Keep this observer disabled for normal runs.
+
 ## Reproduction
 
 Use a private, disposable Debian account named `fdtrial`, never a shared
