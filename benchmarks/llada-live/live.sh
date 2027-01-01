@@ -18,9 +18,22 @@ case "$1" in
     py/bin/python -m pip check
     py/bin/python -m pip freeze > installed.lock
     ;;
-  serve)
+  serve|web)
     cd /lab/livehf
+    # The FlagScale image includes two plugins newer than the pinned cuDNN.
+    # Quarantine them only in the disposable container's own overlay.
+    [[ "${FD_LIVE_DISPOSABLE:-}" == 1 && "$(stat -f -c %T /usr/lib/x86_64-linux-gnu)" == overlayfs ]]
+    private=$(mktemp -d)
+    for f in /usr/lib/x86_64-linux-gnu/libcudnn_{engines_tensor_ir,ext}.so.9.25.0; do
+      if [[ -f "$f" && ! -e "$site/nvidia/cudnn/lib/$(basename "$f" .25.0)" ]]; then
+        mv "$f" "$private/"
+      fi
+    done
     /lab/hfenv/py/bin/python -c 'import torch; assert torch.cuda.device_count() == 1; print(torch.cuda.get_device_name(0))'
+    if [[ "$1" == web ]]; then
+      export PYTHONPATH=/lab/hfenv/tts
+      exec /lab/hfenv/py/bin/python -Bu hf/serve_web.py --model-root /weights
+    fi
     exec /lab/hfenv/py/bin/python -Bu hf/hf_duplex.py --model /weights/thinker --port 18777 --prompt-preset gui
     ;;
   *) exit 2 ;;

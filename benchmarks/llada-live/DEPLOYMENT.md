@@ -114,3 +114,90 @@ semantic correctness. Inspect each delegated goal independently, preserving
 missing and duplicate calls. The HF endpoint receives 400 ms chunks after
 their last sample, while the Omni path uses 20 ms packets and images. These
 are service probes with different modalities and prompts.
+
+The base image includes cuDNN 9.25. The Thinker environment pins cuDNN
+9.20. During convolution the older runtime loaded the extra 9.25 tensor IR
+engine and failed with `CUDNN_STATUS_SUBLIBRARY_VERSION_MISMATCH`.
+Preloading 9.25 also failed to resolve a cuBLASLt symbol. In the private
+writable overlay only, `live.sh` moves the two unmatched plugins out of the
+loader path before Python starts. A BF16 Conv2d probe then passed with
+cuDNN still enabled. Do not run the container entry point on a host.
+
+## Venus runtime preparation
+
+The local 0.33 image did not register `Qwen4MoeForConditionalGeneration`
+with the two qwen4 parsers. Use the 0.36.0 wheel manifest in a dedicated
+environment. The package checker validates the registry and both parser
+names before any GPU load. Keep this environment separate from both
+Thinkers. Reuse a local wheel only if filename, size and SHA-256 all match.
+
+```sh
+mkdir v36
+cp venus-wheels.json v36/wheels.json
+(cd v36 && python3 -B ../fetch.py && python3 -B ../fetch.py --verify)
+nerdctl -n "$nsp" run --rm --pull never --net none -v "$root/v36:/lab/v36" \
+    -v "$root/venus.sh:/lab/venus.sh:ro" -w /lab --entrypoint /bin/bash \
+    "$tag" /lab/venus.sh install
+```
+
+The optional service command in `venus.sh` requests two-way tensor
+parallelism. Record this as a departure from the one-device upstream
+launcher if used. A successful installation alone does not establish
+model compatibility. Never start it on partially downloaded weights.
+
+The optional `bash start_live.sh venus` path verifies every pinned Venus
+artifact again, admits two idle GPUs, and exposes only container loopback.
+The tested image required a visible GPU even for the vLLM CLI version check.
+
+## Software playout diagnostic
+
+Use the upstream `web` subtree at the same commit alongside `livehf/hf`.
+Render the standard fixture WAVs, then copy both turns for all five
+backchannel and interrupt cases into `voices/` as `backchannel1-1.wav`,
+`backchannel1-2.wav`, etc. The names are visible only to the input driver.
+For Web mode add the six TTS dependencies to their own target directory.
+
+```sh
+mkdir tts
+cp tts-wheels.json tts/wheels.json
+cp overlap.py hfenv/
+(cd tts && python3 -B ../fetch.py && python3 -B ../fetch.py --verify)
+nerdctl -n "$nsp" run --rm --pull never --net none \
+    -v "$root/hfenv:/lab/hfenv" -v "$root/tts:/tts:ro" --entrypoint /bin/bash \
+    "$tag" -c '/lab/hfenv/py/bin/python -m pip install --disable-pip-version-check --no-index --no-deps --target /lab/hfenv/tts /tts/wheels/*.whl'
+bash start_live.sh web
+```
+
+Wait for the upstream loopback server on port 18884. From a second shell
+
+```sh
+nerdctl -n "$nsp" exec "$nsp-live" /lab/hfenv/py/bin/python -Bu /lab/hfenv/overlap.py > overlap.log
+python3 -B overlap_stats.py overlap.log
+```
+
+The standard HF Web preset runs with delegation preview only. Each session
+receives 55 consecutive 400 ms chunks. An output packet schedules the second
+WAV 250 ms after the start of simulated playout. The checker confirms that
+audio actually covered that time. A software sink advances acknowledgements
+by sample count. A server cancellation only indicates a shift to listening.
+It does not identify the user's intent or measure sound pressure. This probe
+does not enable the optional FlagDive local hold.
+
+## One-turn Venus localization check
+
+Copy the upstream `examples/agent_venus/contract.py` into `v36/`. Under
+`v36/codebook/osworld-verified` place the two public contract files from
+[Agent-Venus d7ea1fa](https://github.com/inclusionAI/Agent-Venus/tree/d7ea1fa7e4b6bb62796eea1857d590e5d517fa60/codebook/osworld-verified).
+The client checks both hashes from the upstream contract. Put
+`venus_probe.py` in `v36/`. When the offline Venus server is ready, run
+
+```sh
+nerdctl -n "$nsp" exec "$nsp-venus" /lab/v36/py/bin/python -Bu /lab/v36/venus_probe.py
+```
+
+This uses an isolated, seeded synthetic image with one target and five
+distractors. The evaluator alone sees the ground truth rectangle. Only
+the first proposed tool is scored against the native 0–999 coordinate
+system. A proposal is never dispatched. The diagnostic uses a text command
+and no speech. Do not count it as a click, a completed desktop task or a
+combined upstream Live + Venus trial.

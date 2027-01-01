@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Private offline vLLM environment. No client or desktop runs on import.
+set -euo pipefail
+umask 077
+cd /lab/v36
+export HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 HF_HOME=$PWD/cache/hf
+export VLLM_NO_USAGE_STATS=1 DO_NOT_TRACK=1 VLLM_HOST_IP=127.0.0.1
+export NCCL_SOCKET_IFNAME=lo GLOO_SOCKET_IFNAME=lo XDG_CACHE_HOME=$PWD/cache
+export PYTHONNOUSERSITE=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+export OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=4 MKL_NUM_THREADS=2
+export PATH="$PWD/py/bin:/usr/local/cuda/bin:$PATH" CUDA_HOME=/usr/local/cuda
+site=$PWD/py/lib/python3.12/site-packages
+export LD_LIBRARY_PATH="$site/nvidia/cu13/lib:$site/nvidia/cudnn/lib:$site/nvidia/nccl/lib:$site/nvidia/cusparselt/lib:$site/nvidia/nvshmem/lib:${LD_LIBRARY_PATH:-}"
+case "$1" in
+  install)
+    [[ ! -d py ]]
+    python3 -m venv py
+    py/bin/python -m pip install --no-index --no-deps --no-cache-dir wheels/*.whl
+    py/bin/python -m pip check
+    py/bin/python -m pip freeze > installed.lock
+    grep -q 'Qwen4MoeForConditionalGeneration' "$site/vllm/model_executor/models/registry.py"
+    grep -q '"qwen4"' "$site/vllm/tool_parsers/__init__.py"
+    grep -q '"qwen4"' "$site/vllm/reasoning/__init__.py"
+    echo "Found Qwen4 MoE and both parsers"
+    ;;
+  serve)
+    py/bin/python -c 'import torch; assert torch.cuda.device_count() == 2'
+    exec py/bin/vllm serve /weights --served-model-name inclusionAI/Agent-Venus-35BA3B \
+      --host 127.0.0.1 --port 8000 --tensor-parallel-size 2 \
+      --max-model-len 32768 --enable-prefix-caching --enable-auto-tool-choice \
+      --tool-call-parser qwen4 --reasoning-parser qwen4
+    ;;
+  *) exit 2 ;;
+esac

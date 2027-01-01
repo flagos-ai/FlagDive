@@ -1,0 +1,11 @@
+case,chunks,packets,goals,first_audio,stale,onset,subsequent_packets,status,clear_ms,pending_ms,reason
+backchannel1,55,33,0,10788.29,0,11038.3125,21,active-clear,666.42,122.43,model_listen
+interrupt1,55,78,2,10624.89,0,10874.875,60,active-clear,1186.03,3.98,model_listen
+backchannel2,55,43,1,10623.77,0,10873.75,0,no-clear,,,
+interrupt2,55,38,0,10628.52,0,10878.5,22,active-clear,828.68,201.35,model_listen
+backchannel3,55,38,0,10623.43,0,10873.4375,22,active-clear,828.07,201.92,model_listen
+interrupt3,55,110,0,10622.4,0,10872.375,99,active-clear,431.19,198.83,model_listen
+backchannel4,55,107,0,10625.75,0,10875.75,91,active-clear,826.58,203.41,model_listen
+interrupt4,55,37,0,10623.44,0,10873.4375,22,active-clear,830.21,119.78,model_listen
+backchannel5,55,43,1,10625.13,0,10875.125,0,no-clear,,,
+interrupt5,55,46,1,10623.19,0,10873.1875,30,active-clear,830.89,199.11,model_listen

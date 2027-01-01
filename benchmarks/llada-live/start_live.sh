@@ -1,33 +1,59 @@
 #!/usr/bin/env bash
-# Separate, bounded Live Thinker service. This exposes no desktop tools.
+# Isolated service launch. Verify all model files before admitting GPU work.
 set -euo pipefail
 umask 077
 : "${root:?}" "${nsp:?}" "${tag:?}"
 [[ "$PWD" = "$root" && "$root" != / && "$nsp" == fd-live-* ]]
-[[ -s hfenv/installed.lock && -s livehf/hf/hf_duplex.py ]]
-python3 -B - <<'PY'
+mode=${1:-serve}
+case "$mode" in
+  serve|web)
+    role=live
+    repo=LLaDA3.0-Live
+    count=1
+    [[ -s hfenv/installed.lock && -s livehf/hf/hf_duplex.py ]]
+    opts=(-e FD_LIVE_DISPOSABLE=1 -v "$root/hfenv:/lab/hfenv" -v "$root/livehf:/lab/livehf:ro")
+    ;;
+  venus)
+    role=venus
+    repo=Agent-Venus-35BA3B
+    count=2
+    [[ -s v36/installed.lock ]]
+    mode=serve
+    opts=(-v "$root/v36:/lab/v36")
+    ;;
+  *) exit 2 ;;
+esac
+python3 -B - "$repo" <<'PY_CHECK'
+import sys
 from models import valid
 from pathlib import Path
 import json
 manifest = json.loads(Path('checkpoints.json').read_text())
-live = {name: spec for name, spec in manifest.items() if name.startswith('inclusionAI/LLaDA3.0-Live/')}
-if len(live) != 51:
-    raise SystemExit("Incomplete Live manifest")
-for name, (size, digest, _, _) in live.items():
+repo = sys.argv[1]
+files = {name: spec for name, spec in manifest.items() if name.startswith('inclusionAI/' + repo + '/')}
+if len(files) != {'LLaDA3.0-Live': 51, 'Agent-Venus-35BA3B': 163}[repo]:
+    raise SystemExit("Incomplete model manifest")
+for name, (size, digest, _, _) in files.items():
     if not valid(Path('weights') / name.split('/', 1)[1], size, digest):
-        raise SystemExit(f"Live checkpoint not ready: {name}")
-PY
-device=$(python3 -B gpu_guard.py 1)
-[[ "$device" =~ ^[0-9]+$ ]]
-echo "Idle device at admission $device"
+        raise SystemExit(f"Checkpoint not ready: {name}")
+print('Verified', repo, len(files))
+PY_CHECK
+device=$(python3 -B gpu_guard.py "$count")
+if [[ "$count" = 1 ]]; then
+    [[ "$device" =~ ^[0-9]+$ ]]
+    devices="device=$device"
+else
+    [[ "$device" =~ ^[0-9]+,[0-9]+$ ]]
+    devices="\"device=$device\""
+fi
+echo "Idle devices at admission $device"
 export nsp
-id=$(nerdctl -n "$nsp" run -d --pull never --net none --name "$nsp-live" \
-    --gpus "device=$device" --shm-size 8g --ulimit memlock=-1:-1 \
-    -v "$root/hfenv:/lab/hfenv" -v "$root/livehf:/lab/livehf:ro" \
-    -v "$root/voices:/lab/voices:ro" -v "$root/weights/LLaDA3.0-Live:/weights:ro" \
-    -v "$root/live.sh:/lab/live.sh:ro" -w /lab --entrypoint /bin/bash "$tag" /lab/live.sh serve)
+id=$(nerdctl -n "$nsp" run -d --pull never --net none --name "$nsp-$role" \
+    --gpus "$devices" --shm-size 16g --ulimit memlock=-1:-1 "${opts[@]}" \
+    -v "$root/voices:/lab/voices:ro" -v "$root/weights/$repo:/weights:ro" \
+    -v "$root/$role.sh:/lab/$role.sh:ro" -w /lab --entrypoint /bin/bash "$tag" "/lab/$role.sh" "$mode")
 [[ "$id" =~ ^[a-f0-9]{64}$ ]]
 echo "Started $id"
 trap 'nerdctl -n "$nsp" stop -t 5 "$id" >/dev/null 2>&1 || true; nerdctl -n "$nsp" rm "$id" >/dev/null 2>&1 || true' EXIT
 nerdctl -n "$nsp" logs -f "$id" &
-python3 -Bu monitor.py "$id" "$device" live
+python3 -Bu monitor.py "$id" "$device" "$role"

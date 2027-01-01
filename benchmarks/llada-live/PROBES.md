@@ -54,3 +54,76 @@ call the median was 1,741 ms and nearest-rank P95 was 1,780 ms. The WAV end
 includes trailing silence. Times use the client monotonic clock. These
 numbers measure neither desktop action latency nor physical playback.
 No comparative performance claim is supported.
+
+## Native Live Thinker
+
+The 51 pinned Live files passed the manifest checks (22,095,750,480 bytes).
+On one idle H100, the official GUI preset and Bridge at `4b77a08` handled
+the same WAVs through their 400 ms float32 socket. Live received no images,
+no schema, no text hints and no action results. The GUI preset is muted.
+The first startup failed during cuDNN prewarm. After isolating the mismatched
+plugins, the server loaded 9,862 parameters and reported ready. Transformers
+warned about the config type. The service accepted five fresh sessions.
+
+| Input | Prefill + ready ms | Closed delegation ms | Delegation minus WAV end ms | Native sequence |
+|---|---:|---:|---:|---:|
+| 01 | 149 | 9748 | 2124.50 | 23 |
+| 02 | 145 | 10134 | 2475.69 | 24 |
+| 03 | 140 | 10134 | 2475.69 | 24 |
+| 04 | 135 | 9735 | 2134.69 | 23 |
+| 05 | 140 | 10134 | 2475.69 | 24 |
+
+All 5/5 contained one closed goal preserving the item, source, destination
+and value-only constraint. No parser errors were emitted. LiveWire agreed
+with the upstream Bridge on all 150 chunks, including no-op chunks. End of
+WAV to delegation was 2,476 ms at both median and nearest-rank P95. Native
+step time across 150 chunks was 48.20 ms median and 133.19 ms P95. The
+difference illustrates the cost of accumulating speech, interpreting it
+and closing a goal across multiple turns of the decoder. An active session
+snapshot showed 18,661 MiB, not peak usage.
+
+The two services had different prompts, input cadence, handling of the first
+audio packet (20 ms at time zero versus 400 ms after 400 ms) and modalities.
+Neither ran desktop tools. No cross-application outcome, cancellation effect
+or A/B advantage can be inferred. Node probes compared only the events
+already emitted by Live. Repeated file 05 remains in both denominators.
+
+Synthetic trace fingerprints for local verification
+
+- MiniCPM-o probe SHA-256 `7b079d464d7834ea8a71328fa106b85b5aeb6e1f7b4ed6d1b03c4a1ce7adbedb`
+- Live probe SHA-256 `b3f31337877efe8c55ec9675226062827525d28ec70643a28e2c92b474860525`
+
+## Live Thinker and Talker with overlapping speech
+
+[Per-run evidence](overlap.csv) comes from the pinned HF Web server,
+default conversational prompt and preview-only delegation. The unmodified
+service received prerecorded Chinese. Output went to a sample-clock sink,
+not a speaker. Both models fit on one H100. A snapshot during the run
+showed 29,277 MiB. The client verified PCM samples, acknowledged virtual
+playback, and injected a second WAV 250 ms into playout. All ten sessions
+had audio covering the second onset. All 550 input chunks had decisions.
+
+| Second turn | Active queue clears | Onset to clear P50 / P95 | New audio after clear | At least one closed goal |
+|---|---:|---:|---:|---:|
+| Acknowledgement | 3/5 | 826.58 / 828.07 ms (3) | 3/3 | 2/5 |
+| Stop speaking and continue work | 5/5 | 830.21 / 1186.03 ms (5) | 5/5 | 2/5 |
+
+All observed clears were `model_listen` transitions. Clear times exclude
+the early idle transition and are relative to WAV onset, including leading
+silence. New packets used a later epoch. No late old-epoch packets were
+observed. Resumed output fails a strict stay-silent condition in 5/5 stop
+trials. Three acknowledgements interrupted queued audio. No evidence
+establishes interruption of an actual GUI task, as none was executed.
+
+In stop trial 1 a correct first handoff was followed by an unsolicited
+reordering of the four values after a speech-only instruction. Trial 5
+preserved the order. The other three stop trials emitted no goal.
+Acknowledgement trial 5 omitted the one-value-per-line requirement.
+Never treat a fresh sequence number alone as authorization to revise.
+
+The conversational prompt, preview policy and synthesized overlap differ
+from the earlier GUI-preset handoff probe. The two sets cannot be pooled.
+The optional local hold was evaluated separately with simulated semantics
+and Pi sandbox tests, never as part of the above model scores.
+The overlap log SHA-256 is
+`26b436fac292665b8e6475362adc6f218160b63cbfec6ec5231c4590d8ffcda1`.

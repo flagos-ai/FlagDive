@@ -8,6 +8,7 @@ from unittest.mock import patch
 import gpu_guard
 import models
 import monitor
+from overlap_stats import measure
 
 
 class Lab(unittest.TestCase):
@@ -42,6 +43,24 @@ class Lab(unittest.TestCase):
                 patch.object(monitor.subprocess, 'run') as stop:
             monitor.monitor('fd-live-test', cid, {'2'}, role='live')
             stop.assert_called_once_with(['nerdctl', '-n', 'fd-live-test', 'stop', '-t', '5', cid], timeout=20)
+
+    def test_overlap_requires_active_playback(self):
+        case = 'interrupt1'
+        def row(kind, **meta):
+            return dict(case=case, kind=kind, **meta)
+        steps = [row('chunk', goals=[]) for _ in range(55)]
+        events = steps + [row('packet', ms=0, epoch=1, start=0, end=260),
+                          row('scheduled', onset=250, epoch=1),
+                          row('cancel', ms=255, epoch=2, reason='model_listen', pending=5),
+                          row('end')]
+        self.assertEqual(measure(events)[1]['status'], 'active-clear')
+        self.assertEqual(measure(events)[1]['clear_ms'], 5)
+        events[-2]['pending'] = 0
+        self.assertEqual(measure(events)[1]['status'], 'idle-clear')
+        events[-4]['end'] = 230
+        self.assertEqual(measure(events)[1]['status'], 'missed-overlap')
+        self.assertEqual(measure(events[:-1])[1]['status'], 'incomplete')
+        self.assertEqual(measure(steps+[row('end')])[1]['status'], 'no-trigger')
 
     def test_public_snapshot(self):
         path = Path(__file__).with_name('checkpoints.json')
