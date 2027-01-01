@@ -2,6 +2,43 @@
 
 [Per-trial timing and outcomes](overlap-trials.csv) · [Scoring](score_rtc.py) · [Voice fixtures](fixtures/spoken.json)
 
+## Action-only speech and end of task
+
+[Individual trials and terminal counters](overlap-quiet.csv) · [Independent audit](score_rtc.py)
+
+This experiment covers the short Mac document tasks that explicitly ask for no explanation. It does not mute a conversational assistant or change the installed panel. The input is still the full unmodified recording on a 20 ms PCM clock. No extra model or service runs. The Mac, fixture image, 1000 ms units, 10 FPS profile, Pi tools, local focus assistance and Vision checks are unchanged. The same three historical Skydive observations remain the reference.
+
+### Two independent controls
+
+1. **Reserve the spoken slot for listening.** In the pinned Omni [session adapter](https://github.com/sgl-project/sglang-omni/blob/b709d3a1515abbab37357a09f1ccf9c1a66d4654/sglang_omni/models/minicpm_o/session_adapters.py) sampling is set at session creation. In its [FC sampler](https://github.com/sgl-project/sglang-omni/blob/b709d3a1515abbab37357a09f1ccf9c1a66d4654/sglang_omni/models/minicpm_o/duplex_sampler.py) a listen token closes the spoken slot and opens the non-spoken one. A turn already speaking can stay open. FlagDive requests `sampling.force_listen_count=96` and `finish_mode=input_end` from the start, checks the grant and covers the 90-unit trial limit. Our existing deployment allows negotiation at startup only. It allocates 45 non-spoken tokens when listening and 25 when speaking. The model must still choose whether to act. The client counts raw output packets and transcript events before playback. It does not strip speech to obtain a zero.
+2. **Stop admitting work at a verified write.** Once the local executor has observed the editor, save key and exact bytes, it sends the successful result and closes admission to new proposals for that document. Late calls from the last decode units are counted separately, cannot reach Pi and receive no new synthetic refusals. The client waits for real receipts for all admitted work, including the successful write. At the next complete boundary it ends input, checks accepted audio and video counts, and waits for session closure. A timeout is still a failed close. Independent file correctness is scored separately. This bounds the client feedback loop. It does not guarantee the server never produces another token.
+
+To reproduce on current main, use the Mac setup below with `FLAGDIVE_FLOW=1` and `FLAGDIVE_QUIET=1` (the default for this profile). Set `FLAGDIVE_QUIET=0` to keep the terminal guard and restore default spoken-slot sampling. Historical trials must use their respective revisions. Do not use the action-only option for a conversation requiring spoken answers.
+
+### Paired Mac runs
+
+Each row below covers A2, B2 and C3 once, in that order, with independent new documents and no replay within a trial. The first two rows are the previous baseline. The others are the complete chronological series for this change. Each pair of q and z sets ran with fixed code. The single seal-only set isolates the sampling switch on the same revision, subject to different timing, decoding and network conditions.
+
+| Set | Revision | Policy | Correct files | Clean sessions | Output audio packets | Post-save proposals | Retired | Applied / admitted | Mean disk after speech |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| l1 | e2f628b | previous | 3/3 | 2/3 | 21 | 12 | 0 | 23/25 | 7.113 s |
+| l2 | e2f628b | previous | 3/3 | 3/3 | 23 | 0 | 0 | 13/13 | 5.831 s |
+| q1 | 47743fe | quiet + seal | 3/3 | 3/3 | 0 | 0 | 0 | 13/13 | 4.365 s |
+| q2 | 47743fe | quiet + seal | 2/3 | 3/3 | 0 | 2 | 2 | 15/15 | — |
+| seal1 | 47743fe | seal only | 2/3 | 2/3 | 24 | 0 | 0 | 12/12 | — |
+| z1 | 982d84a | quiet + seal + idle recovery | 2/3 | 3/3 | 0 | 0 | 0 | 11/11 | — |
+| z2 | 982d84a | quiet + seal + idle recovery | 3/3 | 3/3 | 0 | 0 | 0 | 12/12 | 4.765 s |
+
+- **Actual terminal behavior.** q2 A2 produced a switch and a save proposal 341 ms after the verified write. Both were retired without execution or new feedback. The admitted results were all consumed and the session closed. Separately, replay of the 12 late l1 B2 proposals against the terminal guard yielded 12 retired events and no new result messages. That offline check is excluded from the table.
+- **Silent stall.** q2 C3 cleared the calculator, then tried to switch back and save without entering the expression. All six results were consumed. A response with no speech stayed open for another 16 seconds after the last receipt, suppressing the remaining reminder. No file was written. In 982d84a the client can issue its existing last reminder after three idle units when a complete call in that same silent response has been acknowledged. The return and its dependent save now report the missing calculation instead of a scope denial and stale view. Replaying the q2 C3 event sequence offline made one reminder eligible in unit 23. Neither z run reproduced that exact stall, so the recovery outcome is still unproven.
+- **Selector errors.** In seal1 A2 the model repeated an invalid selector. Four video samples were stale and PCM paused once for 131 ms. In z1 A2 the model selected A1. The host saved the wrong row once. A separate local transcription of the recording failed to recognize the letter, including with a generic alphanumeric vocabulary. Local ASR can veto a conflicting selection only with a stable row label. There is no independent confirmation of user intent when it is missing. Two Vision reads and a disk match verify the selected value, not the choice of row. Keep this profile limited to disposable documents. Both z B2 runs corrected an initial row conflict before any write.
+
+**Outcome.** The two z sets used 1300 video slots, 9.986–10.001 decoded FPS and no M4 requests. No stale slots or transport pauses were observed. All 23 admitted calls had receipts. There were zero audio packets and zero speech transcript events, down from 44 and 38 in l1/l2. All six sessions closed cleanly, including the wrong file. Mean elapsed time from the local save check to client finish fell from 2.895 s to 1.723 s. This includes the earlier timeout. The successful save receipt itself took 1.204 s on average versus 1.107 s previously. The two measurements capture different delays.
+
+Correct files fell from 6/6 to 5/6. No pooled six-task time to correct bytes is reported for the z pair. The complete z2 set took 4.765 s on average against historical Skydive at 4.253 s. No general task speedup or parity follows from these samples.
+
+In the CSV, `first_focus_s` starts at speech onset. Timing columns with `from_end` use nominal WAV end. `receipt_ms` and `finish_ms` start at the local file check, even for a wrong selection. `clean` includes receipt, media timing and close checks. `exact` uses independent observed and final file bytes. `proposals` counts all completed model requests on the wire, including the `retired` subset never admitted. `applied` includes consumed refusals. Audio packets and transcript deltas are events, not utterances.
+
 ## Incremental action follow-up
 
 Same Mac mini, native apps, fixed recordings, assisted profile, Pi runtime, 1000 ms units and 10 FPS. Skydive is the **historical** reference below. Each new row set uses the same three fresh documents in A2, B2, C3 order with no audio replay. No raw transcript, expected result or prior call is supplied to MiniCPM-o. M4 is off, and there is no separate decision model. The original Mac recognizer and two local Vision reads are still enabled. The table tool takes a row selected by the model and resolves the requested fields locally. Speech and file accuracy can disagree.
