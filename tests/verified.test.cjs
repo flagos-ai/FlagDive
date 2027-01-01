@@ -328,6 +328,116 @@ test('Screenshot inputs use native display extents and the restricted keyboard',
     assert.throws(()=>command(name,args));
 });
 
+test('Linux edit ledgers bind paired views, call and input budgets, and final field hashes',()=>{
+  const {material}=require('./browser-edits.cjs');
+  const hash=v=>require('node:crypto').createHash('sha256').update(v).digest('hex');
+  const words=s=>s?s.split(' '):[];
+  const seen=new Set();
+  for(const [name,arm] of [['edits','keys']]){
+    const rows=browserLedger(name);
+    assert.equal(rows.length,40);
+    for(const [i,row] of rows.entries()){
+      const pair=Math.floor(i/2);
+      assert.equal(+row.pair,pair);
+      assert.equal(row.mode,['base',arm][(i+pair+Math.floor(pair/4))%2]);
+      assert.equal(row.task,['undo','redo','select','clear'][pair%4]);
+      assert.match(row.initial,/^[a-f0-9]{64}$/);
+      if(i%2){
+        assert.equal(row.seed,rows[i-1].seed);
+        assert.equal(row.initial,rows[i-1].initial);
+      }else{
+        assert.ok(!seen.has(row.seed));
+        seen.add(row.seed);
+      }
+      const {expected}=material(row.seed,row.task);
+      const ok=hash(expected)===row.final&&(row.task!=='select'||+row.selection===expected.length);
+      assert.match(row.final,/^[a-f0-9]{64}$/);
+      assert.equal(+row.exact,Number(ok));
+      assert.ok(+row.ever>=+row.exact&&+row.ever<=1);
+      const posts=words(row.posts),ids=words(row.post_units).map(Number);
+      const batches=row.batches.split('|').map(unit=>unit==='-'?[]:words(unit));
+      const calls=batches.flat();
+      assert.equal(posts.length,ids.length);
+      assert.ok(posts.length<=6);
+      assert.equal(+row.done,Number(posts.at(-1)==='DONE'));
+      assert.equal(+row.key_posts,posts.filter(x=>x==='PRESS'||x==='HOTKEY').length);
+      assert.equal(+row.applied,calls.length+Number(row.invalid));
+      assert.equal(words(row.key_shapes).length,calls.filter(x=>x==='key').length);
+      assert.equal(+row.multi_key,batches.filter(b=>b[0]==='key'&&b[1]==='key').length);
+      for(const [j,id] of ids.entries()){
+        assert.ok(batches[id]?.length&&(!j||id>=ids[j-1]));
+        if(id===ids[j-1]){
+          assert.equal(row.mode,'burst');
+          assert.deepEqual(batches[id],['key','key']);
+          assert.notEqual(id,ids[j-2]);
+          assert.ok(posts.slice(j-1,j+1).every(p=>p==='PRESS'||p==='HOTKEY'));
+        }
+      }
+      assert.ok(+row.elapsed_ms>=+row.first_ms&&+row.first_ms>=0);
+    }
+  }
+});
+
+test('editing continuations require distinct proposals, a settled history and a local key scope',()=>{
+  const {EditBatch}=require('./edit-batch.cjs');
+  const key=(id,key)=>({id,name:'key',args:{key}});
+  const first=key('a','shift+left'),second=key('b','right');
+  for(const bad of [null,key('a','end'),key('b','a'),key('b','control+v'),key('b','alt+left'),
+    key('b','ctrl+s'),key('b','tab'),key('b','enter'),key('b','escape'),key('b','ctrl+backspace+delete'),
+    {id:'b',name:'pointer',args:{}},{...second,args:{key:'up',extra:'x'}}]){
+    const trial=new EditBatch();
+    trial.begin(new Map());
+    assert.equal(trial.hold(first,bad),false);
+    assert.equal(trial.ready(),false);
+    assert.equal(trial.take(),undefined);
+  }
+  const trial=new EditBatch();
+  trial.begin(new Map([['old','pending']]));
+  assert.equal(trial.hold(first,second),true);
+  assert.equal(trial.ready(),false);
+  assert.deepEqual(trial.clear(),['b']);
+  assert.equal(trial.held,false);
+});
+
+test('only the disposable editing probe can retain a second key while the lease is live',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {EditBatch}=require('./edit-batch.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const mode of ['base','ok','revoke','expired','no-effect','stop','extra','finish','forbidden']){
+    const streams=[],posts=[],cancel=new AbortController(),navigation=mode==='base'?undefined:new EditBatch();
+    const action=key=>['key',{key}];
+    const batch=[action('shift+right'),action(mode==='forbidden'?'ctrl+s':'backspace')];
+    if(mode==='extra')batch.push(action('home'));
+    if(mode==='finish')batch.push(['finish']);
+    const {transport,isActive}=serialTransport(streams,[batch]);
+    const actor=reviewedSession('edit',()=>{},cancel,transport,4,{navigation,
+      matchView:async jpeg=>navigation.held&&mode!=='revoke'&&jpeg==='/9j/AQ=='});
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+    await actor.connect();
+    let observation={step:0,jpeg:'/9j/AA=='};
+    const once=()=>decide({actor,runtime,signal:cancel.signal,bound:true,observation,note(){},
+      step(input){
+        posts.push(input.keys??input.key);
+        return {type:'observation',step:posts.length,jpeg:mode==='no-effect'?observation.jpeg:'/9j/AQ=='};
+      }});
+    observation=await once();
+    if(mode==='expired')navigation.deadline=0;
+    if(mode==='stop'){
+      cancel.abort();
+      await assert.rejects(once(),/abort/i);
+    }else{
+      const view=await once();
+      await actor.finish((view??observation).jpeg);
+      const receipts=streams[0].filter(m=>m.item?.type==='function_call_output').map(m=>JSON.parse(m.item.output));
+      assert.equal(receipts.length,batch.length);
+      assert.equal(receipts.filter(r=>r.posted).length,posts.length);
+    }
+    assert.equal(isActive(),false);
+    assert.deepEqual(posts,mode==='ok'?[['shift','right'],'backspace']:[['shift','right']],mode);
+    assert.equal(navigation?.tail.length??0,0);
+  }
+});
+
 test('key diagnostics distinguish parsed names from allowed operations without disclosing operands',()=>{
   const {proposalInfo,toolsFor}=require('../benchmarks/verified.cjs');
   for(const [key,shape] of [
