@@ -1,0 +1,93 @@
+import {createHash} from 'node:crypto';
+import {project} from './camera.mjs';
+import {runPick,prepare} from './transfer.mjs';
+
+const speed=.03; // nominal mm/ms, fixed before the trial
+const lead=51;   // 1.7 s from dispatch to contact
+export function advance(point,age){
+  if(!Number.isFinite(age)||age<0||age>3000)throw Error('Track expired');
+  const {x,y}=project(point);
+  return {x:Math.round(x+speed*age),y};
+}
+
+export function checkTrack(expected,point){
+  const observed=project(point);
+  if(Math.hypot(observed.x-expected.x,observed.y-expected.y)>25)throw Error('Track discontinuity');
+}
+
+// No simulator or judge handle. The model locates once. Two later crops
+// must independently reacquire a nearby parcel before approaching and picking.
+export function visualAim({clock,camera,predict,center,color,row}){
+  return async({capture,move,now})=>{
+    const origin=now();
+    async function observe(prior){
+      return clock.during(async()=>{
+        const frame=capture();
+        const time=frame.captured_ms-origin;
+        const jpeg=await camera();
+        let point;
+        if(!prior){
+          row.image=createHash('sha256').update(jpeg,'base64').digest('hex');
+          const prediction=await predict({jpeg,color});
+          row.raw=prediction.point;
+          row.frames=prediction.frames;
+          row.model_ms=now()-frame.captured_ms;
+          point=await center(jpeg,row.raw);
+        }else{
+          const expected=advance(prior.point,time-prior.time);
+          const anchor={x:Math.round(500+expected.x/1.28),y:Math.round(500-(expected.y+50)/.64)};
+          point=await center(jpeg,anchor);
+          checkTrack(expected,point);
+        }
+        return {frame,point,time};
+      });
+    }
+    function record(observation){
+      const {frame,point,time}=observation;
+      const age=now()-frame.captured_ms;
+      row.views.push({time,age,point});
+      return advance(point,age);
+    }
+    row.views=[];
+    const first=await observe();
+    record(first);
+    const second=await observe(first);
+    const staged=record(second);
+    if(Math.abs(staged.x)>500||Math.abs(staged.y+50)>55)throw Error('Point outside staging area');
+    // Leave the parcel visible from above until the last RGB observation.
+    await move(staged.x,20,240,second.frame);
+    const final=await observe(second);
+    const current=record(final);
+    return {frame:final.frame,x:current.x+lead,y:current.y};
+  };
+}
+
+// Counterfactuals only. Reconstruct the same staging motion and command
+// times. An old image is never admitted to the live action path.
+export async function compare(create,{seed,ticks,color,views,clearView},mode){
+  const game=await create({level:1,seed});
+  const result={};
+  try{
+    prepare(game,ticks,true,clearView);
+    await runPick({game,color,row:result,aim:async({capture,move,now,waitUntil})=>{
+      const [first,second,last]=views;
+      const origin=now();
+      await waitUntil(origin+second.time+second.age);
+      await move(advance(second.point,second.age).x,20,240,capture());
+      await waitUntil(origin+last.time+last.age);
+      if(now()!==origin+last.time+last.age)throw Error('Replay clock mismatch');
+      let target;
+      if(mode==='direct')target=project(first.point);
+      else if(mode==='predict')target=advance(first.point,now()-origin-first.time);
+      else if(mode==='refresh')target=advance(last.point,last.age);
+      else throw Error('Unknown replay mode');
+      return {frame:capture(),x:target.x+lead,y:target.y};
+    }});
+    return 'delivered';
+  }catch(e){
+    if(e.message==='Effect not verified')return 'miss';
+    if(e.message==='Robot action timed out')return 'timeout';
+    if(e.message==='Track expired')return 'expired';
+    throw e;
+  }finally{game.dispose()}
+}

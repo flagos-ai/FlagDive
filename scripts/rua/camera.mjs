@@ -1,0 +1,71 @@
+import {createInterface} from 'node:readline';
+import {spawn,execFile} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+
+const camera={width:1024,height:512,centerY:-50,spanY:640};
+function run(python,file,args,input){
+  const script=fileURLToPath(new URL(file,import.meta.url));
+  return new Promise((resolve,reject)=>{
+    const child=execFile(python,[script,...args],{encoding:'buffer',timeout:20000},(error,output)=>{
+      if(error)reject(error);
+      else resolve(output);
+    });
+    child.stdin.on('error',reject);
+    child.stdin.end(input);
+  });
+}
+
+export async function render(python,scene){
+  const jpeg=await run(python,'./camera.py',[],JSON.stringify({...scene,camera}));
+  if(jpeg.length<2||jpeg.readUInt16BE(0)!==0xffd8)throw Error('Invalid camera output');
+  return jpeg.toString('base64');
+}
+
+export async function center(python,jpeg,{x,y},wide=false){
+  const output=await run(python,'./center.py',[String(x),String(y),wide?'160':'96'],Buffer.from(jpeg,'base64'));
+  const refined=JSON.parse(output);
+  if(!refined)throw Error('No isolated parcel near point');
+  return refined;
+}
+
+export function project({x,y}){
+  if(![x,y].every(n=>Number.isInteger(n)&&n>=0&&n<=1000))throw Error('Invalid camera point');
+  const {width,height,spanY,centerY}=camera;
+  return {x:Math.round((x/1000-.5)*spanY*width/height),y:Math.round(centerY+(.5-y/1000)*spanY)};
+}
+
+// A single MJCF and OpenGL context per trial. Each request snapshots qpos
+// synchronously, before the simulation advances during rendering.
+export async function openCamera(python,scene){
+  const script=fileURLToPath(new URL('./camera.py',import.meta.url));
+  const child=spawn(python,[script,'--stream'],{stdio:['pipe','pipe','inherit']});
+  const lines=createInterface({input:child.stdout});
+  let pending,closed=false;
+  function fail(error){
+    closed=true;
+    pending?.reject(error);
+    child.kill();
+  }
+  child.once('error',fail);
+  child.stdin.on('error',fail);
+  child.once('exit',()=>fail(Error('Camera exited')));
+  lines.on('line',jpeg=>{
+    if(!pending||!jpeg.startsWith('/9j/'))return fail(Error('Unexpected camera output'));
+    pending.resolve(jpeg);
+  });
+  async function request(input){
+    if(closed||pending)throw Error('Camera unavailable');
+    pending=Promise.withResolvers();
+    const timer=setTimeout(()=>fail(Error('Camera timeout')),5000);
+    try{
+      child.stdin.write(JSON.stringify(input)+'\n');
+      return await pending.promise;
+    }finally{clearTimeout(timer);pending=null}
+  }
+  // Exclude one-time process startup and scene compilation from trial time.
+  await request({...scene,camera});
+  return {
+    capture:qpos=>request({qpos:Array.from(qpos)}),
+    close(){closed=true;child.stdin.end()}
+  };
+}

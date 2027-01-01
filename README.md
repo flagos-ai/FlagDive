@@ -92,13 +92,13 @@ These small trials used recorded Mandarin. [Phase 1](docs/phase-1.md) uses MiniC
 
 ## Robot use in simulation
 
-What if someone says “Put this one in bin C” halfway through a transfer? In the [proposed MuJoCo task](https://github.com/flagos-ai/FlagDive/issues/21), the agent should check its grip before redirecting the item. If it already let go, it should check where the item landed before attempting recovery.
+“Put this one in bin C.” In a [spoken redirection trial](docs/rua.md#spoken-redirection), a synthesized Mandarin command interrupted the simulated arm during transit. MiniCPM-o 5.5 identified C, the arm changed course and the next parcel still went to A. The simulator verified both placements.
 
 - **Build** the [action interface](https://github.com/flagos-ai/FlagDive/issues/22) and [simulation plugin](https://github.com/flagos-ai/FlagDive/issues/23).
 - **Evaluate** [visual manipulation](https://github.com/flagos-ai/FlagDive/issues/24) and [spoken corrections](https://github.com/flagos-ai/FlagDive/issues/25) against independent checks of the final bin.
-- **Connect** both tracks in a [desktop-to-simulator pilot](https://github.com/flagos-ai/FlagDive/issues/26). Read an order, sort an item and write the verified outcome back to the document.
+- **Try the [TextEdit order pilot](docs/rua.md#desktop-orders)**. Read a synthetic order, redirect the red parcel by voice and reopen the document to verify both bins. A missing placement confirmation blocks the write.
 
-RUA-1 covers simulation only. Autonomous visual grasping and physical robot operation remain unverified.
+In [real-time conveyor trials](docs/rua.md#real-time-conveyor), the arm delivered 14 of 16 parcels while the belt kept moving during inference. MiniCPM-o 5.5 selected a target once. A calibrated controller checked two fresh views before grasping. Two requests stopped before motion because the target could not be localized. [Paused trials and replay data](docs/rua.md#camera-grounding) · Simulation only. Live microphone control and hardware remain untested.
 
 ## The FlagOS stack
 

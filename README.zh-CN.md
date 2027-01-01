@@ -91,13 +91,13 @@ node scripts/keynote.cjs --wav "$HOME/task.wav" --brief "$HOME/task.txt" \
 
 ## 机器人仿真
 
-机械臂正在搬运时，用户说“这件改放 C 箱”，智能体该怎么做？[计划中的 MuJoCo 实验](https://github.com/flagos-ai/FlagDive/issues/21)会测试两种情况。松爪前，智能体需要确认仍夹着物品，再改变目的地。松爪后，要先核实物品落在哪里，再决定如何补救。
+“这一件改放到 C 箱。”在[语音改派实验](docs/rua.md#spoken-redirection)中，普通话合成语音打断了搬运中的仿真机械臂。MiniCPM-o 5.5 识别出新目的地，机械臂将当前件送到 C 箱，下一件仍按原计划送到 A 箱。仿真器独立核验了两次落箱。
 
 - 定义[机器人动作接口](https://github.com/flagos-ai/FlagDive/issues/22)，实现[仿真插件](https://github.com/flagos-ai/FlagDive/issues/23)。
 - 分别测试[视觉定位与抓放](https://github.com/flagos-ai/FlagDive/issues/24)和[语音打断与改派](https://github.com/flagos-ai/FlagDive/issues/25)，独立检查物品最终落在哪个箱子里。
-- 在[联合实验](https://github.com/flagos-ai/FlagDive/issues/26)中读取电脑上的订单，在仿真环境中分拣，再把核验过的结果写回文稿。
+- 试试 [TextEdit 订单实验](docs/rua.md#desktop-orders)。从文稿读取合成订单，用语音改派红色包裹，再重新打开文稿核对两个包裹的落箱结果。落箱证据不足时，文稿保持原样。
 
-RUA-1 仅覆盖仿真。模型自主视觉抓取和真机操作均待验证。
+在[实时传送带实验](docs/rua.md#real-time-conveyor)中，推理期间传送带持续运动。MiniCPM-o 5.5 选点一次，控制器用两次新画面校正位置，16 次请求中有 14 次成功入箱。另两次因遮挡或选点偏差在移动前停止。[暂停仿真的对照实验与重放数据](docs/rua.md#camera-grounding) · 真人语音改派和真机操作仍待验证。
 
 ## FlagOS 软件栈
 
