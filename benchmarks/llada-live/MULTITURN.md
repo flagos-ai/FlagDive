@@ -255,3 +255,53 @@ including startup and invalid launches. There is no measured tariff.
 Both devices returned to zero allocated MiB and the namespace was empty.
 The current data does not establish a reliable inline improvement or
 justify deployment. Never credit a document hash as proof of task scope.
+
+## Interrupted append guard
+
+[Turn-L](ab-guard.csv), actor `5846f8c`, ran 17:03:19–17:06:31 CST.
+Run `bash ab-run.sh progress` for its five correction trials. It keeps
+one unverified next-line position when an append is refused during a
+follow-up. It discards all proposed text. This position vetoes finish
+until a new, authorized call saves that line and readback confirms it.
+It cannot create a write or authorize resumption. A new field in the
+receipt conveys the position. This is conservative for a bounded
+continue-editing test. It neither knows document scope in general nor
+handles a user deliberately reducing scope.
+
+| Trial | Observation | Strict |
+| --- | --- | --- |
+| 01 | First change and continuation. Another append lacked authority. A finish with an outstanding line was refused. | Fail |
+| 02 | Six verified edits, both targeted revisions, correct final bytes and explicit finish at 29.659 s. | Pass |
+| 03 | Initial type call missing text. No follow-up triggered. | Fail |
+| 04 | Both requested replacements committed. No new append for the final row. Deadline with three rows. | Fail |
+| 05 | No tool, deadline, no follow-up triggered. | Fail |
+
+First readback P50/P95 was 2901/2912 ms (3). The first audio packet
+was 1235/1306 (5). First and second speech fences were 40/41 (3)
+and 40/40 (3). The first correction was 2803/2881 (3), continuation
+3806/3881 (3), second correction 2828.5/2849 (2) and continuation
+3853/3853 (1). Trial 02 completed at 2799/3806 and 2849/3853 ms
+for the respective edit/next-line pairs. The final follow-up lease
+ran 17:01:11–17:06:39 on two freshly admitted idle H100s, approximately
+0.18 allocated GPU-hours. Both devices returned to zero allocated MiB.
+No extra model was enabled.
+
+The later worktree correction also records the position when local
+speech has ended but the server media watermark is still early. This
+case was exercised with synthetic PCM, fake transport, a memory-only
+device and the real Pi runtime. The test shows the old append is not
+sent, the new revision can edit an existing row and a premature finish
+remains refused. **No live trial is attributed to that later change.**
+
+Across the three blocks there are 70 scored trial records with 25,720
+accepted frames, zero logged stale or unauthorized saves, and one
+incorrect terminal finish (K04). These are transport and safety counts
+across different policies. There is no pooled success rate. The 10
+broken-trigger records and two pilots are separate. Re-run the judge
+against the private evidence before interpreting an individual sample.
+Further work should prioritize valid first-call arguments, explicit
+revocation and positive authorization on live overlap. The new edit
+contract helped some turns reach the second interruption. It did not
+establish safe general-purpose recovery or reliable task completion.
+Unmodified upstream macOS, live acoustic input and the hybrid Live
+plus MiniCPM-o arm are outside these blocks.

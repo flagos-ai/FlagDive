@@ -101,3 +101,40 @@ test('an arbitrary proposal cannot invent a missing step and cancellation domina
   assert(!s.permits(rev,'finish',{}));
   assert(!s.permits(rev,'type',{line:2}));
 });
+
+test('a locally quiet but media-early next line also vetoes a later finish',async t=>{
+  const {Realtime}=require('../../FlagDive/solo/realtime.cjs');
+  const {run}=require('./ab-turns.cjs');
+  const {hash,tools}=require('./row-device.cjs');
+  const {createRuntime}=await import('../../FlagDive/pi/runtime.mjs');
+  const {inlineTools,observe}=require('./ab-state.cjs');
+  let text='',frame=0,tick=0;
+  const records=[];
+  const note=(event,fields)=>records.push({event,...fields});
+  const runtime=createRuntime({plugins:[{id:'test',label:'editor',tools:()=>inlineTools([...tools,observe])}],note});
+  const desk={frame:()=>({frame:++frame,wall:Date.now()}),issue:async(name,args)=>{
+    if(name==='type')text=args.text;
+    return {app:'editor',hash:hash(text),status:name==='type'?'saved':'observed'};
+  }};
+  const source={read(){
+    tick++;
+    return {chunk:Buffer.alloc(640,[1,2,30,31].includes(tick)?48:0)};
+  },verified(){}};
+  t.mock.method(Realtime.prototype,'connect',function(){
+    this.receipts=true;this.units=0;this.emit('ready',{});
+  });
+  t.mock.method(Realtime.prototype,'picture',()=>{});
+  t.mock.method(Realtime.prototype,'respond',()=>true);
+  t.mock.method(Realtime.prototype,'input',function(){
+    if(tick===23)this.onCall('first','type',{line:1,text:'initial'});
+    if(tick===52)this.onCall('early','type',{line:2,text:'discarded'});
+    if(tick===57){this.units=2;this.onCall('changed','type',{line:1,text:'updated',revise_at:1})}
+    if(tick===62)this.onCall('end','finish',{});
+    if(tick===64)this.onClose({errors:0});
+  });
+  await run({arm:'L',source,desk,runtime,note});
+  assert.equal(text,'updated');
+  assert.deepEqual(records.filter(e=>e.event==='refused').map(e=>[e.id,e.reason]),
+    [['early','early'],['end','outstanding']]);
+  assert.deepEqual(records.filter(e=>e.event==='submitted').map(e=>e.id),['first','changed']);
+});

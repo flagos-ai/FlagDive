@@ -92,7 +92,10 @@ async function run({arm,source,desk,runtime,note}){
     const rev=revision();
     if(stop)return;
     // Never retain a proposal across a speech boundary or queue two edits.
-    if(arm==='L'&&name==='type'&&turn>1&&!ready())state.interruptedAppend(args,rev);
+    // A quiet microphone can precede the server's media watermark.
+    // Both reasons reject the proposal, so keep the same completion veto.
+    const early=turn>1&&rt.units*1000<quietAfter;
+    if(arm==='L'&&name==='type'&&turn>1&&(!ready()||early))state.interruptedAppend(args,rev);
     if(arm==='L'&&name==='finish'&&state.unfinished){
       note('refused',{id,name,revision:rev,reason:'outstanding'});
       answer(id,name,'incomplete');
@@ -107,7 +110,7 @@ async function run({arm,source,desk,runtime,note}){
     const eligible=atomic?state.inline(rev,args):state.permits(rev,name,args);
     if(fence&&atomic&&eligible&&ready()&&!job&&!ending&&fence.wait({id,name,args},{
       revision:rev,unit:rt.units,at:quietAfter,now:performance.now()}))return;
-    if(job||ending||fence?.busy||!ready()||turn>1&&rt.units*1000<quietAfter||!eligible){
+    if(job||ending||fence?.busy||!ready()||early||!eligible){
       const reason=job?'busy':!ready()?'listening':rt.units*1000<quietAfter?'early':'unauthorized';
       note('refused',{id,name,revision:rev,reason});
       if(arm!=='A'&&reason==='listening'&&turn>1&&!notice){
