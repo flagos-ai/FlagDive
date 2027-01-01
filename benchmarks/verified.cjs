@@ -29,6 +29,7 @@ const declarations=[
   tool('fail','Stop if the task is impossible.')
 ];
 function toolsFor(policy,{splitPointer=false,locate}={}){
+  if(policy==='confirm')return declarations.filter(t=>t.name==='finish'||t.name==='fail');
   if(policy==='evidence')return [tool('evidence','Judge the visible result only.',{
     state:'satisfied if all requested outcomes are visible, contradicted if any visible detail conflicts, uncertain otherwise.'
   })];
@@ -320,12 +321,14 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
       cancel.signal.throwIfAborted();
       outcome.bind(state,screenHash(jpeg));
       if(outcome.unresolved)return state;
-      const followup=state==='contradicted'?
-        'A screen check found a possible conflict. Recheck what remains. Do not repeat completed changes.':
-        'Only a new terminal decision is allowed. Finish if verified or report failure. Do not edit.';
-      current=open();
+      // On a visual match there is no legal edit. Remove the write tools
+      // from the new connection as well as guarding the executor.
+      const confirm=state==='satisfied';
+      current=confirm?session(instruction,note,cancel,transport,slices,'confirm'):open();
       reviewed=recent.at(-1);
-      await current.connect('Your finish was withheld. Already sent: '+(recent.join(', ')||'none')+'. '+followup);
+      await current.connect(confirm?undefined:
+        'Your finish was withheld. Already sent: '+(recent.join(', ')||'none')+
+        '. A screen check found a possible conflict. Recheck what remains. Do not repeat completed changes.');
       return state;
     },
     async inspect(jpeg){

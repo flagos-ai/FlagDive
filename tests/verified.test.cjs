@@ -535,6 +535,7 @@ test('a field-only inspection session cannot advertise any desktop action',()=>{
   assert.throws(()=>new Realtime({...options,tools:toolsFor('bound')}),/invalid policy/);
   assert.throws(()=>new Realtime({...options,screenshotPolicy:'slots',tools:toolsFor('inspect')}),/invalid policy/);
   assert.throws(()=>new Realtime({...options,screenshotPolicy:'evidence',tools:toolsFor('bound')}),/invalid policy/);
+  assert.throws(()=>new Realtime({...options,screenshotPolicy:'confirm',tools:toolsFor('bound')}),/invalid policy/);
   assert.throws(()=>new Realtime({...options,screenshotPolicy:'bound',tools:toolsFor('evidence')}),/invalid policy/);
   assert.throws(()=>new Realtime({...options,tools:toolsFor('evidence')}),/invalid policy/);
 });
@@ -623,21 +624,21 @@ test('a revoked observation cannot open a new model connection',async()=>{
 test('finish review closes the old stream and waits for a new, separately authorized action',async()=>{
   const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
-  for(const variant of ['satisfied','contradicted','uncertain','stale','takeover','no_call']){
+  for(const variant of ['satisfied','dissent','silence','changed','contradicted','uncertain','stale','takeover','no_call']){
     const streams=[],posts=[],notes=[],cancel=new AbortController();
-    const verdict=['stale','takeover'].includes(variant)?'contradicted':variant;
+    const verdict=['stale','takeover'].includes(variant)?'contradicted':
+      ['dissent','silence','changed'].includes(variant)?'satisfied':variant;
     const {transport,isActive}=serialTransport(streams,(index,unit)=>{
       if(index===0)return unit===0?['finish']:null;
       if(index===1)return !unit&&variant!=='no_call'?['evidence',{state:verdict}]:null;
-      // The first new proposal must be refused. A conflict blocks a fresh
-      // finish. Without a conflict, a proposed edit must never be posted.
-      const key=['key',{key:'enter'}];
-      return unit<2?(Boolean(unit)===(verdict==='contradicted')?key:['finish']):null;
+      if(verdict==='satisfied')return unit||variant==='silence'?null:[variant==='dissent'?'fail':'finish'];
+      // A conflict blocks an early finish but allows a fresh correction.
+      return unit===0?['finish']:unit===1?['key',{key:'enter'}]:null;
     });
     const actor=reviewedSession('Check the requested result.',(t,d)=>notes.push([t,d]),cancel,transport,4,{
       reviewOutcome:true,async matchView(){
         if(variant==='takeover')cancel.abort(Error('cancelled'));
-        return variant!=='stale';
+        return !['stale','changed'].includes(variant);
       }
     });
     const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
@@ -661,7 +662,12 @@ test('finish review closes the old stream and waits for a new, separately author
     const reply=streams[0].find(e=>e.item?.type==='function_call_output');
     assert.deepEqual(JSON.parse(reply.item.output),{posted:false,status:'review_before_finish'});
     assert.equal(notes.filter(([t])=>t==='outcome.read').length,1);
-    assert.deepEqual(posts,unresolved||['stale','takeover'].includes(variant)?[]:variant==='contradicted'?['PRESS']:['DONE']);
+    if(verdict==='satisfied'){
+      assert.deepEqual(streams[2].find(e=>e.type==='session.update').session.tools.map(t=>t.name),['finish','fail']);
+      assert.deepEqual(streams[2].filter(e=>e.item?.type==='message').map(e=>e.item.content[0].text),
+        ['Check the requested result.']);
+    }
+    assert.deepEqual(posts,({satisfied:['DONE'],dissent:['FAIL'],contradicted:['PRESS']})[variant]??[]);
   }
 });
 
