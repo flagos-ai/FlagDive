@@ -179,6 +179,10 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       if(!candidate){candidate={id,name,args};return}
       // Later calls have not seen the result of the first. Refuse them
       // in wire order without saving their arguments for a future frame.
+      if(options?.auditKeys&&candidate.name==='key'&&name==='key'){
+        const a=linuxChord(candidate.args.key),b=linuxChord(args.key);
+        note('key.compared',{relation:!a||!b?'unknown':a===b?'same':'different'});
+      }
       const separate=options?.separateWait&&(candidate.name==='wait'||name==='wait');
       const status=separate?'wait_must_be_alone_reassess_next_screen':'one_action_per_step';
       voice.respond(id,{posted:false,status});

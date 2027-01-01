@@ -93,6 +93,7 @@ async function trial(page,instruction,options,createRuntime,row){
   const counts=row.events={},calls=row.calls=[],posts=row.posts=[];
   const ends=row.unitEnds=[],postUnits=row.postUnits=[];
   function note(type,data){
+    if(type==='key.compared')counts[data.relation]=(counts[data.relation]||0)+1;
     if(type==='unit.done')ends.push(calls.length);
     if(type==='tool_result'&&['one_action_per_step','wait_must_be_alone_reassess_next_screen'].includes(data.result.status))
       counts[data.result.status]=(counts[data.result.status]||0)+1;
@@ -128,7 +129,7 @@ async function trial(page,instruction,options,createRuntime,row){
   row.contexts=0;
   try{
     await actor.connect();
-    while(posts.length<6){
+    while(posts.length<row.limit){
       const next=await decide({actor,runtime,guard,writes,shortcuts,bound:true,signal:cancel.signal,observation,note,
         async step(input){
           postUnits.push(ends.length-1);
@@ -153,9 +154,10 @@ function judge(targets,checked,changes,hits=[],posts=[]){
   return {exact,first_change_correct:changes.length?targets.includes(changes[0]):null,
     changes:changes.length,pointer,unverified_done:posts.at(-1)==='DONE'&&!exact};
 }
-async function main(folder,seed,rotation,slices='4',effects='off',track='solo',fixture='checks'){
+async function main(folder,seed,rotation,slices='4',effects='off',track='solo',fixture='checks',limit='6'){
   assert.match(seed,/^[a-f0-9]{16}$/);
   assert.match(rotation,/^(?:[0-3]|grouped)$/);
+  assert.ok(['6','12'].includes(limit));
   assert.ok(['1','4','9'].includes(slices));
   assert.ok(['off','review','outcome','followup','separate','mixed'].includes(effects));
   assert.ok(['solo','owl4b'].includes(track));
@@ -170,7 +172,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
     for(const arm of arms){
       const context=await browser.newContext({viewport:{width:1920,height:1080},offline:true,
         serviceWorkers:'block',acceptDownloads:false,permissions:[]});
-      const row={seed,arm,track,fixture,separateWait:effects==='separate',reviewMixed:effects==='mixed',
+      const row={seed,arm,track,fixture,limit:Number(limit),separateWait:effects==='separate',reviewMixed:effects==='mixed',
         slices:Number(slices),reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       try{
@@ -180,22 +182,27 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
           for(const list of document.querySelectorAll('select'))list.selectedIndex=0;
           document.querySelector('select')?.focus();
           window.changes=[];
+          window.selections=[];
           window.hits=[];
           document.addEventListener('pointerdown',e=>{
             if(e.button===0)window.hits.push(e.target.closest('option')?.value??
               e.target.closest('label')?.querySelector('input')?.value??null);
           },true);
-          document.addEventListener('change',e=>window.changes.push(e.target.value));
+          document.addEventListener('change',e=>{
+            window.changes.push(e.target.value);
+            window.selections.push([...document.querySelectorAll('input:checked,select')].map(el=>el.value));
+          });
           for(const name of ['paste','copy','cut'])document.addEventListener(name,e=>e.preventDefault());
         });
         await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,separateWait:row.separateWait,
-          reviewMixed:row.reviewMixed,
+          reviewMixed:row.reviewMixed,auditKeys:true,
           reviewEffects:row.reviewEffects,reviewOutcome:row.reviewOutcome,followup:row.followup},createRuntime,row);
         initial??=row.initial;
         assert.equal(row.initial,initial);
-        const [checked,changes,hits]=await page.evaluate(()=>[
-          [...document.querySelectorAll('input:checked,select')].map(el=>el.value),window.changes,window.hits]);
+        const [checked,changes,hits,selections]=await page.evaluate(()=>[
+          [...document.querySelectorAll('input:checked,select')].map(el=>el.value),window.changes,window.hits,window.selections]);
         Object.assign(row,judge(targets,checked,changes,hits,row.posts));
+        row.everMatched=selections.some(values=>judge(targets,values,[]).exact);
         if(fixture==='keyboard'){
           row.keyboardOnly=row.posts.every(action=>['PRESS','HOTKEY','TYPING','WAIT','DONE','FAIL'].includes(action));
           row.success=row.exact&&row.keyboardOnly;

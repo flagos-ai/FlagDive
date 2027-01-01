@@ -620,8 +620,8 @@ test('mixed waits never grant a second input or reuse one from a previous screen
       [['wait'],['key',{key:'a'}]],
       [['key',{key:'b'}],['wait'],['key',{key:'c'}]]
     ]);
-    const opts={separateWait};
-    const actor=reviewedSession('private task',()=>{},cancel,transport,4,opts);
+    const opts={separateWait,auditKeys:true},relations=[];
+    const actor=reviewedSession('private task',(t,d)=>{if(t==='key.compared')relations.push(d)},cancel,transport,4,opts);
     const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',opts)}]});
     await actor.connect();
     const wait=streams[0][0].session.tools.find(t=>t.name==='wait');
@@ -634,6 +634,7 @@ test('mixed waits never grant a second input or reuse one from a previous screen
       }});
     await actor.finish(observation.jpeg);
     assert.deepEqual(posts,[{action:'WAIT'},{action:'PRESS',key:'b'}]);
+    assert.deepEqual(relations,[{relation:'different'}]);
     const replies=streams[0].filter(m=>m.item?.type==='function_call_output').map(m=>JSON.parse(m.item.output));
     const status=separateWait?'wait_must_be_alone_reassess_next_screen':'one_action_per_step';
     assert.deepEqual(replies.map(r=>r.posted),[true,false,true,false,false]);
