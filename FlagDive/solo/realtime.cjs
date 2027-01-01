@@ -50,9 +50,9 @@ class Realtime {
        taskPrompt.length>0&&taskPrompt.length<8000,'invalid benchmark session');
      this.taskPrompt=taskPrompt;
      this.verified=verified;
-     // Lock-step screenshot clients admit one unit at a time. Other
-     // transports, including continuous duplex input, stay asynchronous.
-     if(scope==='verified')this.batchReplies=new Map();
+     // Order results by proposal, even if a refusal resolves before
+     // an older visual review. Only screenshots wait for a unit boundary.
+     if(scope==='verified'||liveInput)this.batchReplies=new Map();
      if(tools.some(t=>t.name==='finish')){
        const {FinishReview}=require('../../third_party/desktop-feedback/history.cjs');
        this.finishReview=new FinishReview();
@@ -291,8 +291,8 @@ class Realtime {
      ensure(!this.calls.has(id),'invalid tool call: duplicate call id');
      ensure(this.tools.some(x=>x.name===e.name),'invalid tool call: undeclared tool');
      if(this.batchReplies){
-       ensure(this.frames===this.units+1,'tool call outside screenshot unit');
-       ensure(this.batchReplies.size<32,'too many calls in screenshot unit');
+       if(this.verified)ensure(this.frames===this.units+1,'tool call outside screenshot unit');
+       ensure(this.batchReplies.size<32,'too many pending tool results');
        this.batchReplies.set(id,null);
      }
      this.calls.set(id,'waiting');
@@ -403,7 +403,7 @@ class Realtime {
    }
    else if(this.omni)result=require('./omni.cjs').receipt(result);
    if(this.batchReplies){
-     ensure(this.batchReplies.has(id),'unknown screenshot result');
+     ensure(this.batchReplies.has(id),'unknown tool result');
      this.batchReplies.set(id,result);
      this.calls.set(id,'queued');
      this.flushReplies();
@@ -412,7 +412,7 @@ class Realtime {
  }
  flushReplies(){
    // Never let an immediate refusal overtake the outcome of a Pi action.
-   if(!this.batchReplies?.size||this.frames!==this.units||this.state!=='ready')return;
+   if(!this.batchReplies?.size||this.state!=='ready'||(this.verified&&this.frames!==this.units))return;
    for(const [id,result] of this.batchReplies){
      if(result===null)break;
      this.batchReplies.delete(id);
@@ -444,9 +444,10 @@ class Realtime {
  }
  end(){
    if(this.state!=='ready')return;
-   ensure(!this.batchReplies?.size,'pending screenshot result');
+   if(this.verified)ensure(!this.batchReplies?.size,'pending screenshot result');
    if(this.taskPrompt)this.sealInputs();
    for(const [id,status] of this.calls)if(status==='waiting')this.respond(id,{ok:false,reason:'time limit'});
+   ensure(!this.batchReplies?.size,'pending tool result');
    this.state='draining';this.arm();this.post({type:'sglang.input_audio.end'});
  }
  close(error){
