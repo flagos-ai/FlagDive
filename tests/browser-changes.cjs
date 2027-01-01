@@ -8,7 +8,7 @@ const {resolve}=require('node:path');
 const {WebSocket}=require('ws');
 const {model}=require('../FlagDive/solo/realtime.cjs');
 const {changedRegion}=require('../FlagDive/plugins/computer/change-view.cjs');
-const {inspectValues}=require('../benchmarks/verified.cjs');
+const {inspectValues,inspectSelection}=require('../benchmarks/verified.cjs');
 const {trial,form,judge,mentions}=require('./browser-options.cjs');
 const hash=data=>createHash('sha256').update(data).digest('hex');
 
@@ -54,16 +54,20 @@ async function views(renderer,before,after){
   }finally{await frames.dispose()}
 }
 
-async function read(jpeg,record){
+async function read(jpeg,record,structured){
   const transport=()=>new WebSocket('ws://127.0.0.1:51284/v1/realtime?model='+model,
     {perMessageDeflate:false,followRedirects:false,handshakeTimeout:6000,maxPayload:2097152});
   const start=performance.now();
   record.calls=record.applied=0;
   try{
-    return await inspectValues(undefined,jpeg,transport,4,AbortSignal.timeout(8000),type=>{
-      if(type==='readback.tool_call'||type==='readback.argument.rejected')record.calls++;
-      if(type==='readback.tool.applied')record.applied++;
-    });
+    const source=structured?'selection':'readback';
+    const note=type=>{
+      if(type===source+'.tool_call'||type===source+'.argument.rejected')record.calls++;
+      if(type===source+'.tool.applied')record.applied++;
+    };
+    const signal=AbortSignal.timeout(8000);
+    return await (structured?inspectSelection(jpeg,transport,4,signal,note):
+      inspectValues(undefined,jpeg,transport,4,signal,note));
   }finally{record.ms=Math.round(performance.now()-start)}
 }
 
@@ -78,12 +82,21 @@ function score(text,labels,first){
     contains&&named.every(v=>first.values.includes(v)),all:first?selected:null};
 }
 
-async function main(folder,seed,fixture,order){
+function selectedScore(labels,first){
+  const returned=Array.isArray(labels),count=labels?.length??0;
+  const contains=first?returned&&labels.includes(first.value):null;
+  const clean=contains&&labels.every(v=>first.values.includes(v));
+  return {returned,count,contains,clean,all:clean&&count===first.values.length};
+}
+
+async function main(folder,seed,fixture,order,compare='off'){
   assert.match(seed,/^[a-f0-9]{16}$/);
   assert.ok(['checks','lists'].includes(fixture)&&['full','crop'].includes(order));
+  assert.ok(['off','text','array'].includes(compare));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const browser=await require(resolve(folder)).chromium.launch();
   const row={fixture,seed,order,limit:6,track:'solo',audit:'none',slices:4};
+  if(compare!=='off')row.compare=compare;
   const isolated={viewport:{width:1920,height:1080},offline:true,serviceWorkers:'block',
     acceptDownloads:false,permissions:[]};
   try{
@@ -121,10 +134,14 @@ async function main(folder,seed,fixture,order){
       await renderer.close();
       if(images){
         row.area=images.area;
-        for(const name of order==='full'?['full','crop']:['crop','full']){
+        const orderOfViews=order==='full'?['full','crop']:['crop','full'];
+        const policies=compare==='off'?['text']:[compare,compare==='array'?'text':'array'];
+        for(const policy of policies)for(const view of orderOfViews){
+          const structured=policy==='array';
+          const name=structured?view+'Array':view;
           const record=row[name]={};
           try{
-            readings[name]=await read(images[name],record);
+            readings[name]=await read(images[view],record,structured);
           }catch{
             record.failed=true;
             readings[name]=undefined;
@@ -147,8 +164,8 @@ async function main(folder,seed,fixture,order){
     row.changeRequested=first?targets.includes(first.value):null;
     row.retained=first?final.includes(first.value):null;
     row.everMatched=changes.some(c=>judge(targets,c.values,[]).exact);
-    for(const [name,text] of Object.entries(readings))
-      Object.assign(row[name],score(text,labels,first));
+    for(const [name,value] of Object.entries(readings))
+      Object.assign(row[name],name.endsWith('Array')?selectedScore(value,first):score(value,labels,first));
   }catch(err){
     row.failed=true;
     row.stage=!row.initial?'setup':!row.elapsed_ms?'actor':'audit';
@@ -161,4 +178,4 @@ async function main(folder,seed,fixture,order){
 if(require.main===module)main(...process.argv.slice(2)).catch(e=>{
   console.error(e.name);process.exitCode=1;
 });
-module.exports={views,score};
+module.exports={views,score,selectedScore};
