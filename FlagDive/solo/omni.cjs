@@ -23,7 +23,7 @@ function configureOmni(session,overlap=false){
 }
 // The duplex decoder may echo prose in function_call_output verbatim.
 // Forward only internal action facts. A posted key is not proof of a save.
-function receipt({action,posted,window_changed,point,local_change,status,verification,review}){
+function receipt({action,posted,window_changed,point,local_change,status,verification,review},quiet=false){
   if(verification==='pending')return {verification};
   if(status==='posting_unknown')return {status};
   if(posted===false){
@@ -35,6 +35,8 @@ function receipt({action,posted,window_changed,point,local_change,status,verific
     const denial={posted:false,status:status||'rejected'};
     if(posted===false&&review==='check_goal'&&require('../plugins/computer/serial.cjs').recoverableDenial(status))
       denial.review=review;
+    if(quiet===true&&denial.review&&status==='repeated_without_change')
+      denial.next='The same input left the view unchanged twice. Recheck the current screen. Try another approach or wait for a change.';
     return denial;
   }
   const facts={action,posted,window_changed,point,local_change,status};

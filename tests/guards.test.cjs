@@ -166,6 +166,18 @@ test('repeated waits can ask for review without changing the action or its outco
   assert.equal(g.reviewFinish(),false);
 });
 
+test('an explicit alternative requires quiet negotiated feedback on a reviewed non-post',()=>{
+  const {receipt}=require('../FlagDive/solo/omni.cjs');
+  const r={posted:false,status:'repeated_without_change',review:'check_goal',text:'private'};
+  const hint=receipt(r,true);
+  assert.match(hint.next,/another approach/);
+  assert.equal(hint.posted,false);
+  assert.ok(!JSON.stringify(hint).includes('private'));
+  for(const delta of [{posted:true},{status:'scene_changed'},{review:'arbitrary'},{review:undefined}])
+    assert.equal(receipt({...r,...delta},true).next,undefined);
+  assert.equal(receipt(r).next,undefined);
+});
+
 test('a stalled batch stays eligible through its own boundary only',()=>{
   const loop=new DenialLoop(),guard=new DecisionGuard();
   const receive=(id,pending)=>guard.request(1,{cycle:loop.consumed(id,5,'batch-5')},
