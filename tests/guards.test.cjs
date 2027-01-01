@@ -149,3 +149,54 @@ test('old refusals cannot arm recovery after takeover or a new input',()=>{
   assert.equal(cycle().type,'rtc.retry');
   assert.equal(cycle(),undefined);
 });
+
+test('a denied input warrants one finish review, never another action or a second retry',()=>{
+  const g=new DecisionGuard();
+  g.rejected(3); // A conflicting finish alone is not a failed input.
+  assert.equal(g.reviewFinish(3),false);
+  g.rejected(3,'a');
+  g.consumed('a',1);
+  assert.equal(g.reviewFinish(4),false);
+  g.posted();
+  assert.equal(g.reviewFinish(3),false);
+  g.rejected(4,'b');
+  g.consumed('b',2);
+  assert.equal(g.reviewFinish(4),true);
+  g.rejected(4);
+  assert.equal(g.reviewFinish(4),false);
+  assert.equal(g.request(4,{cycle:true},()=>({fresh:true})),undefined);
+  const prior=new DecisionGuard();
+  prior.rejected(5,'c');
+  prior.consumed('c',3);
+  assert.equal(prior.request(5,{cycle:true},()=>({fresh:true})).type,'rtc.retry');
+  assert.equal(prior.reviewFinish(5),false);
+});
+
+test('response rotation retains a consumed refusal as a finish check only',()=>{
+  for(const mode of ['same task','late receipt','unrelated receipt','new input','takeover']){
+    const guard=new DecisionGuard();
+    guard.rejected(2,'input-a');
+    if(mode!=='late receipt')guard.consumed(mode==='unrelated receipt'?'other':'input-a',12);
+    if(mode!=='takeover')guard.responseEnded(2,3);
+    if(mode==='late receipt')guard.consumed('input-a',13);
+    if(mode==='new input')guard.posted();
+    assert.equal(guard.request(3,{cycle:true},()=>({fresh:true})),undefined);
+    assert.equal(guard.reviewFinish(3),mode==='same task',mode);
+  }
+});
+
+test('finish review needs a later capture inside the next decision, even with unchanged pixels',()=>{
+  const {FrameBoundary}=require('../FlagDive/plugins/computer/live-input.cjs');
+  const guard=new DecisionGuard();
+  guard.rejected(1,'missing');
+  guard.consumed('missing',4);
+  assert.equal(guard.reviewFinish(1),true);
+  const review=new FrameBoundary(19);
+  review.observe({serial:19,stamp:'same'},50);
+  assert.equal(review.covered(5,10,60),false);
+  review.observe({serial:20,stamp:'same'},60);
+  assert.equal(review.covered(5,10,61),false);
+  assert.equal(review.covered(6,10,60),false);
+  assert.equal(review.covered(6,10,61),true);
+  assert.equal(guard.reviewFinish(1),false);
+});

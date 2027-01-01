@@ -18,10 +18,27 @@ class DecisionGuard {
   #reminded=false;
   #retried=false;
   #refusal;
+  #unposted;
   #series;
   get canRetry(){return !this.#retried}
-  rejected(generation){this.#refusal=generation}
-  posted(){this.#refusal=undefined}
+  rejected(generation,inputId){
+    this.#refusal=generation;
+    if(inputId)this.#unposted={generation,id:inputId};
+  }
+  posted(){this.#refusal=this.#unposted=undefined}
+  // A response can end within one uninterrupted task. Carry only the
+  // consumed negative fact. Never transfer a retry or a queued command.
+  responseEnded(previous,current){
+    const fact=this.#unposted;
+    if(fact?.seen&&fact.generation===previous)fact.generation=current;
+  }
+  // Called only for an isolated model finish after Pi preflight. A failed
+  // optional action does not prove failure of the goal. Check at most once.
+  reviewFinish(generation){
+    if(!this.canRetry||!this.#unposted?.seen||this.#unposted.generation!==generation)return false;
+    this.#retried=true;
+    return true;
+  }
   resetSeries(){this.#series=undefined}
   // A changing screen may be animated. Repeated, confirmed inputs warrant
   // at most one advisory in a real result, never a synthetic action or denial.
@@ -42,6 +59,10 @@ class DecisionGuard {
     return false;
   }
   consumed(id,unit){
+    if(this.#unposted?.id===id&&id){
+      this.#unposted.seen=true;
+      delete this.#unposted.id;
+    }
     const s=this.#series;
     if(!s?.pending.delete(id)||!Number.isSafeInteger(unit)||unit<s.latest||unit<s.unit)return;
     if(s.count&&unit===s.unit)return;

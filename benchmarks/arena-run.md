@@ -284,6 +284,16 @@ separate measurement.
   must have a newer accepted image in its own media horizon. A late proposal
   cannot borrow a frame sampled for a future unit. The same check applies
   to reminders. An owned release remains possible after transport recovery.
+  On a service with explicit feedback, a standalone model finish following
+  a consumed negative input receipt can use the remaining retry
+  allowance. The actor reports `verify_after_rejected_input` and requires
+  a later capture inside the next decision's media horizon. Unchanged pixels
+  are acceptable. There is no forced alternative or automatic retry of the
+  input. When only the model response ends within the same live task, the
+  consumed fact can survive for this check. Pending receipts, retry requests
+  and old actions do not transfer. A video gap invalidates the check.
+  User stop, session abort and operator cutoff bypass this check.
+  Even a confirmed finish is a claim. Independent export checks still apply.
   A repeated confirmed action can also deserve a review when unrelated
   screen content keeps changing. After the same physical input has had
   four changed-screen receipts consumed in distinct units, the next

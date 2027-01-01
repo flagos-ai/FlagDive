@@ -124,9 +124,10 @@ async function run(){
   function refuse(id,name,reason,generation=serial.generation,hint){
     note('input.rejected',{id,name,reason});
     if(ended||terminal)return;
-    const status=recoverableDenial(reason)||['await_fresh_view','conflicting_actions'].includes(reason)?reason:'rejected';
+    const status=recoverableDenial(reason)||['await_fresh_view','conflicting_actions',
+      'verify_after_rejected_input'].includes(reason)?reason:'rejected';
     if(voice.respond(id,{posted:false,status,review:hint?.review})&&generation===serial.generation){
-      decisions.rejected(generation);
+      decisions.rejected(generation,name==='finish'?undefined:id);
       if(hint)note('decision.review',{id,unit:voice.units,owner:hint.owner});
     }
   }
@@ -162,6 +163,11 @@ async function run(){
       const result=await runtime.dispatch({id,name,args,model,signal,preflight,execute:async(data,_,authorize)=>{
         if(name==='finish'){
           release();
+          if(voice.canRemind&&decisions.reviewFinish(generation)){
+            recovery=new FrameBoundary(captureSerial);
+            note('finish.review',{id,unit:voice.units,through:captureSerial});
+            throw Error('verify_after_rejected_input');
+          }
           finish=id;
           return {posted:true,action:name};
         }
@@ -249,7 +255,11 @@ async function run(){
           lastCall=voice.units;
           if(data.reason!=='stale')decisions.rejected(serial.generation);
         }
-        if(type==='wire'&&data.kind==='response.done'&&data.status==='cancelled')invalidate();
+        if(type==='wire'&&data.kind==='response.done'&&data.status==='cancelled'){
+          const previous=serial.generation;
+          invalidate();
+          decisions.responseEnded(previous,serial.generation);
+        }
         if(type==='tool.applied'){
           lastAck=voice.units;
           decisions.consumed(data.id,voice.units);
