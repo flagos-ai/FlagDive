@@ -5,6 +5,7 @@ from unittest import TestCase, mock
 from PIL import Image, ImageDraw
 
 from benchmarks.host import HeldInput, act, capture, check_target, dispatch_current, live_driver, pump, remember
+from benchmarks.host import BrowserFrames, Requests
 
 
 def sample(name, rect=None, created=5):
@@ -17,6 +18,85 @@ def sample(name, rect=None, created=5):
 
 
 class BrowserControls(TestCase):
+    def frames(self):
+        with mock.patch.dict("sys.modules", {"av": mock.Mock()}), mock.patch("benchmarks.host.encoder"):
+            queue = mock.Mock()
+            queue.revoked.return_value = False
+            return BrowserFrames(mock.Mock(), queue, mock.Mock(return_value=True))
+
+    def test_inflight_images_need_demand_and_cannot_authorize_input(self):
+        frames = self.frames()
+        frames.start = 10
+        frames.cache.append(("old", b"", 0))
+        event = dict(timestamp=10290, data=b"image")
+        with mock.patch("benchmarks.host.time.time", return_value=10.3), mock.patch("benchmarks.host.encode") as encode:
+            for t in (0, 9900, 10000, 10100, 10500):
+                frames.frame(dict(event, timestamp=t))
+            frames.requests.take_frame.assert_not_called()
+            frames.requests.take_frame.return_value = False
+            frames.frame(event)
+            frames.requests.take_frame.return_value = True
+            frames.current.return_value = False
+            frames.frame(event)
+            frames.current.return_value = True
+            frames.requests.revoked.return_value = True
+            frames.frame(event)
+            encode.assert_not_called()
+            frames.requests.revoked.return_value = False
+            frames.frame(event)
+            frames.frame(event)
+            self.assertEqual(frames.cache, [])
+            self.assertEqual(frames.n, 1)
+            self.assertEqual(dispatch_current(mock.Mock(), dict(action="click", observed=0), frames.cache, 1),
+                             "expired_input")
+            encode.assert_called_once()
+
+    def test_read_after_input_ignores_buffered_image_and_emits_only_once(self):
+        frames = self.frames()
+        def deliver(_):
+            for ts in [9999, 10003, 10004]:
+                frames.frame(dict(timestamp=ts, data=str(ts)))
+        frames.page.wait_for_timeout.side_effect = deliver
+        with mock.patch("benchmarks.host.time.time", side_effect=[10, 10.01, 10.01]), \
+             mock.patch("benchmarks.host.encode", side_effect=lambda data, *args: (data, b"", args[-1])) as encode:
+            frames.read()
+        self.assertEqual(frames.n, 1)
+        self.assertEqual(frames.cache[0][0], "10003")
+        encode.assert_called_once()
+
+    def test_callback_failure_is_not_a_post_and_drag_releases(self):
+        frames = self.frames()
+        held = HeldInput(frames.page, frames.checkpoint)
+        frames.n = 1
+        frames.cache.append(("first", b"", 1))
+        frames.page.mouse.down.side_effect = lambda: frames.frame(dict(timestamp=10002, data=b"bad"))
+        with mock.patch("benchmarks.host.time.time", side_effect=[10, 10.01]), \
+             mock.patch("benchmarks.host.time.monotonic", return_value=1.1), \
+             mock.patch("benchmarks.host.encode", side_effect=ValueError("wrong size")):
+            with self.assertRaisesRegex(ValueError, "wrong size"):
+                frames.dispatch(held, dict(action="drag", at=[0, 1], end=[100, 101], observed=0))
+        frames.page.mouse.up.assert_called_once()
+        frames.page.mouse.move.assert_called_once_with(0, 1)
+        self.assertIsNone(frames.start)
+
+    def test_request_stream_retains_split_commands_and_prioritizes_revocation(self):
+        r, w = os.pipe()
+        with os.fdopen(r, "rb"), os.fdopen(w, "wb", buffering=0) as sender:
+            q = Requests(r)
+            sender.write(b'{"type":"fr')
+            self.assertFalse(q.revoked())
+            self.assertFalse(q.take_frame())
+            sender.write(b'ame"}\n{"type":"input"}\n{"type":"frame"}\n')
+            self.assertFalse(q.revoked())
+            self.assertTrue(q.take_frame())
+            self.assertFalse(q.take_frame())
+            sender.write(b'{"type":"release"}\n')
+            self.assertTrue(q.revoked())
+            self.assertEqual([m["type"] for m in q.queue], ["input", "frame", "release"])
+            sender.close()
+            self.assertTrue(q.revoked())
+            self.assertTrue(q.closed)
+
     def test_only_screenshot_timeouts_retry_within_the_original_budget(self):
         api = mock.Mock(TimeoutError=TimeoutError)
         with mock.patch.dict("sys.modules", {"playwright.sync_api": api, "av": mock.Mock()}), \
@@ -113,7 +193,7 @@ class BrowserControls(TestCase):
         with self.assertRaisesRegex(RuntimeError, "lost focus"):
             act(page, dict(action="drag", at=[0, 0], end=[1279, 799]))
         self.assertEqual(page.mock_calls, [mock.call.mouse.move(0, 0), mock.call.mouse.down(),
-                                           mock.call.mouse.move(1279, 799, steps=4), mock.call.mouse.up()])
+                                           mock.call.mouse.move(319.75, 199.75), mock.call.mouse.up()])
 
     def test_capture_setting_is_local_to_the_driver_even_on_startup_failure(self):
         import sys

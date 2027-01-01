@@ -1,5 +1,6 @@
 """Private Linux browser operator. Browser sound only, no host microphone."""
 import base64
+from collections import deque
 from contextlib import contextmanager
 from fractions import Fraction
 import hashlib
@@ -120,10 +121,10 @@ def live_driver():
         driver.stop()
 
 
-def capture(page, enc, decoder, number):
-    import av
+def capture(page, enc, decoder, number, started=None):
     from playwright.sync_api import TimeoutError as CaptureTimeout
-    started = time.monotonic()
+    if started is None:
+        started = time.monotonic()
     try:
         raw = page.screenshot(type="jpeg", quality=91, timeout=300, caret="initial")
     except CaptureTimeout:
@@ -133,6 +134,11 @@ def capture(page, enc, decoder, number):
         if remaining < 1:
             raise
         raw = page.screenshot(type="jpeg", quality=91, timeout=remaining, caret="initial")
+    return encode(raw, enc, decoder, number, started)
+
+
+def encode(raw, enc, decoder, number, started):
+    import av
     ready_us = source_us()
     image, = decoder.decode(av.Packet(raw))
     require((image.width, image.height) == (1280,800), "Frame size changed")
@@ -142,6 +148,116 @@ def capture(page, enc, decoder, number):
     digest = hashlib.sha256(raw).hexdigest()
     send("frame", serial=number, ready_us=ready_us, digest=digest, data=base64.b64encode(bytes(packet)).decode())
     return digest, raw, started
+
+
+class Requests:
+    """One reader. A browser callback may service frame demand but never dispatch input."""
+    def __init__(self, fd):
+        self.fd, self.data, self.queue, self.closed = fd, b"", deque(), False
+
+    def read(self, timeout):
+        if self.closed or not select.select([self.fd], [], [], timeout)[0]:
+            return
+        chunk = os.read(self.fd, 4096)
+        if not chunk:
+            self.closed = True
+            return
+        self.data += chunk
+        require(len(self.data) < 16384, "Oversize controller input")
+        while b"\n" in self.data:
+            line, self.data = self.data.split(b"\n", 1)
+            self.queue.append(json.loads(line))
+            require(len(self.queue) <= 32, "Controller backlog")
+
+    def revoked(self):
+        self.read(0)
+        return self.closed or any(m["type"] in ("end", "settle", "release") for m in self.queue)
+
+    def take_frame(self):
+        if self.queue and self.queue[0]["type"] == "frame":
+            self.queue.popleft()
+            return True
+        return False
+
+
+class BrowserFrames:
+    """Demand-driven capture. Intermediate frames are visible but cannot authorize writes."""
+    def __init__(self, page, requests, current):
+        import av
+        self.page, self.requests, self.current = page, requests, current
+        self.enc, self.decoder = encoder(), av.CodecContext.create("mjpeg", "r")
+        self.cache, self.n = [], 0
+        self.start = self.failure = None
+        self.waiting = False
+        self.moving = True
+
+    def read(self):
+        # A static surface may not emit frames. Keep the same screenshot
+        # deadline and spend at most one short window polling the driver.
+        started = time.monotonic()
+        self.waiting, self.start = True, time.time()
+        try:
+            limit = started + (.065 if self.moving else .008)
+            while self.waiting and not self.failure and time.monotonic() < limit:
+                self.page.wait_for_timeout(5)
+        finally:
+            self.start = None
+        if self.failure is not None:
+            raise self.failure
+        self.moving = not self.waiting
+        if self.waiting:
+            self.waiting = False
+            require(self.current(), "Left benchmark")
+            remember(self.cache, capture(self.page, self.enc, self.decoder, self.n, started))
+            self.n += 1
+
+    def frame(self, event):
+        # Playwright pumps callbacks even while a synchronous pointer move
+        # is waiting. Reject callbacks buffered before this operation.
+        if self.start is None or self.failure is not None:
+            return
+        try:
+            stamp = event["timestamp"] / 1000
+            age = time.time() - stamp
+            if not (stamp > self.start and 0 <= age < .1):
+                return
+            if not self.current():
+                return
+            if self.waiting:
+                self.waiting, self.start = False, None
+                remember(self.cache, encode(event["data"], self.enc, self.decoder, self.n, time.monotonic()-age))
+                self.n += 1
+                return
+            if self.requests.revoked() or not self.requests.take_frame():
+                return
+            self.start = stamp
+            self.cache.clear()
+            encode(event["data"], self.enc, self.decoder, self.n, time.monotonic()-age)
+            self.n += 1
+        except Exception as exc:
+            # A callback exception alone does not terminate the sync driver.
+            self.failure = exc
+
+    def checkpoint(self):
+        if self.failure is not None:
+            raise self.failure
+        if self.requests.revoked() or not self.current():
+            raise InterruptedError("Input interrupted")
+
+    def dispatch(self, held, msg, verified=None):
+        if self.requests.revoked():
+            return "expired_input"
+        require(self.current(), "Left benchmark")
+        self.moving = True
+        self.start = time.time()
+        try:
+            return dispatch_current(held, msg, self.cache, self.n, verified)
+        finally:
+            # Close admission before acknowledging. Later reads require a
+            # new browser timestamp or a fresh screenshot.
+            self.start = None
+            if self.failure is not None:
+                raise self.failure
 
 
 def remember(cache, frame):
@@ -198,8 +314,9 @@ def check_target(cache, reference, at, now):
 
 class HeldInput:
     """One short input lease. Only the browser thread touches Playwright."""
-    def __init__(self, page):
+    def __init__(self, page, checkpoint=None):
         self.page = page
+        self.checkpoint = checkpoint
         self.deadline = None
         self.key = None
 
@@ -220,7 +337,7 @@ class HeldInput:
         if self.deadline is not None and kind != "move":
             return "release_required"
         if kind != "hold":
-            act(self.page, cmd)
+            act(self.page, cmd, self.checkpoint)
             return None
         if "key" in cmd:
             require(re.fullmatch("[a-zA-Z0-9]", cmd["key"]), "Disallowed hold")
@@ -228,12 +345,15 @@ class HeldInput:
             self.key = cmd["key"]
         else:
             act(self.page, dict(action="move", at=cmd["at"]))
+            if self.checkpoint:
+                self.checkpoint()
             self.page.mouse.down()
         self.deadline = time.monotonic() + 3
 
-    def commands(self, fd):
+    def commands(self, stream):
         # Wake to release even when the controller is idle or disconnected.
-        data = b""
+        if isinstance(stream, int):
+            stream = Requests(stream)
         try:
             while True:
                 left = None if self.deadline is None else self.deadline - time.monotonic()
@@ -241,22 +361,17 @@ class HeldInput:
                     self.release()
                     send("released", reason="lease")
                     continue
-                if b"\n" not in data:
-                    if not select.select([fd], [], [], left)[0]:
-                        continue
-                    chunk = os.read(fd, 4096)
-                    if not chunk:
+                if not stream.queue:
+                    if stream.closed:
                         return
-                    data += chunk
-                    require(len(data) < 16384, "Oversize controller input")
+                    stream.read(left)
                     continue
-                line, data = data.split(b"\n", 1)
-                yield json.loads(line)
+                yield stream.queue.popleft()
         finally:
             self.release()
 
 
-def act(page, cmd):
+def act(page, cmd, checkpoint=None):
     kind = cmd["action"]
 
     def point(key):
@@ -271,11 +386,14 @@ def act(page, cmd):
     elif kind == "drag":
         start, end = point("at"), point("end")
         page.mouse.move(*start)
+        if checkpoint:
+            checkpoint()
         page.mouse.down()
         try:
-            # Mouse moves and capture share a synchronous browser driver.
-            # Keep quarter points on the segment without blocking 12 ticks.
-            page.mouse.move(*end, steps=4)
+            for i in range(1, 5):
+                if checkpoint:
+                    checkpoint()
+                page.mouse.move(*(a + (b-a)*i/4 for a, b in zip(start, end)))
         finally:
             page.mouse.up()
     elif kind == "type":
@@ -295,20 +413,21 @@ def host(code, path, browser, audio):
     page = browser.new_page(viewport=VIEW, offline=True, accept_downloads=True)
     prompt = lobby(page, path, code)
     original = page.url
-    import av
-    enc = encoder()
-    decoder = av.CodecContext.create("mjpeg","r")
-    send("lobby", prompt=prompt, browser=browser.version, protocol=4,
+    requests = Requests(sys.stdin.fileno())
+    def current():
+        return page.url == original and len(page.context.pages) == 1
+    frames = BrowserFrames(page, requests, current)
+    page.screencast.start(on_frame=frames.frame, size=VIEW, quality=91)
+    send("lobby", prompt=prompt, browser=browser.version, protocol=5,
          operator_hash=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
-    n = 0
-    cache = []
+    cache = frames.cache
     # A one-way cutoff in the operator. No score, selector, visibility or
     # successful-action hint goes to the model. Continue media through drain.
     terminal = False
     revoked = False
     download = page.locator("#rDownload" if code == "A1" else "#download")
-    held = HeldInput(page)
-    for msg in held.commands(sys.stdin.fileno()):
+    held = HeldInput(page, frames.checkpoint)
+    for msg in held.commands(requests):
         kind = msg["type"]
         if kind in ("end", "settle", "release"):
             if held.release():
@@ -325,11 +444,10 @@ def host(code, path, browser, audio):
             send("settled", visible=download.is_visible())
             continue
         require(not revoked, "Operator already revoked input")
-        require(page.url == original and len(page.context.pages) == 1, "Left benchmark")
+        require(current(), "Left benchmark")
         if kind == "frame":
-            remember(cache, capture(page, enc, decoder, n))
-            n += 1
-            if not terminal and n % 3 == 0 and download.is_visible():
+            frames.read()
+            if not terminal and frames.n % 3 == 0 and download.is_visible():
                 terminal = True
                 held.release()
                 send("terminal")
@@ -346,7 +464,7 @@ def host(code, path, browser, audio):
         elif kind == "listen":
             audio.set()
         elif kind == "input":
-            require(audio.is_set() and n > 0, "Input not active")
+            require(audio.is_set() and frames.n > 0, "Input not active")
             if not terminal and download.is_visible():
                 terminal = True
                 held.release()
@@ -361,15 +479,21 @@ def host(code, path, browser, audio):
                 if verified not in ("exact", "stable_target"):
                     send("blocked", seq=msg["seq"], reason=verified)
                     continue
-            reason = dispatch_current(held, msg, cache, n, verified)
+            try:
+                reason = frames.dispatch(held, msg, verified)
+            except InterruptedError:
+                # Partial gesture. Never issue a clean refusal or retry.
+                send("interrupted", seq=msg["seq"])
+                return
             if reason:
                 send("blocked", seq=msg["seq"], reason=reason)
             else:
-                send("posted", seq=msg["seq"], verified=verified)
+                send("posted", seq=msg["seq"], verified=verified, through=frames.n-1)
         else:
             raise ValueError("Bad command")
     else:
         return
+    page.screencast.stop()
     audio.clear()
     # Only after permanent revocation of input. No score signal to the actor.
     if page.url != original or not download.is_visible():

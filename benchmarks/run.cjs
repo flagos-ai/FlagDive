@@ -237,7 +237,7 @@ async function run(){
   }
   function connect(msg){
     if(voice)throw Error('duplicate lobby');
-    if(msg.protocol!==4||msg.operator_hash!==operatorHash)throw Error('input operator revision mismatch');
+    if(msg.protocol!==5||msg.operator_hash!==operatorHash)throw Error('input operator revision mismatch');
     note('lobby',{browser:msg.browser,prompt_sha256:createHash('sha256').update(msg.prompt).digest('hex')});
     voice=new Realtime({scope:'live-input',taskPrompt:msg.prompt,hz:10,omni,quiet:omni,
       tools:runtime.declarations,onCall,
@@ -365,10 +365,17 @@ async function run(){
       const header={app:'Chromium',serial:msg.serial,stamp:msg.digest,bytes:packet.length};
       surface.write(Buffer.concat([Buffer.from(JSON.stringify(header)+'\n'),packet]));
     }else if(msg.type==='pcm')pcm(msg);
-    else if(msg.type==='posted'&&pending?.seq===msg.seq){
+    else if(msg.type==='interrupted'&&pending?.seq===msg.seq){
+      clearTimeout(pending.alarm);
+      note('input.interrupted',{id:pending.id,seq:msg.seq});
+      // Keep the ID for the unknown-disposition path.
+      stop('input result unknown');
+    }else if(msg.type==='posted'&&pending?.seq===msg.seq){
+      // Intermediate images precede this receipt. Only later serials
+      // are eligible for review, even on delayed RTC delivery.
+      if(msg.through!==captureSerial)throw Error('input capture boundary mismatch');
       if(msg.verified)note('target.review',{seq:msg.seq,status:msg.verified});
       clearTimeout(pending.alarm);
-      // The operator takes screenshots and posts input on the same thread.
       pending.resolve(captureSerial);
       pending=null;
     }else throw Error('invalid host event');

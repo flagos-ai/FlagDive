@@ -1,4 +1,5 @@
-"""Offline timing control for a synchronous Chromium input and capture loop."""
+"""Offline timing control for Chromium. The same pointer path runs at two loads."""
+import base64
 import csv
 import random
 import sys
@@ -8,6 +9,22 @@ from unittest.mock import patch
 import av
 
 from benchmarks import host
+
+
+class Clock:
+    """One pending request, at the same cadence as the local video sender."""
+    def __init__(self):
+        self.due = time.monotonic() + .1
+
+    def revoked(self):
+        return False
+
+    def take_frame(self):
+        now = time.monotonic()
+        if now < self.due:
+            return False
+        self.due = (now if now - self.due > .08 else self.due) + .1
+        return True
 
 
 def measure(browser, delay, paths, block):
@@ -31,32 +48,42 @@ def measure(browser, delay, paths, block):
             }
             requestAnimationFrame(frame);
         }""", delay)
-        enc, dec = host.encoder(), av.CodecContext.create("mjpeg", "r")
-        held = host.HeldInput(page)
-        stamps, cache, expected = [], [], []
+        clock = Clock()
+        frames = host.BrowserFrames(page, clock, lambda: page.url == "about:blank" and len(page.context.pages) == 1)
+        held = host.HeldInput(page, frames.checkpoint)
+        video = av.CodecContext.create("h264", "r")
+        stamps, expected = [], []
 
-        def sink(kind, serial, ready_us, **_):
+        def sink(kind, serial, ready_us, data, **_):
             assert kind == "frame" and serial == len(stamps)
+            frame, = video.decode(av.Packet(base64.b64decode(data)))
+            assert (frame.width, frame.height) == (1280, 800)
             stamps.append(ready_us)
 
-        with patch.object(host, "send", sink):
-            due = time.monotonic() + .1
-            host.remember(cache, host.capture(page, enc, dec, 0))
+        with patch.object(host, "send", sink), page.screencast.start(
+                on_frame=frames.frame, quality=91, size=host.VIEW):
+            clock.due = time.monotonic() + .1
+            frames.read()
             for serial, (action, start, end) in enumerate(paths):
+                before = frames.n - 1
                 begin = time.monotonic()
                 if action != "idle":
-                    cmd = dict(action=action, at=start, end=end, observed=serial)
-                    reason = host.dispatch_current(held, cmd, cache, serial+1)
+                    cmd = dict(action=action, at=start, end=end, observed=before)
+                    reason = frames.dispatch(held, cmd)
                     if reason:
                         raise RuntimeError(reason)
                     expected.extend([["pointerdown", *start], ["pointerup", *(start if action == "click" else end)]])
-                post_ms = (time.monotonic() - begin) * 1000
-                # Aim for one new image every 100 ms. Never fabricate a missed slot.
-                time.sleep(max(0, due - time.monotonic()))
-                now = time.monotonic()
-                due = (now if now - due > .08 else due) + .1
-                host.remember(cache, host.capture(page, enc, dec, serial+1))
-                yield [block, delay, serial, action, round(post_ms, 3), (stamps[-1]-stamps[-2])/1000]
+                posted = time.monotonic()
+                through = frames.n - 1
+                if through > before:
+                    assert not frames.cache
+                time.sleep(max(0, clock.due - time.monotonic()))
+                assert clock.take_frame()
+                frames.read()
+                assert frames.n == through+2 and frames.cache[-1][2] >= posted
+                spans = [(stamps[i]-stamps[i-1])/1000 for i in range(before+1, frames.n)]
+                yield [block, delay, serial, action, round((posted-begin)*1000, 3),
+                       max(spans), through-before, round(sum(spans), 3)]
         assert page.evaluate("window.events") == expected
     finally:
         page.close()
@@ -73,7 +100,8 @@ def main():
             for delay in order:
                 rows.extend(measure(browser, delay, paths, block))
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow(["block", "busy_ms", "position", "action", "post_ms", "interval_ms"])
+    writer.writerow(["block", "busy_ms", "position", "action", "post_ms", "max_interval_ms",
+                     "intermediate_frames", "span_ms"])
     writer.writerows(rows)
 
 

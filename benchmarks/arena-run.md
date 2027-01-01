@@ -481,7 +481,8 @@ network delay. The audit runs after shutdown and changes no task policy.
 
 ### Offline renderer load control
 
-Run `PYTHONPATH=. python3 tests/browser_pressure.py` with Playwright
+For the synchronous baseline, run `PYTHONPATH=. python3 tests/browser_pressure.py`
+from c0f1c2a with Playwright
 1.61.0, Chromium and PyAV 19.1.0. This Mac control uses the synchronous
 browser host, its input lease, the same four-step drag and the image
 encoder. It requires no live service, RTC link, guest or benchmark asset.
@@ -508,6 +509,51 @@ All actions reached the expected endpoints. The 300 ms threshold marks
 a slow interval, not a failed action. Local renderer load alone can
 produce long gaps in this synchronous driver. The effect size may differ
 on a Linux guest. The control cannot explain individual RTC failures.
+
+### Video during input
+
+Protocol 5 uses Playwright's Chromium screencast on the same browser
+thread. The RTC sender still requests 10 frames per second. Only a pending
+read can take a JPEG. During a gesture the operator rejects old, duplicate,
+future and out-of-scope callbacks. An intermediate image cannot authorize
+new input. The host records its last emitted serial on the post receipt
+and the client checks this boundary before admitting later frames for
+effect review. A new read requires a browser timestamp beyond its start
+or a fresh screenshot for a quiet surface. The screenshot retry shares the
+original deadline. A newer image never renews a queued input's lease.
+
+Drags keep all four waypoints. The browser checks for release, end, loss
+of the controller or a change of page between moves. After a partial
+gesture it releases the button, reports interruption and stops the run
+with an unknown input result. A blocking browser call can still delay a
+stop. No pending gesture is replayed. Keep protocol 5 and its operator
+hash together on the client and guest.
+
+Run `PYTHONPATH=. python3 tests/browser_pipe.py` for a real Chromium page,
+an OS pipe, image decoding and a stop during the first segment. Run
+`PYTHONPATH=. python3 tests/browser_pressure.py` for the matched load
+test. Both use a generated offline page. The pressure test uses a local
+request clock, decodes the encoded images, checks pointer endpoints and
+records the **longest** interval from the last pre-input image through
+the first post-input read. In the baseline there was just one interval.
+
+The [two repeated passes](browser-stream.csv) use the same order, positions
+and load blocks as the earlier control. These are repeated measurements
+on the Mac, not independent tasks. The first pass preceded the explicit
+post-serial check on the wire. The second used the final capture code.
+The pressure clock tests capture directly. The pipe test separately checks
+the operator protocol.
+
+| 50 ms renderer load, 20 drags per pass | Longest image gap P50 / P95 ms | Gaps ≥ 300 ms, by drag | Median dispatch ms | Intermediate frames |
+| --- | ---: | ---: | ---: | ---: |
+| Synchronous | 978.6 / 1015.8 | 20/20 | 738.3 | 0 |
+| Stream, pass 1 | 107.0 / 114.5 | 0/20 | 746.7 | 129 |
+| Stream, pass 2 | 105.5 / 150.8 | 0/20 | 744.5 | 131 |
+
+The largest gap over all 120 positions was 158.372 ms in pass 1 and
+153.858 ms in pass 2. Video continued while the drag remained slow. Both
+controls operate without a model, microphone or RTC link. The result
+does not establish a task score, remote frame delivery or faster decisions.
 
 ## Independent input check
 
