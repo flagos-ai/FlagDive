@@ -274,6 +274,10 @@ test('profile freezes view checks, grounding authority and argument surface sepa
   const extra=JSON.parse(run('owl4b','bound','grouped','1').stdout);
   assert.equal(extra.followup,true);
   assert.notEqual(extra.actorHash,profiles[2]);
+  const restart=JSON.parse(run('owl4b','bound','grouped','cold').stdout);
+  assert.equal(restart.followup,'cold');
+  assert.notEqual(extra.actorHash,restart.actorHash);
+  assert.notEqual(run('solo','bound','grouped','cold').status,0);
   assert.equal(JSON.parse(run('solo').stdout).checkPointer,false);
   assert.equal(JSON.parse(run('owl4b').stdout).actorHash,profiles[2]);
   assert.notEqual(run('unknown').status,0);
@@ -952,6 +956,101 @@ test('a declined mixed finish can advance one reminder but cannot synthesize an 
     }
     assert.equal(streams.length,1);
   }
+});
+
+test('one new context may follow cold format errors, only after receipt drain and live checks',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const mode of ['recover','early','quiet','cancel','twice','stale','late','prePost','priorInput',
+      'refuse','veto','aborted','drainLost','error','default']){
+    const streams=[],notes=[],posts=[],cancel=new AbortController();
+    const note=(type,data)=>notes.push({type,...data});
+    const broken=['pointer',{point:'private-value'}],fresh=['key',{key:'backspace'}];
+    const {transport:make,isActive}=serialTransport(streams,(index,unit)=>{
+      if(index)return mode==='twice'?broken:fresh;
+      if(mode==='quiet')return;
+      if(mode==='priorInput'&&unit===0)return ['key',{key:'down'}];
+      if(mode==='early')return unit===0?broken:undefined;
+      if(mode==='refuse')return fresh;
+      if(unit===3&&mode!=='priorInput')return ['key',{key:'left'}]; // drain only
+      return broken;
+    });
+    const transport=()=>{
+      const ws=make();
+      if(mode==='drainLost'){
+        const emit=ws.emit;
+        ws.emit=function(kind,...args){
+          if(kind==='message'){
+            const e=JSON.parse(args[0]);
+            if(e.type==='conversation.item.done'&&e.item.call_id==='unit-2')return true;
+          }
+          return emit.call(this,kind,...args);
+        };
+      }
+      return ws;
+    };
+    let reads=0;
+    const actor=reviewedSession('task',note,cancel,transport,4,{
+      followup:mode==='default'?false:'cold',
+      checkGrant(){if(mode==='refuse')throw Error('outside_input_grant')},
+      matchView(){
+        reads++;
+        if(mode==='cancel'&&reads===1||mode==='aborted'&&reads===3)cancel.abort(Error('stop'));
+        return reads!==({stale:1,late:2,prePost:3})[mode];
+      }
+    });
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+    await actor.connect();
+    const jpeg='/9j/AA==',fence=actor.receiptFence();
+    const once=step=>decide({actor,runtime,note,signal:cancel.signal,bound:true,observation:{step,jpeg},
+      step(input){
+        if(mode==='veto')return {type:'not_posted'};
+        posts.push(input.key);
+        if(mode==='error')throw Error('unknown effect');
+        return {type:'observation',jpeg,step:step+1};
+      }});
+    if(['cancel','aborted','drainLost','error'].includes(mode)){
+      await assert.rejects(once(0),/stop|unknown effect|connection ended|[Aa]bort/);
+      cancel.abort();
+    }else{
+      if(mode==='priorInput')await once(0);
+      await once(mode==='priorInput'?1:0);
+      await actor.finish(jpeg);
+    }
+    assert.equal(isActive(),false);
+    const restarted=['recover','early','twice','late','prePost','aborted','veto','error'].includes(mode);
+    assert.equal(streams.length,restarted?2:1,mode);
+    assert.deepEqual(posts,mode==='priorInput'?['down']:['recover','early','error'].includes(mode)?['backspace']:[],mode);
+    if(restarted){
+      assert.equal(fence(),null);
+      assert.ok(!JSON.stringify(streams[1]).includes('private-value'));
+      const old=notes.slice(0,notes.findIndex(e=>e.type==='closed'));
+      assert.equal(old.filter(e=>e.type==='tool_call').length,old.filter(e=>e.type==='tool.applied').length);
+      assert.deepEqual(streams[1][0].session.tools,streams[0][0].session.tools);
+    }
+    if(mode==='veto'){
+      const receipt=streams[1].find(e=>e.item?.type==='function_call_output').item;
+      assert.deepEqual(JSON.parse(receipt.output),{posted:false,status:'operator_veto'});
+    }
+  }
+});
+
+test('disposable X11 capabilities only narrow the actor and never change the default vocabulary',()=>{
+  const {toolsFor}=require('../benchmarks/verified.cjs');
+  const {restrictTools}=require('../FlagDive/plugins/computer/x11.cjs');
+  const {grant,translate}=require('./x11-transfer.cjs');
+  const base=toolsFor('bound',{splitPointer:true}),prior=structuredClone(base);
+  const reduced=toolsFor('bound',{splitPointer:true,restrictTools});
+  assert.deepEqual(reduced.map(t=>t.name),['key','type','wait','finish','fail','click']);
+  assert.deepEqual(base,prior);
+  assert.deepEqual(toolsFor('bound',{splitPointer:true}),prior);
+  for(const key of ['alt+tab','backspace','ctrl+z','ctrl+s','ctrl+a'])
+    assert.doesNotThrow(()=>grant(command('key',{key})));
+  for(const key of ['ctrl+p','alt+f4','ctrl+v','tab','a'])
+    assert.throws(()=>grant(command('key',{key})),/outside_input_grant/);
+  assert.throws(()=>grant({action:'TYPING',text:'x'.repeat(65)}),/outside_input_grant/);
+  assert.throws(()=>grant({action:'DOUBLE_CLICK'}),/outside_input_grant/);
+  assert.deepEqual(translate({action:'CLICK',x:1919,y:1079}),{action:'click',x:1000,y:1000});
 });
 
 test('late feedback grants at most one fresh, live-checked decision in the same connection',async()=>{
