@@ -93,6 +93,10 @@ class SerialActions {
 // A busy loop can keep resetting an inactivity timer. Compare only
 // definitively unposted actions across distinct consumed receipt units.
 // Never retain payloads or use a failed proposal as a retry command.
+function recoverableDenial(reason){
+  return ['target_changed','scene_changed','expired_target','repeated_without_change',
+    'pointer_already_there','release_required','nothing_held','invalid point','invalid input'].includes(reason);
+}
 class DenialLoop {
   #waiting=new Map();
   #recent=[];
@@ -104,13 +108,19 @@ class DenialLoop {
     this.#unit=undefined;
     this.#receipt=undefined;
   }
-  rejected(id,name,args,reason){
-    if(!['target_changed','scene_changed','expired_target','repeated_without_change',
-      'pointer_already_there','release_required','nothing_held','invalid point','invalid input'].includes(reason))return;
+  rejected(id,name,args,reason,unit){
+    if(!recoverableDenial(reason))return;
     const fields=Object.keys(args).sort().map(k=>[k,args[k]]);
     const digest=require('node:crypto').createHash('sha256').update(JSON.stringify([name,fields,reason])).digest('hex');
     this.#waiting.set(id,digest);
     if(this.#waiting.size>8)this.#waiting.delete(this.#waiting.keys().next().value);
+    // This proposal does not count as another consumed refusal. A changed
+    // strategy must not inherit a hint from an unrelated earlier cycle.
+    return Number.isSafeInteger(unit)&&unit>=this.#unit&&unit-this.#unit<=4&&
+      this.stalled&&this.#recent.slice(-2).includes(digest);
+  }
+  atBoundary(unit,receipt){
+    return unit===this.#unit&&receipt===this.#receipt&&this.stalled;
   }
   consumed(id,unit,receipt=unit){
     const key=this.#waiting.get(id);
@@ -196,4 +206,4 @@ class ReceiptWatch {
     return w.id;
   }
 }
-module.exports={SerialActions,leadMs,ReceiptWatch,DenialLoop};
+module.exports={SerialActions,leadMs,ReceiptWatch,DenialLoop,recoverableDenial};

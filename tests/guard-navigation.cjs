@@ -5,6 +5,8 @@ const assert=require('node:assert/strict');
 const {createHash,randomUUID}=require('node:crypto');
 const {resolve}=require('node:path');
 const {barriers,DecisionGuard}=require('../FlagDive/plugins/computer/guards.cjs');
+const {DenialLoop}=require('../FlagDive/plugins/computer/serial.cjs');
+const {receipt}=require('../FlagDive/solo/omni.cjs');
 const {FinishReview}=require('../third_party/desktop-feedback/history.cjs');
 const {tools,action,InputGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
 
@@ -89,6 +91,41 @@ async function run(){
     }
     assert.deepEqual(checks,[5]);
     console.log('12/12 intentional slider advances confirmed, one advisory on post 5');
+    // At the limit, the very same input becomes a no-op. Simulate only
+    // receipt timing. Chromium determines the actual visible effect.
+    await page.keyboard.press('End');
+    await sample(page);
+    const loop=new DenialLoop(),blocked=[],advisories=[];
+    for(let i=0;i<12;i++){
+      const id=randomUUID(),args={key:i===11?'ArrowLeft':'ArrowRight'};
+      if(blocked.length)loop.consumed(blocked.at(-1),i,'unit_'+i);
+      try{
+        await pi.dispatch({id,name:'key',args,model:'test-driver',
+          signal:new AbortController().signal,preflight:()=>barriers({fresh:tab===page}),
+          execute:async data=>{
+            const command=action('key',data),before={stamp,epoch:1};
+            input.check(command,before);
+            await page.keyboard.press(command.key);
+            await sample(page);
+            input.record(command,before,{stamp,epoch:1});
+            return {posted:true};
+          }});
+        loop.reset();
+        decisions.posted();
+      }catch(e){
+        assert.equal(e.message,'repeated_without_change');
+        blocked.push(id);
+        const cycle=loop.rejected(id,'key',args,e.message,i);
+        const hint=decisions.request(1,{cycle,receipt:true},()=>({fresh:tab===page}));
+        if(receipt({posted:false,status:e.message,review:hint?.review}).review)advisories.push(i+1);
+        decisions.rejected(1);
+      }
+      assert.equal(await range.inputValue(),i===11?'19':'20');
+    }
+    assert.equal(blocked.length,9);
+    assert.deepEqual(advisories,[6]);
+    assert.equal(loop.stalled,false);
+    console.log('9 ineffective repeats refused, one negative review on attempt 6, new direction accepted');
   }finally{await browser.close()}
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

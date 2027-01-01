@@ -49,9 +49,10 @@ class DecisionGuard {
     s.unit=unit;
   }
   // A blocked hint spends neither budget.
-  request(generation,{idle,cycle},snapshot){
+  request(generation,{idle,cycle,receipt},snapshot){
     const retry=this.canRetry&&this.#refusal===generation;
-    const remind=idle&&!this.#reminded;
+    if(receipt&&!cycle)return;
+    const remind=!receipt&&idle&&!this.#reminded;
     if(!remind&&!(retry&&(cycle||idle)))return;
     const result=resolve([
       ...barriers(snapshot()),
@@ -62,6 +63,7 @@ class DecisionGuard {
     const {reason,owner}=result.hints[0];
     if(reason==='retry')this.#retried=true;
     else {this.#reminded=true;this.resetSeries()}
+    if(receipt)return {review:'check_goal',owner,retry:true};
     return {type:'rtc.'+reason,owner,retry:reason==='retry'};
   }
 }

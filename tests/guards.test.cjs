@@ -39,7 +39,7 @@ test('a different input, stale receipt, long silence, or lost frame cancels repe
   }
 });
 
-test('a review can only annotate a confirmed changed receipt with a constant value',()=>{
+test('a changed-screen review requires confirmed delivery and a constant value',()=>{
   const {receipt}=require('../FlagDive/solo/omni.cjs');
   const r={posted:true,status:'screen_changed',review:'check_goal',action:'key'};
   assert.equal(receipt(r).review,'check_goal');
@@ -47,7 +47,7 @@ test('a review can only annotate a confirmed changed receipt with a constant val
     assert.equal(receipt({...r,...override}).review,undefined);
 });
 
-test('the last receipt in a busy batch can surface a withheld hint exactly once',()=>{
+test('a stalled batch stays eligible through its own boundary only',()=>{
   const loop=new DenialLoop(),guard=new DecisionGuard();
   const receive=(id,pending)=>guard.request(1,{cycle:loop.consumed(id,5,'batch-5')},
     ()=>({pending,fresh:true}));
@@ -57,12 +57,52 @@ test('the last receipt in a busy batch can surface a withheld hint exactly once'
     if(unit<5)assert.equal(loop.consumed(String(unit),unit,'batch-'+unit),false);
   }
   assert.equal(receive('5',true),undefined);
+  assert.equal(loop.atBoundary(5,'batch-6'),false);
+  assert.equal(loop.atBoundary(6,'batch-5'),false);
+  assert.equal(loop.atBoundary(5,'batch-5'),true);
   assert.equal(receive('other',false).type,'rtc.retry');
   assert.equal(receive('duplicate',false),undefined);
   assert.equal(loop.consumed('later',5,'batch-6'),undefined);
   assert.equal(loop.consumed('later',6,'batch-5'),undefined);
   loop.reset();
+  assert.equal(loop.atBoundary(5,'batch-5'),false);
   assert.equal(loop.consumed('old',5,'batch-5'),undefined);
+});
+
+test('a repeated denial can carry the one retry without competing with an in-flight proposal',()=>{
+  const loop=new DenialLoop(),guard=new DecisionGuard();
+  const {receipt}=require('../FlagDive/solo/omni.cjs');
+  const reject=(id,unit,label='a',reason='scene_changed')=>
+    loop.rejected(id,'click',{target:label},reason,unit);
+  guard.rejected(3);
+  for(let i=0;i<4;i++){
+    assert.equal(reject('x'+i,i,i%2?'b':'a'),false);
+    loop.consumed('x'+i,i,'unit_'+i);
+  }
+  assert.equal(loop.atBoundary(3,'unit_3'),true);
+  const review=(generation,state)=>guard.request(generation,{cycle:true,receipt:true},
+    ()=>({fresh:true,...state}));
+  assert.equal(reject('new',3,'c'),false);
+  assert.equal(reject('unconfirmed',3,'a','posting_unknown'),undefined);
+  assert.equal(reject('expired',8),false);
+  assert.equal(reject('again',4),true);
+  assert.equal(review(4),undefined);
+  for(const state of [{pending:true},{batch:{conflict:true}},{unseen:true},{fresh:false},{closed:true}])
+    assert.equal(review(3,state),undefined);
+  assert.equal(guard.canRetry,true);
+  const hint=review(3);
+  assert.deepEqual(hint,{review:'check_goal',owner:'recovery',retry:true});
+  const ack={posted:false,status:'scene_changed',review:hint.review};
+  assert.deepEqual(receipt(ack),ack);
+  for(const status of ['rejected','cancelled','effect_unknown','stale','await_fresh_view','conflicting_actions'])
+    assert.equal(receipt({...ack,status}).review,undefined);
+  assert.deepEqual(receipt({...ack,status:'posting_unknown'}),{status:'posting_unknown'});
+  assert.equal(receipt({...ack,review:'arbitrary'}).review,undefined);
+  assert.equal(review(3),undefined);
+  assert.equal(guard.request(3,{cycle:true},()=>({fresh:true})),undefined);
+  assert.equal(guard.request(3,{idle:true},()=>({fresh:true})).type,'rtc.remind');
+  loop.reset();
+  assert.equal(reject('after progress',4),false);
 });
 
 test('a stop suppresses every hint and retains the highest priority owner',()=>{

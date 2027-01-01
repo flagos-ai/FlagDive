@@ -31,7 +31,12 @@ function receipt({action,posted,window_changed,point,local_change,status,verific
       no_edit:'未输入，无法保存',unverified:'未确认操作生效'}[status];
     if(reason)return {posted:false,reason};
   }
-  if(posted!==true)return {posted:false,status:status||'rejected'};
+  if(posted!==true){
+    const denial={posted:false,status:status||'rejected'};
+    if(posted===false&&review==='check_goal'&&require('../plugins/computer/serial.cjs').recoverableDenial(status))
+      denial.review=review;
+    return denial;
+  }
   const facts={action,posted,window_changed,point,local_change,status};
   if(review==='check_goal'&&status==='screen_changed')facts.review=review;
   if(local_change===true||status==='save_sent')facts.next='finish_if_complete';

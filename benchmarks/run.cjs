@@ -8,7 +8,7 @@ const {createInterface}=require('node:readline');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {RTCTransport}=require('../FlagDive/rtc/transport.cjs');
 const {tools,action,FrameBoundary,EffectReview,InputGuard,retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
-const {SerialActions,DenialLoop}=require('../FlagDive/plugins/computer/serial.cjs');
+const {SerialActions,DenialLoop,recoverableDenial}=require('../FlagDive/plugins/computer/serial.cjs');
 const {barriers,DecisionGuard}=require('../FlagDive/plugins/computer/guards.cjs');
 const revision='55382bfa4b0734debf00c2dde039a44ac342f878';
 const content='93a2986d845071e4d61031bb8e1a06905b27562c019f58ae7f82bffb7b06ff24';
@@ -121,14 +121,14 @@ async function run(){
   }
   const inputGuard=new InputGuard(),denials=new DenialLoop(),decisions=new DecisionGuard();
   let captureSerial=-1,review,draining,recovery;
-  function refuse(id,name,reason,generation=serial.generation){
+  function refuse(id,name,reason,generation=serial.generation,hint){
     note('input.rejected',{id,name,reason});
     if(ended||terminal)return;
-    const status=['repeated_without_change',
-      'pointer_already_there','release_required','nothing_held','target_changed','expired_target',
-      'scene_changed','await_fresh_view','conflicting_actions'].includes(reason)?reason:'rejected';
-    if(voice.respond(id,{posted:false,status})&&generation===serial.generation)
+    const status=recoverableDenial(reason)||['await_fresh_view','conflicting_actions'].includes(reason)?reason:'rejected';
+    if(voice.respond(id,{posted:false,status,review:hint?.review})&&generation===serial.generation){
       decisions.rejected(generation);
+      if(hint)note('decision.review',{id,unit:voice.units,owner:hint.owner});
+    }
   }
   const serial=new SerialActions({signal,live:true,note,refuse,execute:dispatch,
     snapshot:()=>fresh()?shown:null});
@@ -214,9 +214,16 @@ async function run(){
         stop('input result unknown');
       }
       else{
-        if(voice.canRemind&&decisions.canRetry&&generation===serial.generation&&!ended&&!terminal)
-          denials.rejected(id,name,args,e.message);
-        refuse(id,name,e.message,generation);
+        let hint;
+        if(voice.canRemind&&decisions.canRetry&&generation===serial.generation&&!ended&&!terminal&&
+          denials.rejected(id,name,args,e.message,voice.units)){
+          // A fresh refusal can carry the advisory even when a stream of
+          // proposals leaves no idle gap between negative receipts.
+          hint=decisions.request(generation,{cycle:true,receipt:true},()=>({
+            ...state(generation),batch,unseen:unseen(voice.units-1,true)
+          }));
+        }
+        refuse(id,name,e.message,generation,hint);
       }
     }
   }
@@ -243,12 +250,14 @@ async function run(){
           if(data.reason!=='stale')decisions.rejected(serial.generation);
         }
         if(type==='wire'&&data.kind==='response.done'&&data.status==='cancelled')invalidate();
-        let cycle=false;
         if(type==='tool.applied'){
           lastAck=voice.units;
           decisions.consumed(data.id,voice.units);
-          cycle=denials.consumed(data.id,voice.units,data.unit_id)===true;
+          denials.consumed(data.id,voice.units,data.unit_id);
         }
+        // ACKs arrive before proposals in the same output unit. Never
+        // request a retry in the middle of an already generated batch.
+        const cycle=type==='unit.done'&&denials.atBoundary(data.index,data.unit_id);
         const idle=type==='unit.done'&&voice.units-Math.max(lastCall,lastAck)>=4;
         if((cycle||idle)&&voice.canRemind){
           const hint=decisions.request(serial.generation,{idle,cycle},()=>({

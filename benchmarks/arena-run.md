@@ -260,6 +260,20 @@ separate measurement.
   gap clears the evidence. A request needs a fresh frame, an idle writer,
   explicit consumed receipts and a negotiated text channel. It cannot
   authorize input or replay the prior action or audio.
+- Tool receipts can arrive before other proposals in the same decoder
+  unit. In the first eight closed attempts at `a115244`, all 2,359 consumed
+  receipts matched the following unit boundary. All three cycle requests
+  were followed by a proposal **in that same unit**, just 0–1 ms later.
+  Such a proposal cannot establish recovery in response to that request.
+  The actor now waits for the matching unit boundary before sending a
+  separate request. If the model keeps proposing inputs, a fresh refusal
+  of the same action and cause can instead carry `review: "check_goal"`.
+  It must match the confirmed cycle within four units. The new refusal
+  does not itself contribute to the cycle until consumed. Both paths
+  spend the same single retry allowance. A blocked or uncertain delivery
+  cannot trigger a replay. `decision.review` marks an annotated refusal,
+  not a new decision. Check the corresponding `tool.applied` and subsequent
+  units before interpreting any response.
 - [Guard resolution](../third_party/desktop-feedback/README.md#guard-resolution)
   runs on local lifecycle facts only. A new request also requires a sampled
   post-input image inside a completed model unit when a previous write exists.
@@ -286,6 +300,9 @@ separate measurement.
   with identical final pixels, without running a decision model. An
   independent range control also verifies that twelve intentional identical
   key presses all advance the slider with one advisory on the fifth post.
+  At the limit the control remains unchanged for two posts. The next nine
+  repeats are refused, one annotated. A new direction still works. The
+  test simulates acknowledgment timing and reads actual browser state.
 - The operator watches only for the final log download control. Its appearance
   irrevocably blocks browser inputs. No score or hint is sent to the actor.
   A model finish must stand alone in its native unit, with prior tool results
