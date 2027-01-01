@@ -99,10 +99,11 @@ function judge(targets,checked,changes,hits=[],posts=[]){
   return {exact,first_change_correct:changes.length?targets.includes(changes[0]):null,
     changes:changes.length,pointer,unverified_done:posts.at(-1)==='DONE'&&!exact};
 }
-async function main(folder,seed,rotation,slices='4'){
+async function main(folder,seed,rotation,slices='4',effects='off'){
   assert.match(seed,/^[a-f0-9]{16}$/);
   assert.match(rotation,/^[0-3]$/);
   assert.ok(['1','4','9'].includes(slices));
+  assert.ok(['off','review'].includes(effects));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const {chromium}=require(resolve(folder));
   const browser=await chromium.launch();
@@ -114,7 +115,8 @@ async function main(folder,seed,rotation,slices='4'){
     for(const arm of arms){
       const context=await browser.newContext({viewport:{width:1920,height:1080},offline:true,
         serviceWorkers:'block',acceptDownloads:false,permissions:[]});
-      const row={seed,arm,slices:Number(slices),splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
+      const row={seed,arm,slices:Number(slices),reviewEffects:effects==='review',
+        splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       try{
         const page=await context.newPage();
         await page.setContent(content);
@@ -127,7 +129,8 @@ async function main(folder,seed,rotation,slices='4'){
           document.addEventListener('change',e=>window.changes.push(e.target.value));
           for(const name of ['paste','copy','cut'])document.addEventListener(name,e=>e.preventDefault());
         });
-        await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance},createRuntime,row);
+        await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,
+          reviewEffects:row.reviewEffects},createRuntime,row);
         initial??=row.initial;
         assert.equal(row.initial,initial);
         const [checked,changes,hits]=await page.evaluate(()=>[

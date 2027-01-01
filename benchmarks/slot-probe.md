@@ -222,3 +222,27 @@ did not improve the verified outcome. Several incorrect completions came
 after no changes, but the actor has no access to the evaluator. Subsequent
 tests should separate pointer hits from effects and challenge finish claims
 using fresh observations, without teaching the agent any form-specific rule.
+
+### Pointer hit audit
+
+[Matched trials](browser-hits.csv) on eight **new** layouts used the same
+four arms. The independent judge classified the actual left pointer-down
+events after shutdown. Requested means either requested option. Other means
+a different option. Outside means no option. All 64 sessions had a first press.
+The unguided reference ran before the review build, with a maximum of four
+image slices on each. Compare within this table only.
+
+| Revision | First requested / other / outside | Exact | Wrong DONE | Calls / applied | First input P50 / P95 (ms) | Session P50 / P95 (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `ea3084a` | 11 / 6 / 15 | 5/32 | 3 | 179 / 179 | 942 / 1043 | 4018 / 7027 |
+| `1bb2f0d` | 11 / 6 / 15 | 4/32 | 3 | 176 / 176 | 972 / 1121 | 3656 / 7432 |
+
+After a first miss neither build recovered the exact set (0/21 on each).
+Of 32 pairs, 27 failed on both, four passed on both, and one passed only on
+the reference. That last case triggered neither new review. The new build
+challenged one finish and flagged one repeated wait in separate trials.
+Neither recovered. A held finish was followed by no useful decision.
+The comparison cannot establish a benefit or attribute the lost case to
+the review. Keep it off by default. To reproduce with the current runner,
+pass `4 review` after rotation to enable the experiment or `4 off` for the
+reference. The user instruction, action permissions and scoring stay fixed.

@@ -481,11 +481,12 @@ test('Pi withholds an isolated finish once, preserving the single posted click a
   const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
-  for(const delayed of [false,true]){
+  for(const [options,delayed] of [[undefined,false],[{reviewEffects:true},false],[{reviewEffects:true},true]]){
+    const challenge=options?.reviewEffects&&!delayed;
     const streams=[],notes=[],steps=[],cancel=new AbortController();
     const {transport}=serialTransport(streams,[['pointer',{kind:'click',point:'15,50'}],
       ['wait'],['wait'],['finish'],['finish']]);
-    const actor=reviewedSession('Inspect.',t=>notes.push(t),cancel,transport,4);
+    const actor=reviewedSession('Inspect.',t=>notes.push(t),cancel,transport,4,options);
     const initial='/9j/AA==';
     let observation={type:'observation',jpeg:initial,step:0};
     await actor.connect();
@@ -499,11 +500,11 @@ test('Pi withholds an isolated finish once, preserving the single posted click a
     }
     assert.equal((await actor.finish(initial)).errors,0);
     assert.deepEqual(steps,['CLICK','WAIT','WAIT','DONE']);
-    assert.equal(notes.filter(k=>k==='finish.review').length,delayed?0:1);
-    assert.equal(notes.filter(k=>k==='wait.review').length,delayed?0:1);
+    assert.equal(notes.filter(k=>k==='finish.review').length,challenge?1:0);
+    assert.equal(notes.filter(k=>k==='wait.review').length,challenge?1:0);
     const results=streams[0].filter(e=>e.item?.call_id).map(e=>JSON.parse(e.item.output));
-    assert.equal(results[2].review,delayed?undefined:'check_goal');
-    if(!delayed)assert.deepEqual(results[3],{posted:false,status:'verify_unchanged_pointer_effect'});
+    assert.equal(results[2].review,challenge?'check_goal':undefined);
+    if(challenge)assert.deepEqual(results[3],{posted:false,status:'verify_unchanged_pointer_effect'});
   }
 });
 

@@ -356,7 +356,8 @@ multiple admitted calls, results before the unit boundary, and results sent
 ahead of an earlier outstanding call. Malformed arguments also need replies.
 These counts can overlap. Call IDs are used only within a connection.
 
-The bound screenshot actor also records a limited review signal. A second
+The optional [screen review experiment](slot-probe.md#pointer-hit-audit)
+is disabled for the standard operator. A second
 consecutive wait on identical pixels can attach a single `check_goal` hint
 to its real result. After a confirmed pointer input with unchanged pixels,
 Pi can withhold one finish proposal and ask the model to reassess. A later

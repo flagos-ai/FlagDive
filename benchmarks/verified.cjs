@@ -142,7 +142,7 @@ class WriteFence {
 }
 
 function session(instruction,note,cancel,transport,screenshotSlices,screenshotPolicy,options){
-  const review=screenshotPolicy==='bound'?new ScreenReview():null;
+  const review=screenshotPolicy==='bound'&&options?.reviewEffects===true?new ScreenReview():null;
   let next=Promise.withResolvers(),candidate,summary,idle=0,reminders=0;
   const closed=Promise.withResolvers();
   const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:toolsFor(screenshotPolicy,options),transport,
