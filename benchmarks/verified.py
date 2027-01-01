@@ -171,7 +171,7 @@ def locator_png(jpeg):
     return base64.b64encode(out.getvalue()).decode()
 
 
-def receive_step(env, message, send, incoming, check_pointer, locator):
+def receive_step(env, message, send, incoming, check_pointer, locator, *, reobserve=False):
     # Out-of-band checks never advance the guest or supply new pixels.
     checked = False
     stale = False
@@ -185,6 +185,11 @@ def receive_step(env, message, send, incoming, check_pointer, locator):
         if stale:
             if set(proposal) == {"step", "stop"} and proposal["stop"] is True:
                 return proposal
+            # A failed comparison never authorizes input. An explicitly
+            # requested passive step consumes the ordinary upstream budget.
+            if (reobserve and set(proposal) == {"step", "input"}
+                    and proposal["input"] == {"action": "WAIT"}):
+                return dict(proposal, refreshed=True)
             raise ValueError("Stale observation requires stop")
         if "view" in proposal:
             if not check_pointer or set(proposal) != {"step", "view"}:
@@ -218,7 +223,7 @@ class OperatorClock:
         self.previous = now
 
 
-def episode(env, spec, send, incoming, check_pointer=False, locator=False, mark=lambda _: None):
+def episode(env, spec, send, incoming, check_pointer=False, locator=False, mark=lambda _: None, *, reobserve=False):
     # Match lib_run_single.run_single_example at the pinned OSWorld revision.
     # The observation returned by reset may predate the first application paint.
     env.reset(task_config=spec)
@@ -232,7 +237,9 @@ def episode(env, spec, send, incoming, check_pointer=False, locator=False, mark=
             message["instruction"] = spec["instruction"]
             mark("setup")
         send(message)
-        proposal = receive_step(env, message, send, incoming, check_pointer, locator)
+        proposal = receive_step(env, message, send, incoming, check_pointer, locator, reobserve=reobserve)
+        if proposal.get("refreshed"):
+            reobserve = False
         if proposal.get("stop") is True:
             mark("interaction")
             return dict(reward=0, steps=steps, status="timeout")
@@ -260,11 +267,14 @@ def main():
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--isolated", action="store_true", help="No external guest route or published ports")
     parser.add_argument("--check-pointer", action="store_true")
+    parser.add_argument("--reobserve", action="store_true")
     parser.add_argument("--locator", action="store_true")
     parser.add_argument("--probe-output", type=Path)
     args = parser.parse_args()
     if args.locator and not args.check_pointer:
         parser.error("Point localization requires a view check")
+    if args.reobserve and not args.check_pointer:
+        parser.error("Observation renewal requires a view check")
     if args.probe_output and not args.probe:
         parser.error("Only --probe can save a startup image")
     output = sys.stdout
@@ -287,7 +297,8 @@ def main():
     with contextlib.redirect_stdout(sys.stderr), desktop(args.disk, args.ram, args.isolated) as session:
         image = ready_screen(session.controller)
         if spec:
-            result = episode(session, spec, send, sys.stdin, args.check_pointer, args.locator, clock.end)
+            result = episode(session, spec, send, sys.stdin, args.check_pointer, args.locator, clock.end,
+                             reobserve=args.reobserve)
             result.update(domain=domain, id=uid)
         else:
             if args.probe_output:

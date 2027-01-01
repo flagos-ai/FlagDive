@@ -28,13 +28,19 @@ function form(seed,fixture='checks'){
       '<select size="4">'+g.map(v=>'<option>'+v+'</option>').join('')+'</select></label>').join('')+'</main>';
     return {instruction,content,targets};
   }
-  assert.ok(['checks','loading'].includes(fixture));
+  assert.ok(['checks','loading','reflow'].includes(fixture));
   const targets=order(labels,'request').slice(0,2);
   const instruction='Select only '+targets.join(' and ')+' on this form. Leave all other options unchecked.';
   const content='<style>body{margin:80px;font:44px sans-serif;color:#222}main{display:grid;'+
     'grid-template-columns:repeat(2,1fr);gap:22px}label{padding:44px;background:#f1f3f4;'+
     'border:2px solid #999}input{width:38px;height:38px;margin-right:28px}</style>'+
     '<h2>Options</h2><main>'+labels.map(v=>'<label><input type="checkbox" value="'+v+'">'+v+'</label>').join('')+'</main>';
+  if(fixture==='reflow'){
+    // Reorder every option on the page's own clock, regardless of model output.
+    const move='<script>setTimeout(()=>{const m=document.querySelector("main");'+
+      'm.prepend(m.lastElementChild)},600)</script>';
+    return {instruction,content:content+move,targets};
+  }
   if(fixture==='loading'){
     // The page changes on its own clock, independent of actor proposals.
     const loading=content.replace('<main>','<p>Loading options…</p><main style="display:none">')+
@@ -49,6 +55,16 @@ async function image(page,step){
   assert.equal(page.context().pages().length,1);
   const jpeg=await page.screenshot({type:'jpeg',quality:92,timeout:1800});
   return {type:'observation',step,jpeg:jpeg.toString('base64')};
+}
+
+function checkedView(page,getStep,enabled,note){
+  const {Reobserve}=require('../FlagDive/plugins/computer/reobserve.cjs');
+  const recovery=enabled?new Reobserve():undefined;
+  return {recovery,checkPointer:async jpeg=>{
+    const step=getStep(),same=(await image(page,step)).jpeg===jpeg;
+    note('pointer.checked',{step,same});
+    return recovery?recovery.compared(step,same):same;
+  }};
 }
 
 // The locator accepts PNGs up to two megapixels. Resample the actor image,
@@ -137,6 +153,8 @@ async function trial(page,instruction,options,createRuntime,row){
     if(type==='key.compared')counts[data.relation]=(counts[data.relation]||0)+1;
     if(type==='refused'&&data.status==='expired_input')counts.expired=(counts.expired||0)+1;
     if(type==='unit.done')ends.push(calls.length);
+    if(type==='pointer.checked'&&!data.same)counts.viewMismatch=(counts.viewMismatch??0)+1;
+    if(type.startsWith('reobserve.'))counts[type]=(counts[type]??0)+1;
     if(type==='tool_result'&&['one_action_per_step','wait_must_be_alone_reassess_next_screen'].includes(data.result.status))
       counts[data.result.status]=(counts[data.result.status]||0)+1;
     if(type==='decision.followup')row.extension={step:data.step,reason:data.reason,same:data.same};
@@ -156,6 +174,9 @@ async function trial(page,instruction,options,createRuntime,row){
   }
   const transport=()=>new WebSocket('ws://127.0.0.1:51284/v1/realtime?model='+model,
     {perMessageDeflate:false,followRedirects:false,handshakeTimeout:6000,maxPayload:2097152});
+  if(row.fixture==='reflow'){
+    Object.assign(options,checkedView(page,()=>posts.length,row.reobserve,note));
+  }
   if(row.track==='owl4b'){
     row.lookups=[];
     options.locate=require('../scripts/x11/owl/locate.cjs').screenshotLocator({
@@ -264,9 +285,13 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   assert.ok(['solo','owl4b'].includes(track));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const {chromium}=require(resolve(folder));
-  const browser=await chromium.launch();
   const {instruction,content,targets}=form(seed,fixture);
+  if(fixture==='reflow'){
+    assert.ok(track==='solo'&&effects==='off'&&audit==='none');
+    assert.ok(['0','1'].includes(process.env.FD_OSWORLD_REOBSERVE));
+  }
   // Balanced predecessor order over each four independent layouts.
+  const browser=await chromium.launch();
   const arms=rotation==='grouped'?[0]:[0,1,3,2].map(n=>(n+Number(rotation))%4);
   let initial;
   try{
@@ -278,6 +303,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       try{
         const page=await context.newPage();
+        if(fixture==='reflow')row.reobserve=process.env.FD_OSWORLD_REOBSERVE==='1';
         await page.setContent(content);
         await page.evaluate(()=>{
           for(const list of document.querySelectorAll('select'))list.selectedIndex=0;
@@ -328,4 +354,4 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   }finally{await browser.close()}
 }
 if(require.main===module)main(...process.argv.slice(2)).catch(()=>{console.error('Diagnostic interrupted');process.exitCode=1});
-module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions};
+module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions,checkedView};

@@ -66,6 +66,42 @@ def receipt_flow(events):
             for key, counts in sorted(groups.items())]
 
 
+def refresh_flow(events):
+    """Count progress after a revoked proposal separately from a successful task."""
+    mismatch = refusal = offered = submitted = observed = stopped = None
+    resumed = None
+    for e in events:
+        kind, step = e["type"], e.get("step")
+        if kind == "pointer.checked" and offered is None:
+            mismatch = step if e.get("same") is False else None
+        elif kind == "refused" and e.get("status") == "scene_changed":
+            refusal = step
+        elif kind == "reobserve.offered":
+            if offered or step is None or mismatch != step or refusal != step:
+                raise ValueError("Unexpected observation renewal")
+            offered = e
+        elif kind == "reobserve.stopped":
+            if not offered or submitted or stopped or step != offered["step"]:
+                raise ValueError("Unexpected renewal stop")
+            stopped = e
+        elif kind == "post" and offered:
+            if not observed:
+                if submitted or stopped or step != offered["step"] or e["action"] != "WAIT":
+                    raise ValueError("Input on a revoked observation")
+                submitted = e
+            elif not resumed and e["action"] not in ("WAIT", "DONE", "FAIL"):
+                if step <= offered["step"]:
+                    raise ValueError("Out-of-order renewal input")
+                resumed = e
+        elif kind == "reobserve.wait":
+            if not submitted or observed or submitted["step"] != step:
+                raise ValueError("Unexpected renewal confirmation")
+            observed = e
+    return dict(refresh_offers=int(bool(offered)), refresh_stops=int(bool(stopped)),
+                refresh_waits=int(bool(observed)), refresh_resumed=int(bool(resumed)),
+                refresh_to_input_ms=resumed["ms"]-offered["ms"] if resumed else None)
+
+
 def decision_flow(events):
     """Classify missing candidates by direct unit evidence, never elapsed time."""
     totals = Counter()
@@ -219,7 +255,7 @@ def stop_evidence(events):
             else:
                 tail.append("other_refusal")
         elif kind in ("idle.review", "no_call", "focus.read", "decision.unsettled",
-                      "outcome.read", "followup.exhausted", "decision.limit"):
+                      "outcome.read", "followup.exhausted", "decision.limit", "reobserve.stopped"):
             tail.append(kind)
     ending = tail[-1] if tail else "no_marker"
     if tail[-2:] == ["idle.review", "no_call"]:
@@ -313,6 +349,7 @@ def summarize(events, flow=False, stops=False, batches=False):
         elapsed_ms=int(result["ms"]), output_packets=sum(c["output_packets"] for c in closed) if closed else None,
         actor_contexts=len(by["closed"]), read_contexts=len(by["inspect.closed"]),
         **(decision_flow(events) if flow else {}),
+        **(refresh_flow(events) if flow else {}),
         **(batch_evidence(events) if batches else {}),
         **evidence,
         **(phase_times(by, result) if flow else {}))

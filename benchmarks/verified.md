@@ -213,6 +213,54 @@ interface for the entire cohort. Never choose a tool set from an assignment
 or switch it after seeing the result. Start a new batch for a new profile.
 These interface controls have no OSWorld completion result yet.
 
+### Requesting a new observation after a stale pointer check
+
+Set `FD_OSWORLD_REOBSERVE=1` with `FD_OSWORLD_POLICY=bound` and
+`FD_OSWORLD_CHECK_POINTER=1` in a **new** batch. Use grouped or discrete
+tools without follow-up. Leave the switch off in the reference arm.
+The actor profile, operator hash and decision log identify the run.
+The default still stops on a mismatch.
+
+If the live pointer check explicitly reports different pixels, the old
+action is refused. Once per episode the model may request one standalone
+`wait` in the next unit on the same connection. It sees the old screenshot
+and refusal. The comparison supplies no pixels, target or replacement
+coordinate. Only a new call after application of all prior receipts can
+reach Pi. The guest independently limits this exception to a single plain
+`WAIT`. This consumes an ordinary upstream step and its normal pause.
+The next proposal must clear the wait receipt and the usual input checks
+on the returned observation. Mixed proposals, silence and repeated
+mismatches stop the attempt. An uncertain write never grants a retry.
+
+`verified_stats.py --flow` separates offers, stopped renewals, confirmed
+waits and subsequent input. `refresh_to_input_ms` starts at the offer and
+excludes terminal calls and waits as endpoints. Use the evaluator reward
+for completion. A later input alone establishes no task success.
+
+To exercise dispatch on a local machine with Playwright and Chromium,
+set `PW` to the absolute Playwright module path. These commands run
+separate experiments.
+
+```sh
+# Offline. Scripted model calls against 20 pairs of moving browser controls.
+FD_REOBSERVE_PLAYWRIGHT="$PW" node --test tests/verified.test.cjs
+
+# Live. Requires a dedicated realtime service forwarded to loopback port 51284.
+# The browser changes layout on its own timer. No answer is sent to the actor.
+for arm in 0 1
+do
+  FD_OSWORLD_REOBSERVE="$arm" node tests/browser-options.cjs "$PW" \
+    123456789abcdeff grouped 4 off solo reflow 6 none
+done
+```
+
+The offline control stopped on 20/20 revoked proposals. With a scripted
+wait and fresh click, 20/20 pairs reached the moved button. Neither arm
+clicked the revoked point. These numbers measure transport and execution
+only. For live pairs require matching initial screenshot hashes, report
+whether a mismatch occurred, and score `exact` from the final selection
+after the actor disconnects. Keep all starts in the denominator.
+
 ### Bounded opportunity after feedback
 
 Set `FD_OSWORLD_FOLLOWUP=1` only with the bound policy and live view

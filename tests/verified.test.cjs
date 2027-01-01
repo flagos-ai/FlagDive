@@ -265,10 +265,16 @@ test('profile freezes view checks, grounding authority and argument surface sepa
   const profiles=[fingerprint('bound'),fingerprint('bound','solo',true),fingerprint('bound','owl4b',true)];
   assert.equal(new Set(profiles).size,3);
   const script=require.resolve('../benchmarks/verified.cjs');
-  const run=(track,policy='bound',layout='grouped',followup='0')=>require('node:child_process').spawnSync(
+  const run=(track,policy='bound',layout='grouped',followup='0',reobserve='0')=>require('node:child_process').spawnSync(
     process.execPath,[script,'--profile','4'],{encoding:'utf8',
       env:{...process.env,FD_OSWORLD_TRACK:track,FD_OSWORLD_POLICY:policy,FD_OSWORLD_CHECK_POINTER:'0',
-        FD_OSWORLD_INTERFACE:layout,FD_OSWORLD_FOLLOWUP:followup}});
+        FD_OSWORLD_INTERFACE:layout,FD_OSWORLD_FOLLOWUP:followup,FD_OSWORLD_REOBSERVE:reobserve}});
+  const renewal=JSON.parse(run('owl4b','bound','grouped','0','1').stdout);
+  assert.equal(renewal.reobserve,true);
+  assert.notEqual(renewal.actorHash,profiles[2]);
+  assert.notEqual(run('solo','bound','grouped','0','1').status,0);
+  assert.notEqual(run('owl4b','bound','grouped','1','1').status,0);
+  assert.notEqual(run('owl4b','bound','grouped','0','maybe').status,0);
   assert.notEqual(run('solo','bound','grouped','1').status,0);
   assert.notEqual(run('owl4b','bound','grouped','anything').status,0);
   const extra=JSON.parse(run('owl4b','bound','grouped','1').stdout);
@@ -747,6 +753,145 @@ function serialTransport(streams,script,textInput=true){
   }
   return {transport,isActive:()=>active};
 }
+
+test('only a new solitary model wait can renew an expired view, once',async t=>{
+  const {Reobserve}=require('../FlagDive/plugins/computer/reobserve.cjs');
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const tap=point=>['pointer',{point,kind:'click'}];
+  for(const [mode,answer] of [['fresh',['wait']],['twice',['wait']],['mixed',[['wait'],tap('500,500')]],
+    ['early',[tap('250,500'),['wait']]],['key',['key',{key:'a'}]],['write',['type',{field:'value',purpose:'value',text:'test'}]],
+    ['finish',['finish']],['malformed',['wait',{irrelevant:'x'}]],['silent',null],['off',['wait']],
+    ['unconfirmed',['wait']],['pending',['wait']],['lost',['wait']],['cancel',['wait']],['unknown',['wait']]]){
+    const recovery=new Reobserve(),cancel=new AbortController(),streams=[],inputs=[],log=[];
+    t.after(()=>cancel.abort());
+    const {transport}=serialTransport(streams,[tap('250,250'),answer,tap('750,750'),['wait']]);
+    const opts={recovery:mode==='off'?undefined:recovery,checkPointer:async jpeg=>{
+      if(mode==='unconfirmed')return false;
+      const fresh=jpeg==='/9j/AQ==';
+      return recovery.compared(Number(fresh),fresh&&mode!=='twice');
+    }};
+    const note=(t,d)=>log.push([t,d]);
+    const actor=reviewedSession('private goal',note,cancel,transport,4,opts);
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',opts)}]});
+    await actor.connect();
+    let observation={step:0,jpeg:'/9j/AA=='};
+    const run=()=>decide({actor,runtime,signal:cancel.signal,bound:true,note,observation,step(input){
+      inputs.push(input);
+      if(mode==='unknown')return {type:'observation',step:0,jpeg:'/9j/AA=='};
+      return {type:'observation',step:inputs.length,jpeg:'/9j/AQ=='};
+    }});
+    if(mode==='cancel')actor.passive=()=>{cancel.abort();cancel.signal.throwIfAborted()};
+    if(mode==='cancel'){await assert.rejects(run,/abort/i);assert.equal(inputs.length,0);continue}
+    if(mode==='unknown'){
+      await assert.rejects(run,/Unknown wait outcome/);
+      assert.deepEqual(inputs,[{action:'WAIT'}]);
+      cancel.abort();
+      continue;
+    }
+    if(['pending','lost'].includes(mode))actor.receiptFence=()=>()=>mode==='pending'?false:null;
+    const renewed=await run();
+    if(['fresh','twice','pending','lost'].includes(mode)){
+      assert.equal(renewed.step,1);
+      observation=renewed;
+      await run();
+      assert.deepEqual(inputs,mode==='fresh'?[{action:'WAIT'},{action:'CLICK',x:1439,y:809}]:[{action:'WAIT'}],mode);
+      assert.equal(recovery.available,false);
+      assert.equal(log.filter(([k])=>k==='reobserve.offered').length,1);
+    }else{
+      assert.equal(renewed,null,mode);
+      assert.deepEqual(inputs,[],mode);
+    }
+    if(mode==='lost')cancel.abort();
+    else await actor.finish(observation.jpeg);
+    assert.equal(streams.length,1);
+    const receipts=streams[0].filter(e=>e.item?.type==='function_call_output').map(e=>JSON.parse(e.item.output));
+    assert.equal(receipts[0].posted,false);
+    assert.equal(receipts[0].status,['off','unconfirmed'].includes(mode)?'scene_changed':'scene_changed_only_wait_can_refresh');
+    assert.equal(receipts.filter(r=>r.posted===true).length,inputs.length,mode);
+  }
+});
+
+test('renewal requires an explicit mismatch on the current step and matching receipt ownership',()=>{
+  const {Reobserve}=require('../FlagDive/plugins/computer/reobserve.cjs');
+  const recovery=new Reobserve();
+  assert.throws(()=>recovery.compared(1,null));
+  recovery.compared(1,true);
+  assert.equal(recovery.claim(1),false);
+  recovery.compared(1,false);
+  assert.equal(recovery.claim(2),false);
+  assert.equal(recovery.claim(1),true);
+  recovery.compared(2,false);
+  assert.equal(recovery.claim(2),false);
+  let ready=false;
+  recovery.observe(2,()=>ready);
+  assert.throws(()=>recovery.fence(1));
+  assert.equal(recovery.fence(2)(),false);
+  ready=true;
+  assert.equal(recovery.fence(2)(),true);
+  assert.equal(recovery.fence(2),undefined);
+});
+
+// Transport fixture only. The paired browser test exercises the real dispatcher,
+// screenshots and mouse events, not a model's ability to find either button.
+if(process.env.FD_REOBSERVE_PLAYWRIGHT)test('moving controls never receive a click at the revoked point',async t=>{
+  const {chromium}=require(process.env.FD_REOBSERVE_PLAYWRIGHT);
+  const {image,post,checkedView}=require('./browser-options.cjs');
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const browser=await chromium.launch();
+  t.after(()=>browser.close());
+  const tap=p=>['pointer',{kind:'click',point:p.join(',')}];
+  const box=([x,y])=>'left:'+x/10+'%;top:'+y/10+'%';
+  for(let i=0;i<20;i++){
+    const seed=require('node:crypto').createHash('sha256').update('swap-'+i).digest();
+    const first=[100+seed[0],100+3*seed[1]],last=[600+seed[2],100+3*seed[3]];
+    if(seed[4]&1)first[0]+=500,last[0]-=500;
+    let baseline;
+    for(const enabled of [!!(i%2),!(i%2)]){
+      const page=await browser.newPage({viewport:{width:1920,height:1080},offline:true});
+      const cancel=new AbortController();
+      try{
+        await page.setContent('<style>button{position:absolute;transform:translate(-50%,-50%);'+
+          'width:160px;height:80px;font-size:28px}#a{background:#08f}</style>'+
+          '<button id="a" style="'+box(first)+'">Blue</button><button id="b" style="'+box(last)+'">Gray</button>'+
+          '<script>window.hits=[];document.addEventListener("pointerdown",e=>hits.push(e.target.id))</script>');
+        let observation=await image(page,0);
+        baseline??=observation.jpeg;
+        assert.ok(observation.jpeg===baseline);
+        // Move both controls after the capture, before dispatch.
+        await page.evaluate(()=>{
+          const [a,b]=document.querySelectorAll('button');
+          const old=a.style.cssText;a.style.cssText=b.style.cssText;b.style.cssText=old;
+        });
+        const streams=[],inputs=[],note=()=>{};
+        const {transport}=serialTransport(streams,[tap(first),['wait'],tap(last)]);
+        const opts=checkedView(page,()=>inputs.length,enabled,note);
+        const actor=reviewedSession('Click the blue button',note,cancel,transport,4,opts);
+        const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',opts)}]});
+        await actor.connect();
+        let refreshed;
+        for(let n=0;n<2;n++){
+          const next=await decide({actor,runtime,signal:cancel.signal,bound:true,note,observation,async step(input){
+            inputs.push(input.action);
+            await post(page,input);
+            return image(page,inputs.length);
+          }});
+          if(!next)break;
+          if(!n)refreshed=next.jpeg;
+          observation=next;
+        }
+        await actor.finish(observation.jpeg);
+        assert.deepEqual(inputs,enabled?['WAIT','CLICK']:[]);
+        assert.deepEqual(await page.evaluate(()=>window.hits),enabled?['a']:[]);
+        const frames=streams[0].filter(e=>e.type==='sglang.input_image.append').map(e=>e.image);
+        assert.ok(frames[0]===baseline);
+        if(enabled)assert.ok(frames[1]===baseline&&refreshed!==baseline&&frames[2]===refreshed);
+      }finally{cancel.abort();await page.close()}
+    }
+  }
+  t.diagnostic('20 paired layouts, 0 revoked clicks, 20 fresh clicks with scripted WAIT, 20 control stops');
+});
 
 test('mixed waits never grant a second input or reuse one from a previous screen',async()=>{
   const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
