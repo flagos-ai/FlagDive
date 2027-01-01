@@ -534,6 +534,9 @@ test('a field-only inspection session cannot advertise any desktop action',()=>{
   assert.deepEqual(toolsFor('inspect').map(t=>t.name),['field']);
   assert.throws(()=>new Realtime({...options,tools:toolsFor('bound')}),/invalid policy/);
   assert.throws(()=>new Realtime({...options,screenshotPolicy:'slots',tools:toolsFor('inspect')}),/invalid policy/);
+  assert.throws(()=>new Realtime({...options,screenshotPolicy:'evidence',tools:toolsFor('bound')}),/invalid policy/);
+  assert.throws(()=>new Realtime({...options,screenshotPolicy:'bound',tools:toolsFor('evidence')}),/invalid policy/);
+  assert.throws(()=>new Realtime({...options,tools:toolsFor('evidence')}),/invalid policy/);
 });
 
 function serialTransport(streams,script,textInput=true){
@@ -544,7 +547,7 @@ function serialTransport(streams,script,textInput=true){
     const socket=new EventEmitter(),wire=[],ids=[],index=streams.push(wire)-1;
     const fire=(type,data={})=>socket.emit('message',JSON.stringify({type,...data}),false);
     let packets=0;
-    Object.assign(socket,{readyState:1,bufferedAmount:0,terminate(){},close(){active=false;socket.emit('close')},
+    Object.assign(socket,{readyState:1,bufferedAmount:0,terminate(){active=false},close(){active=false;socket.emit('close')},
       send(raw){
         const e=JSON.parse(raw);
         wire.push(e);
@@ -568,7 +571,7 @@ function serialTransport(streams,script,textInput=true){
               fire('conversation.item.added',{item});fire('conversation.item.done',{item,sglang:{unit_id}});
             }
             if(script){
-              const proposal=script[unit];
+              const proposal=typeof script==='function'?script(index,unit):script[unit];
               if(proposal)fire('response.function_call_arguments.done',{call_id:'unit-'+unit,
                 name:proposal[0],arguments:JSON.stringify(proposal[1]??{})});
             }else if(!unit&&index!==2)fire('response.function_call_arguments.done',
@@ -586,6 +589,81 @@ function serialTransport(streams,script,textInput=true){
   }
   return {transport,isActive:()=>active};
 }
+
+test('outcome inspection gets no action history and makes no desktop proposal',async()=>{
+  const {inspectOutcome}=require('../benchmarks/verified.cjs');
+  for(const [args,expected] of [
+    [{state:'satisfied'},'satisfied'],[{state:'contradicted'},'contradicted'],
+    [{state:'uncertain'},'uncertain'],[{state:'true'},'unavailable'],
+    [{state:'satisfied',text:'private'},'unavailable'],[{state:['satisfied']},'unavailable'],
+    [null,'unavailable']
+  ]){
+    const streams=[],notes=[];
+    const {transport,isActive}=serialTransport(streams,args?[['evidence',args]]:[]);
+    const actual=await inspectOutcome('private task','/9j/AA==',transport,4,new AbortController().signal,
+      (tag,event)=>notes.push([tag,event]));
+    assert.equal(actual,expected);
+    assert.equal(isActive(),false);
+    const wire=streams[0];
+    assert.deepEqual(wire.find(x=>x.type==='session.update').session.tools.map(t=>t.name),['evidence']);
+    assert.deepEqual(wire.filter(x=>x.item?.type==='message').map(x=>x.item.content[0].text),['private task']);
+    const receipts=wire.filter(x=>x.item?.type==='function_call_output');
+    assert.equal(receipts.length,args?1:0);
+    for(const r of receipts)assert.deepEqual(JSON.parse(r.item.output),{posted:false,status:'observation_only'});
+    assert.equal(JSON.stringify(notes).includes('private'),false);
+  }
+});
+
+test('a revoked observation cannot open a new model connection',async()=>{
+  const {inspectOutcome}=require('../benchmarks/verified.cjs');
+  await assert.rejects(inspectOutcome('private task','/9j/AA==',assert.fail,4,
+    AbortSignal.abort(Error('cancelled'))),/cancelled/);
+});
+
+test('finish review closes the old stream and waits for a new, separately authorized action',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const variant of ['satisfied','contradicted','uncertain','stale','takeover','no_call']){
+    const streams=[],posts=[],notes=[],cancel=new AbortController();
+    const verdict=['stale','takeover'].includes(variant)?'contradicted':variant;
+    const {transport,isActive}=serialTransport(streams,(index,unit)=>{
+      if(index===0)return unit===0?['finish']:null;
+      if(index===1)return !unit&&variant!=='no_call'?['evidence',{state:verdict}]:null;
+      // The first new proposal must be refused. A conflict blocks a fresh
+      // finish. Without a conflict, a proposed edit must never be posted.
+      const key=['key',{key:'enter'}];
+      return unit<2?(Boolean(unit)===(verdict==='contradicted')?key:['finish']):null;
+    });
+    const actor=reviewedSession('Check the requested result.',(t,d)=>notes.push([t,d]),cancel,transport,4,{
+      reviewOutcome:true,async matchView(){
+        if(variant==='takeover')cancel.abort(Error('cancelled'));
+        return variant!=='stale';
+      }
+    });
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+    await actor.connect();
+    const jpeg='/9j/AA==';
+    const attempt=()=>decide({actor,runtime,signal:cancel.signal,bound:true,
+      observation:{type:'observation',step:0,jpeg},note:(t,d)=>notes.push([t,d]),
+      step(input){
+        posts.push(input.action);
+        return {type:'ended'};
+      }});
+    if(variant==='takeover')await assert.rejects(attempt(),/cancelled/);
+    else{
+      await attempt();
+      await actor.finish(jpeg);
+    }
+    assert.equal(isActive(),false);
+    const unresolved=['uncertain','no_call'].includes(variant);
+    assert.equal(streams.length,unresolved?2:3);
+    assert.deepEqual(streams[1].find(e=>e.type==='session.update').session.tools.map(t=>t.name),['evidence']);
+    const reply=streams[0].find(e=>e.item?.type==='function_call_output');
+    assert.deepEqual(JSON.parse(reply.item.output),{posted:false,status:'review_before_finish'});
+    assert.equal(notes.filter(([t])=>t==='outcome.read').length,1);
+    assert.deepEqual(posts,unresolved||['stale','takeover'].includes(variant)?[]:variant==='contradicted'?['PRESS']:['DONE']);
+  }
+});
 
 test('Pi withholds an isolated finish once, preserving the single posted click and delayed-effect checks',async()=>{
   const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');

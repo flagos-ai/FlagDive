@@ -124,4 +124,31 @@ class ScreenReview {
     return true;
   }
 }
-module.exports={barriers,DecisionGuard,ScreenReview};
+// One per task. A visual contradiction can challenge an early stop.
+// Neither a positive reading nor a missing observation authorizes an edit.
+class OutcomeReview {
+  #mode='open';
+  #stamp;
+  get needsCheck(){return this.#mode==='open'}
+  bind(state,stamp){
+    if(!this.needsCheck||!stamp)throw Error('invalid review lifecycle');
+    this.#mode=state==='contradicted'?'conflict':state==='satisfied'?'terminal':'unverified';
+    this.#stamp=stamp;
+  }
+  get unresolved(){return this.#mode==='unverified'}
+  get needsView(){return this.#mode!=='open'&&this.#mode!=='spent'}
+  check(stamp,{finish,fail}){
+    if(!this.needsView)return;
+    if(this.unresolved)throw Error('outcome_unverified');
+    if(stamp!==this.#stamp)throw Error('scene_changed');
+    if(this.#mode==='terminal'&&!finish&&!fail)throw Error('terminal_review_only');
+    if(this.#mode==='conflict'&&finish)throw Error('visible_conflict');
+  }
+  observed(stamp){
+    if(this.#mode==='conflict'&&stamp&&stamp!==this.#stamp){
+      this.#mode='spent';
+      this.#stamp=undefined;
+    }
+  }
+}
+module.exports={barriers,DecisionGuard,ScreenReview,OutcomeReview};

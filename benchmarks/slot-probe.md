@@ -415,3 +415,6 @@ with no other active inference. The published runner shares its pointer
 conversion with the live operator after a refactor. Raw desktop captures
 are kept private. To audit the table independently, compare the recorded
 points to the boxes and check call counts against applied receipts.
+
+See [visual outcome checks](visible-outcomes.md) for a separate test of
+whether screen evidence can challenge an early finish.

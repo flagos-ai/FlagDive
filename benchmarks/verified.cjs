@@ -7,7 +7,7 @@ const {spawn}=require('node:child_process');
 const {createInterface}=require('node:readline');
 const {WebSocket}=require('ws');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
-const {ScreenReview}=require('../FlagDive/plugins/computer/guards.cjs');
+const {ScreenReview,OutcomeReview}=require('../FlagDive/plugins/computer/guards.cjs');
 const {linuxChord}=require('../FlagDive/plugins/computer/key-name.cjs');
 const {tool,point,InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
 const target={point:'x,y normalized from 0,0 (top left) to 1000,1000 (bottom right).'};
@@ -29,6 +29,9 @@ const declarations=[
   tool('fail','Stop if the task is impossible.')
 ];
 function toolsFor(policy,{splitPointer=false,locate}={}){
+  if(policy==='evidence')return [tool('evidence','Judge the visible result only.',{
+    state:'satisfied if all requested outcomes are visible, contradicted if any visible detail conflicts, uncertain otherwise.'
+  })];
   if(policy==='inspect')return [tool('field','Classify what would receive typing now.',{
     role:fieldLabels.join(', ')+'.'
   })];
@@ -100,7 +103,8 @@ function refusal(proposal,error){
   const {name,args}=proposal;
   // Never include rejected text or arbitrary exception strings in feedback.
   if(['repeated_without_change','duplicate_input_check_focus','field_mismatch_refocus','verify_unchanged_pointer_effect',
-      'scene_changed','target_unconfirmed','locator_unavailable','previous_shortcut_already_sent'].includes(error.message))return error.message;
+      'scene_changed','target_unconfirmed','locator_unavailable','previous_shortcut_already_sent',
+      'terminal_review_only','visible_conflict'].includes(error.message))return error.message;
   if(name==='pointer'){
     if(typeof args?.kind!=='string'||!Object.hasOwn(mouse,args.kind))
       return 'pointer_requires_kind_and_point';
@@ -114,6 +118,7 @@ function refusal(proposal,error){
   return 'invalid_input';
 }
 
+const screenHash=jpeg=>require('node:crypto').createHash('sha256').update(jpeg).digest('hex');
 // Keep a bounded history of write attempts inside this task only. A tooltip,
 // a new notification or another click at the same point is not a new field.
 // This prevents retries. It cannot identify the foreground app from pixels.
@@ -122,7 +127,7 @@ class WriteFence {
   conflicts=new Map();
   // Only cache negative evidence from this episode. Equal pixels never
   // transfer permission to type, even when the intended role matches.
-  digest(jpeg){return require('node:crypto').createHash('sha256').update(jpeg).digest('hex')}
+  digest(jpeg){return screenHash(jpeg)}
   remember(jpeg,role){
     if(!roles.includes(role))return;
     this.conflicts.set(this.digest(jpeg),role);
@@ -238,31 +243,28 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
   };
 }
 
-// The same model sees only the pixels in a fresh context. The output is
-// a closed-set observation with no desktop permissions or access to the
-// original instruction, proposed input, execution history or judge.
-async function inspectField(jpeg,transport,slices,signal,note=()=>{}){
+// Fresh context, one observation, no desktop authority, action history or
+// judge feedback. Only the outcome comparison needs the original request.
+async function inspectScreen(policy,prompt,jpeg,transport,slices,signal,note){
   signal.throwIfAborted();
   const cancel=new AbortController();
-  const stop=()=>cancel.abort(Error('field inspection cancelled'));
+  const stop=()=>cancel.abort(Error('screen inspection cancelled'));
   signal.addEventListener('abort',stop,{once:true});
   const timer=setTimeout(stop,3500);
   let calls=0;
   try{
-    const reader=session('Which field currently has keyboard focus? Report its role, no other information.',
+    const reader=session(prompt,
       (type,data)=>{
-        if(type==='tool_call')calls++;
-        note('inspect.'+type,data);
-      },cancel,transport,slices,'inspect');
+        if(type==='tool_call'||type==='argument.rejected')calls++;
+        note(policy+'.'+type,data);
+      },cancel,transport,slices,policy);
     await reader.connect();
     const p=await reader.snapshot(jpeg);
     if(p)reader.reply(p.id,{posted:false,status:'observation_only'});
     const stats=await reader.finish(jpeg);
     signal.throwIfAborted();
-    if(stats.errors||calls!==1||p?.name!=='field'||Object.keys(p.args).length!==1)return 'none';
-    const label=p.args.role;
-    if(roles.includes(label))return label;
-    return fieldLabels.includes(label)?label.split(' ')[0]:'none';
+    if(stats.errors||calls!==1||!p||Object.keys(p.args).length!==1)return;
+    return p;
   }finally{
     clearTimeout(timer);
     signal.removeEventListener('abort',stop);
@@ -270,7 +272,23 @@ async function inspectField(jpeg,transport,slices,signal,note=()=>{}){
   }
 }
 
+async function inspectField(jpeg,transport,slices,signal,note=()=>{}){
+  const p=await inspectScreen('inspect','Which field currently has keyboard focus? Report its role, no other information.',
+    jpeg,transport,slices,signal,note);
+  const label=p?.name==='field'?p.args.role:undefined;
+  if(roles.includes(label))return label;
+  return fieldLabels.includes(label)?label.split(' ')[0]:'none';
+}
+
+async function inspectOutcome(instruction,jpeg,transport,slices,signal,note=()=>{}){
+  const p=await inspectScreen('evidence',instruction,jpeg,transport,slices,signal,note);
+  const state=p?.name==='evidence'?p.args.state:undefined;
+  return ['satisfied','contradicted','uncertain'].includes(state)?state:'unavailable';
+}
+
 function reviewedSession(instruction,note,cancel,transport,slices,options){
+  const outcome=options?.reviewOutcome?new OutcomeReview():null;
+  if(outcome&&typeof options.matchView!=='function')throw Error('outcome review needs a live view check');
   const open=()=>session(instruction,note,cancel,transport,slices,'bound',options);
   let current=open();
   const recent=[];
@@ -278,6 +296,8 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
   return {
     locate:options?.locate,
     checkPointer:options?.checkPointer,
+    outcome,
+    matchView:options?.matchView,
     connect:()=>current.connect(),
     snapshot:jpeg=>current.snapshot(jpeg),
     reply:(id,result)=>current.reply(id,result),
@@ -291,6 +311,22 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     check(input){
       if(reviewed&&input.keys?.join('+')===reviewed)throw Error('previous_shortcut_already_sent');
       current.check(input);
+    },
+    async reviewGoal(jpeg){
+      const stats=await current.finish(jpeg);
+      if(stats.errors)throw Error('failed to close before review');
+      cancel.signal.throwIfAborted();
+      const state=await inspectOutcome(instruction,jpeg,transport,slices,cancel.signal,note);
+      cancel.signal.throwIfAborted();
+      outcome.bind(state,screenHash(jpeg));
+      if(outcome.unresolved)return state;
+      const followup=state==='contradicted'?
+        'A screen check found a possible conflict. Recheck what remains. Do not repeat completed changes.':
+        'Only a new terminal decision is allowed. Finish if verified or report failure. Do not edit.';
+      current=open();
+      reviewed=recent.at(-1);
+      await current.connect('Your finish was withheld. Already sent: '+(recent.join(', ')||'none')+'. '+followup);
+      return state;
     },
     async inspect(jpeg){
       const stats=await current.finish(jpeg);
@@ -333,16 +369,20 @@ async function resolveInput(actor,proposal,args,jpeg,signal,authorize){
 }
 
 async function decide({actor,runtime,signal,observation,step,note,guard,writes,shortcuts,bound=false}){
-  let focus;
-  for(let attempt=1;attempt<=(focus?4:3);attempt++){
+  let focus,reviewed=false;
+  for(let attempt=1;attempt<=3+Number(!!focus)+Number(reviewed);attempt++){
     const proposal=await actor.snapshot(observation.jpeg);
     if(!proposal){note('no_call',{step:observation.step,attempt});continue}
     let posted=false,next;
     try{
       const facts=await runtime.dispatch({...proposal,signal,model,execute:async(args,_,authorize)=>{
+        if(actor.outcome?.needsView){
+          actor.outcome.check(screenHash(observation.jpeg),{finish:proposal.name==='finish',fail:proposal.name==='fail'});
+        }
         const input=await resolveInput(actor,proposal,args,observation.jpeg,signal,authorize);
         actor.check?.(input);
         writes?.check(input);
+        if(input.action==='DONE'&&actor.outcome?.needsCheck)throw Error('review_before_finish');
         if(bound&&input.action==='TYPING'){
           if(!focus&&writes?.veto(observation.jpeg,args.purpose)){
             note('focus.veto',{step:observation.step});
@@ -357,12 +397,17 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         const before={stamp:observation.jpeg};
         shortcuts?.check(input,before.stamp);
         if(guarded)guard?.check(input,before);
+        if(actor.outcome?.needsView){
+          if(!await actor.matchView(observation.jpeg))throw Error('scene_changed');
+          authorize();
+        }
         signal.throwIfAborted();
         posted=true;
         next=await step(input);
         actor.record?.(input);
         const seen=next.type==='observation';
         const changed=seen&&next.jpeg!==before.stamp;
+        if(changed&&actor.outcome?.needsView)actor.outcome.observed(screenHash(next.jpeg));
         writes?.record(input,changed);
         shortcuts?.record(input,before.stamp,changed);
         // Invalidate the previous scene on every visible transition, even
@@ -377,6 +422,17 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
       return next;
     }catch(err){
       if(posted||signal.aborted)throw err; // unknown side effects must never be replayed
+      if(err.message==='review_before_finish'&&actor.outcome?.needsCheck&&!reviewed){
+        if(!actor.reply(proposal.id,{posted:false,status:'review_before_finish'}))throw Error('review receipt missing');
+        const start=performance.now();
+        note('outcome.defer',{step:observation.step,attempt});
+        const state=await actor.reviewGoal(observation.jpeg);
+        signal.throwIfAborted();
+        note('outcome.read',{step:observation.step,state,ms_read:Math.round(performance.now()-start)});
+        if(actor.outcome.unresolved)return null;
+        reviewed=true;
+        continue;
+      }
       if(err.message==='review_before_typing'){
         if(!actor.reply(proposal.id,{posted:false,status:'review_before_typing'}))throw Error('review receipt missing');
         const start=performance.now();
@@ -573,4 +629,4 @@ async function main(){
   }
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,reviewedSession,proposalInfo};
+module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,inspectOutcome,reviewedSession,proposalInfo};

@@ -2,7 +2,38 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {resolve}=require('../third_party/desktop-feedback/guard.cjs');
-const {barriers,DecisionGuard,ScreenReview}=require('../FlagDive/plugins/computer/guards.cjs');
+const {barriers,DecisionGuard,ScreenReview,OutcomeReview}=require('../FlagDive/plugins/computer/guards.cjs');
+
+test('uncertain and malformed outcome reports stop without granting any input or terminal authority',()=>{
+  for(const state of ['uncertain','unavailable','invalid',true,undefined]){
+    const review=new OutcomeReview();
+    review.bind(state,'current');
+    assert.equal(review.unresolved,true);
+    for(const input of [{finish:true},{fail:true},{}])
+      assert.throws(()=>review.check('current',input),/outcome_unverified/);
+    review.observed('different');
+    assert.throws(()=>review.check('different',{finish:true}),/outcome_unverified/);
+    assert.throws(()=>review.bind('satisfied','current'),/lifecycle/);
+  }
+});
+test('a conflict blocks the old claim until a new observation and spends the review once',()=>{
+  const gate=new OutcomeReview();
+  gate.bind('contradicted','old');
+  assert.throws(()=>gate.check('other',{}),/scene_changed/);
+  gate.observed('old');
+  assert.throws(()=>gate.check('old',{finish:true}),/visible_conflict/);
+  gate.check('old',{});
+  gate.observed('new');
+  assert.equal(gate.needsView,false);
+  assert.equal(gate.needsCheck,false);
+  assert.throws(()=>gate.bind('contradicted','new'),/lifecycle/);
+  const closed=new OutcomeReview();
+  closed.bind('satisfied','current');
+  assert.throws(()=>closed.check('old',{finish:true}),/scene_changed/);
+  assert.throws(()=>closed.check('current',{}),/terminal_review_only/);
+  closed.check('current',{finish:true});
+  assert.equal(JSON.stringify(closed),'{}');
+});
 const {EffectReview}=require('../FlagDive/plugins/computer/live-input.cjs');
 const {DenialLoop}=require('../FlagDive/plugins/computer/serial.cjs');
 
