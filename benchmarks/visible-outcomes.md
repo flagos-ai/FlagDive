@@ -54,3 +54,54 @@ Pi still validates each proposal. The executor compares the current view
 again before submitting a reviewed action. It never replays a write on a
 missing receipt. Request, model and image evidence stay separate from the
 fixture's DOM checks. This mode remains experimental.
+
+## Matched browser actions
+
+Each layout requests two out of eight choices. The operator gets the
+English request and screenshots. It may submit up to six actions in
+offline Chromium, including a terminal action if proposed. Only the
+independent DOM check after the actor closes establishes the final set.
+A correct set without DONE counts in the exact column only. The terminal
+claim has its own denominator. Elapsed times include setup of the actor
+and drain on both correct and incorrect attempts.
+
+The [trial rows](browser-outcomes.csv) have four independent layouts,
+each repeated under four correlated tool settings per mode. Bit 0 of
+`arm` splits pointer tools and bit 1 enables slot guidance. Each layout
+rotates [0, 1, 3, 2] by adding its index modulo four. Use a clean checkout
+at 6e35f29 for off and review. For confirm apply only the confirmation
+diff to that revision using `git diff -U1 cdade59^ cdade59 | git apply -C1 -`.
+An unrelated robot control change landed before the confirmation commit.
+This reconstruction matches both tested operator files byte for byte.
+
+Run the following for each distinct seed and its zero-based layout index.
+Off and review alternate which goes first. The later confirm pilot used
+layouts 0, 2, 1, 3, after the first two modes for each corresponding
+layout. It changed the available tools and confirmation instructions
+together. Shared warm service state and ordering could influence results.
+
+```sh
+node tests/browser-options.cjs "$PW" "$SEED" "$INDEX" 4 off solo
+node tests/browser-options.cjs "$PW" "$SEED" "$INDEX" 4 outcome solo
+# On the checkout with the confirmation diff
+node tests/browser-options.cjs "$PW" "$SEED" "$INDEX" 4 outcome solo
+```
+
+| Mode | Exact | DONE | Wrong DONE | Reviews | Elapsed P50 / P95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 2/16 | 3 | 1 | 0 | 2727.5 / 6891 |
+| Review, executor blocks edits | 2/16 | 0 | 0 | 3 | 4354 / 7133 |
+| Confirm, also hide write tools | 2/16 | 1 | 1 | 4 | 3496 / 6936 |
+
+The same two cases reached the correct final set in each mode. Both
+were on the same layout. With review, fresh actors attempted more clicks
+and the executor withheld them. With confirm, neither correct case
+posted a terminal action. The only posted DONE with confirm followed two
+clicks outside all choices and zero changes. All seven visual checks
+reported satisfaction, including three on incorrect pages. No check
+triggered a correction. All 270 actor and seven evidence calls had
+applied receipts. Transport acknowledgment did not imply progress.
+
+These small, exploratory comparisons show no improvement in final state
+or completion reporting. They provide no basis to enable either review
+mode in the default operator. No task-specific recovery policy was added.
