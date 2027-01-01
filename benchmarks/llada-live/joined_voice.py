@@ -5,6 +5,7 @@ import json
 import http.client
 import os
 import re
+import socket
 import sys
 import time
 import wave
@@ -40,9 +41,19 @@ async def run(key):
     # Match the Web client in examples/agent_venus/live_audio.py.
     profile = os.environ.get('LIVE_PROFILE', 'web')
     config = dict(type='start', chunk_ms=400, delegation_mode='preview')
+    local = 'FD_VOICE_LINK' in os.environ
+    if local:
+        from live_socket import socket_path
+        if profile != 'gui':
+            raise ValueError('Private handoff uses the GUI preset')
+        path = socket_path()
     if profile == 'gui':
         conn = http.client.HTTPConnection('127.0.0.1', 18884, timeout=5)
         try:
+            if local:
+                conn.sock = socket.socket(socket.AF_UNIX)
+                conn.sock.settimeout(5)
+                conn.sock.connect(path)
             conn.request('GET', '/api/status')
             response = conn.getresponse()
             if response.status != 200:
@@ -55,8 +66,9 @@ async def run(key):
         config['system_prompt'] = prompt
     elif profile != 'web':
         raise ValueError('Unknown profile')
+    options = dict(unix=True, path=path) if local else {}
     async with connect('ws://127.0.0.1:18884/api/conversation', proxy=None,
-                       origin='http://127.0.0.1:18884', close_timeout=3) as ws:
+                       origin='http://127.0.0.1:18884', close_timeout=3, **options) as ws:
         await ws.send(json.dumps(config))
         ready = json.loads(await asyncio.wait_for(ws.recv(), 25))
         if ready.get('type') != 'ready' or ready.get('preview_only') is not True:

@@ -114,3 +114,19 @@ test('retry only a failed inference, never a desktop mutation or superseded requ
     assert.equal(actions,['recover','device'].includes(kind)?1:0);
   }
 });
+test('D sends only a current validated handoff through negotiated text input',()=>{
+  const {inject}=require('./desk-run.cjs');
+  const link=start(),request=link.receive(handoff(0));
+  const controller=new AbortController();
+  const transfer={signal:controller.signal,request,current:()=>link.current(request)};
+  const posts=[],rt={post:e=>posts.push(e)};
+  assert.throws(()=>inject(rt,transfer));
+  rt.canRemind=true;
+  assert.equal(inject(rt,transfer).seq,0);
+  assert.deepEqual(posts[0].item.content,[{type:'input_text',text:'goal'}]);
+  link.cancel();
+  assert.throws(()=>inject(rt,transfer));
+  controller.abort();
+  assert.throws(()=>inject(rt,transfer));
+  assert.equal(posts.length,1);
+});

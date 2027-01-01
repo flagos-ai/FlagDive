@@ -9,7 +9,7 @@ const {createHash,randomUUID}=require('node:crypto');
 const {setTimeout:delay}=require('node:timers/promises');
 const {join}=require('node:path');
 const {LiveWire}=require('./wire.cjs');
-const {desktop,tools}=require('./desk-run.cjs');
+const {desktop,tools,run}=require('./desk-run.cjs');
 const {model,plan}=require('./venus-channel.cjs');
 const hash=s=>createHash('sha256').update(s).digest('hex');
 
@@ -39,7 +39,9 @@ function session(){
   };
 }
 
-async function drive({key,desk,runtime,emit}){
+async function drive({key,desk,runtime,emit,hybrid=false}){
+  const output=emit;
+  if(hybrid)emit=(event,data)=>output(['done','drained','cutoff'].includes(event)?'voice.'+event:event,data);
   const link=session(),controller=new AbortController(),signal=controller.signal;
   const task_id=randomUUID();
   const voice=spawn('/lab/hfenv/py/bin/python',['-Bu',join(__dirname,'joined_voice.py'),key],
@@ -117,6 +119,14 @@ async function drive({key,desk,runtime,emit}){
       emit('handoff',{seq:request.seq,goal:request.goals[0],t:row.t});
       job=(async()=>{
         await delay(Math.max(0,started+samples/16-performance.now()),undefined,{signal});
+        if(hybrid){
+          const transfer={request,current:()=>!signal.aborted&&link.current(request),signal};
+          const note=(event,data)=>output(['start','first.audio'].includes(event)?'vision.'+event:event,data);
+          const result=await run({arm:'D',audio:Buffer.alloc(0),desk,runtime,note,transfer});
+          if(result.stats.errors||!result.finished)throw Error('Vision did not finish');
+          halt('vision-closed');
+          return;
+        }
         await plan({goal:request.goals[0],tools,signal,current:()=>link.current(request),
           dispatch,frame,emit});
         halt('finish');
@@ -138,7 +148,7 @@ async function drive({key,desk,runtime,emit}){
 
 async function main(){
   const [arm,key]=process.argv.slice(2);
-  if(arm!=='C'||!/^input[1-5]$/.test(key)||process.env.AB_ISOLATED!=='yes')
+  if(!['C','D'].includes(arm)||!/^input[1-5]$/.test(key)||process.env.AB_ISOLATED!=='yes')
     throw Error('Private joined trial required');
   const {createRuntime}=await import('../../FlagDive/pi/runtime.mjs');
   const zero=performance.now();
@@ -148,7 +158,7 @@ async function main(){
   const desk=desktop(rows);
   try{
     await desk.ready;
-    await drive({key,desk,runtime,emit});
+    await drive({key,desk,runtime,emit,hybrid:arm==='D'});
   }finally{await desk.close()}
 }
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});

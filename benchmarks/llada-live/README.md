@@ -5,6 +5,9 @@ An opt-in experiment on branch `experiment/llada-live-duplex`, baseline
 separate deterministic controls from missing real-model evidence.
 No service, GUI, speaker or microphone is opened on import.
 
+[Closed FC payload audit](FC-AUDIT.md) and [hybrid transfer trials](HYBRID.md)
+use isolated services and the same Pi runtime.
+
 ## Question and comparison
 
 Can an assistant recognize acknowledgements, stop speaking while continuing
@@ -16,7 +19,7 @@ only after independently reading the result?
 | A | MiniCPM-o 5.5 | MiniCPM-o 5.5 | Frozen baseline above |
 | B | Same model and build | Same model and permissions | Change only admission and async delegation |
 | C | LLaDA3.0-Live | Agent-Venus-35BA3B | Preserve original example and report paired adaptation separately |
-| D | LLaDA3.0-Live | MiniCPM-o 5.5 | Optional with independent resources |
+| D | LLaDA3.0-Live | MiniCPM-o 5.5 | [Independent Live + MiniCPM-o trials](HYBRID.md) |
 | E | Realtime-Venus-Omni-1.5 | Native synchronized video and optional external planner | Separate pa and omni probes, no desktop dispatch |
 
 A and B have priority. Use isolated reserved GPUs, an independent endpoint and

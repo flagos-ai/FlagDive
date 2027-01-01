@@ -115,7 +115,19 @@ function loopback(){
   return ws;
 }
 
-async function run({arm,audio,desk,runtime,note,clock=()=>performance.now()}){
+function inject(rt,transfer){
+  const {request,current,signal}=transfer;
+  signal.throwIfAborted();
+  if(!rt.canRemind||!current()||request.goals.length!==1)throw Error('Handoff unavailable');
+  const text=request.goals[0];
+  if(typeof text!=='string'||!text.trim()||text.length>4096)throw Error('Invalid delegation');
+  rt.post({type:'conversation.item.create',item:{type:'message',role:'user',
+    content:[{type:'input_text',text}]}});
+  return {seq:request.seq,digest:sha(text)};
+}
+
+async function run({arm,audio,desk,runtime,note,transfer,clock=()=>performance.now()}){
+  if((arm==='D')!==Boolean(transfer)||transfer&&audio.length)throw Error('Mixed input channels');
   const held=arm==='B';
   const controller=new AbortController(), signal=controller.signal;
   const done=Promise.withResolvers();
@@ -124,7 +136,9 @@ async function run({arm,audio,desk,runtime,note,clock=()=>performance.now()}){
   let last,frames=0,changed=0,lag=0,reused=0;
   const gate=new SpeechGate({pause(){active=true; note('speech.onset',{})}});
   gate.armed=true;
-  const check=()=>{signal.throwIfAborted();desk.frame()};
+  const check=()=>{signal.throwIfAborted();
+    if(transfer&&!transfer.current())throw Error('Expired handoff');
+    desk.frame()};
   const scheduler=new Scheduler({task,generation:0,signal,note,
     ready:()=>active&&!gate.listening,checkFront:check});
   function stop(reason){
@@ -137,6 +151,10 @@ async function run({arm,audio,desk,runtime,note,clock=()=>performance.now()}){
         'text','drained','tool.retired','session.done','argument.rejected'].includes(type))note(type,event);
     if(type==='ready'){
       if(!rt.receipts){rt.close('Receipt extension required');return}
+      if(transfer){
+        note('injected',inject(rt,transfer));
+        active=true;
+      }
       started=clock();
       media=stream().catch(e=>rt.close(e.message));
     }
@@ -153,6 +171,7 @@ async function run({arm,audio,desk,runtime,note,clock=()=>performance.now()}){
       note('submitted',{id,name,frame:mark.frame});
       effect=await desk.issue(name,validated);
       note('device',{id,name,...effect});
+      if(writing&&writing.id===id)writing.hash=effect.hash;
       if(name==='type'&&effect.status==='saved'&&
          ![sha(validated.text),sha(validated.text+'\n')].includes(effect.hash))throw Error('Readback mismatch');
       return effect;
@@ -174,17 +193,49 @@ async function run({arm,audio,desk,runtime,note,clock=()=>performance.now()}){
     return {posted:effect.status!=='focus_denied',action:name,status:effect.status,
       window_changed:effect.changed,local_change:effect.status==='saved'};
   }
+  let writing,ending;
+  const guarded=arm==='D'&&process.env.FD_FINISH_BARRIER==='yes';
+  async function defer(id,args,write){
+    const {canFinish}=require('./finish-barrier.cjs');
+    note('await.finish',{id,write:write.id});
+    const ok=await canFinish({write,revision:0,signal,
+      active:()=>transfer.current()&&writing===write&&!finish,
+      applied:key=>rt.calls.get(key)==='applied',
+      frame:async()=>{
+        check();
+        const before=desk.frame().frame;
+        await delay(120,undefined,{signal});
+        check();
+        if(desk.frame().frame<=before)throw Error('Old frame');
+        const observed=await desk.issue('observe');
+        if(observed.app!=='editor'||observed.hash!==write.hash)throw Error('Changed since write');
+        check();
+      }});
+    ending=null;
+    if(signal.aborted)return;
+    note('finish.fence',{id,write:write.id,ok});
+    if(!ok||job)return rt.respond(id,{posted:false,status:'unverified'});
+    return call(id,'finish',args);
+  }
   function call(id,name,args){
+    if(guarded&&name==='finish'&&job&&writing&&!ending&&!signal.aborted&&!finish){
+      ending=defer(id,args,writing).catch(e=>rt.close(e.message));
+      return;
+    }
+    if(ending){rt.respond(id,{posted:false,status:'stale'});return}
     if(signal.aborted||finish||job){rt.respond(id,{posted:false,status:'stale'});return}
+    writing=guarded&&name==='type'?{id,revision:0}:null;
     job=dispatch(id,name,args).then(result=>{
+      if(writing)writing.saved=result.local_change;
       if(!signal.aborted)rt.respond(id,result);
     }).catch(err=>{
+      if(writing)writing.failed=true;
       note('rejected',{id,name,reason:err.message});
       if(!signal.aborted){
         rt.respond(id,{posted:false,status:'unverified'});
         stop('unverified');
       }
-    }).finally(()=>{job=null});
+    }).finally(()=>{if(writing)writing.settled=true;job=null});
   }
   async function stream(){
     let sample=0;
@@ -224,10 +275,15 @@ async function run({arm,audio,desk,runtime,note,clock=()=>performance.now()}){
       stop('closed');
       done.resolve(stats);
     }});
+  const abort=()=>{stop('superseded');rt.close('Expired delegation')};
+  transfer?.signal.throwIfAborted();
+  transfer?.signal.addEventListener('abort',abort,{once:true});
   rt.connect();
   const stats=await done.promise;
-  await Promise.allSettled([job,media]);
+  transfer?.signal.removeEventListener('abort',abort);
+  await Promise.allSettled([job,media,ending]);
   note('done',{...stats,frames,changed,lag,reused});
+  return {stats,finished:finish&&signal.reason?.message==='finish'};
 }
 
 async function main(){
@@ -247,4 +303,4 @@ async function main(){
 }
 
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});
-module.exports={pcm,loopback,run,desktop,tools,instructionProfile};
+module.exports={inject,pcm,loopback,run,desktop,tools,instructionProfile};

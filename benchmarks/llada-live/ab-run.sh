@@ -12,6 +12,7 @@ case "${1:-}" in
   finish) tasks=(revise); trials=(k1 k2 k3 k4 k5); prefix=test ;;
   fenced) tasks=(revise); trials=(j1 j2 j3 j4 j5); prefix=test ;;
   inline) tasks=(revise); trials=(i1 i2 i3 i4 i5); prefix=test ;;
+  audit) tasks=(interrupt backchannel); trials=(a1 a2 a3 a4 a5); prefix=test ;;
   overlap) tasks=(backchannel interrupt); trials=(a1 b1 b2 a2 a3 b3 b4 a4 a5 b5); prefix=test ;;
   *) exit 2 ;;
 esac

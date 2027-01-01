@@ -21,6 +21,13 @@ case "$1" in
     if [[ -n "${AB_DIRECTORY:-}" ]]; then
       [[ "$AB_DIRECTORY" =~ ^ab-[a-z0-9-]+$ && -d "$root/$AB_DIRECTORY/desk/project" ]]
       opts+=(-v "$root/$AB_DIRECTORY/desk:/lab/desk")
+      if [[ "${AB_FC_AUDIT:-}" == yes ]]; then
+        src=sglang_omni/models/minicpm_o/session_adapters.py
+        [[ -f "$root/$AB_DIRECTORY/session_adapters.py" && ! -e "$root/$AB_DIRECTORY/raw.jsonl" ]]
+        opts+=(-v "$root/$AB_DIRECTORY/session_adapters.py:/lab/omni/$src:ro"
+               -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPYCACHEPREFIX=/tmp/ab-pyc
+               -e "FD_LIVE_AUDIT=/lab/$AB_DIRECTORY/raw.jsonl")
+      fi
     fi
     export nsp
     id=$(nerdctl -n "$nsp" run -d "${opts[@]}" --name "$name" "$tag" /lab/serve.sh serve)

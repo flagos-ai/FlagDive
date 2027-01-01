@@ -63,3 +63,25 @@ test('no success without a bound finish, acknowledgement and cutoff',()=>{
     assert.equal(score(x,'target',pcm).completed,false);
   }
 });
+test('hybrid requires one closed goal, the unchanged digest and both drains',()=>{
+  const {grade}=require('./hybrid-score.cjs');
+  const build=()=>{
+    const row=fixture();
+    row.arm='D';
+    row.events[0].profile='gui';
+    row.events.push({event:'handoff',ms:1011,seq:3,goal:'act'},
+      {event:'injected',ms:1020,seq:3,digest:sha('act')},
+      {event:'vision.start',ms:1021,samples:0,sha:sha('')},
+      {event:'voice.cutoff',ms:5101,reason:'vision-closed'},
+      {event:'voice.drained',sent:14,seen:14,accepted:14},
+      {event:'voice.done',code:0,errors:0});
+    return row;
+  };
+  assert.equal(grade(build(),'target',pcm).strict,true);
+  for(const [k,edit] of [['injected',{seq:1}],['handoff',{goal:'other'}],['voice.drained',{seen:0}],
+    ['voice.cutoff',{ms:2200}],['vision.start',{samples:2}],['done',{errors:1}]]){
+    const row=build();
+    Object.assign(row.events.find(e=>e.event===k),edit);
+    assert.equal(grade(row,'target',pcm).strict,false);
+  }
+});

@@ -36,9 +36,13 @@ PY
       actor=rows.cjs
       limit=120
     else
-      [[ "$2" =~ ^[ABC]$ && "$3" =~ ^input[1-5]$ ]]
+      [[ "$2" =~ ^[ABCD]$ && "$3" =~ ^input[1-5]$ ]]
     fi
-    if [[ "$2" = C ]]; then
+    if [[ "$2" = D ]]; then
+      [[ "$FD_VOICE_LINK" =~ ^ab-[a-z0-9-]+$ && -S "/lab/hfenv/$FD_VOICE_LINK/live.sock" ]]
+      export LIVE_PROFILE=gui
+      actor=joined.cjs
+    elif [[ "$2" = C ]]; then
       [[ -S /link/venus.sock && -f /lab/livehf/examples/agent_venus/bridge.py ]]
       actor=joined.cjs
     fi

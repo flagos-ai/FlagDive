@@ -1,0 +1,6 @@
+arm,index,stream,calls,applied,first_effect_ms,first_audio_ms,first_call_ms,save_ms,save_to_cutoff_ms,finish_ms,writes,stale,claimed_wrong,exact,first_write_ok,completed,frames,accepted,changed,reused,max_age_ms,stop,voice,linked,handoff_ms,injected_ms,waited,released,voice_chunks,voice_stop,strict
+D,1,true,3,3,3961,,3828,5236,2011,5965,1,0,false,true,true,true,50,50,7,0,54,finish,true,true,2137,2248,true,true,37,vision-closed,true
+D,2,true,3,3,4314,,4175,5576,2020,6310,1,0,false,true,true,true,50,50,7,0,29,finish,true,true,2485,2596,true,true,38,vision-closed,true
+D,3,true,3,3,4314,,4174,5578,2018,6298,1,0,false,true,true,true,50,50,7,0,31,finish,true,true,2483,2596,true,true,39,vision-closed,true
+D,4,true,3,3,3974,,3839,5289,2968,6942,1,0,false,true,true,true,60,60,9,0,38,finish,true,true,2146,2257,true,true,40,vision-closed,true
+D,5,true,3,3,4315,,4177,,,6299,1,0,true,false,false,false,50,50,7,0,38,finish,true,true,2486,2596,true,true,39,vision-closed,false
