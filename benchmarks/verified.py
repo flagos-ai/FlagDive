@@ -171,11 +171,11 @@ def locator_png(jpeg):
     return base64.b64encode(out.getvalue()).decode()
 
 
-def receive_step(env, message, send, incoming, check_pointer, locator):
+def receive_step(env, message, send, incoming, check_pointer, locator, check_typing=False):
     # Out-of-band checks never advance the guest or supply new pixels.
     checked = False
     stale = False
-    for _ in range(9):  # at most four proposals, each with a conversion and check
+    for reads in range(9):  # up to eight read-only requests before an input
         raw = incoming.readline(4096)
         if not raw:
             raise EOFError("Actor disconnected")
@@ -187,7 +187,7 @@ def receive_step(env, message, send, incoming, check_pointer, locator):
                 return proposal
             raise ValueError("Stale observation requires stop")
         if "view" in proposal:
-            if not check_pointer or set(proposal) != {"step", "view"}:
+            if reads >= 8 or not check_pointer or set(proposal) != {"step", "view"}:
                 raise ValueError("Invalid view request")
             checked = False
             if proposal["view"] == "png" and locator:
@@ -202,6 +202,14 @@ def receive_step(env, message, send, incoming, check_pointer, locator):
         if check_pointer and proposal.get("input", {}).get("action") in (
                 "CLICK", "RIGHT_CLICK", "DOUBLE_CLICK", "MOVE_TO", "DRAG_TO") and not checked:
             raise ValueError("Missing pointer view confirmation")
+        if check_typing and proposal.get("input", {}).get("action") == "TYPING":
+            # Check at the writer, after the fresh proposal has arrived.
+            # A past pointer check does not prove the field is still there.
+            command(proposal["input"])
+            same = None if reads >= 8 else screenshot(env.controller.get_screenshot()) == message["jpeg"]
+            send(dict(type="typing.checked", step=message["step"], same=same))
+            if same is not True:
+                return dict(step=message["step"], stop=True)
         return proposal
     raise ValueError("View budget exhausted")
 
@@ -218,7 +226,7 @@ class OperatorClock:
         self.previous = now
 
 
-def episode(env, spec, send, incoming, check_pointer=False, locator=False, mark=lambda _: None):
+def episode(env, spec, send, incoming, check_pointer=False, locator=False, mark=lambda _: None, check_typing=False):
     # Match lib_run_single.run_single_example at the pinned OSWorld revision.
     # The observation returned by reset may predate the first application paint.
     env.reset(task_config=spec)
@@ -232,7 +240,7 @@ def episode(env, spec, send, incoming, check_pointer=False, locator=False, mark=
             message["instruction"] = spec["instruction"]
             mark("setup")
         send(message)
-        proposal = receive_step(env, message, send, incoming, check_pointer, locator)
+        proposal = receive_step(env, message, send, incoming, check_pointer, locator, check_typing)
         if proposal.get("stop") is True:
             mark("interaction")
             return dict(reward=0, steps=steps, status="timeout")
@@ -260,6 +268,7 @@ def main():
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--isolated", action="store_true", help="No external guest route or published ports")
     parser.add_argument("--check-pointer", action="store_true")
+    parser.add_argument("--check-typing", action="store_true")
     parser.add_argument("--locator", action="store_true")
     parser.add_argument("--probe-output", type=Path)
     args = parser.parse_args()
@@ -287,7 +296,8 @@ def main():
     with contextlib.redirect_stdout(sys.stderr), desktop(args.disk, args.ram, args.isolated) as session:
         image = ready_screen(session.controller)
         if spec:
-            result = episode(session, spec, send, sys.stdin, args.check_pointer, args.locator, clock.end)
+            result = episode(session, spec, send, sys.stdin, args.check_pointer, args.locator, clock.end,
+                             check_typing=args.check_typing)
             result.update(domain=domain, id=uid)
         else:
             if args.probe_output:

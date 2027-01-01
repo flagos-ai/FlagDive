@@ -8,6 +8,50 @@ from benchmarks.verified import command, episode
 
 
 class Operator(unittest.TestCase):
+    @patch("benchmarks.verified.time.sleep")
+    def test_writer_rechecks_typing_without_consuming_a_step_on_mismatch(self, _):
+        from unittest.mock import Mock
+        for reads, frame, verdict in [(0, "old", True), (0, "new", False), (1, "new", False),
+                                      (7, "old", True), (8, "old", None)]:
+            with self.subTest(reads=reads, frame=frame):
+                env, output = Mock(), []
+                env._get_obs.return_value = {"screenshot":"initial"}
+                env.step.return_value = ({}, 0, True, {})
+                env.evaluate.return_value = 0
+                text = '{"step":0,"input":{"action":"TYPING","text":"sample"}}\n'
+                stream = io.StringIO('{"step":0,"view":"match"}\n' * reads + text)
+                images = ["old"]*(1+reads) + [frame]
+                with patch("benchmarks.verified.screenshot", side_effect=images):
+                    result = episode(env, {"instruction":"task"}, output.append, stream,
+                                     check_pointer=bool(reads), check_typing=True)
+                self.assertEqual(env.controller.get_screenshot.call_count, min(reads+1, 8))
+                self.assertEqual(output[1+reads], dict(type="typing.checked", step=0, same=verdict))
+                if verdict:
+                    env.step.assert_called_once_with({"action_type":"TYPING","parameters":{"text":"sample"}}, 2)
+                    self.assertEqual(result["steps"], 1)
+                else:
+                    env.step.assert_not_called()
+                    env.evaluate.assert_not_called()
+                    self.assertEqual(result, dict(status="timeout", reward=0, steps=0))
+                self.assertNotIn("sample", str(output))
+
+    @patch("benchmarks.verified.time.sleep")
+    def test_unknown_or_failed_typing_check_never_submits(self, _):
+        from unittest.mock import Mock
+        for failure in ("capture", "ack"):
+            env = Mock()
+            env._get_obs.return_value = {"screenshot":"initial"}
+            stream = io.StringIO('{"step":0,"input":{"action":"TYPING","text":"text"}}')
+            def deliver(row):
+                if row["type"] == "typing.checked":
+                    raise OSError("unavailable")
+            with patch("benchmarks.verified.screenshot", side_effect=[
+                    "old", OSError("capture") if failure == "capture" else "old"]):
+                with self.assertRaises(OSError):
+                    episode(env, {"instruction":"task"}, deliver, stream, check_typing=True)
+            env.step.assert_not_called()
+            env.evaluate.assert_not_called()
+
     @patch("benchmarks.verified.screenshot", side_effect=["actor", "changed"])
     @patch("benchmarks.verified.time.sleep")
     def test_changed_pointer_context_supplies_only_a_verdict_and_cannot_post(self, _, capture):
@@ -317,6 +361,37 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual((row["view_checks"], row["view_mismatches"],
                           row["locator_replies"], row["locator_no_point"]), (2, 1, 2, 1))
         self.assertNotIn("917", str(row))
+
+    def test_writer_audit_requires_ordered_checks_and_keeps_legacy_columns(self):
+        from benchmarks.verified_stats import summarize
+        boot = dict(type="boot", checkTyping=True)
+        check = dict(type="typing.checked", step=0, status="matched")
+        post = dict(type="post", step=0, ms=10, action="TYPING")
+        step = dict(type="stepped", step=1, ms=20)
+        end = dict(type="result", status="timeout", steps=1, reward=0, ms=100,
+                   profile=dict(screenshotPolicy="bound"))
+        legacy = summarize([dict(type="boot"), post, step, end], flow=True, stops=True)
+        with self.assertRaises(ValueError):
+            summarize([dict(type="boot"), check, post, step, end])
+        self.assertIsNone(legacy["typing_checks"])
+        for status in ("scene_changed", "view_limit"):
+            blocked = dict(check, step=1, status=status)
+            rows = [boot, check, post, step, dict(type="focus.read", role="unavailable"),
+                    dict(type="focus.read", role="none"), dict(type="focus.deferred"), blocked, end]
+            row = summarize(iter(rows), flow=True, stops=True)
+            self.assertEqual(list(legacy), list(row))
+            self.assertEqual(row["stop_marker"], "typing_" + status)
+            self.assertEqual([row[k] for k in ("typing_posts", "typing_checks", "typing_withheld",
+                              "focus_unavailable", "focus_abstentions", "focus_deferred")], [1, 2, 1, 1, 1, 1])
+        for wrong in ([post, step, end], [post, check, step, end], [check, check, post, step, end],
+                      [dict(check, step=1), post, step, end],
+                      [check, dict(post, action="WAIT"), step, end],
+                      [dict(check, status="scene_changed"), post, step, end],
+                      [check, post, step, blocked, dict(end, status="evaluated")],
+                      [check, post, step, blocked, dict(end, reward=1)],
+                      [check, post, step, dict(check, step=1), end]):
+            with self.assertRaises(ValueError):
+                summarize([boot, *wrong])
 
     def test_wait_and_finish_do_not_advance_the_input_clock(self):
         from benchmarks.verified_stats import summarize
