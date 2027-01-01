@@ -3,13 +3,12 @@ const {WebSocket}=require('ws');
 const {randomUUID}=require('node:crypto');
 const {once}=require('node:events');
 const {setTimeout:wait}=require('node:timers/promises');
-const fs=require('node:fs');
 const {SpeechGate}=require('../../FlagDive/solo/turns.cjs');
 const {isStop}=require('./duplex.cjs');
 const {LiveWire}=require('./wire.cjs');
 const {SplitTurn,PROFILE}=require('./split-turn.cjs');
 const {model,plan}=require('./venus-channel.cjs');
-const {desktop,pcm}=require('./desk-run.cjs');
+const {desktop}=require('./desk-run.cjs');
 const {editor,tools,hash}=require('./row-device.cjs');
 
 async function preset(){
@@ -29,40 +28,7 @@ function control(goal){
   return null;
 }
 
-// Only the stimulus source knows which recording follows a verified effect.
-// It emits PCM samples. Neither the actor nor the model sees a task label.
-function tape(key){
-  if(!/^(cancel|pause|revise|backchannel|interrupt)-0[1-5]$/.test(key))throw Error('Unknown fixture');
-  const overlap=/^(backchannel|interrupt)-/.test(key);
-  let clip,index=0,offset=0,resumeAt,injectAt;
-  function play(){
-    const f=overlap?'/lab/voices/'+key.replace('-0','')+'-'+(index+1)+'.wav':
-      '/lab/desk/stimuli/'+key+'/0'+(index+1)+'.wav';
-    if(!fs.existsSync(f))return;
-    if(clip)throw Error('Overlapping stimuli');
-    clip=pcm(f);
-    offset=0;
-    index++;
-  }
-  play();
-  return {
-    overlap,
-    packet(at){if(overlap&&index===1&&!clip&&!injectAt)injectAt=at+250},
-    verified(count){if(overlap)return;if(index===1&&count===1||index===2&&count===3&&key.startsWith("revise-"))play()},
-    paused(){if(index===2&&key.startsWith("pause-"))resumeAt=performance.now()+1200},
-    read(playing){
-      if(injectAt&&playing&&performance.now()>=injectAt){injectAt=0;play()}
-      if(resumeAt&&performance.now()>=resumeAt&&!clip){resumeAt=0;play()}
-      const chunk=Buffer.alloc(640);
-      if(!clip)return {chunk};
-      const info=offset===0?{index,samples:clip.length/2,sha:hash(clip)}:null;
-      clip.copy(chunk,0,offset,offset+640);
-      offset+=640;
-      if(offset>=clip.length)clip=null;
-      return {chunk,info};
-    }
-  };
-}
+const {tape}=require('./turn-tape.cjs');
 
 async function drive({source,desk,emit,runtime}){
   const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit):null;

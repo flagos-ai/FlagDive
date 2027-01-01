@@ -18,13 +18,17 @@ case "$1" in
     if [[ "$1" = probe ]]; then
       exec nerdctl -n "$nsp" run --rm "${opts[@]}" --name "$nsp-probe" "$tag" -c 'nvidia-smi -L'
     fi
+    if [[ -n "${AB_DIRECTORY:-}" ]]; then
+      [[ "$AB_DIRECTORY" =~ ^ab-[a-z0-9-]+$ && -d "$root/$AB_DIRECTORY/desk/project" ]]
+      opts+=(-v "$root/$AB_DIRECTORY/desk:/lab/desk")
+    fi
     export nsp
     id=$(nerdctl -n "$nsp" run -d "${opts[@]}" --name "$name" "$tag" /lab/serve.sh serve)
     [[ "$id" =~ ^[a-f0-9]{64}$ ]]
     echo "Started $id"
     trap 'nerdctl -n "$nsp" stop -t 5 "$id" >/dev/null 2>&1 || true; nerdctl -n "$nsp" rm "$id" >/dev/null 2>&1 || true' EXIT
     nerdctl -n "$nsp" logs -f "$id" &
-    python3 -Bu monitor.py "$id" "$gpus"
+    python3 -Bu "${LAB_MONITOR:-monitor.py}" "$id" "$gpus"
     exit
     ;;
   *) exit 2 ;;

@@ -1,0 +1,41 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {Authority}=require('./ab-state.cjs');
+test('a new turn cannot reuse an old decision or rewrite an unselected line',()=>{
+  const s=new Authority();
+  s.verified(0,1,1);
+  const r=s.onset();
+  assert(!s.permits(0,'type',{line:2}));
+  assert(!s.permits(r,'type',{line:2}));
+  assert(!s.authorize({intent:'resume'},0));
+  assert(!s.authorize({intent:'revise',line:2},r));
+  assert(s.authorize({intent:'revise',line:1},r));
+  assert(!s.permits(r,'finish',{}));
+  assert(!s.permits(r,'type',{line:2}));
+  s.verified(r,1,1);
+  assert(s.permits(r,'type',{line:2}));
+  assert(!s.permits(r,'type',{line:1}));
+});
+test('pause survives acknowledgment, then explicit resume retains the open change',()=>{
+  const s=new Authority();
+  s.verified(0,1,1);
+  assert(s.authorize({intent:'revise',line:1},s.onset()));
+  assert(s.authorize({intent:'pause'},s.onset()));
+  assert(!s.authorize({intent:'resume'},s.revision));
+  assert(!s.authorize({intent:'ack'},s.onset()));
+  assert(!s.permits(s.revision,'type',{line:1}));
+  assert(s.authorize({intent:'resume'},s.onset()));
+  assert(s.permits(s.revision,'type',{line:1}));
+  assert(!s.permits(s.revision,'type',{line:2}));
+});
+test('cancellation irrevocably stops both variants, only B sends verified counts',()=>{
+  const s=new Authority();
+  assert.equal(s.receipt('A','saved'),'saved');
+  s.verified(0,1,1);
+  assert.match(s.receipt('B','saved'),/rows=1/);
+  assert(s.authorize({intent:'cancel'},s.onset()));
+  assert(!s.permits(s.revision,'type',{line:2}));
+  assert(!s.authorize({intent:'resume'},s.revision));
+  assert.throws(()=>s.onset());
+});

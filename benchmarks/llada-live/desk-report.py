@@ -12,15 +12,16 @@ notice = re.compile(r"dbus-daemon\[\d+\]: \[session uid=\d+ pid=\d+\] "
 
 for trial in sys.argv[1:]:
     binding = re.fullmatch(r'[a-z0-9-]+-([abc])([1-5])', trial)
+    multi = re.fullmatch(r'(?:test|pilot2?)-([ab])-(cancel|pause|revise|backchannel|interrupt)-0([1-5])', trial)
     turns = re.fullmatch(r'(?:(?:typed|recover|split|pilot)-)?(cancel|revise|pause|backchannel|interrupt)-0([1-5])', trial)
-    if not binding and not turns:
+    if not binding and not turns and not multi:
         raise ValueError(trial)
     folder = Path(trial)
     events = [json.loads(line) for line in (folder/'events.jsonl').read_text().splitlines()
               if not notice.fullmatch(line)]
-    print(json.dumps(dict(arm=binding[1].upper() if binding else 'rows',
-                          index=int((binding or turns)[2]), events=events,
-                          **({'task': turns[1]} if turns else {}),
+    print(json.dumps(dict(arm='turn-'+multi[1].upper() if multi else binding[1].upper() if binding else 'rows',
+                          index=int(multi[3] if multi else (binding or turns)[2]), events=events,
+                          **({'task': multi[2], 'pilot': trial.startswith('pilot')} if multi else {'task': turns[1]} if turns else {}),
                           document=(folder/'Note.txt').read_bytes().decode('utf-8') if (folder/'Note.txt').exists() else None,
                           status=int((folder/'status').read_text()) if (folder/'status').exists() else None),
                      ensure_ascii=False))

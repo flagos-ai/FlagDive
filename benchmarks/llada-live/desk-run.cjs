@@ -247,4 +247,4 @@ async function main(){
 }
 
 if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});
-module.exports={pcm,run,desktop,tools,instructionProfile};
+module.exports={pcm,loopback,run,desktop,tools,instructionProfile};

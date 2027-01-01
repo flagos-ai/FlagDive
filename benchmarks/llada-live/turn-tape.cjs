@@ -1,0 +1,40 @@
+'use strict';
+const fs=require('node:fs');
+const {hash}=require('./row-device.cjs');
+const {pcm}=require('./desk-run.cjs');
+// Only the stimulus source knows which recording follows a verified effect.
+// It emits PCM samples. Neither the actor nor the model sees a task label.
+function tape(key){
+  if(!/^(cancel|pause|revise|backchannel|interrupt)-0[1-5]$/.test(key))throw Error('Unknown fixture');
+  const overlap=/^(backchannel|interrupt)-/.test(key);
+  let clip,index=0,offset=0,resumeAt,injectAt;
+  function play(){
+    const f=overlap?'/lab/voices/'+key.replace('-0','')+'-'+(index+1)+'.wav':
+      '/lab/desk/stimuli/'+key+'/0'+(index+1)+'.wav';
+    if(!fs.existsSync(f))return;
+    if(clip)throw Error('Overlapping stimuli');
+    clip=pcm(f);
+    offset=0;
+    index++;
+  }
+  play();
+  return {
+    overlap,
+    packet(at){if(overlap&&index===1&&!clip&&!injectAt)injectAt=at+250},
+    verified(count){if(overlap)return;if(index===1&&count===1||index===2&&count===3&&key.startsWith("revise-"))play()},
+    paused(){if(index===2&&key.startsWith("pause-"))resumeAt=performance.now()+1200},
+    read(playing){
+      if(injectAt&&playing&&performance.now()>=injectAt){injectAt=0;play()}
+      if(resumeAt&&performance.now()>=resumeAt&&!clip){resumeAt=0;play()}
+      const chunk=Buffer.alloc(640);
+      if(!clip)return {chunk};
+      const info=offset===0?{index,samples:clip.length/2,sha:hash(clip)}:null;
+      clip.copy(chunk,0,offset,offset+640);
+      offset+=640;
+      if(offset>=clip.length)clip=null;
+      return {chunk,info};
+    }
+  };
+}
+
+module.exports={tape};

@@ -27,7 +27,11 @@ PY
     [[ "$4" =~ ^[a-z0-9-]+$ ]]
     limit=80
     actor=desk-run.cjs
-    if [[ "$2" = rows ]]; then
+    if [[ "$2" =~ ^turn-[AB]$ ]]; then
+      [[ "$3" =~ ^(cancel|pause|revise|backchannel|interrupt)-0[1-5]$ ]]
+      actor=ab-turns.cjs
+      limit=85
+    elif [[ "$2" = rows ]]; then
       [[ -S /link/venus.sock && "$3" =~ ^(cancel|pause|revise|backchannel|interrupt)-0[1-5]$ ]]
       actor=rows.cjs
       limit=120

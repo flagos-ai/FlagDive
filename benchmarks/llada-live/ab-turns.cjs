@@ -1,0 +1,187 @@
+'use strict';
+const {randomUUID}=require('node:crypto');
+const {setTimeout:wait}=require('node:timers/promises');
+const {Realtime,model}=require('../../FlagDive/solo/realtime.cjs');
+const {Scheduler}=require('../../FlagDive/solo/scheduler.cjs');
+const {SpeechGate}=require('../../FlagDive/solo/turns.cjs');
+const {desktop,loopback}=require('./desk-run.cjs');
+const {editor,tools:edits}=require('./row-device.cjs');
+const {Authority,observe}=require('./ab-state.cjs');
+const {tape}=require('./turn-tape.cjs');
+const tools=[...edits,observe];
+
+async function run({arm,source,desk,runtime,note}){
+  const task_id=randomUUID(),state=new Authority(),done=Promise.withResolvers();
+  let turn=0,controller,scheduler,rt,media,job,origin,stop,closed=false;
+  let sample=0,quietAfter=Infinity,lastFrame,changed=0,maxAge=0;
+  let queued=0,playing=false,tail=0,notice;
+  const device=editor({desk,runtime,model,emit:note,verified:()=>{}});
+  const revision=()=>state.revision;
+  const ready=()=>turn>0&&!gate.listening&&!gate.hot&&!stop;
+  function cutoff(reason){
+    if(stop)return;
+    flushNotice();
+    stop=reason;
+    controller?.abort(Error(reason));
+    rt.inputSeal={retired:new Set()};
+    note('cutoff',{reason});
+  }
+  const gate=new SpeechGate({pause(_,onset){
+    turn++;
+    if(turn>1){
+      flushNotice();
+      controller.abort(Error('speech'));
+      state.onset();
+      note('fence',{task_id,reason:'speech',revision:revision()});
+      note('cleared',{active:playing,queued,turn});
+      queued=0;
+      if(playing)note('sink',{active:false,turn});
+      playing=false;
+    }
+    quietAfter=Infinity;
+    controller=new AbortController();
+    scheduler=new Scheduler({task:task_id,generation:revision(),signal:controller.signal,
+      ready,note,checkFront:()=>desk.frame()});
+    note('onset',{onset,turn,revision:revision(),floor:rt.units});
+  }});
+  gate.armed=true;
+  function answer(id,name,status,posted=false){
+    if(stop)return;
+    const ok=rt.respond(id,{action:name,posted,status:state.receipt(arm,status)});
+    if(!ok)throw Error('Missing result channel');
+  }
+  // Retain only an ID for the denied action. The original arguments are
+  // never kept or retried. Deliver its result when the user finishes.
+  function flushNotice(){
+    if(!notice)return;
+    const {id,name}=notice;
+    notice=null;
+    note('release',{id,revision:revision()});
+    answer(id,name,'stale');
+  }
+  function call(id,name,args){
+    const rev=revision();
+    if(stop)return;
+    // Never retain a proposal across a speech boundary or queue two edits.
+    if(job||!ready()||turn>1&&rt.units*1000<quietAfter||!state.permits(rev,name,args)){
+      const reason=job?'busy':!ready()?'listening':rt.units*1000<quietAfter?'early':'unauthorized';
+      note('refused',{id,name,revision:rev,reason});
+      if(arm==='B'&&reason==='listening'&&turn>1&&!notice){
+        notice={id,name};
+        note('defer.result',{id,revision:rev});
+      }else answer(id,name,'stale');
+      return;
+    }
+    const signal=controller.signal;
+    const check=()=>{
+      signal.throwIfAborted();
+      if(stop||rev!==revision()||!ready())throw Error('Lost permission');
+      desk.frame();
+    };
+    job=scheduler.run(id,name,async()=>{
+      check();
+      if(name==='observe'){
+        const result=await runtime.dispatch({id,name,args,model,signal,execute:async input=>{
+          check();
+          await device.frame();
+          check();
+          return {...input};
+        }});
+        check();
+        const ok=state.authorize(result,rev);
+        note('intent',{id,...result,accepted:ok,revision:rev,unit:rt.units});
+        answer(id,name,ok?result.intent:'held',ok);
+        if(ok&&result.intent==='pause')source.paused();
+        if(ok&&result.intent==='cancel')cutoff('cancel');
+        return result;
+      }
+      const dispatch=device.bind({task_id,signal,revision:rev});
+      const result=await dispatch({id,name,args},check);
+      check();
+      if(name==='type'){
+        if(result.status!=='saved')throw Error('Write unverified');
+        state.verified(rev,result.line,result.lines);
+      }
+      note('receipt',{id,revision:rev,result});
+      answer(id,name,result.status,true);
+      if(name==='finish')cutoff('finish');
+      else source.verified(result.lines);
+      return result;
+    }).catch(error=>{
+      if(stop)return;
+      note('failure',{id,message:error.message});
+      answer(id,name,'unverified');
+      cutoff('unverified');
+    }).finally(()=>{job=null});
+  }
+  async function pump(){
+    note('start',{task_id,arm,unit:1000,hz:10});
+    for(let i=0;i<50*47;i++){
+      await wait(Math.max(0,origin+20*(i+1)-performance.now()));
+      if(closed)return;
+      if(i%5===0){
+        const frame=desk.frame();
+        if(lastFrame&&frame.png!==lastFrame.png)changed++;
+        maxAge=Math.max(maxAge,Date.now()-frame.wall);
+        lastFrame=frame;
+        rt.picture(frame.png);
+      }
+      const {chunk,info}=stop?{chunk:Buffer.alloc(640)}:source.read(playing);
+      if(info)note('clip',{...info,offset:i*20,playing});
+      if(!stop){
+        const talking=gate.listening;
+        gate.input(chunk,i*20);
+        if(talking&&!gate.listening){
+          quietAfter=(i+1)*20;
+          flushNotice();
+          note('quiet',{turn,revision:revision(),at:quietAfter});
+        }
+        if(!gate.listening&&!gate.hot&&gate.quiet>=18)gate.armed=true;
+        const active=queued>0;
+        queued=Math.max(0,queued-480);
+        if(active!==playing){playing=active;note('sink',{active,turn})}
+      }
+      rt.input(chunk);
+      sample++;
+      if(i===50*45-1)cutoff('deadline');
+      if(stop&&sample%50===0){
+        if(++tail===2){rt.end();return}
+      }
+    }
+  }
+  function emit(kind,event){
+    if(['ready','tool_call','tool_result','tool.received','tool.applied','first.audio','failure',
+      'drained','tool.retired','session.done','argument.rejected'].includes(kind))
+      note(kind,{...event,unit:rt.units,revision:revision()});
+    if(kind==='ready'){
+      if(!rt.receipts){rt.close('Missing receipts');return}
+      origin=performance.now();
+      media=pump().catch(e=>rt.close(e.message));
+    }
+  }
+  rt=new Realtime({tools,scope:'pixels',transport:loopback,omni:true,hz:10,unitMs:1000,emit,
+    onCall:call,onCancel:()=>cutoff('cancel'),onAudio:b64=>{
+      if(stop||state.silent||turn>1&&(state.phase==='held'||state.phase==='pause'))return;
+      queued+=Math.floor(Buffer.from(b64,'base64').length/2);
+    },onClose:stats=>{closed=true;cutoff('closed');done.resolve(stats)}});
+  rt.connect();
+  const stats=await done.promise;
+  await Promise.allSettled([job,media]);
+  note('done',{...stats,arm,changed,maxAge,packets:rt.packets,sent:sample});
+  if(stats.errors)process.exitCode=1;
+}
+
+async function main(){
+  const arm=process.argv[2]?.match(/^turn-([AB])$/)?.[1];
+  if(!arm||process.env.AB_ISOLATED!=='yes'||process.env.AB_INSTRUCTIONS)throw Error('Private session required');
+  const source=tape(process.argv[3]);
+  const {createRuntime}=await import('../../FlagDive/pi/runtime.mjs');
+  const start=performance.now();
+  const note=(event,fields)=>console.log(JSON.stringify({event,ms:Math.round((performance.now()-start)*100)/100,...fields}));
+  const runtime=createRuntime({plugins:[{id:'editor',label:'Editor',tools:()=>tools}],note});
+  const desk=desktop([]);
+  try{await desk.ready;await run({arm,source,desk,runtime,note})}
+  finally{await desk.close()}
+}
+if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});
+module.exports={run};
