@@ -31,10 +31,10 @@ function pair(results){
 }
 function eligible(x){return x.task!=='resume'&&!!x.goal}
 function prompts(rows){return [...new Set(rows.filter(eligible).map(x=>x.goal))]}
-function score(rows,replies){
+function score(rows,replies,changeFirst=false){
   const keys=prompts(rows);
   const map=new Map(replies.map((r,i)=>[digest(keys[i]),r]));
-  if(replies.length!==keys.length||replies.some((r,i)=>r.hash!==digest(keys[i])||!r.error&&!r.id))throw Error('Reply mismatch');
+  if(replies.length!==keys.length||replies.some((r,i)=>!!r.changeFirst!==changeFirst||r.hash!==digest(keys[i])||!r.error&&!r.id))throw Error('Reply mismatch');
   return rows.map(x=>{
     const {goal,...base}=x;
     const r=eligible(x)?map.get(digest(goal)):null;
@@ -49,7 +49,7 @@ if(require.main===module){
   const rows=pair(read(process.argv[2]));
   if(!process.argv[3])for(const goal of prompts(rows))console.log(JSON.stringify(goal));
   else{
-    const data=score(rows,read(process.argv[3]));
+    const data=score(rows,read(process.argv[3]),process.argv[4]==='--change-first');
     console.log(Object.keys(data[0]).join(','));
     for(const r of data)console.log(Object.values(r).join(','));
   }

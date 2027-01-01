@@ -65,7 +65,15 @@ class SplitTurn {
       if(key==='control'&&(this.#boundary===undefined||seq<this.#boundary))throw Error('Early control');
       if(key==='control'&&this.#context&&(!Number.isSafeInteger(event.origin)||
         event.origin>seq||event.origin<this.#boundary))throw Error('Invalid control origin');
-      if(event.protocol_errors?.length||event.delegations?.length>1)throw Error('Invalid decision');
+      const errors=event.protocol_errors===undefined?[]:event.protocol_errors;
+      const calls=event.delegations;
+      if(!Array.isArray(errors)||errors.length||!Array.isArray(calls)||calls.length>1||
+         calls.some(x=>typeof x!=='string'||!x.trim())){
+        // Keep model text and protocol payloads out of the failure diagnostic.
+        this.emit('lane.rejected',{seq,lane:key,errors:Array.isArray(errors)?errors.length:null,
+          calls:Array.isArray(calls)?calls.length:null});
+        throw Error('Invalid decision');
+      }
       const wire=key==='goal'?this.#goal:this.#ctrl;
       const r=wire.receive({type:'chunk',state:event.state,seq,delegations:event.delegations});
       if(!r)continue;

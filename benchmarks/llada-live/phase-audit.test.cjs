@@ -37,6 +37,8 @@ test('shared route replies have distinct outcome labels and never leak paused-st
   assert.deepEqual(out.map(x=>x.wrongGrant),[false,true,true,false]);
   assert.throws(()=>score(rows,[{...reply,hash:'x'}]));
   assert.throws(()=>score(rows,[]));
+  assert.throws(()=>score(rows,[reply],true));
+  assert.throws(()=>score(rows,[{...reply,changeFirst:true}]));
 });
 test('judge derives delayed coverage from original sample and sequence',()=>{
   for(let offset=-320;offset<=6080;offset+=320)for(let tick=0;tick<20;tick++){

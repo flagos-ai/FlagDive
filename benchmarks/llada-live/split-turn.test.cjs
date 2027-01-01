@@ -113,3 +113,20 @@ test('aligned control cannot authorize until the shifted input covers quiet',()=
     assert(s.held);
   }
 });
+
+test('invalid split messages report only the affected lane and counts',()=>{
+  for(const key of ['goal','control']){
+    for(const change of [{protocol_errors:['payload']},{protocol_errors:'raw'},{delegations:'raw'},
+                        {delegations:['payload','extra']},{delegations:[' ']}]){
+      const events=[];
+      const turn=new SplitTurn((event,fields)=>events.push({event,...fields}));
+      if(key==='control')turn.boundary(0,0);
+      assert.throws(()=>turn.consume({seq:0,lanes:{[key]:{...lane('private'),...change}}}),/Invalid decision/);
+      assert.equal(events.length,1);
+      assert.equal(events[0].event,'lane.rejected');
+      assert.equal(events[0].lane,key);
+      assert(!/payload|private|raw/.test(JSON.stringify(events)));
+      assert.equal(turn.take(false),undefined);
+    }
+  }
+});
