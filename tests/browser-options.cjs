@@ -8,6 +8,7 @@ const {resolve}=require('node:path');
 const {WebSocket}=require('ws');
 const {model}=require('../FlagDive/solo/realtime.cjs');
 const {InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
+const {linuxChord}=require('../FlagDive/plugins/computer/key-name.cjs');
 const {decide,toolsFor,reviewedSession,WriteFence}=require('../benchmarks/verified.cjs');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 
@@ -86,6 +87,37 @@ async function post(page,{action,x,y,text,dy,...params}){
   }
 }
 
+// Disposable browser only. A focus-changing Tab can end a group but
+// never authorize a key in another control. No characters or modifiers.
+class Navigation {
+  tail=[];
+  begin(calls){
+    this.valid=true;
+    const previous=[...calls.keys()];
+    this.settled=()=>previous.every(id=>calls.get(id)==='applied');
+  }
+  invalidate(){this.valid=false}
+  hold(first,next){
+    const key=p=>p.name==='key'&&Object.keys(p.args).length===1&&linuxChord(p.args.key);
+    const movement=/^(?:up|down|left|right|home|end|pageup|pagedown)$/;
+    if(!this.valid||this.tail.length>=2||!movement.test(key(this.tail.at(-1)??first))||
+        !(movement.test(key(next))||key(next)==='tab')){
+      this.invalidate();
+      return false;
+    }
+    this.tail.push(next);
+    return true;
+  }
+  ready(){
+    this.deadline=performance.now()+500;
+    return this.valid&&this.settled();
+  }
+  take(){
+    if(this.tail.length)return {...this.tail.shift(),heldUntil:this.deadline};
+  }
+  clear(){return this.tail.splice(0).map(p=>p.id)}
+}
+
 // The driver sees only a fresh page and a user instruction. The desired
 // selection is not passed to it. The caller reads the DOM after shutdown.
 async function trial(page,instruction,options,createRuntime,row){
@@ -94,6 +126,7 @@ async function trial(page,instruction,options,createRuntime,row){
   const ends=row.unitEnds=[],postUnits=row.postUnits=[];
   function note(type,data){
     if(type==='key.compared')counts[data.relation]=(counts[data.relation]||0)+1;
+    if(type==='refused'&&data.status==='expired_input')counts.expired=(counts.expired||0)+1;
     if(type==='unit.done')ends.push(calls.length);
     if(type==='tool_result'&&['one_action_per_step','wait_must_be_alone_reassess_next_screen'].includes(data.result.status))
       counts[data.result.status]=(counts[data.result.status]||0)+1;
@@ -120,7 +153,7 @@ async function trial(page,instruction,options,createRuntime,row){
       note,encode:jpeg=>locatorImage(page,jpeg),read:async()=>(await image(page,0)).jpeg
     });
   }
-  if(options.reviewOutcome||options.followup)options.matchView=async jpeg=>jpeg===(await image(page,0)).jpeg;
+  if(options.reviewOutcome||options.followup||options.navigation)options.matchView=async jpeg=>jpeg===(await image(page,0)).jpeg;
   const actor=reviewedSession(instruction,note,cancel,transport,row.slices,options);
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
   const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
@@ -159,7 +192,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   assert.match(rotation,/^(?:[0-3]|grouped)$/);
   assert.ok(['6','12'].includes(limit));
   assert.ok(['1','4','9'].includes(slices));
-  assert.ok(['off','review','outcome','followup','separate','mixed'].includes(effects));
+  assert.ok(['off','review','outcome','followup','separate','mixed','nav'].includes(effects));
   assert.ok(['solo','owl4b'].includes(track));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const {chromium}=require(resolve(folder));
@@ -172,7 +205,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
     for(const arm of arms){
       const context=await browser.newContext({viewport:{width:1920,height:1080},offline:true,
         serviceWorkers:'block',acceptDownloads:false,permissions:[]});
-      const row={seed,arm,track,fixture,limit:Number(limit),separateWait:effects==='separate',reviewMixed:effects==='mixed',
+      const row={seed,arm,track,fixture,limit:Number(limit),navigation:effects==='nav',separateWait:effects==='separate',reviewMixed:effects==='mixed',
         slices:Number(slices),reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       try{
@@ -195,7 +228,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
           for(const name of ['paste','copy','cut'])document.addEventListener(name,e=>e.preventDefault());
         });
         await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,separateWait:row.separateWait,
-          reviewMixed:row.reviewMixed,auditKeys:true,
+          reviewMixed:row.reviewMixed,auditKeys:true,navigation:row.navigation?new Navigation():undefined,
           reviewEffects:row.reviewEffects,reviewOutcome:row.reviewOutcome,followup:row.followup},createRuntime,row);
         initial??=row.initial;
         assert.equal(row.initial,initial);
@@ -220,4 +253,4 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   }finally{await browser.close()}
 }
 if(require.main===module)main(...process.argv.slice(2)).catch(()=>{console.error('Diagnostic interrupted');process.exitCode=1});
-module.exports={form,judge,key,image,post,locatorImage};
+module.exports={form,judge,key,image,post,locatorImage,Navigation};

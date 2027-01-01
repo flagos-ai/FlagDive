@@ -107,7 +107,7 @@ function refusal(proposal,error,descriptive=false){
   // Never include rejected text or arbitrary exception strings in feedback.
   if(['repeated_without_change','duplicate_input_check_focus','field_mismatch_refocus','verify_unchanged_pointer_effect',
       'scene_changed','target_unconfirmed','locator_unavailable','previous_shortcut_already_sent',
-      'terminal_review_only','visible_conflict'].includes(error.message))return error.message;
+      'terminal_review_only','visible_conflict','expired_input'].includes(error.message))return error.message;
   if(name==='pointer'||Object.hasOwn(mouse,name)){
     if(name==='pointer'&&(typeof args?.kind!=='string'||!Object.hasOwn(mouse,args.kind)))
       return descriptive?'pointer_requires_kind_and_target':'pointer_requires_kind_and_point';
@@ -161,6 +161,8 @@ class WriteFence {
 }
 
 function session(instruction,note,cancel,transport,screenshotSlices,screenshotPolicy,options){
+  const navigation=options?.navigation;
+  if(navigation&&typeof options.matchView!=='function')throw Error('navigation requires a live view check');
   const review=screenshotPolicy==='bound'&&options?.reviewEffects===true?new ScreenReview():null;
   let next=Promise.withResolvers(),candidate,summary,idle=0,reminders=0;
   let reminderAt=-Infinity,repair,conflictId,reviewAt;
@@ -169,6 +171,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     hz:1,quiet:true,omni:true,screenshotSlices,
     screenshotPolicy:screenshotPolicy==='bound'&&options?.slotGuidance?'slots':screenshotPolicy,
     emit(type,data){
+      if(navigation&&(type==='input.rejected'||type==='argument.rejected'))navigation.invalidate();
       if(type==='tool.applied')review?.consumed(data.id);
       if(options?.reviewMixed&&type==='input.rejected'&&data.name==='finish'&&data.reason==='conflicting_actions')
         conflictId=candidate?.id;
@@ -177,12 +180,13 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     },
     onCall(id,name,args){
       if(!candidate){candidate={id,name,args};return}
-      // Later calls have not seen the result of the first. Refuse them
-      // in wire order without saving their arguments for a future frame.
       if(options?.auditKeys&&candidate.name==='key'&&name==='key'){
         const a=linuxChord(candidate.args.key),b=linuxChord(args.key);
         note('key.compared',{relation:!a||!b?'unknown':a===b?'same':'different'});
       }
+      // Only the isolated navigation diagnostic can retain a tentative
+      // key. The regular operator always refuses subsequent calls.
+      if(navigation?.hold(candidate,{id,name,args}))return;
       const separate=options?.separateWait&&(candidate.name==='wait'||name==='wait');
       const status=separate?'wait_must_be_alone_reassess_next_screen':'one_action_per_step';
       voice.respond(id,{posted:false,status});
@@ -196,19 +200,26 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       closed.resolve(stats);
     }
   });
-  function onAbort(){voice.close('cancelled')}
+  function onAbort(){navigation?.clear();voice.close('cancelled')}
   cancel.signal.addEventListener('abort',onAbort,{once:true});
+  function declineTail(){
+    for(const id of navigation?.clear()??[])voice.respond(id,{posted:false,status:'one_action_per_step'});
+  }
   const atLimit=()=>!voice.inputSeal&&voice.units>=90;
   async function snapshot(jpeg){
     cancel.signal.throwIfAborted();
     repair=undefined;
     // Keep one unit available to drain the final receipt.
     if(atLimit())return null;
+    const held=navigation?.take();
+    if(held)return held;
     next=Promise.withResolvers();
     candidate=null;
+    navigation?.begin(voice.calls);
     voice.screenshot(jpeg);
     await next.promise;
     cancel.signal.throwIfAborted();
+    if(navigation&&!navigation.ready())declineTail();
     if(screenshotPolicy==='bound'&&!voice.inputSeal){
       idle=candidate?0:idle+1;
       if(candidate)reminderAt=-Infinity;
@@ -260,6 +271,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       if(voice.calls.get(id)!=='waiting')return false;
       const hint=review?.sent(id,facts);
       const sent=voice.respond(id,hint?{...facts,review:hint}:facts);
+      if(navigation&&(!sent||!facts.posted||facts.status!=='screen_changed'))declineTail();
       if(sent&&id===conflictId&&facts.posted===true&&facts.action!=='wait'&&
           ['screen_changed','screen_unchanged'].includes(facts.status))reviewAt=voice.units+1;
       if(sent&&facts.posted===false&&['pointer_requires_kind_and_point',
@@ -277,6 +289,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     },
     async finish(jpeg){
       if(!summary){
+        declineTail();
         voice.sealInputs();
         if([...voice.calls.values()].some(v=>v!=='applied'))await snapshot(jpeg);
         voice.end();
@@ -478,9 +491,10 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         const before={stamp:observation.jpeg};
         shortcuts?.check(input,before.stamp);
         if(guarded)guard?.check(input,before);
-        if(extra||actor.outcome?.needsView){
+        if(extra||actor.outcome?.needsView||proposal.heldUntil!==undefined){
           if((await actor.matchView(observation.jpeg))!==true)throw Error('scene_changed');
           authorize();
+          if(proposal.heldUntil!==undefined&&!(performance.now()<proposal.heldUntil))throw Error('expired_input');
           if(extra&&!settled())throw Error('receipt_pending');
         }
         signal.throwIfAborted();
@@ -533,7 +547,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
       const status=refusal(proposal,err,!!actor.locate);
       note('refused',{step:observation.step,status,attempt,action:proposal.name});
       actor.reply(proposal.id,{posted:false,status});
-      if(status==='scene_changed')return null; // no further decisions on this stale observation
+      if(status==='scene_changed'||status==='expired_input')return null; // no further decisions on this stale observation
     }
   }
 }

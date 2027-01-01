@@ -642,6 +642,53 @@ test('mixed waits never grant a second input or reuse one from a previous screen
   }
 });
 
+test('isolated navigation groups stay serial, view-bound, short and revocable',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {Navigation}=require('./browser-options.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const mode of ['ok','noEffect','stale','expired','stop','limit','tab','mutate','shortcut','excess','conflict']){
+    const streams=[],posts=[],cancel=new AbortController(),navigation=new Navigation();
+    const group=['down','down','tab'];
+    if(mode==='tab')group[1]='tab';
+    if(mode==='mutate')group[2]='delete';
+    if(mode==='shortcut')group[2]='ctrl+s';
+    if(mode==='excess')group.push('down');
+    const batch=group.map(key=>['key',{key}]);
+    if(mode==='conflict')batch.push(['finish']);
+    const {transport,isActive}=serialTransport(streams,[batch]);
+    const actor=reviewedSession('private task',()=>{},cancel,transport,4,
+      {navigation,matchView:()=>mode!=='stale'});
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+    await actor.connect();
+    let obs={step:0,jpeg:'/9j/AA=='};
+    const once=()=>decide({actor,runtime,signal:cancel.signal,bound:true,observation:obs,note(){},
+      step(input){
+        posts.push(input.key);
+        return {type:'observation',step:posts.length,jpeg:mode==='noEffect'?obs.jpeg:
+          Buffer.from([255,216,255,posts.length]).toString('base64')};
+      }});
+    obs=await once();
+    if(mode==='expired')navigation.deadline=0;
+    if(mode==='stop'){
+      cancel.abort();
+      await assert.rejects(once(),/abort/i);
+    }else{
+      if(mode!=='limit')for(let i=0;i<2;i++){
+        const next=await once();
+        if(!next)break;
+        obs=next;
+      }
+      await actor.finish(obs.jpeg);
+      const replies=streams[0].filter(m=>m.item?.type==='function_call_output').map(m=>JSON.parse(m.item.output));
+      assert.equal(replies.length,batch.length);
+      assert.equal(replies.filter(r=>r.posted).length,posts.length);
+    }
+    assert.equal(isActive(),false);
+    assert.deepEqual(posts,mode==='ok'?['down','down','tab']:['down'],mode);
+    assert.equal(navigation.tail.length,0);
+  }
+});
+
 test('a declined mixed finish can advance one reminder but cannot synthesize an action',async()=>{
   const {reviewedSession}=require('../benchmarks/verified.cjs');
   for(const mode of ['idle','new','refused','wait','disabled','drain','ordinary']){
