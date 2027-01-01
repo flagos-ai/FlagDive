@@ -66,6 +66,8 @@ async function drive({source,desk,emit,runtime}){
   if(positions&&!initialOnly)throw Error('Missing position guard');
   if(opening&&(!initialOnly||!['stock','literal','quote'].includes(opening)))throw Error('Invalid opening');
   const task_id=randomUUID(),wire=new LiveWire({browserClock}),prompt=amend?'flagdive-split/amend'+(opening?'/'+opening:''):aligned?'flagdive-split/aligned':native?'flagdive-split/native':contextLane?'flagdive-split/3':split?(feedback?'flagdive-split/2':PROFILE):source.overlap?undefined:await preset();
+  const drain=process.env.LIVE_DRAIN==='yes';
+  if(drain&&!(indexed&&amend&&opening==='literal'))throw Error('Invalid drain profile');
   const ws=new WebSocket('ws://127.0.0.1:18884/api/conversation',{
     origin:'http://127.0.0.1:18884',perMessageDeflate:false,handshakeTimeout:6000,maxPayload:4194304});
   const send=msg=>ws.send(JSON.stringify(msg));
@@ -236,7 +238,7 @@ async function drive({source,desk,emit,runtime}){
         wire.receive({...e,delegations:[]});
         if(done)return;
         const intent=split.consume(e);
-        emit('step',{seq:e.seq,latency_ms:e.latency_ms,queue_ms:e.queue_ms,goal:e.lanes.goal?.state,control:e.lanes.control?.state,origin:e.lanes.control?.origin,closed:e.lanes.control?.delegations?.length});
+        emit('step',{seq:e.seq,latency_ms:e.latency_ms,queue_ms:e.queue_ms,goal:e.lanes.goal?.state,control:e.lanes.control?.state,origin:e.lanes.control?.origin,closed:e.lanes.control?.delegations?.length,tail:e.lanes.control?.tail,tail_ms:e.lanes.control?.tail_ms});
         if(typeof intent==='object')void routeControl(intent);
         else applyIntent(intent);
         request=split.take(gate.listening||amend&&gate.hot);
@@ -251,8 +253,9 @@ async function drive({source,desk,emit,runtime}){
       if(e.type==='ready'){
         if(e.system_prompt?.source!==(source.overlap&&!split?'default':'custom'))throw Error('Missing GUI prompt');
         if(opening&&(e.opening!==opening||!/^[a-f0-9]{64}$/.test(e.goal_sha)))throw Error('Missing profile proof');
+        if(!!e.drain!==drain)throw Error('Wrong endpoint schedule');
         started=performance.now();
-        emit('start',{task_id,browserClock,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,browserClock,drain,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});
@@ -266,7 +269,7 @@ async function drive({source,desk,emit,runtime}){
   });
   try{
     await once(ws,'open');
-    send({type:'start',chunk_ms:400,delegation_mode:'preview',system_prompt:prompt});
+    send({type:'start',chunk_ms:400,delegation_mode:'preview',system_prompt:drain?prompt+'/drain':prompt});
     for(let n=0;!started&&!done&&n<1250;n++)await wait(20);
     if(!started)throw Error('Voice not ready');
     let blocks=[],playing;
@@ -279,6 +282,12 @@ async function drive({source,desk,emit,runtime}){
       if(info)emit('clip',{...info,offset:n*20,playing:speaking});
       const listening=gate.listening;
       gate.input(chunk,n*20);
+      // Any returning voice invalidates the closed-utterance assumption.
+      // The first hot tick also guards the window before the second VAD tick.
+      if(drain&&turn>1&&gate.hot&&split.endpoint!==undefined&&split.held){
+        stop('renewed speech');
+        break;
+      }
       if(feedback&&turn>1&&listening&&!gate.listening){
         const offset=n%20*320;
         send(split.quiet(sent,offset));

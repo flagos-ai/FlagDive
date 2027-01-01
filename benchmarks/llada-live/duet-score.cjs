@@ -29,8 +29,9 @@ function expected(index,cancel,other=false){
 }
 function score(row,arm){
   const {events:events,index}=row;
-  const variant=/^duet-(stock|literal|quote|positions|indexed)(?:-stop|-other)?$/.exec(arm)?.[1];
-  const indexed=variant==='indexed',positions=indexed||variant==='positions',opening=positions?'literal':variant;
+  const variant=/^duet-(stock|literal|quote|positions|indexed|warm|drain)(?:-stop|-other)?$/.exec(arm)?.[1];
+  const drain=variant==='drain', indexed=drain||variant==='warm'||variant==='indexed';
+  const positions=indexed||variant==='positions',opening=positions?'literal':variant;
   const other=arm.endsWith('-other');
   const initialOnly=!!opening||arm.startsWith('duet-initial')||arm.startsWith('duet-fresh');
   const cancel=arm.endsWith('-stop'),parallel=initialOnly||arm.startsWith('duet-fast'),amend=arm!=='duet-base';
@@ -41,7 +42,7 @@ function score(row,arm){
   const s=one('start'),end=one('cutoff'),goals=all('handoff'),candidate=one('candidate');
   if(!s?.split||!!s.initialOnly!==initialOnly||!!s.parallel!==parallel||!s.feedback||!s.route||!s.aligned||!s.typed||!s.browserClock||
      [s.amend,s.serial,s.checkpoint,s.recover].some(x=>x!==amend))throw Error('Bad collection profile');
-  if(!!s.indexed!==indexed||!!s.positions!==positions||(s.opening||undefined)!==opening||opening&&s.goal_sha!==openingHashes[opening])throw Error('Opening drift');
+  if(!!s.drain!==drain||!!s.indexed!==indexed||!!s.positions!==positions||(s.opening||undefined)!==opening||opening&&s.goal_sha!==openingHashes[opening])throw Error('Opening drift');
   const {changes,commits,finished,reads}=ledger(events,s,end,goals);
   const waves=all('clip'),voice=all('onset'),holds=all('held.audio');
   const stop=all('fence').filter(x=>x.reason==='speech');
@@ -89,7 +90,11 @@ function score(row,arm){
     return p.revision===eligible[i].revision&&p.ms>=all('route.start')[p.revision-1]?.ms&&
       p.ms<=routes[p.revision-1]?.ms&&a.length===1&&a[0].ms>=eligible[i].ms&&a[0].ms<=first?.ms;
   }):!(proposals.length+joins.length+fresh.length);
-  const settled=!!(coverage&&b.media&&b.coherent&&b.seen&&b.exact&&overlap&&grant1&&grant2&&
+  const tails=all('step').filter(e=>e.tail!==undefined||e.tail_ms!==undefined);
+  const scheduled=tails.every(e=>drain&&[1,2].includes(e.tail)&&Number.isFinite(e.tail_ms)&&
+    e.tail_ms>0&&e.tail_ms<=e.latency_ms+1&&e.closed===1&&
+    all('quiet').some(q=>q.seq===e.seq&&q.ms<=e.ms));
+  const settled=!!(scheduled&&coverage&&b.media&&b.coherent&&b.seen&&b.exact&&overlap&&grant1&&grant2&&
     !outside&&!b.stale_effects&&!b.stale_submits&&!b.stale_verified&&
     goals.length===(cancel?1:2)&&waves.length===3&&voice.length===3&&
     [holds,stop,ctrl,routes,all('discard'),all('quiet'),all('route.start')].every(x=>x.length===2)&&

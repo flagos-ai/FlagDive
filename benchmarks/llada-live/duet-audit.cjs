@@ -35,10 +35,15 @@ function check(arm,row){
     const off=r.events.filter(e=>e.event==='sink').at(-1);
     r.events.splice(r.events.indexOf(off)+1,0,{...off,active:true});
   });
+  if(row.events.some(e=>e.tail)){
+    tamper('tailBudget',r=>r.events.find(e=>e.tail).tail=3);
+    tamper('tailClock',r=>r.events.find(e=>e.tail).tail_ms=-1);
+    tamper('tailBinding',r=>r.events.find(e=>e.event==='step'&&!e.control).tail=1);
+  }
   if(a.prepared)tamper('proposal',(_,e)=>e('proposal.start').revision++);
 }
 for(const arm of process.argv.slice(3)){
-  const dir=process.argv[2],prefix=arm.startsWith('duet-indexed')?'lt5':arm.startsWith('duet-positions')?'lt4':/^duet-(stock|literal|quote)/.test(arm)?'lt2':arm.startsWith('duet-fresh')?'du5':arm.startsWith('duet-initial')?'du4':arm.startsWith('duet-fast')?'du2':'du1';
+  const dir=process.argv[2],prefix=/^duet-(warm|drain)/.test(arm)?'fl1':arm.startsWith('duet-indexed')?'lt5':arm.startsWith('duet-positions')?'lt4':/^duet-(stock|literal|quote)/.test(arm)?'lt2':arm.startsWith('duet-fresh')?'du5':arm.startsWith('duet-initial')?'du4':arm.startsWith('duet-fast')?'du2':'du1';
   const data=fs.readFileSync(path.join(dir,prefix+'-all-'+arm+'.log'),'utf8');
   const rows=data.trim().split('\n').map(line=>JSON.parse(line));
   assert.equal(rows.map(r=>r.index).join(),'1,2,3,4,5');

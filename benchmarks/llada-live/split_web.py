@@ -4,6 +4,7 @@ from collections import deque
 from contextlib import ExitStack
 import hashlib
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +14,7 @@ CONTEXT = 'flagdive-split/3'
 NATIVE = 'flagdive-split/native'
 ALIGNED = 'flagdive-split/aligned'
 AMEND = 'flagdive-split/amend'
+DRAIN = AMEND+'/literal/drain'
 OPENINGS = {AMEND+'/'+p: p for p in ('stock', 'literal', 'quote')}
 QUERY = ('桌面状态：用户刚才在任务进行中插话，执行已冻结。请根据本轮语音向后台委派且只委派一个控制词。'
          '仅表示在听或赞同用“附和”，要求停止播报但继续工作用“静音继续”，其余用“暂停”、“取消”、“修改”或“待确认”。'
@@ -33,11 +35,14 @@ def project(event):
 
 class Split(ExitStack):
     """Shared weights, independent ordered KV state, same inference worker."""
-    def __init__(self, model, tokenizer, options, gui, feedback=False, context=False, native=False, aligned=False, amend=False, opening=None):
+    def __init__(self, model, tokenizer, options, gui, feedback=False, context=False, native=False, aligned=False, amend=False, opening=None, drain=False):
         super().__init__()
         self.start = lambda prompt: self.enter_context(model.new_duplex_session(
             tokenizer, system_prompt=prompt, **options))
         try:
+            if drain and not (amend and aligned and feedback and not context and not native):
+                raise ValueError('Invalid endpoint drain')
+            self.drain = drain
             self.pending = deque() if context else None
             self.control_prompt = gui if feedback else CONTROL
             self.feedback = feedback
@@ -131,6 +136,21 @@ class Split(ExitStack):
                 continue
             hint = QUERY if not self.native and name == 'control' and seq == self.endpoint else ''
             event = project(lane.step(buf, prefix=hint))
+            if (self.drain and name == 'control' and seq == self.endpoint
+                    and event['state'] == 'response' and not event['delegations']
+                    and not event['protocol_errors']):
+                # As in hf_duplex.audio_chunks, flush a *completed* utterance.
+                # This lane is disposable. Never append live PCM after padding.
+                silence = buf.copy()
+                silence[:] = 0
+                started = time.monotonic()
+                for count in (1, 2):
+                    event = project(lane.step(silence))
+                    if event['protocol_errors'] or event['delegations']:
+                        break
+                else:
+                    event['protocol_errors'] = ['Unsettled endpoint']
+                event.update(tail=count, tail_ms=round((time.monotonic()-started)*1000, 2))
             parts[name] = event
             if event['delegations'] or event['protocol_errors']:
                 setattr(self, name, None)
@@ -187,7 +207,8 @@ def install(web, gui):
 
         async def run(self, model, options):
             def create(tokenizer, *, system_prompt, **kwargs):
-                opening = OPENINGS.get(system_prompt)
+                drain = system_prompt == DRAIN
+                opening = 'literal' if drain else OPENINGS.get(system_prompt)
                 if opening:
                     system_prompt = AMEND
                 elif str(system_prompt).startswith(AMEND+'/'):
@@ -197,13 +218,13 @@ def install(web, gui):
                 self.split = Split(model, tokenizer, kwargs, gui, system_prompt != PROFILE,
                                    context=system_prompt == CONTEXT, native=system_prompt == NATIVE,
                                    aligned=system_prompt in (ALIGNED, AMEND), amend=system_prompt == AMEND,
-                                   opening=opening)
+                                   opening=opening, drain=drain)
                 return self.split
             await super().run(SimpleNamespace(new_duplex_session=create), options)
 
         async def send(self, kind, **fields):
             if kind == 'ready' and self.split and self.split.opening:
-                fields.update(opening=self.split.opening, goal_sha=self.split.goal_sha)
+                fields.update(opening=self.split.opening, goal_sha=self.split.goal_sha, drain=self.split.drain)
             if kind == 'accepted':
                 self.accepted += 1
             if kind == 'chunk' and self.split:

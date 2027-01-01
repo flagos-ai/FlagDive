@@ -18,14 +18,17 @@ amend=no
 parallel=no
 opening=
 positions=no
+drain=no
 follow=
 ready=no
 checkpoint=no
 case "${1:-original}" in
-  duet-indexed|duet-indexed-other|duet-indexed-stop|duet-positions|duet-positions-other|duet-positions-stop|duet-stock|duet-literal|duet-quote|duet-stock-stop|duet-literal-stop|duet-quote-stop|duet-stock-other|duet-literal-other|duet-quote-other)
+  duet-warm-other|duet-warm|duet-drain|duet-drain-other|duet-drain-stop|duet-indexed|duet-indexed-other|duet-indexed-stop|duet-positions|duet-positions-other|duet-positions-stop|duet-stock|duet-literal|duet-quote|duet-stock-stop|duet-literal-stop|duet-quote-stop|duet-stock-other|duet-literal-other|duet-quote-other)
     tasks=(backchannel); mode=typed; route=yes; clock=browser; native=aligned; prefix="$1-"
     parallel=initial; amend=yes; recover=once; ready=yes; checkpoint=serial
     opening=${1#duet-}; opening=${opening%%-*}
+    if [[ "$opening" = drain ]];then drain=yes;opening=indexed;fi
+    if [[ "$opening" = warm ]];then opening=indexed;fi
     if [[ "$opening" = indexed ]];then positions=indexed;opening=literal;fi
     if [[ "$opening" = positions ]];then positions=yes;opening=literal;fi
     if [[ "$1" = *-other ]];then tasks=(interrupt);fi ;;
@@ -99,7 +102,7 @@ for i in 1 2 3 4 5; do
     split=no; feedback=no
     if [[ "${1:-}" = feedback || "${1:-}" = routed || "$clock" = browser ]];then split=yes;feedback=yes;fi
     if [[ "${1:-}" == split* ]]; then split=yes; fi
-    runner=(nerdctl -n "$nsp" exec -e LIVE_POSITIONS="$positions" -e LIVE_OPENING="$opening" -e LIVE_PARALLEL="$parallel" -e LIVE_FOLLOW="$follow" -e LIVE_AMEND="$amend" -e AB_DISPOSABLE=yes -e LIVE_SPLIT="$split" -e LIVE_ROUTE="$route" -e LIVE_CLOCK="$clock" -e LIVE_NATIVE="$native" -e LIVE_READY="$ready" -e LIVE_CHECKPOINT="$checkpoint" -e LIVE_ALTERNATE="$contrast" -e LIVE_CONTEXT="$context" -e LIVE_FEEDBACK="$feedback" -e LIVE_INTENT="$mode" -e LIVE_RECOVER="$recover" "$actor")
+    runner=(nerdctl -n "$nsp" exec -e LIVE_DRAIN="$drain" -e LIVE_POSITIONS="$positions" -e LIVE_OPENING="$opening" -e LIVE_PARALLEL="$parallel" -e LIVE_FOLLOW="$follow" -e LIVE_AMEND="$amend" -e AB_DISPOSABLE=yes -e LIVE_SPLIT="$split" -e LIVE_ROUTE="$route" -e LIVE_CLOCK="$clock" -e LIVE_NATIVE="$native" -e LIVE_READY="$ready" -e LIVE_CHECKPOINT="$checkpoint" -e LIVE_ALTERNATE="$contrast" -e LIVE_CONTEXT="$context" -e LIVE_FEEDBACK="$feedback" -e LIVE_INTENT="$mode" -e LIVE_RECOVER="$recover" "$actor")
     "${runner[@]}" curl -fsS --max-time 5 -o /dev/null --unix-socket /link/venus.sock http://localhost/health
     "${runner[@]}" curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:18884/
     "${runner[@]}" bash -ec 'command -v xvfb-run dbus-run-session mousepad >/dev/null; test -x /lab/desk/project/runtime/bin/node'

@@ -41,6 +41,44 @@ class Model:
 
 
 class Tests(unittest.IsolatedAsyncioTestCase):
+    def test_endpoint_flush_is_bounded_and_private(self):
+        from split_web import QUERY
+        from unittest.mock import Mock
+        def reply(content=None, state='response', errors=None):
+            return dict(state=state, delegations=[] if not content else [dict(content=content)],
+                        protocol_errors=errors or [])
+
+        for events, count, valid in [
+                ([reply('ready')], 0, True),
+                ([reply(), reply('one')], 1, True),
+                ([reply(), reply(), reply('two')], 2, True),
+                ([reply(), reply(), reply()], 2, False),
+                ([reply(), reply(errors=['invalid'])], 1, False)]:
+            with Split(Model(), None, {}, 'gui', feedback=True, aligned=True,
+                       amend=True, drain=True) as s:
+                s.mark(0, 0)
+                block = Samples([1]*6400)
+                s.step(block)
+                self.assertEqual(len(s.control.blocks), 1)
+                s.quiet(1, 0)
+                step = Mock(side_effect=events)
+                s.control.step = step
+                s.step(block)
+                event = s.events[1]['control']
+                self.assertEqual(event.get('tail', 0), count)
+                self.assertEqual(bool(event['delegations']), valid)
+                self.assertEqual(bool(event['protocol_errors']), not valid)
+                self.assertIsNone(s.control)
+                self.assertEqual(step.call_args_list[0].kwargs, dict(prefix=QUERY))
+                self.assertEqual(step.call_args_list[0].args[0], [1]*6400)
+                self.assertEqual(step.call_count, count+1)
+                for call in step.call_args_list[1:]:
+                    self.assertFalse(call.kwargs)
+                    self.assertEqual(call.args[0], [0]*6400)
+                s.step(block)
+                self.assertEqual(len(s.voice.blocks), 3)
+                self.assertTrue(all(v == [1]*6400 for v,_ in s.voice.blocks))
+
     def test_opening_is_not_a_speaker_or_control_prompt(self):
         from unittest.mock import patch
         model = Model()
