@@ -7,7 +7,7 @@ const {spawn}=require('node:child_process');
 const {createInterface}=require('node:readline');
 const {WebSocket}=require('ws');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
-const {tool,point}=require('./actions.cjs');
+const {tool,point,InputGuard}=require('./actions.cjs');
 const target={point:'x,y normalized from 0,0 (top left) to 1000,1000 (bottom right).'};
 const mouse={click:'CLICK',double_click:'DOUBLE_CLICK',right_click:'RIGHT_CLICK',move:'MOVE_TO',drag_to:'DRAG_TO'};
 const declarations=[
@@ -40,11 +40,11 @@ function command(name,args){
   throw Error('invalid input');
 }
 
-function session(instruction,note,cancel,transport){
+function session(instruction,note,cancel,transport,screenshotSlices){
   let next=Promise.withResolvers(),candidate,summary;
   const closed=Promise.withResolvers();
   const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:declarations,transport,
-    hz:1,quiet:true,omni:true,
+    hz:1,quiet:true,omni:true,screenshotSlices,
     emit(type,data){
       if(!['wire','text'].includes(type))note(type,type==='tool_call'?{id:data.id,name:data.name}:data);
       if(type==='ready'||type==='unit.done')next.resolve();
@@ -91,33 +91,53 @@ function session(instruction,note,cancel,transport){
   };
 }
 
-async function decide({actor,runtime,signal,observation,step,note}){
+async function decide({actor,runtime,signal,observation,step,note,guard}){
   for(let attempt=1;attempt<=3;attempt++){
     const proposal=await actor.snapshot(observation.jpeg);
     if(!proposal){note('no_call',{step:observation.step,attempt});continue}
-    let posted=false,next;
+    let posted=false,next,repeated=false;
     try{
       const facts=await runtime.dispatch({...proposal,signal,model,execute:async args=>{
         const input=command(proposal.name,args);
+        // Only pointer clicks use the no-effect budget. Waiting can be
+        // necessary, and scrolling or typing can have invisible effects.
+        const click=input.action.endsWith('CLICK');
+        const before={stamp:observation.jpeg};
+        if(guard&&click){
+          try{guard.check(input,before)}
+          catch(error){repeated=true;throw error}
+        }
         signal.throwIfAborted();
         posted=true;
         next=await step(input);
-        return {action:proposal.name,posted:true,status:'stepped'};
+        const seen=next.type==='observation';
+        const changed=seen&&next.jpeg!==before.stamp;
+        // Invalidate the previous scene on every visible transition, even
+        // one caused by another kind of input.
+        if(guard&&(click||changed))guard.record(input,before,seen?{stamp:next.jpeg}:null);
+        return {action:proposal.name,posted:true,status:seen?
+          (changed?'screen_changed':'screen_unchanged'):'stepped'};
       }});
       actor.reply(proposal.id,facts);
       return next;
     }catch(err){
       if(posted||signal.aborted)throw err; // unknown side effects must never be replayed
-      actor.reply(proposal.id,{posted:false,status:'invalid_input'});
+      const status=repeated?'repeated_without_change':'invalid_input';
+      note('refused',{step:observation.step,status,attempt});
+      actor.reply(proposal.id,{posted:false,status});
     }
   }
   return null;
 }
 
 async function main(){
-  const [key,dir,...rest]=process.argv.slice(2),guest=process.env.FD_GUEST;
+  const [key,dir,slices,...rest]=process.argv.slice(2),guest=process.env.FD_GUEST;
+  const screenshotSlices=slices===undefined?undefined:Number(slices);
+  const ram=process.env.FD_OSWORLD_RAM??'2560M';
+  if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
   const [domain,id]=String(key).split('/');
-  if(!dir||rest.length||!path.isAbsolute(guest||'')||key!==domain+'/'+id||
+  if(!dir||rest.length||(slices!==undefined&&!['1','4','9'].includes(slices))||
+    !path.isAbsolute(guest||'')||key!==domain+'/'+id||
     !/^[a-z_]+$/.test(domain)||!require('./pilot50.json')[domain]?.includes(id))
     throw Error('Set FD_GUEST and supply an assigned domain/uuid and a fresh directory');
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
@@ -127,7 +147,7 @@ async function main(){
   function note(type,data={}){fs.writeSync(log,JSON.stringify({...data,type,ms:Math.round(performance.now()-start)})+'\n')}
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>declarations}],note});
   const cancel=new AbortController(),{signal}=cancel;
-  const cmd='cd ~/goal1/osworld && PYTHONPATH=upstream env/bin/python -Bu verified.py Ubuntu.qcow2 --ram 2560M --case '+key;
+  const cmd='cd ~/goal1/osworld && PYTHONPATH=upstream env/bin/python -Bu verified.py Ubuntu.qcow2 --ram '+ram+' --case '+key;
   const child=spawn(guest,[cmd],{stdio:['pipe','pipe',fs.openSync(path.join(dir,'operator.log'),'wx',0o600)]});
   const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
   const stop=()=>cancel.abort(Error('interrupted'));
@@ -145,17 +165,18 @@ async function main(){
   let steps=0,actor;
   let outcome={domain,id,reward:0,steps,status:'error'};
   try{
-    note('boot',{domain,id,model,service:'patched',track:'solo'});
+    note('boot',{domain,id,ram,model,service:'patched',track:'solo',screenshotSlices});
     let obs=await read();
     signal.throwIfAborted();
     if(obs.type!=='observation'||obs.step!==0)throw Error('invalid initial state');
     note('desktop');
     actor=session(obs.instruction,note,cancel,()=>new WebSocket(
       'ws://127.0.0.1:51284/v1/realtime?model='+model,
-      {perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152}));
+      {perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152}),screenshotSlices);
     await actor.connect();
+    const guard=new InputGuard();
     while(true){
-      const next=await decide({actor,runtime,signal,observation:obs,note,step:async input=>{
+      const next=await decide({actor,runtime,signal,observation:obs,note,guard,step:async input=>{
         note('post',{step:steps,action:input.action,x:input.x,y:input.y});
         child.stdin.write(JSON.stringify({step:steps,input})+'\n');
         const reply=await read();

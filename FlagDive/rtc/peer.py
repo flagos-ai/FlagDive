@@ -75,7 +75,8 @@ def local_description(pc, ip):
 
 
 def send(channel, data):
-    check(channel.readyState == "open" and channel.bufferedAmount <= MAX_QUEUE, "data channel blocked")
+    check(channel.readyState == "open", "data channel closed")
+    check(channel.bufferedAmount <= MAX_QUEUE, "data channel backlog")
     channel.send(data if isinstance(data, (str, bytes)) else json.dumps(data, separators=(",", ":")))
 
 
@@ -137,12 +138,15 @@ class Latest:
             except TimeoutError:
                 pass
         age = time.monotonic() - self.last
+        gap = None
         if self.arena and age >= .38:
             # Do not feed a stale image after a brief capture hiccup. Keep
             # the browser running, allow one bounded wait for a new RTP id.
+            gap = time.monotonic()
+            send(channel, dict(type="rtc.gap", index=index, last=self.id, rx_age_ms=round(age*1000)))
             self.ready.clear()
             try:
-                await asyncio.wait_for(self.ready.wait(), .25)
+                await asyncio.wait_for(self.ready.wait(), .60)
             except TimeoutError:
                 pass
             age = time.monotonic() - self.last
@@ -156,6 +160,8 @@ class Latest:
                     rx_age_ms=round(age*1000), held=idx == self.previous, bytes=len(data))
         if self.arena:
             info["model_size"] = list(self.model_size)
+            if gap is not None:
+                info["wait_ms"] = round((at-gap)*1000)
         self.previous = idx
         send(channel, info)
         return dict(type="sglang.input_image.append", event_id="frame-"+str(index),
@@ -482,7 +488,7 @@ async def transmit(args):
         await pc.setLocalDescription(await pc.createOffer())
         receiver = 'PYTHONPATH=lib python3 -Bu peer.py --receive --host ' + args.host
         if args.arena:
-            receiver = ('PYTHONPATH=lib python3 -Bu peer-arena-v2.py --receive --arena '
+            receiver = ('PYTHONPATH=lib python3 -Bu peer-arena-v3.py --receive --arena '
                         + ('--omni ' if args.omni else '') + '--host ' + args.host)
         elif args.omni:
             # A missing experimental gateway must fail closed, never run the control.
@@ -559,5 +565,9 @@ if __name__ == "__main__":
         if opts.send:
             emit(dict(type="rtc.failure", reason=str(exc)[:80] if type(exc) in (ValueError, ConnectionError)
                       else type(exc).__name__))
-        print("peer stopped:", type(exc).__name__, file=sys.stderr)
+        reason = str(exc) if str(exc) in (
+            "video stalled", "RTP ordering", "video dimensions", "data channel closed",
+            "data channel backlog", "early backend close", "Arena frame over chunk budget"
+        ) else type(exc).__name__
+        print("receiver stopped:" if opts.receive else "sender stopped:", reason, file=sys.stderr)
         sys.exit(1)

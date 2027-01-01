@@ -36,6 +36,7 @@ def desktop(disk, ram):
         return create(provider, **options)
 
     envvars = dict(OSWORLD_DOCKER_NETWORK="user", OSWORLD_DOCKER_LOCAL_IMAGE=IMAGE,
+                   OSWORLD_DOCKER_READY_TIMEOUT="120",
                    NO_PROXY="localhost,127.0.0.1", no_proxy="localhost,127.0.0.1")
     envvars["OSWORLD_VM_SECRET_MOUNTS"] = ""
     with patch.dict(os.environ, envvars), patch.object(DockerProvider, "_create_container", local):
@@ -146,7 +147,7 @@ def episode(env, spec, send, incoming):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("disk", type=Path)
-    parser.add_argument("--ram", choices=["2560M", "3G", "4G"], default="4G")
+    parser.add_argument("--ram", choices=["2G", "2560M", "3G", "4G"], default="4G")
     run = parser.add_mutually_exclusive_group(required=True)
     run.add_argument("--probe", action="store_true")
     run.add_argument("--case", help="Operator-selected domain/uuid")

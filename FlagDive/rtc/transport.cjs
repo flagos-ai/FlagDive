@@ -16,7 +16,7 @@ class RTCTransport extends EventEmitter {
     this.size=arena?{width:1280,height:800}:{width:980,height:752};
     this.frames=new Map();
     this.sent=new Map();
-    Object.assign(this,{note,shown,observed,omni});
+    Object.assign(this,{note,shown,observed,omni,arena});
     const env=path.join(homedir(),'Library/Caches/FlagDive/rtc-venv/bin/python');
     const legacy=path.join(homedir(),'Library/Caches/SkyCPM/rtc-venv/bin/python');
     const {existsSync}=require('node:fs');
@@ -47,6 +47,10 @@ class RTCTransport extends EventEmitter {
     if(type==='rtc.failure')throw Error('RTC '+d.reason);
     if(type==='rtc.capture'){
       const f={...d,rtc:true,captured:performance.now()};
+      if(this.arena){
+        this.lastCapture=f;
+        if(d.capture_ms>=300)this.fence(d.id,'capture',d.capture_ms);
+      }
       this.frames.set(d.id,f);
       // Only metadata (never pixels). A cold Vision request may complete
       // several seconds later. Keep the source reference until session end.
@@ -56,13 +60,18 @@ class RTCTransport extends EventEmitter {
       if(this.frames.get(d.id)?.app!=='Preview')throw Error('unverified Vision input');
       this.note('rtc.vision',{id:d.id,cells:d.cells.length});
       this.observed(d);
+    }else if(this.arena&&type==='rtc.gap'){
+      if(!this.sent.has(d.index)||!Number.isInteger(d.last)||!this.frames.has(d.last))
+        throw Error('invalid RTC gap');
+      this.fence(d.last,'receiver',d.rx_age_ms);
     }else if(type==='rtc.slot'){
       const f=this.frames.get(d.capture_id),sent=this.sent.get(d.index);
       const now=performance.now();
       const age=now-f?.captured;
       if(!f||!sent||sent.t_ms!==d.t_ms||age>(this.lagging?2200:650)||d.rx_age_ms>380)throw Error('late RTC frame');
       this.sent.delete(d.index);
-      if(this.lagging&&this.sent.size<=1&&!d.held&&age<300&&now-sent.at<300&&f.app!=='Mask'){
+      if(this.lagging&&this.sent.size<=1&&!d.held&&age<300&&now-sent.at<300&&f.app!=='Mask'&&
+        (!this.arena||f.id>(this.fencedThrough??-1))){
         this.lagging=false;
         this.note('rtc.caught_up',{index:d.index});
       }
@@ -77,11 +86,19 @@ class RTCTransport extends EventEmitter {
       this.emit('message',Buffer.from(line),false);
     }
   }
+  fence(id,source,age_ms){
+    this.lagging=true;
+    if(id<=(this.fencedThrough??-1))return;
+    this.fencedThrough=id;
+    this.note('rtc.gap',{source,id,age_ms:Math.round(age_ms)});
+  }
   get bufferedAmount(){return this.child.stdin.writableLength}
   send(line){
     const e=JSON.parse(line);
     if(e.type==='rtc.sample'){
       const at=performance.now(),skew=Math.round(at-this.start-e.t_ms);
+      if(this.arena&&this.lastCapture&&at-this.lastCapture.captured>=300)
+        this.fence(this.lastCapture.id,'sender',at-this.lastCapture.captured);
       if(skew>350||this.sent.size>(this.omni?8:4))throw Error('RTC pacing stalled');
       // Allow bounded jitter on the return channel while keeping the PCM
       // and RTP clocks running. Delayed acknowledgments never unlock input.

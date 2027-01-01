@@ -157,6 +157,7 @@ async function run(){
       transport:()=>rtc=new RTCTransport({arena:true,binary:path.join(__dirname,'relay.cjs'),
         doc:sock,image:'arena',omni,shown:f=>{shown=f},note:(type,data)=>{
           if(type==='frame'&&String(data.model_size)!==String(config.model_size))throw Error('unexpected model input size');
+          if(type==='rtc.gap'||type==='rtc.backpressure')serial.invalidate();
           note(type,data);
         }}),
       emit(type,data){

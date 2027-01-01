@@ -76,3 +76,34 @@ test('Pi does not replay uncertain inputs or send a dummy FAIL when idle',async(
   assert.equal(await decide(options),null);
   assert.deepEqual(inputs,[{action:'WAIT'}]);
 });
+
+test('no-effect budget survives waits and expires on a visible transition',async()=>{
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const {InputGuard}=require('../benchmarks/actions.cjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>declarations}]});
+  const actions=[],replies=[],guard=new InputGuard();
+  const counter={value:0};
+  let name='click',jpeg='same';
+  const actor={
+    snapshot:()=>({id:String(counter.value++),name,args:name==='click'?{point:'10,15'}:{}}),
+    reply:(_,r)=>replies.push(r.status)};
+  let observation={step:0,jpeg};
+  const run=()=>decide({actor,runtime,observation,signal:new AbortController().signal,note(){},guard,step:input=>{
+    actions.push(input.action);
+    return {step:observation.step+1,type:'observation',jpeg};
+  }});
+  observation=await run();
+  name='wait';
+  observation=await run();
+  name='click';
+  observation=await run();
+  assert.equal(await run(),null);
+  assert.deepEqual(actions,['CLICK','WAIT','CLICK']);
+  assert.deepEqual(replies.slice(-3),Array(3).fill('repeated_without_change'));
+  name='wait';jpeg='new';
+  observation=await run();
+  assert.equal(replies.at(-1),'screen_changed');
+  name='click';
+  assert.equal((await run()).step,5);
+  assert.equal(replies.at(-1),'screen_unchanged');
+});

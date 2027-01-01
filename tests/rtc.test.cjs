@@ -475,3 +475,34 @@ test('full Omni return window pauses recorded slots, resumes without a burst, an
     }
   }
 });
+
+test('Arena retires a capture gap and resumes only after a newer timely image',t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  const shown=[],log=[];
+  const r=Object.assign(Object.create(RTCTransport.prototype),{frames:new Map(),sent:new Map(),omni:true,arena:true,
+    start:0,note:(type,d)=>log.push({type,...d}),shown:f=>shown.push(f.id),child:{stdin:{write(){}}}});
+  const capture=(id,capture_ms)=>r.handle({type:'rtc.capture',id,capture_ms,app:'Chromium'});
+  const queue=i=>r.send(JSON.stringify({type:'rtc.sample',t_ms:i*100,index:i}));
+  const ack=(i,id)=>r.handle({type:'rtc.slot',index:i,capture_id:id,t_ms:i*100,rx_age_ms:12});
+  capture(1,50);
+  queue(0);
+  ack(0,1);
+  now=300;
+  queue(3);
+  assert.equal(r.lagging,true);
+  r.handle({type:'rtc.gap',last:1,index:3,rx_age_ms:398});
+  ack(3,1);
+  now=400;
+  queue(4);
+  capture(2,350);
+  ack(4,2);
+  assert.deepEqual(shown,[1]);
+  now=500;
+  queue(5);
+  capture(3,50);
+  ack(5,3);
+  assert.deepEqual(shown,[1,3]);
+  assert.equal(log.filter(e=>e.type==='rtc.caught_up').length,1);
+  assert.throws(()=>r.handle({type:'rtc.gap',last:2,index:5}),/invalid RTC gap/);
+});

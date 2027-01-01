@@ -22,7 +22,7 @@ as in the [X11 lab](../scripts/x11/README.md). It must accept one command and
 preserve stdin and stdout. The launcher invokes `sudo -n -Hu fdtrial`. Use only
 in a controlled test environment. No model argument is interpolated in a shell.
 The Mac requires the existing Node and RTC setup. Install a **separate** copy of
-[peer.py](../FlagDive/rtc/peer.py) as `peer-arena-v2.py` alongside the other
+[peer.py](../FlagDive/rtc/peer.py) as `peer-arena-v3.py` alongside the other
 Octopus receivers. Keep its hash with the raw run. Verify the local loopback
 GUI-Owl 4B SGLang forward before using the optional
 [coordinate track](../scripts/x11/owl/README.md).
@@ -83,7 +83,7 @@ with a full ladder. Keep raw events and exports private.
 
 ## Initial integration diagnostics
 
-[All 13 B1 probes](arena-diagnostics.csv) include startup failures. None of
+[First 14 B1 probes](arena-diagnostics.csv) include startup failures. None of
 these produced a complete ladder. No Arena aggregate or pass rate is implied.
 The time limits, instructions, localization profile and implementation changed
 during bring-up. Use the rows for diagnosis only. The rejected column counts
@@ -116,3 +116,15 @@ events, so an aborted review can overlap a posted input on an earlier build.
   proposals were retired and the session closed with no outstanding tools.
   The actor still missed Start. Preventing repeated input did not repair
   its understanding of the screen.
+- Row 14 used the patched service with click localization and instructions
+  allowing observation without a tool call. Four clicks and 58 key presses
+  were posted. Three held images preceded the loss of transport after unit
+  73. The sender saw no fresh capture for about 800 ms. The receiver logged
+  a generic exception only, so the exact remote cause is unconfirmed.
+
+The v3 Arena-only receiver reports the last decoded id at a gap, waits up to
+600 ms for a new frame and still refuses any image already 380 ms old. The
+sender gates dispatch when capture takes 300 ms, invalidates pending actions
+and requires a newer image plus a drained return queue to resume. The world
+clock keeps running. Count delayed, repeated and retired observations even if
+the session subsequently closes cleanly.

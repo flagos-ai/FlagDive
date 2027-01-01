@@ -71,3 +71,24 @@ evidence. Keep logs and operator stderr private. Collect exactly one
 `outcome.json` per assignment as JSONL for the [cohort scorer](README.md).
 Retain errors and blocked cases. Only a valid upstream reward of 1 counts
 as strict success.
+
+The optional third argument requests a maximum slice count (1, 4 or 9). The
+operator logs the negotiated value and fails on a mismatch. FD_OSWORLD_RAM
+selects a fixed VM memory profile (2G, 2560M, 3G or 4G). Keep it constant for
+a paired comparison. After two identical ineffective clicks on an unchanged
+image, Pi refuses further repeats and reports the non-effect to the model.
+An unchanged wait between clicks preserves this budget. A visible transition
+resets it. The actor receives no alternate coordinates or task hints.
+
+## Integration failures
+
+- os-01, bc46f76, first frozen OS assignment, default one slice and 2560M.
+  Reward 0 after 30 steps. The actor clicked the same point 21 times. Of
+  29 successive JPEG comparisons only four changed. The 75 applied receipts
+  included 45 rejected extra proposals. Three late proposals were retired.
+  The model produced no speech packets. First post 883 ms after desktop
+  readiness, total 206.16 s including 71.52 s until desktop ready.
+- os-02, 2560M. QEMU refused to start due to available memory on the host.
+  Zero steps. This environment failure provides no model evidence.
+
+These attempts are outside the frozen scoring cohorts.

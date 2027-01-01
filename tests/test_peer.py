@@ -92,6 +92,27 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "stalled"):
             await window.at_slot(None, 2, 200)
 
+    async def test_arena_gap_requires_new_pixels_before_resuming(self):
+        from unittest.mock import patch
+        stream=Latest(arena=True)
+        stream.first=stream.last=time.monotonic()-0.5
+        stream.id=1
+        messages=[]
+
+        async def arrive():
+            await asyncio.sleep(0.02)
+            stream.last=time.monotonic()
+            stream.frame=av.VideoFrame(1280,800,"rgb24")
+            stream.id=2
+            stream.ready.set()
+
+        with patch("FlagDive.rtc.peer.send",side_effect=lambda c,d:messages.append(d)):
+            await asyncio.gather(arrive(),stream.at_slot(None,3,300))
+        self.assertEqual([d["type"] for d in messages],["rtc.gap","rtc.slot"])
+        self.assertEqual(messages[0]["last"],1)
+        self.assertEqual(messages[1]["capture_id"],2)
+        self.assertLess(messages[1]["rx_age_ms"],380)
+
     async def test_native_packet_clock_and_event_ids(self):
         class Video:
             async def at_slot(self, channel, frame, media_ms):
