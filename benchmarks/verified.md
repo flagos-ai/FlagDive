@@ -261,6 +261,39 @@ only. For live pairs require matching initial screenshot hashes, report
 whether a mismatch occurred, and score `exact` from the final selection
 after the actor disconnects. Keep all starts in the denominator.
 
+#### Live stale-view recovery
+
+The [20 pairs](reflow-plan.csv) at `e35734b` used the command above in
+alternating order, each in a fresh Chromium context. The patched solo
+model received a written request and screenshots. No speech, locator,
+additional decision model or model-side DOM access was enabled. Both
+arms had identical initial screenshot hashes per pair. The page moved
+the controls on its own timer. The [full results](reflow-results.csv)
+retain all starts including failures.
+
+| Metric | Stop on change | Offer observation |
+| --- | ---: | ---: |
+| Mismatch before first pointer input | 20/20 | 20/20 |
+| Tool calls / applied results | 20 / 20 | 68 / 68 |
+| Confirmed waits | 0 | 0 |
+| Physical inputs | 0 | 0 |
+| Exact final state | 0/20 | 0/20 |
+| Session P50 / P95 in ms | 1,518.5 / 1,575 | 1,829 / 1,926 |
+
+In all 20 offers the next decision unit contained a pointer proposal
+and a wait. Eight also contained finish. The `mixed_*` columns record that
+combination in the unit after the refused click. No batch authorized
+a standalone wait. No stale click or finish reached the browser.
+First-input time and hit rate have no samples. Session timing includes
+capture, connection and drain, with 20 observations per arm (median and
+nearest-rank P95). All sessions ended before the six-step limit.
+
+The scripted check above only establishes that a correctly formed
+request can work. With live proposals the extra round cost time without
+recovering a single view. Keep the option disabled. A future controller
+should make revoked write permissions clear before the next proposal
+while preserving the ban on reusing coordinates.
+
 ### Bounded opportunity after feedback
 
 Set `FD_OSWORLD_FOLLOWUP=1` only with the bound policy and live view
