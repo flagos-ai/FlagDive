@@ -39,6 +39,14 @@ function verify(text,args,axes=false){
      Object.keys(args).length!==3)throw Error('Missing route evidence');
   const {intent}=args;
   if(intent==='carry'&&!axes)throw Error('Unsupported continuation');
+  // A generated status echo cannot permanently retire the task. Hold is
+  // still a write fence. Require a direct task-level Mandarin cancellation.
+  if(intent==='cancel'){
+    const request=text.normalize('NFKC').trim();
+    const direct=/^(?:请|麻烦)?(?:立即|马上)?(?:取消|放弃|终止)(?:(?:刚才|当前|剩余|后续|之前)的?)?(?:[这那][一]?[项个次条])?(?:任务|工作|操作|执行|步骤|要求|指令|请求)?(?:[。!,;]|$)/u;
+    const conflict=/[?“”「」"']|如果|是否|不要取消|别取消|不要终止|(?:^|[。!,;])(?:请|还是|然后)?继续/u;
+    return direct.test(request)&&!conflict.test(request)?intent:'hold';
+  }
   if(!['ack','mute','carry'].includes(intent))return intent;
   const full=normalize(text),v=normalize(args.voice),w=normalize(args.work);
   if(!full.includes(v)||/[?？“”「」]|等待|暂缓|挂起|取消|待命|稍后|终止|等我|暂停任务|先别操作|不要继续|停止执行/u.test(text))return 'hold';

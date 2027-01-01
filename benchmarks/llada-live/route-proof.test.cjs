@@ -37,3 +37,15 @@ test('a work-only order stays silent and cannot override a cancellation, conditi
   }
   assert.equal(verify(work,{...proof,voice:'继续'},true),'hold');
 });
+
+test('a status echo, quotation or audio operation cannot retire a desktop task',()=>{
+  const args={intent:'cancel',voice:'',work:''};
+  for(const text of ['请在任务进行中插话，执行已冻结','好','先等一下','不要取消','取消静音',
+     '取消任务吗？','取消当前任务？','把“取消”写进去','取消循环播放','取消任务，如果来得及']){
+    assert.equal(verify(text,args,true),'hold');
+  }
+  for(const text of ['取消','终止任务。','请取消剩余操作','取消当前任务，已写的保留，不再继续']){
+    assert.equal(verify(text,args,true),'cancel');
+    assert.equal(verify(text,{...args,intent:'hold'},true),'hold');
+  }
+});

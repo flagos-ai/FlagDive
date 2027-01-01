@@ -1,0 +1,6 @@
+task,n,old_cancel,retained_cancel,held,unique_vetoes
+backchannel,40,1,0,1,1
+interrupt,40,1,0,1,1
+pause,40,0,0,0,0
+revise,40,0,0,0,0
+cancel,40,40,40,0,0
