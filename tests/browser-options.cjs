@@ -59,7 +59,8 @@ async function trial(page,instruction,options,createRuntime,row){
   const cancel=new AbortController(),start=performance.now();
   const counts=row.events={},calls=row.calls=[],posts=row.posts=[];
   function note(type,data){
-    if(['tool_call','tool.applied','tool.retired','argument.rejected','no_call','idle.review','refused'].includes(type))
+    if(['tool_call','tool.applied','tool.retired','argument.rejected','no_call','idle.review','refused',
+        'finish.review','wait.review'].includes(type))
       counts[type]=(counts[type]||0)+1;
     if(type==='tool_call')calls.push([data.name,data.shape||'-']);
     if(type==='ready')row.contexts++;

@@ -2,7 +2,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {resolve}=require('../third_party/desktop-feedback/guard.cjs');
-const {barriers,DecisionGuard}=require('../FlagDive/plugins/computer/guards.cjs');
+const {barriers,DecisionGuard,ScreenReview}=require('../FlagDive/plugins/computer/guards.cjs');
 const {EffectReview}=require('../FlagDive/plugins/computer/live-input.cjs');
 const {DenialLoop}=require('../FlagDive/plugins/computer/serial.cjs');
 
@@ -45,6 +45,50 @@ test('a changed-screen review requires confirmed delivery and a constant value',
   assert.equal(receipt(r).review,'check_goal');
   for(const override of [{posted:false},{review:'invented'},{status:'effect_unknown'}])
     assert.equal(receipt({...r,...override}).review,undefined);
+});
+
+test('only a consumed unchanged pointer can challenge a finish, once per context',()=>{
+  const same={posted:true,status:'screen_unchanged',action:'click'};
+  for(const action of ['click','double_click','right_click','drag_to','drag']){
+    const check=new ScreenReview();
+    check.sent('first',{...same,action});
+    check.consumed('elsewhere');
+    assert.equal(check.reviewFinish(),false);
+    check.consumed('first');
+    check.sent('wait',{...same,action:'wait'});
+    assert.equal(check.reviewFinish(),false);
+    check.consumed('wait');
+    assert.equal(check.reviewFinish(),true);
+    check.sent('next',same);
+    check.consumed('next');
+    assert.equal(check.reviewFinish(),false);
+    assert.equal(JSON.stringify(check),'{}');
+  }
+  for(const override of [{action:'wait',status:'screen_changed'},{action:'key'},
+                         {action:'type',status:'field_pending'},{status:'effect_unknown'}]){
+    const check=new ScreenReview();
+    check.sent('first',same);check.consumed('first');
+    check.sent('intervening',{...same,...override});check.consumed('intervening');
+    assert.equal(check.reviewFinish(),false);
+  }
+});
+
+test('repeated waits can ask for review without changing the action or its outcome',()=>{
+  const {receipt}=require('../FlagDive/solo/omni.cjs');
+  const g=new ScreenReview(),wait={action:'wait',posted:true,status:'screen_unchanged'};
+  g.sent('one',wait);
+  g.consumed('unrelated');
+  assert.equal(g.sent('two',wait),undefined);
+  g.consumed('one');
+  g.consumed('two');
+  const review=g.sent('three',wait);
+  assert.equal(review,'check_goal');
+  assert.equal(receipt({...wait,review}).review,review);
+  for(const override of [{action:'click'},{posted:false},{status:'effect_unknown'},{review:'arbitrary'}])
+    assert.equal(receipt({...wait,review,...override}).review,undefined);
+  g.consumed('three');
+  assert.equal(g.sent('four',wait),undefined);
+  assert.equal(g.reviewFinish(),false);
 });
 
 test('a stalled batch stays eligible through its own boundary only',()=>{

@@ -70,6 +70,7 @@ def summarize(events):
         refusals=len(by["refused"]), refused_repeats=sum(
             r["status"] == "repeated_without_change" for r in by["refused"]),
         idle_reviews=len(by["idle.review"]), typing_posts=sum(p["action"] == "TYPING" for p in posts),
+        finish_reviews=len(by["finish.review"]), wait_reviews=len(by["wait.review"]),
         top_combo_posts=max(shortcuts.values(), default=0) if by["desktop"] and by["desktop"][0].get("audit") else None,
         screen_changes=sum(s.get("changed") is True for s in steps),
         waits=sum(p["action"] == "WAIT" for p in posts),

@@ -355,6 +355,15 @@ its independent timing. For the primary actor, count completed units with
 multiple admitted calls, results before the unit boundary, and results sent
 ahead of an earlier outstanding call. Malformed arguments also need replies.
 These counts can overlap. Call IDs are used only within a connection.
+
+The bound screenshot actor also records a limited review signal. A second
+consecutive wait on identical pixels can attach a single `check_goal` hint
+to its real result. After a confirmed pointer input with unchanged pixels,
+Pi can withhold one finish proposal and ask the model to reassess. A later
+change during a wait or an intervening input retires the earlier observation.
+Both limits apply per connection. No additional input is issued by a review.
+The next decision uses the current observation, which can be the same image.
+The actor can still finish incorrectly. Only the separate evaluator scores it.
 Retired proposals never reach the dispatcher. Failed comparisons include
 timeouts, even when the model connection closes cleanly.
 

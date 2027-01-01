@@ -426,9 +426,7 @@ test('a field-only inspection session cannot advertise any desktop action',()=>{
   assert.throws(()=>new Realtime({...options,screenshotPolicy:'slots',tools:toolsFor('inspect')}),/invalid policy/);
 });
 
-test('serial review drains the first call, hides task and payload and requires a fresh proposal',async()=>{
-  const {reviewedSession}=require('../benchmarks/verified.cjs');
-  const streams=[],notes=[];
+function serialTransport(streams,script){
   let active=false;
   function transport(){
     assert.equal(active,false);
@@ -459,7 +457,11 @@ test('serial review drains the first call, hides task and payload and requires a
               const item={type:'function_call_output',call_id,status:'completed'};
               fire('conversation.item.added',{item});fire('conversation.item.done',{item,sglang:{unit_id}});
             }
-            if(!unit&&index!==2)fire('response.function_call_arguments.done',
+            if(script){
+              const proposal=script[unit];
+              if(proposal)fire('response.function_call_arguments.done',{call_id:'unit-'+unit,
+                name:proposal[0],arguments:JSON.stringify(proposal[1]??{})});
+            }else if(!unit&&index!==2)fire('response.function_call_arguments.done',
               {name:index?'field':'type',call_id:'call-'+index,
                arguments:JSON.stringify(index?{role:'search for a query'}:{text:'private marker',field:'file',purpose:'file'})});
             fire('sglang.unit.done',{unit_id,sglang:{media_time:{t_start_ms:unit*1000,duration_ms:1000}}});
@@ -472,6 +474,43 @@ test('serial review drains the first call, hides task and payload and requires a
     queueMicrotask(()=>fire('session.created',{session:{model}}));
     return socket;
   }
+  return {transport,isActive:()=>active};
+}
+
+test('Pi withholds an isolated finish once, preserving the single posted click and delayed-effect checks',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+  for(const delayed of [false,true]){
+    const streams=[],notes=[],steps=[],cancel=new AbortController();
+    const {transport}=serialTransport(streams,[['pointer',{kind:'click',point:'15,50'}],
+      ['wait'],['wait'],['finish'],['finish']]);
+    const actor=reviewedSession('Inspect.',t=>notes.push(t),cancel,transport,4);
+    const initial='/9j/AA==';
+    let observation={type:'observation',jpeg:initial,step:0};
+    await actor.connect();
+    while(observation?.type==='observation'&&steps.length<5){
+      observation=await decide({actor,runtime,bound:true,signal:cancel.signal,observation,note(){},
+        step:async input=>{
+          steps.push(input.action);
+          if(input.action==='DONE')return {type:'ended'};
+          return {type:'observation',jpeg:delayed&&steps.length===3?'/9j/AQ==':initial,step:steps.length};
+        }});
+    }
+    assert.equal((await actor.finish(initial)).errors,0);
+    assert.deepEqual(steps,['CLICK','WAIT','WAIT','DONE']);
+    assert.equal(notes.filter(k=>k==='finish.review').length,delayed?0:1);
+    assert.equal(notes.filter(k=>k==='wait.review').length,delayed?0:1);
+    const results=streams[0].filter(e=>e.item?.call_id).map(e=>JSON.parse(e.item.output));
+    assert.equal(results[2].review,delayed?undefined:'check_goal');
+    if(!delayed)assert.deepEqual(results[3],{posted:false,status:'verify_unchanged_pointer_effect'});
+  }
+});
+
+test('serial review drains the first call, hides task and payload and requires a fresh proposal',async()=>{
+  const {reviewedSession}=require('../benchmarks/verified.cjs');
+  const streams=[],notes=[];
+  const {transport,isActive}=serialTransport(streams);
   const actor=reviewedSession('private goal',t=>notes.push(t),new AbortController(),transport,4);
   const image='/9j/AA==';
   await actor.connect();
@@ -487,7 +526,7 @@ test('serial review drains the first call, hides task and payload and requires a
   assert.equal(await actor.snapshot(image),null);
   assert.equal(await actor.snapshot(image),null);
   await actor.finish(image);
-  assert.equal(active,false);
+  assert.equal(isActive(),false);
   assert.equal(streams.length,3);
   assert.equal(notes.filter(t=>t==='idle.review').length,1);
   assert.equal(notes.filter(t=>t==='tool.applied').length,1);

@@ -88,4 +88,40 @@ class DecisionGuard {
     return {type:'rtc.'+reason,owner,retry:reason==='retry'};
   }
 }
-module.exports={barriers,DecisionGuard};
+// One instance per serial input context. Delivery is not evidence of an
+// effect. Keep no screenshots, arguments, target labels or expected answers.
+class ScreenReview {
+  #pending;
+  #pointer=false;
+  #waits=0;
+  #prompted=false;
+  #challenged=false;
+  sent(id,{posted,action,status}){
+    if(posted!==true)return;
+    const unchanged=status==='screen_unchanged';
+    const wait=unchanged&&action==='wait';
+    const pointer=unchanged&&['click','double_click','right_click','drag_to','drag'].includes(action);
+    // Any intervening edit, unknown effect or visual change retires the
+    // observation. A passive wait can expose a delayed transition.
+    if(!wait)this.#pointer=false;
+    if(!wait)this.#waits=0;
+    this.#pending={id,pointer,wait};
+    if(wait&&this.#waits&&!this.#prompted){
+      this.#prompted=true;
+      return 'check_goal';
+    }
+  }
+  consumed(id){
+    const current=this.#pending;
+    if(!current||current.id!==id)return;
+    if(current.wait)this.#waits++;
+    if(current.pointer)this.#pointer=true;
+    this.#pending=undefined;
+  }
+  reviewFinish(){
+    if(this.#pending||!this.#pointer||this.#challenged)return false;
+    this.#challenged=true;
+    return true;
+  }
+}
+module.exports={barriers,DecisionGuard,ScreenReview};

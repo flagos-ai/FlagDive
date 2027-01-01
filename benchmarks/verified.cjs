@@ -7,6 +7,7 @@ const {spawn}=require('node:child_process');
 const {createInterface}=require('node:readline');
 const {WebSocket}=require('ws');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
+const {ScreenReview}=require('../FlagDive/plugins/computer/guards.cjs');
 const {tool,point,InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
 const target={point:'x,y normalized from 0,0 (top left) to 1000,1000 (bottom right).'};
 const roles=['file','content','search','address','value'];
@@ -87,7 +88,7 @@ function command(name,args){
 function refusal(proposal,error){
   const {name,args}=proposal;
   // Never include rejected text or arbitrary exception strings in feedback.
-  if(['repeated_without_change','duplicate_input_check_focus','field_mismatch_refocus',
+  if(['repeated_without_change','duplicate_input_check_focus','field_mismatch_refocus','verify_unchanged_pointer_effect',
       'previous_shortcut_already_sent'].includes(error.message))return error.message;
   if(name==='pointer'){
     if(typeof args?.kind!=='string'||!Object.hasOwn(mouse,args.kind))
@@ -141,12 +142,14 @@ class WriteFence {
 }
 
 function session(instruction,note,cancel,transport,screenshotSlices,screenshotPolicy,options){
+  const review=screenshotPolicy==='bound'?new ScreenReview():null;
   let next=Promise.withResolvers(),candidate,summary,idle=0,reminders=0;
   const closed=Promise.withResolvers();
   const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:toolsFor(screenshotPolicy,options),transport,
     hz:1,quiet:true,omni:true,screenshotSlices,
     screenshotPolicy:screenshotPolicy==='bound'&&options?.slotGuidance?'slots':screenshotPolicy,
     emit(type,data){
+      if(type==='tool.applied')review?.consumed(data.id);
       if(!['wire','text'].includes(type))note(type,type==='tool_call'?proposalInfo(data):data);
       if(type==='ready'||type==='unit.done')next.resolve();
     },
@@ -194,8 +197,17 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
         item:{type:'message',role:'system',content:[{type:'input_text',text:context}]}});
     },
     snapshot,
+    check(input){
+      if(input.action==='DONE'&&review?.reviewFinish()){
+        note('finish.review',{unit:voice.units});
+        throw Error('verify_unchanged_pointer_effect');
+      }
+    },
     reply(id,facts){
-      const sent=voice.respond(id,facts);
+      if(voice.calls.get(id)!=='waiting')return false;
+      const hint=review?.sent(id,facts);
+      const sent=voice.respond(id,hint?{...facts,review:hint}:facts);
+      if(sent&&hint)note('wait.review',{unit:voice.units});
       if(sent&&screenshotPolicy==='bound'&&facts.posted&&facts.action==='type'&&
           facts.status==='field_pending'){
         voice.post({type:'conversation.item.create',item:{type:'message',role:'system',
@@ -265,6 +277,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     },
     check(input){
       if(reviewed&&input.keys?.join('+')===reviewed)throw Error('previous_shortcut_already_sent');
+      current.check(input);
     },
     async inspect(jpeg){
       const stats=await current.finish(jpeg);
@@ -347,6 +360,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
 function fingerprint(policy){
   const digest=require('node:crypto').createHash('sha256').update(JSON.stringify(toolsFor(policy)));
   for(const source of [__filename,require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
+      require.resolve('../FlagDive/plugins/computer/guards.cjs'),
       require.resolve('../third_party/desktop-feedback/history.cjs'),
       require.resolve('../third_party/desktop-feedback/guard.cjs'),
       require.resolve('../FlagDive/plugins/computer/key-name.cjs'),
