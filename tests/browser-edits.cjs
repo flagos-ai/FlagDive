@@ -36,10 +36,12 @@ async function host(folder){
     let field,goal,count=0,lease;
     const selection=()=>field.evaluate(f=>f===document.activeElement&&f.isConnected&&!f.readOnly&&!f.disabled?
       [window.editVersion,f.selectionStart,f.selectionEnd,f.selectionDirection]:null);
-    async function current(){
-      if(!lease||performance.now()>=lease.until)return false;
+    async function veto(){
+      if(!lease)return 'no_lease';
+      if(performance.now()>=lease.until)return 'expired_lease';
       const now=await selection();
-      return now!==null&&JSON.stringify(now)===lease.stamp&&performance.now()<lease.until;
+      if(!now||JSON.stringify(now)!==lease.stamp)return 'field_changed';
+      if(performance.now()>=lease.until)return 'expired_lease';
     }
     for await(const line of lines){
       const cmd=JSON.parse(line);
@@ -73,7 +75,8 @@ async function host(folder){
       assert.equal(page.context().pages().length,1);
       if(cmd.read){
         const jpeg=await page.screenshot({type:'jpeg',quality:92,caret:'initial'});
-        send(cmd.check&&!await current()?{revoked:true}:{jpeg:jpeg.toString('base64')});
+        const revoked=cmd.check&&await veto();
+        send(revoked?{revoked}:{jpeg:jpeg.toString('base64')});
       }else if(cmd.judge){
         const states=await field.evaluate(f=>[...historyStates,[f.value,f.selectionStart,f.selectionEnd]]);
         const ok=([value,a,b])=>value===goal.expected&&(!goal.select||a===0&&b===value.length);
@@ -82,7 +85,7 @@ async function host(folder){
         return;
       }else{
         assert.ok(++count<=6);
-        if(cmd.tail)assert.ok(await current());
+        if(cmd.tail)assert.equal(await veto(),undefined);
         lease=undefined;
         const before=cmd.guard?await selection():null;
         const start=performance.now();
@@ -127,7 +130,15 @@ async function run(seed,task,mode){
         return {type:'observation',step,jpeg};
       },
       async matchView(jpeg){
-        return navigation?.held===true&&(await exchange({read:true,check:true})).jpeg===jpeg;
+        if(!navigation?.held)return false;
+        const check=await exchange({read:true,check:true});
+        if(!check.revoked&&check.jpeg===jpeg)return true;
+        // Diagnostic only. The actor receives the same scene_changed
+        // refusal for every cause. Never log pixels or selection data.
+        const reason=['no_lease','expired_lease','field_changed'].includes(check.revoked)?
+          check.revoked:check.revoked?'revoked':'view_changed';
+        (row.vetoes??=[]).push(reason);
+        return false;
       },
       async post(_,action){
         const tail=navigation?.held===true;

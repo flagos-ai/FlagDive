@@ -76,6 +76,30 @@ shortcuts and other actions cannot be retained. This operator has
 privileged access to its own field for vetoes. This is insufficient for
 arbitrary desktops and is disabled in both the live and scored runners.
 
+[All 40 attempts](browser-edit-burst.csv) at `8fdc8f3`. The only arm
+difference was the guarded continuation, with no additional prompt.
+
+| Arm | Final | Ever | Undo / redo / select / clear (each /5) | Correct / wrong DONE | Posted keys | First input P50 / P95 | Session P50 / P95 |
+| --- | ---: | ---: | --- | --- | ---: | ---: | ---: |
+| Base | 11/20 | 11/20 | 5 / 0 / 5 / 1 | 2 / 2 | 29 | 943 / 1086 | 2549.5 / 3744 |
+| Burst | 13/20 | 13/20 | 5 / 0 / 5 / 3 | 2 / 1 | 30 | 951 / 1198 | 2449 / 3090 |
+
+Ten notes succeeded in both arms, six in neither. All discordant pairs
+were clear requests. On pairs 3, 7 and 11 only burst succeeded. These
+were the only episodes with two posts from the same unit. Two of the
+three ended without DONE. The remaining two same-unit key pairs in
+burst (15 and 19) triggered a view-check veto after the first input.
+Pair 19 succeeded only in base. Both vetoes returned `scene_changed`,
+which at the frozen revision could mean a different JPEG or a lost
+field lease, including expiry. The later diagnostic separates causes for
+future runs. We cannot recover these two causes from the saved traces.
+
+All 79 and 67 responses were applied respectively, including refusals.
+Neither arm solved any redo request. The difference of two successes on
+this narrow fixture and the slightly slower median first input do not
+justify enabling a second action on arbitrary desktops. In particular,
+this test does not demonstrate reliable task completion after a veto.
+
 ## Reproduce
 
 Use an isolated, non-root Linux operator with Chromium sandboxing and
@@ -100,7 +124,10 @@ Choose the seed, task and mode columns from the corresponding CSV.
 The initial hash covers the base64 JPEG string and the final hash covers
 UTF-8 text. The batches field separates model units with a pipe and uses
 a dash for no calls. Post indices start at zero and refer to those units.
-The final receipt drain may include retired calls. It cannot send new
-input. Elapsed time and generations may vary. Run `npm test` without a
+The final receipt drain may include retired calls outside the batches
+and applied counts. It cannot send new input. The limit refusal column
+counts extra actions, the refused column counts dispatch refusals and
+unposted finishes are counted separately from both. Elapsed time and
+generations may vary. Run `npm test` without a
 model to check the published ledgers, including exact hashes of expected
 text, paired starting images and the relationship between units and posts.

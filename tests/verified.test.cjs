@@ -333,7 +333,7 @@ test('Linux edit ledgers bind paired views, call and input budgets, and final fi
   const hash=v=>require('node:crypto').createHash('sha256').update(v).digest('hex');
   const words=s=>s?s.split(' '):[];
   const seen=new Set();
-  for(const [name,arm] of [['edits','keys']]){
+  for(const [name,arm] of [['edits','keys'],['edit-burst','burst']]){
     const rows=browserLedger(name);
     assert.equal(rows.length,40);
     for(const [i,row] of rows.entries()){
@@ -362,6 +362,10 @@ test('Linux edit ledgers bind paired views, call and input budgets, and final fi
       assert.equal(+row.done,Number(posts.at(-1)==='DONE'));
       assert.equal(+row.key_posts,posts.filter(x=>x==='PRESS'||x==='HOTKEY').length);
       assert.equal(+row.applied,calls.length+Number(row.invalid));
+      const unpostedFinishes=calls.filter(x=>x==='finish').length-Number(row.done);
+      assert.equal(calls.length,posts.length+unpostedFinishes+Number(row.limit_refusals)+Number(row.refused));
+      assert.ok(+row.refused>=Number(row.expired)+Number(row.scene_changed));
+      assert.ok(Number.isInteger(+row.retired)&&+row.retired>=0);
       assert.equal(words(row.key_shapes).length,calls.filter(x=>x==='key').length);
       assert.equal(+row.multi_key,batches.filter(b=>b[0]==='key'&&b[1]==='key').length);
       for(const [j,id] of ids.entries()){
