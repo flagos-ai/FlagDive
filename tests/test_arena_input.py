@@ -17,6 +17,18 @@ def sample(name, rect=None, created=5):
 
 
 class BrowserControls(TestCase):
+    def test_check_both_points_before_drag_and_release_on_failure(self):
+        page = mock.Mock()
+        for bad in [[0, 800], [-1, 5], [True, 6], [1280, 0]]:
+            with self.assertRaises(ValueError):
+                act(page, dict(action="drag", at=[30, 40], end=bad))
+        self.assertFalse(page.mock_calls)
+        page.mouse.move.side_effect = [None, RuntimeError("lost focus")]
+        with self.assertRaisesRegex(RuntimeError, "lost focus"):
+            act(page, dict(action="drag", at=[0, 0], end=[1279, 799]))
+        self.assertEqual(page.mock_calls, [mock.call.mouse.move(0, 0), mock.call.mouse.down(),
+                                           mock.call.mouse.move(1279, 799, steps=4), mock.call.mouse.up()])
+
     def test_capture_setting_is_local_to_the_driver_even_on_startup_failure(self):
         import sys
         pw = mock.Mock()

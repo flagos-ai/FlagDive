@@ -216,10 +216,13 @@ def act(page, cmd):
     elif kind == "move":
         page.mouse.move(*point("at"))
     elif kind == "drag":
-        page.mouse.move(*point("at"))
+        start, end = point("at"), point("end")
+        page.mouse.move(*start)
         page.mouse.down()
         try:
-            page.mouse.move(*point("end"), steps=12)
+            # Mouse moves and capture share a synchronous browser driver.
+            # Keep quarter points on the segment without blocking 12 ticks.
+            page.mouse.move(*end, steps=4)
         finally:
             page.mouse.up()
     elif kind == "type":

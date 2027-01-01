@@ -124,6 +124,31 @@ read back. Per-run P95 capture plus encode and local decode was 27–38 ms.
 These figures exclude the guest, relay, WebRTC and inference. The original
 failure log ended in a font wait. Other renderer stalls remain possible.
 
+### Browser drag and capture
+
+The synchronous input driver cannot take a screenshot during a mouse move.
+In the second cohort, request to posted P50/P95 for 89 confirmed drags
+was 400/745 ms. A video gap warning occurred between the request and
+100 ms after posting in 70 of those 89 intervals. The corresponding count
+for keys was 1/846. This association includes guest scheduling, transport and
+browser rendering. It does not establish the cause of each gap.
+
+The new operator validates both endpoints before mouse-down and uses four
+equal segments instead of twelve for every straight drag. There are fewer
+intermediate events, which can affect controls that track the entire path.
+The old and new operators have different hashes. Neither frozen comparison
+actor used the new driver.
+
+Run `PYTHONPATH=. python3 tests/browser_drag.py` with the capture dependencies.
+On a Mac, both drivers completed 20/20 HTML drops, 20/20 slider changes and
+20/20 pointer strokes each. The paired test alternated order and checked
+position, input events, straight paths and 240 decoded frames. P50/P95
+input latency went from 149.8/200.6 ms to 41.3/72.6 ms. Including the next
+capture, encode and local decode, it went from 179.9/239.4 ms to 68.0/108.9 ms.
+HTML drops alone showed little change. Neither driver crossed 300 ms on
+this fixture. Linux RTC recovery, model decisions and task scores still need
+separate measurement.
+
 ### Actor and media policies
 
 - Standard and patched endpoints are selected explicitly. No fallback across
