@@ -40,11 +40,11 @@ function command(name,args){
   throw Error('invalid input');
 }
 
-function session(instruction,note,cancel,transport,screenshotSlices){
+function session(instruction,note,cancel,transport,screenshotSlices,screenshotPolicy){
   let next=Promise.withResolvers(),candidate,summary;
   const closed=Promise.withResolvers();
   const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:declarations,transport,
-    hz:1,quiet:true,omni:true,screenshotSlices,
+    hz:1,quiet:true,omni:true,screenshotSlices,screenshotPolicy,
     emit(type,data){
       if(!['wire','text'].includes(type))note(type,type==='tool_call'?{id:data.id,name:data.name}:data);
       if(type==='ready'||type==='unit.done')next.resolve();
@@ -133,6 +133,8 @@ async function decide({actor,runtime,signal,observation,step,note,guard}){
 async function main(){
   const [key,dir,slices,...rest]=process.argv.slice(2),guest=process.env.FD_GUEST;
   const screenshotSlices=slices===undefined?undefined:Number(slices);
+  const screenshotPolicy=process.env.FD_OSWORLD_POLICY??'baseline';
+  if(!['baseline','slots'].includes(screenshotPolicy))throw Error('Invalid screenshot policy');
   const ram=process.env.FD_OSWORLD_RAM??'2560M';
   if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
   const [domain,id]=String(key).split('/');
@@ -165,14 +167,14 @@ async function main(){
   let steps=0,actor;
   let outcome={domain,id,reward:0,steps,status:'error'};
   try{
-    note('boot',{domain,id,ram,model,service:'patched',track:'solo',screenshotSlices});
+    note('boot',{domain,id,ram,model,service:'patched',track:'solo',screenshotSlices,screenshotPolicy});
     let obs=await read();
     signal.throwIfAborted();
     if(obs.type!=='observation'||obs.step!==0)throw Error('invalid initial state');
     note('desktop');
     actor=session(obs.instruction,note,cancel,()=>new WebSocket(
       'ws://127.0.0.1:51284/v1/realtime?model='+model,
-      {perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152}),screenshotSlices);
+      {perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152}),screenshotSlices,screenshotPolicy);
     await actor.connect();
     const guard=new InputGuard();
     while(true){

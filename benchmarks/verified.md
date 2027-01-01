@@ -92,3 +92,7 @@ resets it. The actor receives no alternate coordinates or task hints.
   Zero steps. This environment failure provides no model evidence.
 
 These attempts are outside the frozen scoring cohorts.
+
+Set `FD_OSWORLD_POLICY=slots` to test the explicit [non-spoken slot
+instructions](slot-probe.md). The baseline remains the default. Always
+separate the two policies in results.

@@ -128,3 +128,26 @@ sender gates dispatch when capture takes 300 ms, invalidates pending actions
 and requires a newer image plus a drained return queue to resume. The world
 clock keeps running. Count delayed, repeated and retired observations even if
 the session subsequently closes cleanly.
+
+### First verified B1 export
+
+Row 15 ran with the v3 receiver and the client changes in af55602. The model
+requested finish after about 280 seconds. Input was revoked. Only the official
+world continued, with no actor access. The operator retrieved the detailed
+report at 396.97 s. All five levels were valid, each with three timed-out
+choices and a score of zero. **B1 average 0/1000.** The saved entry's SHA-256
+was `e7b0a5a339e825f5917830e3ba009eb1f67bfbf598327c0f6e6659cf1364aae0`.
+This is an assisted diagnostic with a real failure. It cannot establish an
+aggregate, a solo score or a head-to-head comparison.
+
+- MiniCPM-o chose Start. GUI-Owl 4B localized it. The actor then posted 162
+  Space and 14 Escape inputs, with no additional click. 410 proposals were
+  rejected. One finish plus those 587 requests yielded 588/588 applied
+  receipts. No generated speech packets or transcript deltas.
+- The model stream accepted 2,810/2,810 slots at 10 Hz, with 70 holds.
+  P50/P95 age from local capture receipt to slot telemetry was 83/132 ms.
+  This excludes guest capture, model processing and decision time. The
+  receiver reported 195 lost RTP packets. Four gap warnings covered three
+  distinct suspensions. Dispatch stayed closed through each suspension.
+  Resume took 124, 144 and 237 ms from the first warning of each episode.
+  This is one run, with no proof of sustained reliability.

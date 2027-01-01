@@ -107,3 +107,24 @@ test('no-effect budget survives waits and expires on a visible transition',async
   assert.equal((await run()).step,5);
   assert.equal(replies.at(-1),'screen_unchanged');
 });
+
+test('slot wording and higher slicing are isolated and require an explicit grant',()=>{
+  const {Realtime}=require('../FlagDive/solo/realtime.cjs');
+  const options={scope:'verified',taskPrompt:'A user objective.',quiet:true,omni:true,hz:1,
+    screenshotPolicy:'slots',screenshotSlices:4,transport(){},tools:declarations,emit(){},onClose(){}};
+  assert.throws(()=>new Realtime({...options,screenshotSlices:3}),/invalid screenshot slices/);
+  assert.throws(()=>new Realtime({...options,scope:'arena',hz:10}),/invalid screenshot policy/);
+  let cfg;
+  const s=new Realtime(options);
+  s.ws={readyState:1,bufferedAmount:0,send:line=>{cfg=JSON.parse(line).session},terminate(){}};
+  s.state='connecting';
+  s.event({type:'session.created',session:{model}});
+  assert.match(cfg.instructions,/no_action/);
+  assert.ok(!cfg.instructions.includes('A user objective.'));
+  assert.equal(cfg.sglang.max_slice_nums,4);
+  const granted={input_image_format:{max_bytes:524288,types:['image/jpeg'],max_frames_per_unit:1,max_stack_frames:1,max_slice_nums:9},
+    native_full_duplex:true,native_unit_ms:1000,tool_result_receipts:true,supports_text_injection:true,
+    sampling_parameters:['force_listen_count']};
+  assert.throws(()=>s.event({type:'session.updated',session:{...cfg,model,sglang:{...cfg.sglang,max_slice_nums:1,granted},
+    audio:{input:{format:{rate:16000}},output:{format:{rate:24000}}}}}),/unconfirmed screenshot slices/);
+});
