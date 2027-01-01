@@ -142,3 +142,18 @@ failed or incomplete blocks separately and keep every trial. The first DOM
 change may follow several misses. Timing includes session startup and the
 local browser, with no estimate of microphone or physical desktop latency.
 This diagnostic provides no upstream benchmark score.
+
+For independent coordinate calibration, run
+`node tests/browser-geometry.cjs /absolute/path/to/playwright`. This sends
+no model requests. It checks the decoded JPEG and CSS viewport, converts
+110 pixel locations to normalized tool points and measures the browser's
+actual pointer-down events. Chromium 149.0.7827.55 at 1920×1080, DPR 1
+delivered 110/110 with maximum absolute error of one pixel on each axis.
+This bounds rounding for this browser path only. It says nothing about
+how the model interprets a resized image or how the guest OS delivers input.
+
+New runs also count left pointer-downs separately from change events, with
+each hit classified after shutdown as requested, another option, or outside
+all options. A drag contributes one press and a double click can contribute
+two. A DONE with an incorrect final set is recorded even if some changes
+were correct. Older results without pointer data cannot establish hit rate.

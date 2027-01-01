@@ -43,6 +43,12 @@ test('isolated visual forms have identical pixels for a layout and require the e
   const [a,b]=first.targets;
   assert.equal(judge([a,b],[a,b],[]).exact,true);
   assert.equal(judge([a,b],[b],[b]).exact,false);
+  const report=judge([a,b],[b],[b],[null,'different',b],['CLICK','DONE']);
+  assert.deepEqual(report.pointer,['outside','other','requested']);
+  assert.equal(report.first_change_correct,true);
+  assert.equal(report.unverified_done,true);
+  assert.ok(!JSON.stringify(report).includes(b));
+  assert.equal(judge([a,b],[],[],[],['WAIT']).unverified_done,false);
   assert.equal(judge([a,b],[a,b,'extra'],['extra']).exact,false);
   assert.equal(judge([a,b],[a,b],['extra']).first_change_correct,false);
 });

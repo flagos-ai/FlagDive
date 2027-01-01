@@ -92,9 +92,11 @@ async function trial(page,instruction,options,createRuntime,row){
   }finally{cancel.abort()}
 }
 
-function judge(targets,checked,changes){
-  return {exact:checked.length===targets.length&&targets.every(v=>checked.includes(v)),
-    first_change_correct:changes.length?targets.includes(changes[0]):null,changes:changes.length};
+function judge(targets,checked,changes,hits=[],posts=[]){
+  const exact=checked.length===targets.length&&targets.every(v=>checked.includes(v));
+  const pointer=hits.map(v=>v===null?'outside':targets.includes(v)?'requested':'other');
+  return {exact,first_change_correct:changes.length?targets.includes(changes[0]):null,
+    changes:changes.length,pointer,unverified_done:posts.at(-1)==='DONE'&&!exact};
 }
 async function main(folder,seed,rotation){
   assert.match(seed,/^[a-f0-9]{16}$/);
@@ -116,15 +118,19 @@ async function main(folder,seed,rotation){
         await page.setContent(content);
         await page.evaluate(()=>{
           window.changes=[];
+          window.hits=[];
+          document.addEventListener('pointerdown',e=>{
+            if(e.button===0)window.hits.push(e.target.closest('label')?.querySelector('input')?.value??null);
+          },true);
           document.addEventListener('change',e=>window.changes.push(e.target.value));
           for(const name of ['paste','copy','cut'])document.addEventListener(name,e=>e.preventDefault());
         });
         await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance},createRuntime,row);
         initial??=row.initial;
         assert.equal(row.initial,initial);
-        const [checked,changes]=await page.evaluate(()=>[
-          [...document.querySelectorAll('input:checked')].map(el=>el.value),window.changes]);
-        Object.assign(row,judge(targets,checked,changes));
+        const [checked,changes,hits]=await page.evaluate(()=>[
+          [...document.querySelectorAll('input:checked')].map(el=>el.value),window.changes,window.hits]);
+        Object.assign(row,judge(targets,checked,changes,hits,row.posts));
       }catch(err){
         row.failed=true;
         throw err;
@@ -136,4 +142,4 @@ async function main(folder,seed,rotation){
   }finally{await browser.close()}
 }
 if(require.main===module)main(...process.argv.slice(2)).catch(()=>{console.error('Diagnostic interrupted');process.exitCode=1});
-module.exports={form,judge,key};
+module.exports={form,judge,key,image,post};
