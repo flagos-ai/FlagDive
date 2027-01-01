@@ -127,3 +127,42 @@ The optional local hold was evaluated separately with simulated semantics
 and Pi sandbox tests, never as part of the above model scores.
 The overlap log SHA-256 is
 `26b436fac292665b8e6475362adc6f218160b63cbfec6ec5231c4590d8ffcda1`.
+
+## Agent-Venus-35BA3B isolated image probe
+
+All 163 Agent-Venus files (113,676,557,420 bytes) and 51 Live files were
+verified from ModelScope against the pinned manifest. Together with the
+[separate Realtime-Venus probe](REALTIME.md) the lab staged 299 files.
+
+The first server launch stalled during attempted FlashInfer downloads
+with external networking disabled. We stopped that private instance and
+selected local Triton GDN and MoE, eager execution and no kernel downloads.
+The second launch served requests but rejected 5/5 with HTTP 400 before
+inference. The Qwen4 renderer requires native chat encoding. One extra
+diagnostic reproduction returned the same error. The omitted upstream
+`--trust-remote-code` option was restored after checking the pinned
+tokenizer and encoder in isolation. Warmup then succeeded. Keep the
+checkpoint mounted read-only and inference networking disabled.
+
+The [per-request traces](venus.csv) distinguish these failures from the
+subsequent five valid proposals. We used vLLM 0.36.0, the official
+19-tool OSWorld contract, a text request and the seeded synthetic
+images from `targets.py`. This local configuration used TP=2 on two
+previously idle H100s. The example launcher uses TP=1. The vLLM process
+reported 158.82 s engine initialization. A sample including the KV cache
+was 78,467 MiB per GPU. No monetary rate was available.
+
+On retry, all five first proposals were Click calls inside the target,
+including an independent check after rescaling to 960×600. Three responses
+contained three calls. Only the first in each response was assessed. No
+action was executed. Non-streaming request P50 was 5,418 ms and P95
+7,646 ms (nearest rank). Timings include the full response. They do not
+measure time to first token or time to a visible click. The five layouts
+span only three grid cells. The Live and Agent-Venus probes were separate.
+There was no joint C desktop trial.
+
+The failed set SHA-256 was
+`1239d42643de81e084d775169ec0033356b83b41cb07717f7f7d471dc0e489d3`.
+The retry set SHA-256 was
+`b6e74094285c5912131fa311d1a1bbf1100e6277e2213b9c807f37862a54d835`.
+All three experimental GPU slots were observed idle after shutdown.

@@ -1,0 +1,11 @@
+attempt,seed,status,response_ms,calls,first,x,y,first_hit
+no_native_encoder,0,400,,,,,,
+no_native_encoder,1,400,,,,,,
+no_native_encoder,2,400,,,,,,
+no_native_encoder,3,400,,,,,,
+no_native_encoder,4,400,,,,,,
+native_encoder,0,200,7646,3,Click,150,739,True
+native_encoder,1,200,6812,3,Click,452,191,True
+native_encoder,2,200,3121,1,Click,122,153,True
+native_encoder,3,200,3122,1,Click,460,216,True
+native_encoder,4,200,5418,3,Click,496,237,True

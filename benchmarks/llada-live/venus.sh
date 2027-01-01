@@ -30,7 +30,7 @@ case "$1" in
     export VLLM_USE_FLASHINFER_SAMPLER=0
     py/bin/python -c 'import torch; assert torch.cuda.device_count() == 2'
     exec py/bin/vllm serve /weights --served-model-name inclusionAI/Agent-Venus-35BA3B \
-      --host 127.0.0.1 --port 8000 --tensor-parallel-size 2 \
+      --host 127.0.0.1 --port 8000 --trust-remote-code --tensor-parallel-size 2 \
       --max-model-len 32768 --enable-prefix-caching --enable-auto-tool-choice \
       --enforce-eager --moe-backend triton --gdn-prefill-backend triton \
       --attention-backend FLASH_ATTN --max-num-seqs 4 \

@@ -140,6 +140,13 @@ nerdctl -n "$nsp" run --rm --pull never --net none -v "$root/v36:/lab/v36" \
     "$tag" /lab/venus.sh install
 ```
 
+Review the pinned checkpoint code before starting. The Qwen4 chat
+encoder requires the official launcher's `--trust-remote-code` flag. The
+offline environment selects Triton for GDN and MoE, disables FlashInfer
+downloads and CUDA graphs, and uses the checkpoint's native tokenizer.
+Keep launches staggered until each admitted GPU shows a compute process.
+Two simultaneous checks can identify the same idle device.
+
 The offline service command in `venus.sh` requests two-way tensor
 parallelism. Record this as a departure from the one-device upstream
 launcher if used. A successful installation alone does not establish
