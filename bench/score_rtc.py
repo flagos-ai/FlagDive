@@ -20,6 +20,44 @@ def stale_slots(frames):
     return sum(not (0 <= f["rx_age_ms"] < 380 and 0 <= f["age_ms"] <= 650) for f in frames)
 
 
+def terminal_metrics(log):
+    """Separate wire proposals, accepted results, and late work never admitted."""
+    seen, admitted, replied, retired = [], set(), set(), set()
+    seal = saved = verified_at = consumed = None
+    after = 0
+    for e in log:
+        kind = e["event"]
+        if kind == "wire" and e["kind"] == "response.function_call_arguments.done":
+            seen.append(e["call_id"])
+            after += int(verified_at is not None)
+        elif kind in ("tool_call", "argument.rejected"):
+            assert seal is None and e["id"] not in admitted
+            admitted.add(e["id"])
+        elif kind == "save_verified":
+            assert verified_at is None
+            verified_at = e["ms"]
+        elif kind == "tool_result":
+            assert e["id"] in admitted and e["id"] not in replied
+            replied.add(e["id"])
+            if e["result"].get("status") == "saved":
+                assert verified_at is not None and saved is None and e["result"]["ok"]
+                saved = e["id"]
+        elif kind == "document.sealed":
+            assert seal is None and saved and e["write"] == saved
+            seal = saved
+        elif kind == "tool.retired":
+            assert seal and e["write"] == seal and e["id"] not in admitted | retired
+            retired.add(e["id"])
+        elif kind == "tool.applied":
+            assert e["id"] in replied
+            if e["id"] == saved:
+                consumed = e["ms"]
+    assert len(seen) == len(admitted) + len(retired) and set(seen) == admitted | retired
+    return dict(proposed=len(seen), admitted=len(admitted), retired=len(retired),
+                post_save_proposals=after, sealed=seal is not None,
+                save_receipt_ms=None if consumed is None else consumed - verified_at)
+
+
 def continuation_metrics(log):
     """Separate client submission, server consumption and a subsequent proposal.
 
@@ -89,6 +127,12 @@ def measure(path):
                 tools=[x["name"] for x in all_of("tool_call")], reminded=bool(all_of("reminder_start")))
     if config.get("overlap"):
         info.update(continuation_metrics(log))
+        if "listen_units" in session or all_of("document.sealed") or all_of("tool.retired"):
+            info.update(terminal_metrics(log))
+            info.update(listen_units=session.get("listen_units"), audio_packets=end["output_packets"],
+                        transcript_events=len(all_of("text")))
+            if verified:
+                assert info["sealed"] and info["save_receipt_ms"] is not None
     if end["errors"] or info["error"]:
         info["complete"] = False
         return info

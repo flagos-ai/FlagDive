@@ -27,6 +27,7 @@ const quick=setting('EARLY')==='1';
 const guarded=setting('STATUS')==='1';
 const table=setting('TABLE')==='1';
 const overlap=setting('FLOW')==='1';
+const quiet=overlap&&setting('QUIET')!=='0';
 const continuation=overlap?new Continuation():null;
 let ended=0;
 if(table&&!guarded&&!(overlap&&quick))throw Error('table mode requires guarded profile');
@@ -81,6 +82,8 @@ function note(event,data={}){
  if(overlap&&event==='tool.applied')continuation.applied(data.unit_id);
  const msg=record(event,data);
  progress?.observe(msg);
+ if(overlap&&event==='tool_result'&&actions.saved&&data.id===progress.writeId&&
+    data.result.ok&&data.result.status==='saved')voice.sealDocument(progress);
 }
 function stop(why){
  if(stopped||closed)return;
@@ -226,7 +229,7 @@ process.once('SIGINT',()=>stop('cancelled'));process.once('SIGTERM',()=>stop('ca
  const tools=runtime.declarations;
  const transport=rtc?()=>new RTCTransport({binary,doc,image,table,note,overlap,omni:overlap,
     shown:f=>{continuation?.observe(controller,f);actions.shown(f)},observed:o=>actions.observed(o)}):undefined;
- voice=new Session({mode:'omni',transport,hz,tools,...(overlap?{omni:true,scope:'overlap'}:{}),audio:()=>{},onClose:finish,onCall,onCancel(id){
+ voice=new Session({mode:'omni',transport,hz,tools,...(overlap?{omni:true,scope:'overlap',quiet}:{}),audio:()=>{},onClose:finish,onCall,onCancel(id){
    if((controller?.id===id||continuation?.next?.id===id)&&working)stop('call cancelled')
  },emit(type,d){
    note(type,d);

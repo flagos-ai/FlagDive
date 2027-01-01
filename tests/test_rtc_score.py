@@ -38,3 +38,19 @@ class ReceiptTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 score(events+[self.marker])
         self.assertEqual(score(self.burst+[closed, self.marker])["checked_markers"], 1)
+
+    def test_terminal_proposals_remain_visible_and_cannot_earn_receipts(self):
+        audit = scorer["terminal_metrics"]
+        call = dict(event="wire", kind="response.function_call_arguments.done", call_id="a")
+        events = [call, dict(event="tool_call", id="a"), dict(event="save_verified", ms=10),
+                  dict(event="tool_result", id="a", result=dict(status="saved", ok=True)),
+                  dict(event="document.sealed", write="a"), dict(call, call_id="b"),
+                  dict(event="tool.retired", write="a", id="b")]
+        self.assertIsNone(audit(events)["save_receipt_ms"])
+        events.append(dict(event="tool.applied", id="a", ms=33))
+        self.assertEqual(audit(events), dict(proposed=2, admitted=1, retired=1,
+                                             post_save_proposals=1, sealed=True, save_receipt_ms=23))
+        for bad in [events[:-2], events + [dict(event="tool.applied", id="b", ms=34)],
+                    events[:4] + events[5:], events + [dict(event="tool_call", id="c")]]:
+            with self.assertRaises(AssertionError):
+                audit(bad)

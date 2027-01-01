@@ -3,12 +3,14 @@
 // back to fewer frames or another endpoint after a failed negotiation.
 const {WebSocket}=require('../duplex.cjs');
 const model='MiniCPM-o-5_5';
+// Only the bounded, action-only Mac trials. The input clock stops by unit 90.
+const quietUnits=96;
 const {gateway}=require('../gateway.cjs');
 const actions=['switch_app','calculator_keys','save_text','calculate_and_save','save_table'];
 const presentation=['write_and_export_pptx'];
 function ensure(ok,message){if(!ok)throw Error(message)}
 class Realtime {
- constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz=1,transport,unitMs=1000,omni=false,scope='desktop'}){
+ constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz=1,transport,unitMs=1000,omni=false,scope='desktop',quiet=false}){
    const overlap=scope==='overlap';
    const allowed=overlap?['switch_app','calculator_keys','save_text','save_table']:scope==='desktop'?actions:scope==='presentation'?presentation:
      scope==='scoped-presentation'?['focus','open_text','type',...presentation]:
@@ -19,6 +21,8 @@ class Realtime {
    ensure(allowed&&(transport?[1,5,10]:[1,5]).includes(hz)&&Array.isArray(tools)&&tools.every(t=>allowed.includes(t.name)),'invalid policy');
    ensure(!omni||((scope==='pixels'||overlap)&&transport&&hz===10),'invalid Omni profile');
    ensure(!overlap||(omni&&unitMs===1000),'invalid overlap profile');
+   ensure(!quiet||overlap,'quiet mode requires a bounded overlap session');
+   this.quiet=quiet;
    this.overlap=overlap;
    ensure(unitMs===1000||(omni&&[100,200,500].includes(unitMs)),'invalid unit cadence');
    this.unitMs=unitMs;
@@ -77,6 +81,12 @@ class Realtime {
      const session={type:'realtime',sglang:{stack_frames:this.stack},tools:this.tools.map(x=>({...x,type:'function'}))};
      if(this.unitMs!==1000)session.sglang.timebase={native_unit_ms:this.unitMs};
      if(this.omni)require('./omni.cjs').configureOmni(session,this.overlap);
+     // Listen occupies only the spoken slot. Leave the FC slot, PCM,
+     // receipts and the model's choice of actions untouched.
+     if(this.quiet){
+       session.sglang.sampling={force_listen_count:quietUnits};
+       session.sglang.finish_mode='input_end';
+     }
      this.post({type:'session.update',event_id:'cfg-1',session});
      return;
    }
@@ -89,11 +99,15 @@ class Realtime {
      ensure(s.tools.length===this.tools.length&&this.tools.every(x=>s.tools.some(y=>y.name===x.name)),'tool mismatch');
      this.receipts=this.omni&&g.tool_result_receipts===true;
      ensure(!this.overlap||this.receipts,'missing explicit result receipts');
+     if(this.quiet)ensure(g.sampling_parameters?.includes('force_listen_count')&&
+       s.sglang.sampling?.force_listen_count===quietUnits&&s.sglang.finish_mode==='input_end',
+       'missing action-only sampling grant');
      this.canRemind=this.receipts&&g.supports_text_injection===true;
      this.maxBytes=fmt.max_bytes;
      this.state='ready';this.arm();
      this.emit('ready',{mode:'realtime',model,input_hz:16000,unit_ms:g.native_unit_ms,video_hz:this.hz,
-       format:fmt,receipts:this.receipts,handshake_ms:Math.round(performance.now()-this.start)});
+       format:fmt,receipts:this.receipts,...(this.quiet?{listen_units:quietUnits}:{}),
+       handshake_ms:Math.round(performance.now()-this.start)});
      return;
    }
    if(t==='sglang.input_image.accepted'){
@@ -146,6 +160,17 @@ class Realtime {
         typeof e.arguments==='string'&&e.arguments.length<=64&&/^\s*\{\s*\}\s*$/.test(e.arguments)){
        this.emit('finish.retired',{id,prior:this.sealedFinish});
        this.sealedFinish=null;
+       return;
+     }
+     if(this.documentSeal&&(this.state==='ready'||this.state==='draining')){
+       // Never feed a fresh refusal into the last decode unit: that would
+       // require another full unit and may elicit another proposal. These
+       // events were never admitted. Keep them out of the receipt ledger.
+       const {retired,write}=this.documentSeal;
+       ensure(typeof id==='string'&&id&&id.length<240&&!this.calls.has(id)&&!retired.has(id)&&
+         this.tools.some(t=>t.name===e.name)&&retired.size<32,'invalid late proposal');
+       retired.add(id);
+       this.emit('tool.retired',{id,write,name:e.name,unit:this.units});
        return;
      }
      ensure(this.state==='ready','invalid tool call: tool call outside ready state: '+this.state);
@@ -241,6 +266,14 @@ class Realtime {
  sealFinish(id){
    if(this.omni&&this.receipts&&this.state==='ready'&&this.calls.get(id)==='applied')
      this.sealedFinish=id;
+ }
+ sealDocument(task){
+   const write=task.writeId;
+   ensure(this.overlap&&this.receipts&&this.state==='ready'&&!this.documentSeal&&
+     task.phase==='awaiting_receipt'&&task.verified&&task.saveCommand&&
+     this.calls.get(write)==='sent','unverified document boundary');
+   this.documentSeal={write,retired:new Set()};
+   this.emit('document.sealed',{write,unit:this.units});
  }
  end(){
    if(this.state!=='ready')return;

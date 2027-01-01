@@ -428,3 +428,65 @@ test('long narration can trigger one reminder after three units, never during an
   assert.equal(due(),'rtc.remind');
   assert.equal(due(),undefined);
 });
+
+test('action-only sessions require a matching server grant and leave conversational sessions alone',t=>{
+  const opts={omni:true,scope:'overlap',hz:10,tools:overlapTools(),transport(){},emit(){},onClose(){}};
+  assert.throws(()=>new Realtime({...opts,scope:'desktop',omni:false,quiet:true}),/bounded/);
+  for(const quiet of [false,true]){
+    const v=new Realtime({...opts,quiet});
+    t.after(()=>v.close());
+    v.state='connecting';v.start=performance.now();
+    let requested;
+    v.ws={readyState:1,bufferedAmount:0,send:x=>requested=JSON.parse(x).session,terminate(){}};
+    v.event({type:'session.created',session:{model}});
+    const cfg=requested.sglang;
+    assert.equal(cfg.stack_frames,10);
+    assert.deepEqual(cfg.sampling,quiet?{force_listen_count:96}:undefined);
+    assert.equal(cfg.finish_mode,quiet?'input_end':undefined);
+    const granted={native_full_duplex:true,native_unit_ms:1000,tool_result_receipts:true,
+      input_image_format:{types:['image/jpeg'],max_stack_frames:60,max_frames_per_unit:10}};
+    const reply=()=>v.event({type:'session.updated',session:{model,tools:v.tools,
+      audio:{input:{format:{rate:16000}},output:{format:{rate:24000}}},sglang:{...cfg,granted}}});
+    if(quiet){
+      assert.throws(reply,/action-only/);
+      granted.sampling_parameters=['force_listen_count'];
+      cfg.sampling.force_listen_count=3;
+      assert.throws(reply,/action-only/);
+      cfg.sampling.force_listen_count=96;
+    }
+    reply();
+    assert.equal(v.state,'ready');
+  }
+});
+
+test('a verified write retires late proposals without creating work or counterfeit receipts',t=>{
+  const out=[],events=[];
+  const voice=new Realtime({scope:'overlap',hz:10,omni:true,transport(){},tools:overlapTools(),
+    emit:(event,x)=>events.push({event,...x}),onCall:assert.fail,onClose(){}});
+  t.after(()=>voice.close());
+  voice.state='ready';voice.receipts=true;
+  voice.ws={readyState:1,bufferedAmount:0,send:x=>out.push(JSON.parse(x)),terminate(){}};
+  const task={phase:'awaiting_receipt',verified:true,saveCommand:true,writeId:'final'};
+  voice.calls.set('final','waiting');
+  assert.throws(()=>voice.sealDocument(task),/unverified/);
+  voice.respond('final',{ok:true,status:'saved'});
+  for(const flags of [{phase:'failed'},{verified:false},{saveCommand:false},{writeId:'other'}])
+    assert.throws(()=>voice.sealDocument({...task,...flags}),/unverified/);
+  voice.sealDocument(task);
+  const late=id=>voice.event({type:'response.function_call_arguments.done',name:'save_text',call_id:id,arguments:'{}'});
+  late('late1');
+  assert.throws(()=>late('late1'),/invalid late/);
+  assert.throws(()=>late('final'),/invalid late/);
+  assert.equal(new Continuation().drained(voice,false,1000),false);
+  for(const kind of ['added','done'])voice.event({type:'conversation.item.'+kind,
+    item:{type:'function_call_output',call_id:'final',status:kind==='done'?'completed':'in_progress'},
+    sglang:{unit_id:'unit_19'}});
+  late('late2');
+  assert.equal(new Continuation().drained(voice,true,1000),true);
+  voice.end();
+  late('late3');
+  assert.deepEqual(out.map(x=>x.type),['conversation.item.create','sglang.input_audio.end']);
+  assert.deepEqual([...voice.calls],[['final','applied']]);
+  assert.deepEqual(events.filter(x=>x.event==='tool.retired').map(x=>x.id),['late1','late2','late3']);
+  assert.equal(events.filter(x=>x.event==='tool.applied').length,1);
+});
