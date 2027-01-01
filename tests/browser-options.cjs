@@ -9,7 +9,7 @@ const {WebSocket}=require('ws');
 const {model}=require('../FlagDive/solo/realtime.cjs');
 const {InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
 const {linuxChord}=require('../FlagDive/plugins/computer/key-name.cjs');
-const {decide,toolsFor,reviewedSession,WriteFence}=require('../benchmarks/verified.cjs');
+const {decide,toolsFor,reviewedSession,WriteFence,inspectOutcome,inspectFinish}=require('../benchmarks/verified.cjs');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 
 function form(seed,fixture='checks'){
@@ -125,7 +125,9 @@ async function trial(page,instruction,options,createRuntime,row){
   const cancel=new AbortController(),start=performance.now();
   const counts=row.events={},calls=row.calls=[],posts=row.posts=[];
   const ends=row.unitEnds=[],postUnits=row.postUnits=[];
+  let closing=false;
   function note(type,data){
+    if(closing&&type==='tool.retired')row.drain.push(data.name);
     if(type==='key.compared')counts[data.relation]=(counts[data.relation]||0)+1;
     if(type==='refused'&&data.status==='expired_input')counts.expired=(counts.expired||0)+1;
     if(type==='unit.done')ends.push(calls.length);
@@ -176,9 +178,33 @@ async function trial(page,instruction,options,createRuntime,row){
       if(!next||next.type==='ended')break;
       observation=next;
     }
+    const before=ends.length;
+    closing=true;
+    row.drain=[];
     const stats=await actor.finish(observation.jpeg);
+    row.drainUnits=ends.length-before;
     assert.equal(stats.errors,0);
     row.elapsed_ms=Math.round(performance.now()-start);
+    if(row.audit!=='none'){
+      // The actor is closed. Readers have no actuator, history, result
+      // labels or DOM. Neither reader sees the other reader's response.
+      row.finalImage=hash(observation.jpeg);
+      const same=async()=>observation.jpeg===(await image(page,posts.length)).jpeg;
+      row.stable=await same();
+      const order=row.audit==='confirm'?['confirm','evidence']:['evidence','confirm'];
+      for(const policy of order){
+        if(!row.stable)break;
+        const read=policy==='confirm'?inspectFinish:inspectOutcome;
+        const record=row[policy]={calls:0,applied:0};
+        const started=performance.now();
+        record.verdict=await read(instruction,observation.jpeg,transport,row.slices,cancel.signal,type=>{
+          if(type===policy+'.tool_call'||type===policy+'.argument.rejected')record.calls++;
+          if(type===policy+'.tool.applied')record.applied++;
+        });
+        record.ms=Math.round(performance.now()-started);
+        row.stable=await same();
+      }
+    }
   }finally{cancel.abort()}
 }
 
@@ -188,7 +214,8 @@ function judge(targets,checked,changes,hits=[],posts=[]){
   return {exact,first_change_correct:changes.length?targets.includes(changes[0]):null,
     changes:changes.length,pointer,unverified_done:posts.at(-1)==='DONE'&&!exact};
 }
-async function main(folder,seed,rotation,slices='4',effects='off',track='solo',fixture='checks',limit='6'){
+async function main(folder,seed,rotation,slices='4',effects='off',track='solo',fixture='checks',limit='6',audit='none'){
+  assert.ok(['none','confirm','evidence'].includes(audit));
   assert.match(seed,/^[a-f0-9]{16}$/);
   assert.match(rotation,/^(?:[0-3]|grouped)$/);
   assert.ok(['6','12'].includes(limit));
@@ -206,7 +233,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
     for(const arm of arms){
       const context=await browser.newContext({viewport:{width:1920,height:1080},offline:true,
         serviceWorkers:'block',acceptDownloads:false,permissions:[]});
-      const row={seed,arm,track,fixture,limit:Number(limit),navigation:effects==='nav',separateWait:effects==='separate',reviewMixed:effects==='mixed',
+      const row={seed,arm,track,fixture,audit,limit:Number(limit),navigation:effects==='nav',separateWait:effects==='separate',reviewMixed:effects==='mixed',
         slices:Number(slices),reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       try{

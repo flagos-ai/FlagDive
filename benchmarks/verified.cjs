@@ -319,7 +319,8 @@ async function inspectScreen(policy,prompt,jpeg,transport,slices,signal,note){
     if(p)reader.reply(p.id,{posted:false,status:'observation_only'});
     const stats=await reader.finish(jpeg);
     signal.throwIfAborted();
-    if(stats.errors||calls!==1||!p||Object.keys(p.args).length!==1)return;
+    const arity=policy==='confirm'?0:1;
+    if(stats.errors||calls!==1||!p||Object.keys(p.args).length!==arity)return;
     return p;
   }finally{
     clearTimeout(timer);
@@ -340,6 +341,13 @@ async function inspectOutcome(instruction,jpeg,transport,slices,signal,note=()=>
   const p=await inspectScreen('evidence',instruction,jpeg,transport,slices,signal,note);
   const state=p?.name==='evidence'?p.args.state:undefined;
   return ['satisfied','contradicted','uncertain'].includes(state)?state:'unavailable';
+}
+
+// Same-model observation only. A finish name here grants no permission
+// to terminate a task or submit a further action.
+async function inspectFinish(instruction,jpeg,transport,slices,signal,note=()=>{}){
+  const p=await inspectScreen('confirm',instruction,jpeg,transport,slices,signal,note);
+  return ['finish','fail'].includes(p?.name)?p.name:'unavailable';
 }
 
 function reviewedSession(instruction,note,cancel,transport,slices,options){
@@ -751,4 +759,4 @@ async function main(){
   }
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,inspectOutcome,reviewedSession,proposalInfo};
+module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,inspectOutcome,inspectFinish,reviewedSession,proposalInfo};

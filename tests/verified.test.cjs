@@ -942,6 +942,23 @@ test('outcome inspection gets no action history and makes no desktop proposal',a
   }
 });
 
+test('the read-only terminal probe accepts one empty finish or fail and never claims execution',async()=>{
+  const {inspectFinish}=require('../benchmarks/verified.cjs');
+  for(const [batch,expected] of [
+    [[['finish']],'finish'],[[['fail']],'fail'],[[['finish',{extra:'x'}]],'unavailable'],
+    [[['fail'],['finish']],'unavailable'],[[],'unavailable']
+  ]){
+    const streams=[];
+    const {transport,isActive}=serialTransport(streams,batch.length?[batch]:[]);
+    const verdict=await inspectFinish('private task','/9j/AA==',transport,4,new AbortController().signal);
+    assert.equal(verdict,expected);
+    assert.equal(isActive(),false);
+    assert.deepEqual(streams[0][0].session.tools.map(t=>t.name).sort(),['fail','finish']);
+    for(const e of streams[0].filter(m=>m.item?.type==='function_call_output'))
+      assert.equal(JSON.parse(e.item.output).posted,false);
+  }
+});
+
 test('a revoked observation cannot open a new model connection',async()=>{
   const {inspectOutcome}=require('../benchmarks/verified.cjs');
   await assert.rejects(inspectOutcome('private task','/9j/AA==',assert.fail,4,
