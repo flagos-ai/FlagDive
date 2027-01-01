@@ -31,7 +31,11 @@ class SplitTurn {
   #amend;
   #patch;
   #turns=0;
-  constructor(emit,feedback=false,route=false,context=false,aligned=false,amend=false,allowResume=false,afterSave=false){
+  #clarify;
+  #asked=false;
+  constructor(emit,feedback=false,route=false,context=false,aligned=false,amend=false,allowResume=false,afterSave=false,clarify=false){
+    if(clarify&&!afterSave)throw Error("Clarification requires a saved-task pause");
+    this.#clarify=clarify;
     if(afterSave&&!allowResume)throw Error("Missing pause guard");
     this.#afterSave=afterSave;
     if(allowResume&&!amend)throw Error('Resume requires revision guards');
@@ -91,13 +95,23 @@ class SplitTurn {
       if(!Array.isArray(errors)||errors.length||!Array.isArray(calls)||calls.length>1||
          calls.some(x=>typeof x!=='string'||!x.trim())){
         // Retire pending permissions even if a host catches the exception.
-        this.#retired=true;
         this.#permission=null;
         const reason=Array.isArray(errors)&&errors.length?
           (errors.length===1&&errors[0]==='Unsettled endpoint'?'tail-limit':'protocol'):'malformed';
         const tail=Number.isInteger(event.tail)&&event.tail>=1&&event.tail<=2?event.tail:0;
         this.emit('lane.rejected',{seq,lane:key,reason,tail,errors:Array.isArray(errors)?errors.length:null,
           calls:Array.isArray(calls)?calls.length:null});
+        // A rejected control is never assent. Keep listening once, only
+        // inside a previously confirmed pause with no outstanding work.
+        if(this.#clarify&&this.#paused&&this.#issuedOnce&&!this.#asked&&!this.#pending&&
+            !this.#intent&&key==='control'&&seq>=this.#endpoint&&
+            Array.isArray(calls)&&calls.length===0&&Array.isArray(errors)&&errors.length===1&&
+            ['Unsettled endpoint','unclosed_delegation_at_turn_end'].includes(errors[0])){
+          this.#asked=true;
+          this.#intent='clarify';
+          return 'clarify';
+        }
+        this.#retired=true;
         throw Error('Invalid decision');
       }
       const wire=key==='goal'?this.#goal:this.#ctrl;

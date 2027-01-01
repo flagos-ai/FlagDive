@@ -33,6 +33,12 @@ function tape(key){
         return;
       }
       if(index===1&&count===1||index===2&&count===3&&key.startsWith("revise-"))play()},
+    // A separate lab condition offers a fresh explicit reply to a
+    // clarification request. No failed clip or original job is replayed.
+    clarify(){
+      if(index===3&&process.env.LIVE_CLARIFY==='yes'&&process.env.LIVE_FOURTH==='yes')
+        resumeAt=performance.now()+1200;
+    },
     paused(){
       if(index===2&&(key.startsWith('pause-')||process.env.LIVE_RESUME==='yes')||
           index===3&&process.env.LIVE_FOURTH==='yes')resumeAt=performance.now()+1200;

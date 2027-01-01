@@ -220,3 +220,58 @@ test('a supported assent while paused neither reactivates nor loses the task',()
   assert(confirmed.restoring&&confirmed.original===initial.original&&!s.current(initial));
   assert(!s.take(false));
 });
+
+test('a missed control preserves only a pre-existing pause, never an action',()=>{
+  for(const reply of ['carry','cancel','hold','ack','error']){
+    const s=new SplitTurn(()=>{},true,true,false,true,true,true,true,true);
+    s.consume({seq:0,lanes:{goal:lane('original')}});
+    const old=s.take(false);
+    const hear=(seq,event)=>{
+      s.boundary(seq,0);
+      s.quiet(seq,0);
+      return s.consume({seq,lanes:{control:event}});
+    };
+    const first=hear(1,lane('wait'));
+    s.resolve(first,'pause');
+    const invalid={state:'response',delegations:[],protocol_errors:['unclosed_delegation_at_turn_end']};
+    assert.equal(hear(2,invalid),'clarify');
+    assert(s.paused&&s.muted&&!s.current(old)&&!s.take(false));
+    assert.throws(()=>s.resolve(first,'carry'));
+    if(reply==='error')assert.throws(()=>hear(3,invalid));
+    else s.resolve(hear(3,lane('new')),reply);
+    const renewed=s.take(false);
+    assert.equal(!!renewed,reply==='carry');
+    if(renewed)assert(renewed.restoring&&renewed.original===old.original);
+    assert(!s.current(old)&&!s.take(false));
+  }
+});
+
+test('unsettled first speech cannot synthesize a pause or a new grant',()=>{
+  const s=new SplitTurn(()=>{},true,true,false,true,true,true,true,true);
+  s.consume({seq:0,lanes:{goal:lane('original')}});
+  const old=s.take(false);
+  s.boundary(1,0);
+  s.quiet(1,0);
+  assert.throws(()=>s.consume({seq:1,lanes:{control:{state:'response',delegations:[],
+    protocol_errors:['Unsettled endpoint']}}}));
+  assert(!s.current(old)&&!s.take(false)&&!s.paused);
+});
+
+test('even during pause a corrupt or early message cannot request clarification',()=>{
+  for(const kind of ['no-endpoint','early','commands','bad-code','duplicate','ordinary']){
+    const s=new SplitTurn(()=>{},true,true,false,true,true,true,true,true);
+    s.consume({seq:0,lanes:{goal:lane('task')}});
+    const initial=s.take(false);
+    s.boundary(1,0);
+    s.quiet(1,0);
+    s.resolve(s.consume({seq:1,lanes:{control:lane('pause')}}),'pause');
+    s.boundary(2,0);
+    if(kind!=='no-endpoint')s.quiet(kind==='early'?3:2,0);
+    const errors=['Unsettled endpoint'];
+    if(kind==='duplicate')errors.push(errors[0]);
+    if(kind==='bad-code')errors[0]='unexpected';
+    const invalid={state:'response',delegations:kind==='commands'?['edit']:[],protocol_errors:errors};
+    assert.throws(()=>s.consume({seq:2,lanes:{[kind==='ordinary'?'goal':'control']:invalid}}));
+    assert(!s.current(initial)&&!s.take(false));
+  }
+});

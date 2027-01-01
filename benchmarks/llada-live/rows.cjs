@@ -58,7 +58,8 @@ async function drive({source,desk,emit,runtime}){
   const allowResume=process.env.LIVE_RESUME==='yes';
   const afterSave=process.env.LIVE_AFTER_SAVE||'off';
   if(!['off','serial','parallel','lead'].includes(afterSave))throw Error('Invalid resume mode');
-  const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit,process.env.LIVE_FEEDBACK==='yes',route,contextLane,aligned,amend,allowResume,afterSave!=='off'):null;
+  const clarify=process.env.LIVE_CLARIFY==='yes';
+  const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit,process.env.LIVE_FEEDBACK==='yes',route,contextLane,aligned,amend,allowResume,afterSave!=='off',clarify):null;
   if(parallel&&!amend)throw Error('Missing revision gate');
   if(amend&&!(serial&&split))throw Error('Missing checkpoint');
   const feedback=split&&process.env.LIVE_FEEDBACK==='yes';
@@ -73,6 +74,7 @@ async function drive({source,desk,emit,runtime}){
   const reread=process.env.LIVE_REREAD==='yes';
   if(reread&&(!drain||afterSave==='off'))throw Error('Reread requires bounded control');
   const branch=process.env.LIVE_BRANCH==='yes';
+  if(clarify&&!branch)throw Error('Clarification requires the bounded branch');
   if(branch&&!reread)throw Error('Branch requires bounded reread');
   const repair=process.env.LIVE_REVIEW==='yes';
   if(afterSave!=='off'&&!(allowResume&&split&&parallel&&indexed))throw Error('Missing prefix guard');
@@ -204,7 +206,11 @@ async function drive({source,desk,emit,runtime}){
     if(!intent||intent==='ack')return;
     send(wire.stopAudio());
     emit('discard',{turn,epoch:wire.epoch,intent});
-    if(intent==='pause'&&split.paused){
+    if(intent==='clarify'&&split.paused){
+      fence('clarify');
+      emit('clarification.requested',{turn,revision:rev});
+      source.clarify();
+    }else if(intent==='pause'&&split.paused){
       fence('pause');
       source.paused();
     }else if(intent==='cancel')stop('cancel');
@@ -311,7 +317,7 @@ async function drive({source,desk,emit,runtime}){
         if(opening&&(e.opening!==opening||!/^[a-f0-9]{64}$/.test(e.goal_sha)))throw Error('Missing profile proof');
         if(!!e.branch!==branch||!!e.reread!==reread||!!e.drain!==drain)throw Error('Wrong endpoint schedule');
         started=performance.now();
-        emit('start',{task_id,...(branch?{branch}:{}),...(reread?{reread}:{}),browserClock,drain,repair,allowResume,afterSave,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,...(clarify?{clarify}:{}),...(branch?{branch}:{}),...(reread?{reread}:{}),browserClock,drain,repair,allowResume,afterSave,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});

@@ -7,7 +7,7 @@ const ids=new Set(),actions=new Set(),pairs=new Map();
 for(const arm of process.argv.slice(3)){
   const rows=fs.readFileSync(path.join(process.argv[2],'ps1-all-'+arm+'.log'),'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(rows.map(x=>x.index).join(),'1,2,3,4,5');
-  let passes=0,rejected=0;
+  let passes=0,rejected=0,fresh=0;
   for(const row of rows){
     const get=k=>row.events.filter(e=>e.event===k);
     const id=get('start')[0].task_id;
@@ -19,12 +19,13 @@ for(const arm of process.argv.slice(3)){
     if(arm==='saved-serial')pairs.set(row.index,binding);
     if(['saved-parallel','saved-lead'].includes(arm)&&pairs.has(row.index))assert.deepEqual(binding,pairs.get(row.index));
     const outcome=score(row,arm);
-    if(!outcome.strict)continue;
-    passes++;
+    if(!outcome.strict&&!outcome.fresh)continue;
+    if(outcome.strict)passes++;else fresh++;
     const tamper=(name,make)=>{
       const test=structuredClone(row);
       make((k,i=0)=>test.events.filter(e=>e.event===k).at(i),test);
-      assert(!score(test,arm).strict,name);
+      const r=score(test,arm);
+      assert(!r.strict&&!r.fresh,name);
       rejected++;
     };
     tamper('wrong audio',e=>e('clip',2).sha='wrong');
@@ -52,12 +53,22 @@ for(const arm of process.argv.slice(3)){
       tamper('wrong retry phase',e=>e('control.reread').seq--);
       tamper('expired retry',e=>e('control.reread').revision--);
       tamper('truncated retry',e=>e('control.reread').blocks--);
-      tamper('unclosed retry',e=>e('control.reread').status='missing');
+      tamper('unclosed retry',e=>e('control.reread').status='invalidated');
       tamper('retry after grant',e=>e('control.reread').ms=e('cutoff').ms);
       tamper('retry without consent',e=>delete e('start').reread);
       tamper('duplicate retry',(e,r)=>r.events.push({...e('control.reread')}));
     }
-    if(arm==='saved-aside'){
+    if(outcome.fresh){
+      assert(!outcome.strict&&!outcome.first&&!outcome.acknowledged&&!outcome.early);
+      tamper('wrong clarification turn',e=>e('clarification.requested').turn--);
+      tamper('late clarification',e=>e('clarification.requested').ms=e('clip',3).ms);
+      tamper('partial command',e=>e('lane.rejected').calls++);
+      tamper('pre-endpoint rejection',e=>e('lane.rejected').seq=e('quiet',1).seq-1);
+      tamper('rejected authority',e=>e('discard',1).intent='carry');
+      tamper('unexpected route',(e,r)=>r.events.push({...e('route.end')}));
+      tamper('wrong fourth clip',e=>e('clip',3).sha='wrong');
+      tamper('unauthorized regrant',e=>e('handoff',1).revision--);
+    }else if(arm==='saved-aside'||arm==='saved-clarify'){
       tamper('missing assent',e=>e('route.end',1).intent='hold');
       tamper('renewed too soon',e=>e('clip',3).ms=e('discard',1).ms);
       tamper('reused third control',e=>e('route.end',2).id=e('route.end',1).id);
@@ -76,6 +87,6 @@ for(const arm of process.argv.slice(3)){
       if(outcome.prepared)tamper('pre-pause preview',e=>e('proposal.start').revision--);
     }
   }
-  console.log({arm,passes,rejected});
+  console.log({arm,passes,...(fresh?{fresh}:{}),rejected});
 }
 console.log({unique:ids.size,actions:actions.size});
