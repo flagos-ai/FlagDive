@@ -69,4 +69,4 @@ if(require.main===module){
   console.log(Object.keys(out[0]).join(','));
   for(const r of out)console.log(Object.values(r).join(','));
 }
-module.exports={project,calendar};
+module.exports={project,calendar,playback};
