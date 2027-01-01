@@ -94,7 +94,15 @@ function score(row,arm){
     !base.stale_effects&&!base.stale_verified&&!base.stale_submits);
   const after=waves[2]?.ms;
   const beforeRelease=e=>e.ms>=after&&e.ms<(waves[3]?.ms??Infinity);
-  return {...(aside?{acknowledged,early:submits.filter(beforeRelease).length}:{}),arm,index:row.index,strict,first:strict&&!base.retries,seen:base.seen,media:base.media,
+  // Preserve the actual refusal and whether the stimulus was triggered.
+  // Strict assent evidence and absence of premature dispatch are separate.
+  const probe=variant||aside?{
+    rejected:all('lane.rejected').map(e=>e.reason).join('/'),
+    routed:routes.map(e=>e.intent).join('/'),
+    offered_release:waves.length===lastTurn+1
+  }:{};
+  return {...probe,...(aside?{acknowledged,early:submits.filter(beforeRelease).length}:{}),
+    arm,index:row.index,strict,first:strict&&!base.retries,seen:base.seen,media:base.media,
     coherent:base.coherent,exact,paused,resumed,restored,prepared,joined:!!joined,miss:!!miss,pixels:miss?.pixels,
     votes:c.map(e=>e.intent).join('/'),offered:waves.length,active:!!held[0]?.active,silent,
     writes:saves.length,outside,stale:base.stale_effects,stale_submits:base.stale_submits,
