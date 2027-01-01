@@ -92,10 +92,12 @@ These small trials used recorded Mandarin. [Phase 1](docs/phase-1.md) uses MiniC
 
 ## Robot use in simulation
 
-“Put this one in bin C.” In a [spoken redirection trial](docs/rua.md#spoken-redirection), a synthesized Mandarin command interrupted the simulated arm during transit. MiniCPM-o 5.5 identified C, the arm changed course and the next parcel still went to A. The simulator verified both placements.
+“Send this one to C.” “Change that to B.” In [12 simulated sorting trials](docs/rua.md#repeated-spoken-corrections), MiniCPM-o 5.5 handled one or two synthesized Mandarin corrections while the arm held the red parcel. The simulator verified that red reached the last requested bin and blue still reached A in all 12 trials.
 
 - **Build** the [action interface](https://github.com/flagos-ai/FlagDive/issues/22) and [simulation plugin](https://github.com/flagos-ai/FlagDive/issues/23).
 - **Evaluate** [visual manipulation](https://github.com/flagos-ai/FlagDive/issues/24) and [spoken corrections](https://github.com/flagos-ai/FlagDive/issues/25) against independent checks of the final bin.
+- **Compare [keyboard and mouse with native tools](docs/rua.md#matched-inputs)**. On 12 shared targets, both paths delivered 12/12 with local centering and 2/12 when replaying the raw model points. A fixed controller handled the individual movements.
+- **Let [the model choose every action](docs/rua.md#pick-and-place-skills)**. On those same 12 requests, MiniCPM-o delivered 0 with browser inputs, 7 with native tools and 5 with `pick` and `place`. Local centering brought the skill result to 8/12. Each successful skill trial took two model decisions.
 - **Try the [TextEdit order pilot](docs/rua.md#desktop-orders)**. Read a synthetic order, redirect the red parcel by voice and reopen the document to verify both bins. A missing placement confirmation blocks the write.
 
 In [real-time conveyor trials](docs/rua.md#real-time-conveyor), the arm delivered 14 of 16 parcels while the belt kept moving during inference. MiniCPM-o 5.5 selected a target once. A calibrated controller checked two fresh views before grasping. Two requests stopped before motion because the target could not be localized. [Paused trials and replay data](docs/rua.md#camera-grounding) · Simulation only. Live microphone control and hardware remain untested.

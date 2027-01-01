@@ -42,7 +42,19 @@ function stepQueue(driver,generation,note){
 }
 
 export function createRobot({driver,note=()=>{}}){
-  const pi=createRuntime({plugins:[plugin],note});
+  return armSession(driver,note,plugin,(name,args)=>name==='robot_grip'&&!args.closed);
+}
+
+// Simulation-only keyboard/pointer transport. A Space press is a release
+// exactly when the latest observation says the fingers are commanded closed.
+export function createPanelRobot({driver,tools,note=()=>{}}){
+  if(!tools.every(t=>['drag_to','key_hold','press_space'].includes(t.name)))throw Error('Invalid panel tools');
+  return armSession(driver,note,{id:'arm-gui',tools:()=>tools},
+    (name,args,live)=>name==='press_space'&&live.closed);
+}
+
+function armSession(driver,note,capability,opens){
+  const pi=createRuntime({plugins:[capability],note});
   const seen=new Set();
   let serial=0,busy=false;
   function observe(){
@@ -89,7 +101,7 @@ export function createRobot({driver,note=()=>{}}){
             const age=ageMs(driver,before);
             const live=observe();
             if(live.captured_ms<before.captured_ms)throw Error('Robot clock regressed');
-            if(name==='robot_grip'&&!validated.closed&&allowRelease?.(step,live)!==true)
+            if(opens(name,validated,live)&&allowRelease?.(step,live)!==true)
               throw Error('Release not authorized');
             note('robot.command',{generation,index,id,name,frame:source,age_ms:age});
             check();

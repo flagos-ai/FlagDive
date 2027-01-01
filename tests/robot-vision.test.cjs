@@ -23,6 +23,65 @@ test('overhead calibration preserves axis directions and rejects extrapolation',
 
 const input={jpeg:'/9j/AA==',color:'blue',items:'privileged',held:'privileged'};
 
+test('step proposals cannot switch arm interfaces or access desktop and judge tools',async()=>{
+  const {proposeAction}=await import('../scripts/rua/point.mjs');
+  const {createRobot}=await import('../FlagDive/plugins/robot/index.mjs');
+  const tools=createRobot({}).declarations;
+  const request={...input,arm:'native',taskPrompt:'Pick the blue parcel.',tools};
+  const args={x:34,y:-50,z:122};
+  const mock=service({unitMs:200,name:'robot_move',proposals:[args]});
+  assert.deepEqual(await proposeAction(request,mock.transport),{name:'robot_move',args,frames:2});
+  assert.doesNotMatch(JSON.stringify(mock.wire),/privileged|robot_point|drag_to/);
+  for(const [scope,blocked] of [
+    ['arm-native',['press_space','drag_to','key_hold','pick','place']],
+    ['arm-gui',['robot_grip','robot_move','pick','place']],
+    ['arm-skill',['press_space','drag_to','key_hold','robot_grip','robot_move']]
+  ]){
+    for(const name of [...blocked,'robot_point','select_order','save','finish','score']){
+      assert.throws(()=>new Realtime({scope,omni:true,quiet:true,transport(){},taskPrompt:'test',
+        tools:[{name}]}),/invalid policy/);
+    }
+  }
+  for(const [options,error] of [
+    [{proposals:[]},/No action proposed/],
+    [{proposals:[{...args,x:999}]},/validation/],
+    [{proposals:[args],drop:true},/unapplied tools/]
+  ]){
+    const {transport}=service({unitMs:200,name:'robot_move',...options});
+    await assert.rejects(proposeAction(request,transport),error);
+  }
+});
+
+test('a skill session offers only pick and place and refuses unacknowledged responses',async()=>{
+  const {createSkills}=await import('../scripts/rua/skills.mjs');
+  const {proposeAction}=await import('../scripts/rua/point.mjs');
+  const tools=createSkills({}).declarations;
+  const request={...input,arm:'skill',taskPrompt:'Pick up the blue parcel and deposit in A.',tools};
+  const args={bin:'A'};
+  const mock=service({unitMs:200,name:'place',proposals:[args]});
+  assert.deepEqual(await proposeAction(request,mock.transport),{name:'place',args,frames:2});
+  assert.deepEqual(mock.wire[0].session.tools.map(t=>t.name),['pick','place']);
+  assert.doesNotMatch(JSON.stringify(mock.wire),/privileged|robot_move|robot_grip/);
+  const lost=service({unitMs:200,name:'pick',proposals:[{x:200,y:500}],drop:true});
+  await assert.rejects(proposeAction(request,lost.transport),/unapplied tools/);
+});
+
+test('a deposit session requires its own place proposal and cannot issue another pick',async()=>{
+  const {createSkills}=await import('../scripts/rua/skills.mjs');
+  const {proposeAction}=await import('../scripts/rua/point.mjs');
+  const tools=createSkills({}).declarations.filter(t=>t.name==='place');
+  const request={jpeg:input.jpeg,arm:'skill',tools,taskPrompt:'Deposit in A.'};
+  const mock=(name,proposals)=>service({unitMs:200,name,proposals});
+  const silent=mock('place',[]);
+  await assert.rejects(proposeAction(request,silent.transport),/No action proposed/);
+  assert.equal(silent.wire.filter(e=>e.image).length,4);
+  await assert.rejects(proposeAction(request,mock('pick',[{x:1,y:2}]).transport),/undeclared/);
+  const accepted=mock('place',[{bin:'A'}]);
+  const action=await proposeAction(request,accepted.transport);
+  assert.equal(action.args.bin,'A');
+  assert.deepEqual(accepted.wire[0].session.tools.map(t=>t.name),['place']);
+});
+
 test('order selection is isolated from camera, speech and write tools',async()=>{
   const {selectOrder}=await import('../scripts/rua/point.mjs');
   const order={id:'R42',red:'A',blue:'B'};

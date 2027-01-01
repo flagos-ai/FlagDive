@@ -2,7 +2,7 @@
 
 [Tracking issue](https://github.com/flagos-ai/FlagDive/issues/21) · [Plugin](../FlagDive/plugins/robot/index.mjs) · [MuJoCo driver](../scripts/rua/e4.mjs) · [Diagnostic](../scripts/rua/smoke.mjs)
 
-Five experiments use the same MuJoCo arm. The [scripted diagnostic](#reproduce-the-diagnostic) tests interruptions with privileged coordinates. The [camera experiment](#camera-grounding) tests whether one MiniCPM-o 5.5 image point is precise enough for a fixed grasp routine. The [real-time conveyor](#real-time-conveyor) keeps physics running throughout inference and checks the target again before grasping. The [spoken redirection trial](#spoken-redirection) tests whether a correction changes only the current parcel. [Desktop orders](#desktop-orders) connects the arm to a synthetic order sheet in TextEdit. Pi validates each motion and TaskState records independently verified effects.
+Seven experiments use the same MuJoCo arm. The [scripted diagnostic](#reproduce-the-diagnostic) tests interruptions with privileged coordinates. The [camera experiment](#camera-grounding) tests whether one MiniCPM-o 5.5 image point is precise enough for a fixed grasp routine. The [matched comparison](#matched-inputs) runs the same transfer through browser inputs and native tools. In [autonomous actions](#autonomous-actions) the model chooses every command, including [pick and place skills](#pick-and-place-skills). The [real-time conveyor](#real-time-conveyor) keeps physics running throughout inference and checks the target again before grasping. The [spoken redirection trial](#spoken-redirection) tests whether a correction changes only the current parcel. [Desktop orders](#desktop-orders) connects the arm to a synthetic order sheet in TextEdit. Pi validates each motion and TaskState records independently verified effects.
 
 **Scope** — All use custom MiniSkydive E4 tasks and scoring. The [Arena actor](../benchmarks/README.md) retains its screen, game audio and keyboard/mouse restrictions. These experiments make no claim about official Arena results or physical robots.
 
@@ -14,7 +14,7 @@ Five experiments use the same MuJoCo arm. The [scripted diagnostic](#reproduce-t
 | [StreamRUA](https://github.com/synsis/StreamRUA/blob/0517c9a4a098bd87284d864e812e0c0776baad15/tests/test_dual_lane_and_override.py) · [#25](https://github.com/flagos-ai/FlagDive/issues/25) | Which old commands can still run after an override? | Inject a change during motion, at release and after settlement. Count old commands, duplicate releases and incorrect bins. Measure speech onset, dispatch block, controller acknowledgement and resumed motion separately once live input exists. |
 | [RUABench](https://github.com/RLinf/RUABench/blob/85529fcfaf03562051ae27eac1872fd8d8c1d5ca/scripts/skydive/README.md) · [#24](https://github.com/flagos-ai/FlagDive/issues/24) | How much does acting on an old observation cost? | Start with conveyor picking and sorting. Compare paused physics with real-time physics and the browser console with native tools. Use its Isaac environment and scorer for comparable results. |
 
-These projects define the comparisons. No third-party agent was run or incorporated into the plugin. The matched GUI comparison and live microphone testing remain open. Add [desktop order entry](https://github.com/flagos-ai/FlagDive/issues/26) only after verifying the physical outcome independently.
+These projects define the comparisons. No third-party agent was run or incorporated into the plugin. Live microphone testing remains open.
 
 ## Reproduce the diagnostic
 
@@ -93,6 +93,122 @@ node scripts/rua/vision.mjs --python "$py" --suite --paired
 node scripts/rua/vision.mjs --python "$py" --suite --paired --moving
 node scripts/rua/vision.mjs --python "$py" --holdout --paired
 node scripts/rua/vision.mjs --python "$py" --holdout --paired --moving
+```
+
+## Matched inputs
+
+How much does the input method change placement success when both arms use the same controller? In this [pilot](../scripts/rua/matched.mjs), both reached bin A on all 12 shared targets after local centering. Replaying the same points without centering gave each arm 2/12. They succeeded together on just one raw target. These three seeds provide too little evidence to rank the interfaces.
+
+| Point source | Belt | Browser successes | Native successes | Median simulated ms, browser / native |
+| --- | --- | ---: | ---: | ---: |
+| Shared, centered | Stopped | 6/6 | 6/6 | 5,225 / 5,255 |
+| Shared, centered | Moving | 6/6 | 6/6 | 5,240 / 5,280 |
+| Independent, centered | Stopped | 6/6 | 6/6 | 5,225 / 5,255 |
+| Independent, centered | Moving | 6/6 | 6/6 | 5,240 / 5,280 |
+| Raw replay of shared points | Stopped | 1/6 | 0/6 | — |
+| Raw replay of shared points | Moving | 1/6 | 2/6 | — |
+
+The [first attempts](rua-matched.json) used 36 MiniCPM-o 5.5 sessions. Each of the 12 shared pairs reused one prediction. Each of the 12 independent pairs used two fresh sessions. The independent sessions returned the same points as the shared ones. The 24 pairs cover six distinct initial images, including repeat views across belt conditions. No retries, timeouts, wrong releases or false completions occurred in the centered trials.
+
+The [raw replays](rua-matched-raw.json) used zero new model calls. On each side eight attempts failed effect verification, one point was outside the pickup area and one move timed out. Three browser trials and four native trials logged a release without the requested outcome. These counts overlap failures. E4 records a release after lost contact even if the parcel never reached lift height. No failed transfer was marked complete.
+
+### What the comparison measures
+
+- Each reset uses E4 level 1, arm clear, with (seed, warmup ticks) fixed at (42, 1800), (43, 2100) and (48, 2300). Request red and blue separately. Run with speed 0 or 30 mm/s. Alternate which interface goes first. Require byte-identical initial JPEGs within each pair. The model receives the same overhead view and color prompt as the camera experiment, with 200 ms units and one validated point per session.
+- Both sides use the same 192 × 192 centering crop, calibration, fixed heights, bin A pose and 51 mm moving-belt lead. The model chooses a point. A fixed controller issues seven Pi-validated move/grip commands for a complete transfer. It checks measured tip position and closure. Parcel poses, identities, contact events and final bins remain with the renderer and judge.
+- The [browser adapter](../scripts/rua/panel.mjs) runs the pinned E4 keyboard and pointer handlers on an isolated headless Chrome canvas. It draws the initial snapshot in the top view. Playwright drags to integer pixels, holds W/S for height and presses Space to toggle grip. The adapter feeds the resulting input packets to the same headless simulation. It uses the known reset height and integrates key duration. The [native adapter](../scripts/rua/e4.mjs) sends continuous drag coordinates and adjusts vertical velocity from the simulator's commanded height. Both get the same tip feedback. The browser path uses 27 input events per full transfer. These events and the seven native commands have different granularity.
+- Rendering, inference and browser I/O pause simulation time. Camera age at the first command is zero simulated ms. Each arm gets 10 simulated seconds, at most 300 ticks per action. The table reports successful execution medians for the centered trials. The records separate wall time for targeting and execution. Neither wall time includes browser startup. The pilot measures input translation under a common plan. It does not measure full desktop navigation, autonomous keyboard planning, live latency or official Arena performance.
+- Both paths reject a frame older than 200 simulated ms before dispatch. If the task generation changes while a pointer or Space event is pending, discard its packet, stop motion and retain the current grip. A missing browser packet or native receipt leaves the action unconfirmed. Recheck the effect before authorizing another action. A successful transfer requires the requested lift, retention through opening, a single release, an empty gripper and confirmed settlement in A.
+
+### Reproduce the comparison
+
+Use the pinned E4 checkout, camera environment and local 200 ms service from the other experiments. The recorded browser was Google Chrome 159.0.8154.113. Install Chrome locally and keep Playwright separate from the application dependencies. The two replay commands need no inference service. They check the initial image hash, which may change across rendering stacks.
+
+```sh
+npm install --prefix experiments/rua/matched --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+py=experiments/rua/vision/env/bin/python
+node scripts/rua/matched.mjs --python "$py" --suite
+node scripts/rua/matched.mjs --python "$py" --replay
+node scripts/rua/matched.mjs --python "$py" --replay --raw
+node scripts/rua/matched-report.mjs docs/rua-matched.json
+node scripts/rua/matched-report.mjs docs/rua-matched-raw.json
+```
+
+## Autonomous actions
+
+MiniCPM-o 5.5 delivered **7 of 12 parcels with native commands and 0 of 12 with browser controls**. The [paired trace](rua-autonomous.json) includes every first attempt, even when no action was proposed. These 12 requests reuse six camera views from the previous pilot. They test one prompt and one tool design on three familiar seeds.
+
+| Belt | Browser delivered | Native delivered | Browser / native decision sessions | Native median simulated time on success |
+| --- | ---: | ---: | ---: | ---: |
+| Stopped | 0/6 | 4/6 | 25 / 29 | 3,800 ms |
+| Moving | 0/6 | 3/6 | 23 / 27 | 3,830 ms |
+
+**Browser.** All 12 trials started with a 10-tick drag followed by Space at Z 300–301 mm. None lowered the gripper to the grasp height of 122 mm. Every trial ended with a blocked attempt to reopen away from the bin. A separate scripted check on seed 17 reached A using the same browser adapter. It is excluded from the table.
+
+**Native.** The model lifted the requested parcel in eight trials. On one of those, the move to A timed out and the parcel fell into A without verified retention through an authorized opening. It counts as a failure. Three other attempts missed the lift and one session produced no action. Neither interface reported a false completion. The guard prevented unauthorized releases, so a count of zero wrong-bin releases does not imply that all proposals were safe to execute.
+
+The browser needed a separate lowering action, while the native tool accepted a complete XYZ target. In the controlled experiment both interfaces completed the same 12 centered transfers. Here the model consistently skipped a necessary browser action. The result cannot establish whether a different prompt, timed-key interface or longer training history would remove that gap.
+
+### Protocol
+
+The [autonomous runner](../scripts/rua/autonomous.mjs) removes the fixed transfer sequence, image centering and intercept lead. Each turn starts a fresh MiniCPM-o 5.5 session with a new overhead image, the requested color, belt speed, camera calibration, standard heights, bin A location, measured tip and finger gap, grip command and previous actions. The model chooses one action. Only the first validated proposal can reach the arm, after the session has acknowledged the proposal and drained. The next turn starts after execution. The model receives no object poses, contact labels or scoring feedback.
+
+| Interface | Available choices |
+| --- | --- |
+| Browser | `drag_to(x,y,ticks)` in normalized image coordinates, `key_hold(key,ticks)` for W/S, `press_space()` to toggle the grip |
+| Native | `robot_move(x,y,z)` in absolute millimetres, `robot_grip(closed)` to set the grip |
+
+The browser receives real Chrome events through the pinned E4 handlers. Dragging and changing height require separate calls. The native driver can move in three axes in one call. Both use the same camera and state readout. This measures planning with two action vocabularies and a common instrument panel. It does not measure unaided desktop operation.
+
+The [host](../scripts/rua/autonomy.mjs) binds each proposal to its original frame and task generation. It blocks release outside ±65 mm in X/Y from bin A or outside Z 40–150 mm. It never inserts a corrective move. After the first permitted opening, the simulator advances for 50 more ticks and the judge checks identity, lift, retention, exactly one release, empty gripper and final bin. There is no model completion tool. A false completion means the host reported success without matching evidence.
+
+Each trial allows 12 decisions and 15 simulated seconds. The host checks a 60 s wall deadline before each inference and dispatch. Physics pauses during inference, then advances at 10 ms per tick. One proposal session can span multiple media units. The model can spend its entire budget repeating the same action. We count that separately from simulator or transport timeouts. The independent runs use the same three seeds, two colors and two belt conditions as [matched inputs](#matched-inputs), alternating which interface goes first.
+
+### Run or replay autonomous actions
+
+Follow the [matched setup](#reproduce-the-comparison) with the same Chrome, camera environment and local model service. The default pilot uses seed 17. The suite emits JSONL and exits nonzero if any trial fails. Preserve those rows. The diagnostic and replay require no inference service. Replay checks each recorded image hash, measured state, dispatched command and judge outcome. Where the model supplied no valid proposal, replay stops at that boundary. It cannot reproduce inference timing or the absence of a model response.
+
+```sh
+py=experiments/rua/vision/env/bin/python
+node scripts/rua/autonomous.mjs --python "$py" --diagnostic
+node scripts/rua/autonomous.mjs --python "$py" --suite
+node scripts/rua/autonomous.mjs --python "$py" --replay
+node scripts/rua/matched-report.mjs docs/rua-autonomous.json
+```
+
+For this run we collected the suite with `--block` in order `native-first`, `gui-first`, `gui-second`, `native-second`. Each block contains six trials. The [joiner](../scripts/rua/autonomous-pairs.mjs) accepts the four JSONL paths and checks pair identity, starting image hashes and missing or duplicate arms. Trial order is balanced by condition. Partial blocks are excluded from the paired report until joined.
+
+## Pick and place skills
+
+Can a higher-level action reduce the number of model decisions without losing placement accuracy? On the same 12 requests, the [skill interface](../scripts/rua/skills.mjs) used **20 decision sessions and delivered 5 parcels**. Native commands used 56 sessions and delivered 7. A separate run with local centering delivered 8. The two extra native successes and the single additional success with centering are too few to establish a general ranking.
+
+| Interface | Stopped | Moving | Total delivered | Target lifts | Decision sessions | Sessions per successful trial¹ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Browser](rua-autonomous.json) | 0/6 | 0/6 | 0/12 | 0 | 48 | — |
+| [Native XYZ and grip](rua-autonomous.json) | 4/6 | 3/6 | 7/12 | 8 | 56 | 5–6 |
+| [Skills](rua-skills.json) | 3/6 | 2/6 | 5/12 | 5 | 20 | 2 |
+| [Skills with local centering](rua-skills-centered.json) | 4/6 | 4/6 | 8/12 | 9 | 21 | 2 |
+
+¹ Range across successful trials. The preceding column includes failures and sessions with no accepted proposal. A session can span multiple frames. A two-decision delivery still uses seven native commands. Early stops reduce the session count.
+
+The model sees both `pick(x,y)` and `place(bin)` on every turn. It supplies the center in normalized image coordinates, receives a fresh image and proprioception after the lift attempt, then chooses again. The host neither selects the parcel nor inserts a place action. It checks grip preconditions, task revision, decision frame and authorized bin. The fixed controller handles approach, descent, closure, lift, transfer and release. Moving trials use the same 51 mm intercept lead as the earlier controlled comparison. Each command is validated separately. The judge checks retention, release and settlement only after the attempt ends.
+
+**Failure analysis.** Four uncorrected points were outside the pickup area. Three more attempts failed to lift the requested parcel. All 12 initial model points repeated exactly in the separate centered run. The 192 × 192 crop recovered the three missed lifts and one of the four out-of-area points. In that last trial the model supplied no next action after lifting, so it received no completion credit. Three crops lacked an isolated parcel and stopped before motion. Neither skill run produced a timeout, wrong-bin release or false completion.
+
+**Limits.** We reused the previous browser and native traces and checked each initial JPEG digest, seed, warmup, belt condition and target color. The skill sessions ran later. These are paired fixtures on three familiar seeds, without randomized ordering across all three interfaces. Skills add a calibrated controller as well as a different action vocabulary. We tuned the grip-state wording on seed 17 after two development runs repeated a pick. The final development run and the scripted reachability check both succeeded. All development runs are excluded.
+
+### Run or replay skills
+
+Use the same E4 checkout, Python camera environment and local 200 ms service as above. The skill runner does not launch Chrome. Run the two conditions separately. The suite records every trial as JSONL and exits nonzero when any attempt fails. The diagnostic and replays are offline. Replay checks images, model proposals, expanded motor commands, observations and judge outcomes. A missing model proposal is reproduced as a recorded stop.
+
+```sh
+py=experiments/rua/vision/env/bin/python
+node scripts/rua/autonomous.mjs --python "$py" --skills --diagnostic
+node scripts/rua/autonomous.mjs --python "$py" --skills --suite
+node scripts/rua/autonomous.mjs --python "$py" --skills --suite --centered
+node scripts/rua/autonomous.mjs --python "$py" --skills --replay
+node scripts/rua/autonomous.mjs --python "$py" --skills --centered --replay
+node scripts/rua/skill-report.mjs
 ```
 
 ## Real-time conveyor
@@ -191,6 +307,80 @@ node scripts/rua/voice.mjs --tts experiments/rua/tts --python experiments/rua/vi
 ```
 
 Use `--recordings DIR` instead of `--tts DIR` only with recordings authorized for the configured inference service. Supply mono PCM16 WAV files at 16 kHz, 1–8 seconds each, with minimal leading silence. The four names are `B.wav`, `C.wav`, `pause.wav` and `resume.wav`. The service receives the audio and simulation images. Keep WAVs and local logs private. The runner never opens a microphone or plays audio. Recorded human speech and live microphone input have no results in this experiment.
+
+### Interrupting a place skill
+
+The final configuration passed all five synthesized Mandarin trials. Mid-transit speech stopped new dispatches after 41 ms. At 49 ms the next physics tick confirmed that motion inputs were cleared and grip closure was unchanged. The first new command toward C was dispatched at 3,019 ms. The blue parcel still reached A.
+
+| Batch | Passed | Block median (ms) | Inputs cleared (ms) | Next command (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Scripted events | 5/5 | 40 | 50 | 1,050 |
+| First speech run | 4/5 | 46.5 | 55.5 | 3,573.5 |
+| Speech with one idle reminder | 3/5 | 41 | 50 | 3,022 |
+| Speech with place-only deposit | 5/5 | 42 | 52 | 3,024 |
+
+| Final run | First parcel | Second parcel | Handling |
+| --- | --- | --- | --- |
+| During transit | C | A | Stop before lowering and redirect |
+| Before opening | B | A | Lift clear of A and redirect |
+| Released, still settling | A | A | Wait for confirmation and decline the late correction |
+| Already settled | A | A | Retain the completed placement |
+| Pause | A | A | Wait for spoken resume before continuing |
+
+The final run had zero stale commands, duplicate releases, wrong bins or false completions. These small development batches use one scene and one synthetic voice. They do not establish that the prompt change alone caused the improvement, or predict live microphone performance.
+
+In the [skill trials](rua-skill-voice.json), MiniCPM-o 5.5 proposes `pick` and `place` for each parcel. The runner checks that each proposal matches the authorized step. The controller tracks the moving target with two fresh camera observations after the initial pick proposal. The separate speech session can report an intent and has no motion tools. The simulator continues running during inference.
+
+When speech begins, the host stops the current motion and invalidates the rest of the skill. If the first parcel is still held, a recognized correction authorizes one replacement `place` in the new task generation. It uses the measured arm pose and keeps the grip closed until the new release check passes. The host does not repeat `pick` or ask the model to guess the corrected bin again. The blue parcel keeps its original task identity and requires fresh skill proposals.
+
+If the first parcel has left the gripper, the runner blocks new work until readback confirms where it settled. The late instruction cannot change that outcome or transfer to the next parcel. A pause requires a separate resume instruction. The trace distinguishes an interrupted skill from a completed one, including a placement confirmed by readback after release.
+
+The recorded control and speech batches use the same five phases on seed 17. In the first speech batch, the model gave no second-parcel placement proposal after a late correction. In a second batch we tried a single reminder after four silent units. It did not resolve either of the two missing placements. The current version omits the reminder. During a deposit the model sees only `place` and receives the current order. It must still supply a bin. The host refuses a different bin, silence or an invalid proposal. No trial is retried.
+
+Success requires both verified placements and the expected response to the interruption. The [report](../scripts/rua/skill-voice-report.mjs) checks task generations, grip commands, timing, readback and the next parcel's destination. Medians include only successful trials. The event control uses simulation time. Speech trials measure wall time from speech onset to blocking new actions, confirming the stop one physics tick later and dispatching the next authorized command. For late corrections that command starts work on the blue parcel.
+
+Use the [speech setup](#spoken-redirection) above. The first command injects deterministic control events and uses privileged parcel positions. The second runs the model with synthesized speech. Add `--when transit` to run only the in-flight redirect. The last command summarizes the archived batches independently.
+
+```sh
+node scripts/rua/voice.mjs --skills
+node scripts/rua/voice.mjs --skills --tts experiments/rua/tts --python experiments/rua/vision/env/bin/python
+node scripts/rua/skill-voice-report.mjs
+```
+
+### Repeated spoken corrections
+
+MiniCPM-o 5.5 handled both wordings and both correction orders in all three simulated scenes. In the [recorded trials](rua-redirects.json), the red parcel landed in the last requested bin and the blue parcel in A on every run. No stale command, duplicate release, incorrect placement or false completion was observed.
+
+| Cohort | One change | Two changes | Correct final intents | Median block | Median input clear | Median resume |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Scripted events | 6/6 | 6/6 | 18/18 | 40 ms | 50 ms | 1,050 ms |
+| Synthetic Mandarin | 6/6 | 6/6 | 18/18 | 42 ms | 52 ms | 3,362 ms |
+
+Each task ran once. On seed 53 the short request produced an early proposal that was refused before the audio ended. The listener sent two end-of-speech reminders in that session. The other 17 speech sessions required no reminders. The audio was never replayed. The timing columns measure from detected speech onset to dispatch invalidation, clearing velocity and drag, and the next authorized command. Each median covers 18 corrections. Scripted timing is simulated. Speech timing uses the wall clock and includes listening to the rest of the clip.
+
+This is a development set of five fixed clips spoken by one synthetic voice. The experiment does not cover overlapping speech, live microphone noise or new speakers. Speech arrives at controlled phases, with the gripper waiting before opening on a second correction.
+
+Can the destination change twice while the arm holds the same parcel? The [extended runner](../scripts/rua/voice.mjs) starts both parcels in the plan for A. The first utterance starts during the red parcel's trip toward A. In the two-correction conditions the next utterance starts when the arm has lowered toward the intermediate bin, before the gripper opens. Inference runs while the belt moves. The two utterances are sequential, with separate speech sessions.
+
+| Scenario | First utterance | Second utterance | Expected red / blue |
+| --- | --- | --- | --- |
+| Short | 改放 C 箱。 | — | C / A |
+| Polite | 麻烦把这一件送到 C 箱。 | — | C / A |
+| C then B | 麻烦把这一件送到 C 箱。 | 再改一下，放到 B 箱。 | B / A |
+| B then C | 麻烦把这一件送到 B 箱。 | 再改一下，放到 C 箱。 | C / A |
+
+The [fixtures](../scripts/rua/redirects.mjs) use E4 level 1. Red and blue are both boxes on seed 17 (2,000 warmup ticks). Blue is a cylinder on seed 53 (1,950 ticks) and red is a cylinder on seed 67 (2,050 ticks). Each scene runs all four conditions on fresh resets. The short and polite requests isolate a wording change for C. The last two cases exercise both orders of B and C.
+
+Each change gets a fresh listener bound to the **current** deposit. The host invalidates its remaining commands on speech onset, verifies the grip and reconciles that deposit before admitting its replacement. The next parcel retains its original pick and deposit IDs. An unclear second instruction keeps the task paused. A confirmed release cannot be revised retroactively. The speech session receives the paused view and audio without an answer key. Scripted controls use privileged positions and injected intents.
+
+The synthetic speech uses one macOS Tingting voice at rate 202. Generate the five WAV files once in a new directory. The generator refuses to overwrite existing files. The runner emits one JSON line per trial and exits nonzero if any trial fails.
+
+```sh
+node scripts/rua/synthesize.mjs experiments/rua/redirects --redirects
+node scripts/rua/voice.mjs --redirects
+node scripts/rua/voice.mjs --redirects --tts experiments/rua/redirects --python experiments/rua/vision/env/bin/python
+node scripts/rua/redirect-report.mjs
+```
 
 ## Desktop orders
 

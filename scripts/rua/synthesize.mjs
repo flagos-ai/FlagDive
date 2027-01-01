@@ -3,9 +3,11 @@ import {execFileSync} from 'node:child_process';
 import {mkdirSync,mkdtempSync,rmSync,copyFileSync,constants} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {clips} from './redirects.mjs';
 
 const dir=process.argv[2]||'experiments/rua/tts';
-const prompts={C:'这一件改放到 C 箱。',B:'这一件改放到 B 箱。',pause:'请暂停操作，等我确认。',resume:'请继续执行刚才的任务。'};
+const prompts=process.argv[3]==='--redirects'?clips:
+  {C:'这一件改放到 C 箱。',B:'这一件改放到 B 箱。',pause:'请暂停操作，等我确认。',resume:'请继续执行刚才的任务。'};
 const scratch=mkdtempSync(join(tmpdir(),'rua-'));
 try{
   mkdirSync(dir,{recursive:true});

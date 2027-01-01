@@ -48,8 +48,7 @@ export async function acquire({capture,move,send,now,waitUntil},aim){
   await move(x,y,240);
 }
 
-export async function runPick({game,color,row,clock,aim}){
-  const driver=e4Driver(game,undefined,clock);
+export async function runPick({game,color,row,clock,aim,driver=e4Driver(game,undefined,clock)}){
   const robot=createRobot({driver});
   const task=new TaskState({plan:[{kind:'transfer',bin:'A'}]});
   let serial=0;

@@ -91,10 +91,12 @@ node scripts/keynote.cjs --wav "$HOME/task.wav" --brief "$HOME/task.txt" \
 
 ## 机器人仿真
 
-“这一件改放到 C 箱。”在[语音改派实验](docs/rua.md#spoken-redirection)中，普通话合成语音打断了搬运中的仿真机械臂。MiniCPM-o 5.5 识别出新目的地，机械臂将当前件送到 C 箱，下一件仍按原计划送到 A 箱。仿真器独立核验了两次落箱。
+“麻烦把这一件送到 C 箱。”“再改一下，放到 B 箱。”在[三种场景的 12 次仿真实验](docs/rua.md#repeated-spoken-corrections)中，MiniCPM-o 5.5 处理了一次或连续两次普通话合成语音改派。仿真器核验了最终落箱结果，红件每次都进了最后指定的箱子，蓝件仍按原计划进 A 箱。
 
 - 定义[机器人动作接口](https://github.com/flagos-ai/FlagDive/issues/22)，实现[仿真插件](https://github.com/flagos-ai/FlagDive/issues/23)。
 - 分别测试[视觉定位与抓放](https://github.com/flagos-ai/FlagDive/issues/24)和[语音打断与改派](https://github.com/flagos-ai/FlagDive/issues/25)，独立检查物品最终落在哪个箱子里。
+- 对比[键鼠和原生机器人工具](docs/rua.md#matched-inputs)。在同一组 12 个目标上，固定控制器校正模型选点后，两组都成功入箱 12 次。直接重放原始选点时，两组都只成功了 2 次。
+- 让[模型逐步选择动作](docs/rua.md#pick-and-place-skills)。同样的 12 个任务中，MiniCPM-o 用键鼠成功 0 次，用原生工具成功 7 次，用 `pick` 和 `place` 成功 5 次。加入局部图像校正后，技能组成功 8 次，每次成功只需两次模型决策。
 - 试试 [TextEdit 订单实验](docs/rua.md#desktop-orders)。从文稿读取合成订单，用语音改派红色包裹，再重新打开文稿核对两个包裹的落箱结果。落箱证据不足时，文稿保持原样。
 
 在[实时传送带实验](docs/rua.md#real-time-conveyor)中，推理期间传送带持续运动。MiniCPM-o 5.5 选点一次，控制器用两次新画面校正位置，16 次请求中有 14 次成功入箱。另两次因遮挡或选点偏差在移动前停止。[暂停仿真的对照实验与重放数据](docs/rua.md#camera-grounding) · 真人语音改派和真机操作仍待验证。
