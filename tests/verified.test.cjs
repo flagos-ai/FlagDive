@@ -192,6 +192,24 @@ test('synchronous refusal with a fresh screenshot still sends outcomes first',()
   assert.deepEqual(trace,['unit.done','dry','next']);
 });
 
+test('every supported group length preserves admission order under reversed verdicts',()=>{
+  for(let size=1;size<=32;size++){
+    const {actor,frame,propose,done,trace}=lockStep();
+    frame();
+    const ids=Array.from({length:size},(_,i)=>String(i));
+    for(const id of ids)propose(id);
+    for(const id of ids.slice(1).reverse()){
+      assert.equal(actor.respond(id,{posted:false,status:'one_action_per_step'}),true);
+    }
+    assert.deepEqual(trace,[]);
+    done();
+    assert.deepEqual(trace,['unit.done']);
+    assert.equal(actor.respond('0',{posted:false,status:'dry_run'}),true);
+    assert.deepEqual(trace,['unit.done',...ids]);
+    assert.ok(ids.every(id=>actor.calls.get(id)==='sent'));
+  }
+});
+
 test('Pi does not replay uncertain inputs or send a dummy FAIL when idle',async()=>{
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>declarations}]});

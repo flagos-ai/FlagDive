@@ -157,3 +157,24 @@ each hit classified after shutdown as requested, another option, or outside
 all options. A drag contributes one press and a double click can contribute
 two. A DONE with an incorrect final set is recorded even if some changes
 were correct. Older results without pointer data cannot establish hit rate.
+
+### Receipt ordering control
+
+The first eight closed episodes of the frozen `aff8cbd` pilot had 11, 32,
+26 and 4 nonempty primary units with 1, 2, 3 and 4 proposals respectively.
+For a transport-only check, instantiate one screenshot client per unit,
+offer that many empty wait calls, immediately refuse each additional call
+and return a dry-run refusal for the first after unit completion. No private
+arguments, original actions, model calls or environment steps are needed.
+Count emitted outputs before the unit boundary and those overtaking an
+unresolved earlier call.
+
+| Client | Sent | Early | Out of order |
+| --- | ---: | ---: | ---: |
+| `ffe076b` | 169 | 96 | 96 |
+| `b5321f4` | 169 | 0 | 0 |
+
+This measures client emission only. The two error columns overlap. Use
+`node --test tests/verified.test.cjs` to check the invariant across all
+supported batch sizes including reversed verdicts. The model's response
+to better ordered feedback requires an independent experiment.
