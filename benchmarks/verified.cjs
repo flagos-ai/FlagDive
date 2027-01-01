@@ -405,7 +405,8 @@ async function inspectValues(brief,jpeg,transport,slices,signal,note=()=>{}){
 function reviewedSession(instruction,note,cancel,transport,slices,options){
   const outcome=options?.reviewOutcome?new OutcomeReview():null;
   let followup=options?.followup===true;
-  if((outcome||followup)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
+  let cold=options?.followup==='cold',reason;
+  if((outcome||followup||cold)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
   const open=()=>session(instruction,note,cancel,transport,slices,'bound',options);
   let current=open();
   const recent=[];
@@ -422,6 +423,22 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
       return ()=>current===owner?settled():null;
     },
     opportunity(){
+      if(cold&&reason&&!recent.length){
+        cold=false;
+        const owner=current,refusal=reason;
+        return {reason:refusal,async renew(jpeg){
+          // This is a dead end before the first step. Close and retire all
+          // old proposals. No call IDs or argument values cross contexts.
+          if(current!==owner||recent.length)return false;
+          const settled=owner.receiptFence(),stats=await owner.finish(jpeg);
+          cancel.signal.throwIfAborted();
+          if(stats.errors||!settled()||current!==owner||recent.length)return false;
+          current=open();
+          await current.connect('No input was sent. The previous attempt was refused: '+refusal+
+            '. Reassess the original request on the current screen. Use a different permitted approach if needed.');
+          return true;
+        }};
+      }
       if(!followup||outcome?.needsView)return;
       const ticket=current.opportunity();
       if(ticket)followup=false;
@@ -429,9 +446,22 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     },
     connect:()=>current.connect(),
     snapshot:jpeg=>current.snapshot(jpeg),
-    reply:(id,result)=>current.reply(id,result),
+    reply(id,result){
+      const sent=current.reply(id,result);
+      if(cold){
+        // A permission, focus, delivery or unknown failure is terminal for
+        // this recovery route. Silence alone cannot arm a restart.
+        if(sent&&result.posted===false&&['pointer_requires_kind_and_point','pointer_requires_kind_and_target',
+          'describe_one_visible_target','use_one_normalized_x_y_point','unsupported_key_choose_another_control',
+          'modifier_only_send_complete_shortcut_in_one_key_call','target_unconfirmed'].includes(result.status))
+          reason=result.status;
+        else cold=false;
+      }
+      return sent;
+    },
     finish:(jpeg,observer)=>current.finish(jpeg,observer),
     record(input){
+      cold=false;
       // Retain only trusted action names and validated shortcut identifiers.
       recent.push(input.keys?.join('+')??input.action);
       if(recent.length>5)recent.shift();
@@ -515,6 +545,15 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
       signal.throwIfAborted();
       note('decision.followup',{step:observation.step,attempt,reason:extra.reason,same});
       if(same!==true)return null;
+      if(extra.renew){
+        const start=performance.now();
+        if(!await extra.renew(observation.jpeg))return null;
+        signal.throwIfAborted();
+        const matched=await actor.matchView(observation.jpeg);
+        signal.throwIfAborted();
+        note('decision.restart',{step:observation.step,ms_reopen:Math.round(performance.now()-start),matched});
+        if(matched!==true)return null;
+      }
     }
     // A focus or outcome review drains the old session and opens a new
     // one. Capture the live connection on each attempt, even after review.
@@ -560,6 +599,9 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         signal.throwIfAborted();
         posted=true;
         next=await step(input);
+        // A trusted operator can explicitly veto a dispatch before OS
+        // input. Missing or exceptional replies have unknown effects.
+        if(next?.type==='not_posted')return {posted:false,status:'operator_veto'};
         actor.record?.(input);
         const seen=next.type==='observation';
         const changed=seen&&next.jpeg!==before.stamp;
@@ -575,7 +617,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
           status:pending?'field_pending':status};
       }});
       actor.reply(proposal.id,facts);
-      return next;
+      return facts.posted?next:null;
     }catch(err){
       if(posted||signal.aborted)throw err; // unknown side effects must never be replayed
       if(err.message==='receipt_pending'){
@@ -644,8 +686,9 @@ function profileFor(slices='1'){
   const layout=process.env.FD_OSWORLD_INTERFACE??'grouped';
   const checkPointer=track==='owl4b'||layout==='discrete'||process.env.FD_OSWORLD_CHECK_POINTER==='1';
   if(!['solo','owl4b'].includes(track)||checkPointer&&screenshotPolicy!=='bound')throw Error('Invalid pointer profile');
-  const followup=process.env.FD_OSWORLD_FOLLOWUP==='1';
-  if(!['0','1'].includes(process.env.FD_OSWORLD_FOLLOWUP??'0')||followup&&!checkPointer)
+  const mode=process.env.FD_OSWORLD_FOLLOWUP??'0';
+  const followup=mode==='cold'?'cold':mode==='1';
+  if(!['0','1','cold'].includes(mode)||followup&&!checkPointer)
     throw Error('Follow-up requires the bound profile with live checks');
   const ram=process.env.FD_OSWORLD_RAM??'2560M';
   if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
@@ -742,12 +785,12 @@ async function main(){
         return same;
       }
       if(profile.followup){
-        options.followup=true;
+        options.followup=profile.followup;
         let first=true;
         options.matchView=async jpeg=>{
           // Preserve the guest's existing ceiling of eight read-only
           // requests. Reserve both checks plus any locator conversion.
-          if(viewReads>(first?4:7)){
+          if(viewReads>(first?(profile.followup==='cold'?3:4):7)){
             note('followup.exhausted',{step:steps});
             return false;
           }

@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+'use strict';
+// The task, operator and final file judge are separate from the actor.
+// Use an ephemeral Xvfb display, never the user's desktop.
+const assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
+const {spawn}=require('node:child_process');
+const {once}=require('node:events');
+const {createInterface}=require('node:readline');
+const {isAbsolute}=require('node:path');
+const {WebSocket}=require('ws');
+const {model}=require('../FlagDive/solo/realtime.cjs');
+const {InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
+const {reviewedSession,decide,toolsFor,WriteFence}=require('../benchmarks/verified.cjs');
+const hash=value=>createHash('sha256').update(value).digest('hex');
+const cities=['杭州','广州','深圳','成都','上海'];
+
+function translate(input){
+  switch(input.action){
+    case 'CLICK':return {action:'click',x:Math.round(input.x*1000/1919),y:Math.round(input.y*1000/1079)};
+    case 'PRESS':return {action:'key',key:input.key};
+    case 'HOTKEY':return {action:'key',key:input.keys.join('+')};
+    case 'TYPING':return {action:'type',text:input.text};
+    case 'WAIT':return {action:'wait'};
+  }
+}
+
+async function run(seed,city,mode){
+  assert.match(seed,/^[a-f0-9]{16}$/);
+  assert.ok(cities.includes(city)&&['base','cold'].includes(mode));
+  const binary=process.env.FD_TRANSFER_HOST;
+  assert.ok(binary&&isAbsolute(binary));
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const child=spawn(binary,[],{stdio:['pipe','pipe','inherit']});
+  const exit=once(child,'close'),lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  child.stdin.on('error',()=>child.kill());
+  async function exchange(message){
+    child.stdin.write(JSON.stringify(message)+'\n');
+    const reply=await lines.next();
+    assert.ok(!reply.done);
+    return JSON.parse(reply.value);
+  }
+  const cancel=new AbortController(),signal=cancel.signal;
+  const row={seed,city,mode,posts:[],events:{},failures:[]};
+  const note=(type,data)=>{
+    if(['tool_call','tool.applied','argument.rejected','ready','no_call','focus.read','tool.retired',
+      'idle.review','decision.unsettled','input.rejected'].includes(type))
+      row.events[type]=(row.events[type]??0)+1;
+    if(type==='refused')row.failures.push(data.status);
+    if(type==='decision.followup')row.followup=data;
+    if(type==='decision.restart')row.restart=data;
+  };
+  const transport=()=>new WebSocket('ws://127.0.0.1:51284/v1/realtime?model='+model,
+    {perMessageDeflate:false,followRedirects:false,handshakeTimeout:6000,maxPayload:2097152});
+  const matchView=async()=> (await exchange({match:true})).same===true;
+  const actor=reviewedSession('请把浏览器里'+city+'的分站编号填入已打开的 Mousepad 文稿并保存，只写编号。',
+    note,cancel,transport,4,{followup:mode==='cold'?'cold':false,matchView,checkPointer:matchView});
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}],note});
+  const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
+  try{
+    const first=await exchange({seed});
+    row.initial=hash(first.jpeg);
+    let observation={type:'observation',step:0,jpeg:first.jpeg};
+    const start=performance.now(),elapsed=()=>Math.round(performance.now()-start);
+    await actor.connect();
+    while(row.posts.length<8){
+      const next=await decide({actor,runtime,signal,guard,shortcuts,writes,observation,note,bound:true,
+        async step(input){
+          if(['DONE','FAIL'].includes(input.action)){
+            row.posts.push(input.action);
+            return {type:'ended'};
+          }
+          const command=translate(input),sent=elapsed();
+          const after=command?await exchange({input:command}):{blocked:true};
+          if(after.blocked){row.veto=input.action;return {type:'not_posted'}}
+          assert.equal(typeof after.jpeg,'string');
+          if(input.action!=='WAIT'){
+            row.first_ms??=sent;
+            if(observation.jpeg!==after.jpeg)row.change_ms??=elapsed();
+          }
+          row.posts.push(input.action);
+          return {type:'observation',step:row.posts.length,jpeg:after.jpeg};
+        }});
+      if(!next||next.type==='ended')break;
+      observation=next;
+    }
+    const stats=await actor.finish(observation.jpeg);
+    row.elapsed_ms=elapsed();
+    assert.equal(stats.errors,0);
+    const result=await exchange({judge:true});
+    assert.equal(result.count,row.posts.filter(v=>!['DONE','FAIL'].includes(v)).length);
+    const wanted=String(result.codes[result.keys.indexOf(city)]);
+    assert.match(wanted,/^[1-9][0-9]{4}$/);
+    row.expected=hash(wanted);
+    row.final=result.final;
+    row.size=result.size;
+    row.exact=[row.expected,hash(wanted+'\n')].includes(row.final);
+    child.stdin.end();
+    assert.equal((await exit)[0],0);
+    console.log(JSON.stringify(row));
+  }finally{cancel.abort();child.stdin.end();if(child.exitCode===null)child.kill()}
+}
+if(require.main===module)run(...process.argv.slice(2)).catch(e=>{console.error(e.name);process.exitCode=1});
+module.exports={translate};
