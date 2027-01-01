@@ -459,6 +459,8 @@ node scripts/rua/redirect-report.mjs --order-queue
 
 ## Desktop orders
 
+The [shared Agent Runtime](agent-runtime.md) now coordinates the three steps below. The published trial records predate this integration.
+
 The [#26 pilot](https://github.com/flagos-ai/FlagDive/issues/26) starts with three synthetic orders in a new plain-text document. R17 requests red → B and blue → A. R42 requests red → A and blue → B. R28 is already complete. A correction during transit sends only red to C. The requested destinations stay on the sheet alongside the actual bins.
 
 1. The [TextEdit adapter](../scripts/rua/textedit.mjs) reads the pinned window through macOS Accessibility. In the speech run, MiniCPM-o 5.5 receives the sheet text and an overhead simulator image. Its only tool in this session is `select_order`. The host checks the requested ID and both bins against the source before granting a new task to the arm.

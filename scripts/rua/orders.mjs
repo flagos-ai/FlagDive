@@ -38,10 +38,11 @@ async function trial(id,fault){
     read:()=>readFile(source,'utf8'),
     async stage(text){await writeFile(draft,text);return readFile(draft,'utf8')}
   };
-  const trace={},robot={};
+  const trace={},robot={},actions=[];
   let runs=0,writes=0,reads=0;
   const attempt=problem=>fulfill({fixture,id,fault:problem,trace,
-    desktop:{read:desktop.read,stage:text=>{writes++;return desktop.stage(text)}},
+    note:(type,event)=>{if(type==='agent.action')actions.push(event)},
+    desktop:{read:desktop.read,stage:(text,ctx)=>{writes++;return desktop.stage(text,ctx)}},
     async select({text,id}){
       reads++;
       if(!values.tts){
@@ -55,10 +56,10 @@ async function trial(id,fault){
         return await selectOrder({text,id,jpeg},transport);
       }finally{game.dispose()}
     },
-    async sort(order){
+    async sort(order,parent){
       runs++;
       assert.deepEqual(order,{id,...fixtures[id]});
-      return runPair({create,transport,python:values.python,dir:values.tts,when:'transit',
+      return runPair({create,transport,parent,python:values.python,dir:values.tts,when:'transit',
         destinations:[order.red,order.blue],unconfirmed:fault==='unconfirmed',row:robot});
     }
   });
@@ -91,7 +92,7 @@ async function trial(id,fault){
     row.error=e.message.slice(0,180);
     process.exitCode=1;
   }
-  console.log(JSON.stringify({...row,reads,runs,writes,bins:robot.bins,decision:robot.decisions?.[0]?.intent}));
+  console.log(JSON.stringify({...row,reads,runs,writes,actions,bins:robot.bins,decision:robot.decisions?.[0]?.intent}));
 }
 
 await trial('R17','none');

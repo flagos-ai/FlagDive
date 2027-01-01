@@ -23,7 +23,7 @@ export async function requestQueuePlace(propose,order,row){
   }
 }
 
-export async function runPair({create,transport,python,dir,when,row,destinations=['A','A'],unconfirmed=false,
+export async function runPair({create,transport,python,dir,when,row,parent,destinations=['A','A'],unconfirmed=false,
   skills=false,seed=17,ticks=2000,sequence,scoped=false,queued=false}){
   if(queued)destinations=['A','A','C'];
   const size=destinations.length,fixtures=queued?queueCases:orderScopes;
@@ -103,7 +103,7 @@ export async function runPair({create,transport,python,dir,when,row,destinations
       const result=await clock.during(async()=>listen({jpeg:await capture(),pcm:clip,start,scoped,orderNumbers},transport));
       return {...result,pcm_sha256:createHash('sha256').update(clip).digest('hex')};
     }
-    await sortPair({game,clock,when,pcm:clips[0],followup:clips[1],expected,interpret,aim,row,destinations,unconfirmed,
+    await sortPair({game,clock,when,parent,pcm:clips[0],followup:clips[1],expected,interpret,aim,row,destinations,unconfirmed,
       scopeCase:scoped?fixtures[sequence[0]]:undefined,queued,
       proposeSkill:skills?proposeSkill:undefined});
     row.ok=true;

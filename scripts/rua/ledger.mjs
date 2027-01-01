@@ -1,5 +1,7 @@
+import {createAgentRuntime} from '../../FlagDive/pi/agent.mjs';
+import {createRuntime} from '../../FlagDive/pi/runtime.mjs';
 import {createHash,randomBytes} from 'node:crypto';
-import {access,open,readFile,rename,stat,realpath,unlink} from 'node:fs/promises';
+import {lstat,open,readFile,rename,stat,realpath,unlink} from 'node:fs/promises';
 import {dirname,join,resolve} from 'node:path';
 
 export const template='ORDER | RED | BLUE | ACTUAL RED | ACTUAL BLUE\nR17 | B | A | - | -\nR28 | C | B | C | B\nR42 | A | B | - | -\n';
@@ -75,9 +77,12 @@ async function readOptional(path){
   catch(e){if(e.code==='ENOENT')return null;throw e;}
 }
 
-async function exists(path){
-  try{await access(path);return true;}
-  catch(e){if(e.code==='ENOENT')return false;throw e;}
+async function draftSize(path){
+  let info;
+  try{info=await lstat(path);}
+  catch(e){if(e.code==='ENOENT')return null;throw e;}
+  if(!info.isFile()||info.nlink!==1)throw Error('Draft mismatch');
+  return info.size;
 }
 
 async function createEmptyDraft(path){
@@ -140,6 +145,7 @@ function verifyJournal(result,started,{sourcePath,draftPath,id}){
   if(result.kind!=='result'||result.source!==sourcePath||result.draft!==draftPath||result.id!==id)throw Error('Result journal mismatch');
   if(typeof result.originalText!=='string'||typeof result.finalText!=='string')throw Error('Unverified result');
   if(started.kind!=='started'||started.source!==sourcePath||started.draft!==draftPath||started.id!==id)throw Error('Started marker mismatch');
+  if(started.action_id!==result.action_id)throw Error('Placement receipt mismatch');
   const doc=parseDocument(result.originalText);
   const row=checkOpenRow(doc,id);
   checkOrder(result.order,id,row);
@@ -152,7 +158,7 @@ function verifyJournal(result,started,{sourcePath,draftPath,id}){
   return {original:result.originalText,finalText:result.finalText,doc,row,order};
 }
 
-export async function fulfill({fixture,id,desktop,select,sort,fault='none',trace={}}={}){
+export async function fulfill({fixture,id,desktop,select,sort,fault='none',trace={},note,signal}={}){
   trace.read=false;
   trace.placement=false;
   trace.write=false;
@@ -176,86 +182,165 @@ export async function fulfill({fixture,id,desktop,select,sort,fault='none',trace
   const resultPath=join(rootDir,`.flagdive-ledger-${key}.result.json`);
   const release=await lockRoot(rootDir);
   try{
-    const sourceIs=async text=>{
+    const sourceIs=async (text,ctx)=>{
       let bytes;
       try{bytes=await readFile(sourcePath);}catch{return false;}
       if(!bytes.equals(Buffer.from(text,'utf8')))return false;
-      try{return await desktop.read()===text;}catch{return false;}
+      ctx.guard();
+      try{
+        if(await desktop.read(ctx)!==text)return false;
+        return (await readFile(sourcePath)).equals(bytes);
+      }catch{return false;}
     };
     const draftIs=async text=>{
       let bytes;
       try{bytes=await readFile(draftPath);}catch{return false;}
       return bytes.equals(Buffer.from(text,'utf8'));
     };
-    const finish=async({original,finalText,doc,row,order})=>{
-      if(!await sourceIs(original))throw Error('Source changed');
-      // Recheck both files after the foreground TextEdit round trip.
-      if(!await draftIs(finalText))throw Error('Draft mismatch');
-      if(!(await readFile(sourcePath)).equals(Buffer.from(original)))throw Error('Source changed');
-      if(fault==='interrupted')throw Error('Interrupted write');
-      await rename(draftPath,sourcePath);
-      let written;
-      try{written=await readFile(sourcePath);}catch{written=null;}
-      if(!written||!written.equals(Buffer.from(finalText,'utf8')))throw Error('Write mismatch');
-      trace.write=true;
-      if(fault==='lost_ack')throw Error('Lost receipt');
-      const reopened=await desktop.read();
-      if(reopened!==finalText)throw Error('Reopen mismatch');
-      checkFinal(doc,finalText,row,order);
-      trace.reopen=true;
-      return finalText;
-    };
     const startedRaw=await readOptional(startedPath);
     const resultRaw=await readOptional(resultPath);
+    let state,reopenedOnly=false;
     if(resultRaw!==null){
       const result=parseState(resultRaw,'Unverified result');
       if(startedRaw===null)throw Error('Started marker missing');
       const started=parseState(startedRaw,'Invalid started marker');
-      const state=verifyJournal(result,started,{sourcePath,draftPath,id});
+      state=verifyJournal(result,started,{sourcePath,draftPath,id});
       trace.read=true;
       trace.placement=true;
-      let bytes;
-      try{bytes=await readFile(sourcePath);}catch{bytes=null;}
-      if(bytes&&bytes.equals(Buffer.from(state.finalText,'utf8'))){
-        trace.write=true;
-        const reopened=await desktop.read();
-        if(reopened!==state.finalText)throw Error('Source changed');
-        checkFinal(state.doc,state.finalText,state.row,state.order);
-        trace.reopen=true;
-        return state.finalText;
-      }
-      if(!bytes||!bytes.equals(Buffer.from(state.original,'utf8')))throw Error('Source changed');
-      return await finish(state);
+      const bytes=await readFile(sourcePath).catch(()=>null);
+      reopenedOnly=!!bytes?.equals(Buffer.from(state.finalText,'utf8'));
+      if(!reopenedOnly&&!bytes?.equals(Buffer.from(state.original,'utf8')))throw Error('Source changed');
+    }else{
+      if(startedRaw!==null)throw Error('Started without verified result');
+      if(await draftSize(draftPath)!==null)throw Error('Draft exists');
     }
-    if(startedRaw!==null)throw Error('Started without verified result');
-    if(await exists(draftPath))throw Error('Draft exists');
-    const original=await desktop.read();
-    if(typeof original!=='string')throw Error('Invalid document');
-    let bytes;
-    try{bytes=await readFile(sourcePath);}catch{bytes=null;}
-    if(!bytes||!bytes.equals(Buffer.from(original,'utf8')))throw Error('Source changed');
-    const doc=parseDocument(original);
-    const row=checkOpenRow(doc,id);
-    const picked=await select({text:original,id});
-    checkOrder(picked,id,row);
-    trace.read=true;
-    const order={id:picked.id,red:picked.red,blue:picked.blue};
-    if(!await sourceIs(original))throw Error('Source changed');
-    const originalHash=digest(original);
-    await durableCreate(startedPath,JSON.stringify({kind:'started',source:sourcePath,draft:draftPath,id,order,originalHash}));
-    const evidence=await sort(picked);
-    checkEvidence(evidence,order);
-    const finalText=updatedText(doc,row,'C',order.blue);
-    checkFinal(doc,finalText,row,order);
-    const finalHash=digest(finalText);
-    await durableReplace(resultPath,JSON.stringify({kind:'result',source:sourcePath,draft:draftPath,id,order,evidence,originalText:original,finalText,originalHash,finalHash}));
-    trace.placement=true;
-    if(!await sourceIs(original))throw Error('Source changed');
-    await createEmptyDraft(draftPath);
-    const staged=await desktop.stage(finalText);
-    if(staged!==finalText)throw Error('Draft mismatch');
-    if(!await draftIs(finalText))throw Error('Draft mismatch');
-    return await finish({original,finalText,doc,row,order});
+
+    // The ledger holds the paths, document and evidence privately. The
+    // decision interface gets only the fixed action kind and device.
+    const commit=createRuntime({plugins:[{id:'ledger',label:'Order sheet',tools:()=>[{
+      name:'commit_order',description:'Publish the verified order draft.',
+      parameters:{type:'object',properties:{id:{type:'string',enum:[id]}},required:['id'],additionalProperties:false}
+    }]}]});
+    const computer={
+      type:'computer',actions:['read_order','write_order','reopen_order'],
+      async dispatch(_,ctx){
+        if(ctx.action.kind==='read_order'){
+          const original=await desktop.read(ctx);
+          ctx.accepted();
+          // Selection can send the whole sheet to the model. Check it
+          // before disclosure and again after selection in verify().
+          if(typeof original!=='string')throw Error('Invalid document');
+          if(!(await readFile(sourcePath)).equals(Buffer.from(original)))throw Error('Source changed');
+          const doc=parseDocument(original);
+          const row=checkOpenRow(doc,id);
+          ctx.guard();
+          const picked=await select({text:original,id});
+          checkOrder(picked,id,row);
+          state={original,doc,row,order:{id,red:picked.red,blue:picked.blue}};
+          return {id};
+        }
+        if(reopenedOnly){
+          const reopened=await desktop.read(ctx);
+          ctx.accepted();
+          return {id,reopened};
+        }
+        const {original,finalText}=state;
+        // The editor can fail after exclusive creation but before typing.
+        // Recover only a missing or still-empty draft for this journal.
+        const size=await draftSize(draftPath);
+        if(resultRaw===null&&size!==null)throw Error('Draft exists');
+        if(size===null||size===0){
+          if(!await sourceIs(original,ctx))throw Error('Source changed');
+          ctx.guard();
+          if(size===null)await createEmptyDraft(draftPath);
+          else if(await draftSize(draftPath)!==0)throw Error('Draft mismatch');
+          ctx.guard();
+          if(await desktop.stage(finalText,ctx)!==finalText||!await draftIs(finalText))
+            throw Error('Draft mismatch');
+        }
+        // TextEdit and the robot already own their own Pi calls. Only the
+        // final filesystem operation needs a new Pi tool here.
+        if(!await sourceIs(original,ctx))throw Error('Source changed');
+        return commit.dispatch({id:ctx.action.action_id,name:'commit_order',args:{id},
+          model:'order-host',signal:ctx.signal,async execute(){
+            if(await draftSize(draftPath)!==Buffer.byteLength(finalText)||!await draftIs(finalText))
+              throw Error('Draft mismatch');
+            if(!(await readFile(sourcePath)).equals(Buffer.from(original)))throw Error('Source changed');
+            if(fault==='interrupted')throw Error('Interrupted write');
+            ctx.guard();
+            await rename(draftPath,sourcePath);
+            ctx.accepted();
+            return {id};
+          }});
+      },
+      async verify(reply,ctx){
+        const {original,finalText,doc,row,order}=state;
+        const bytes=await readFile(sourcePath).catch(()=>null);
+        if(ctx.action.kind==='read_order'){
+          ctx.observed();
+          if(!bytes?.equals(Buffer.from(original)))throw Error('Source changed');
+          trace.read=true;
+          return reply.id===id;
+        }
+        if(!bytes?.equals(Buffer.from(finalText)))throw Error('Write mismatch');
+        trace.write=true;
+        if(!reopenedOnly&&fault==='lost_ack')throw Error('Lost receipt');
+        ctx.guard();
+        const reopened=reopenedOnly?reply.reopened:await desktop.read(ctx);
+        ctx.observed();
+        if(reopened!==finalText)throw Error(reopenedOnly?'Source changed':'Reopen mismatch');
+        if(!(await readFile(sourcePath)).equals(bytes))throw Error('Source changed');
+        checkFinal(doc,reopened,row,order);
+        trace.reopen=true;
+        return reply.id===id;
+      }
+    };
+    const arm={
+      type:'robot',actions:['sort_order'],
+      async dispatch(_,ctx){
+        const {original,order}=state;
+        if(!await sourceIs(original,ctx))throw Error('Source changed');
+        ctx.guard();
+        await durableCreate(startedPath,JSON.stringify({kind:'started',source:sourcePath,draft:draftPath,
+          id,order,originalHash:digest(original),action_id:ctx.action.action_id}));
+        if(!(await readFile(sourcePath)).equals(Buffer.from(original)))throw Error('Source changed');
+        ctx.guard();
+        const evidence=await sort({...order},ctx);
+        ctx.accepted();
+        return evidence;
+      },
+      async verify(evidence,ctx){
+        const {original,doc,row,order}=state;
+        ctx.observed();
+        checkEvidence(evidence,order);
+        const finalText=updatedText(doc,row,'C',order.blue);
+        checkFinal(doc,finalText,row,order);
+        await durableReplace(resultPath,JSON.stringify({kind:'result',source:sourcePath,draft:draftPath,
+          id,order,evidence,originalText:original,finalText,originalHash:digest(original),
+          finalHash:digest(finalText),action_id:ctx.action.action_id}));
+        state.finalText=finalText;
+        trace.placement=true;
+        return true;
+      }
+    };
+    const plan=resultRaw!==null?[]:[
+      {device:'desktop',kind:'read_order',ttl_ms:60000},
+      {device:'arm',kind:'sort_order',ttl_ms:120000}
+    ];
+    plan.push({device:'desktop',kind:reopenedOnly?'reopen_order':'write_order',ttl_ms:60000});
+    const runtime=createAgentRuntime({devices:{desktop:computer,arm},note,
+      authorize:({type,args})=>type==='action'&&Object.keys(args).length===0&&!signal?.aborted});
+    const task=runtime.start(plan);
+    const cancel=()=>task.control({...task.snapshot(),kind:'cancel'});
+    signal?.throwIfAborted();
+    signal?.addEventListener('abort',cancel,{once:true});
+    try{
+      for(let i=0;i<plan.length;i++){
+        signal?.throwIfAborted();
+        await task.run();
+      }
+      return state.finalText;
+    }finally{signal?.removeEventListener('abort',cancel)}
   }finally{
     await release();
   }

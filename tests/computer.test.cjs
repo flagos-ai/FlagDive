@@ -2,10 +2,10 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {createComputer}=require('../FlagDive/plugins/computer/index.cjs');
-async function fixture(){
+async function fixture(guard){
   const log=[];
   const state={text:'start',window:'7',allow:true};
-  const pc=await createComputer({root:'/lab',targets:{
+  const pc=await createComputer({root:'/lab',guard:()=>guard?.(log),targets:{
     doc:{path:'/lab/demo.txt',app:'editor',write:true,click:true},
     src:{path:'/lab/page.html',app:'browser'}},
     async invoke(root,r){
@@ -27,6 +27,20 @@ test('generic Pi actions are pinned to an observed writable element and read bac
   const result=await call('type',{id:'text',text:'one'});
   assert.equal(result.text,'one');
   assert.deepEqual(log,['focus','observe','type','readback']);
+});
+test('a parent revoked during foreground observation blocks the following AX write',async()=>{
+  let blocked=false;
+  const {call,log,state}=await fixture(actions=>{
+    if(actions.includes('observe')){
+      blocked=true;
+      throw Error('Order revoked');
+    }
+  });
+  await call('focus');
+  await assert.rejects(call('type',{id:'text',text:'one'}),/paused/);
+  assert.equal(blocked,true);
+  assert.deepEqual(log,['focus','observe']);
+  assert.equal(state.text,'start');
 });
 test('untrusted paths and undeclared targets never reach AX',async()=>{
   const {call,log}=await fixture();
