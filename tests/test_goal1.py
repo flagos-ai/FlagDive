@@ -32,6 +32,18 @@ class Arena(unittest.TestCase):
         self.assertEqual(score["overall"], 3600/13)
         self.assertEqual(score["audio_visual"], 300)
 
+    def test_exposure_is_secondary_to_all_thirteen_scores(self):
+        from benchmarks.transfer import summarize
+        path = Path(__file__).resolve().parents[1]/"benchmarks"/"exposure.json"
+        prior = json.loads(path.read_bytes())
+        report = summarize("arena", self.rows, prior)
+        self.assertEqual(report["official"], arena.aggregate(self.rows))
+        self.assertEqual(report["official"]["overall"], report["exposure"]["all"]["mean"])
+        self.assertEqual(report["exposure"]["prior_runs"]["n"], 2)
+        self.assertEqual(report["exposure"]["no_prior_run_recorded"]["n"], 11)
+        with self.assertRaises(ValueError):
+            summarize("arena", self.rows[:-1], prior)
+
     def test_reject_mixing(self):
         for rows in [self.rows[:-1], self.rows+self.rows[:1]]:
             with self.assertRaises(ValueError):
@@ -132,3 +144,32 @@ class TraceAudit(unittest.TestCase):
             metrics(events, dict(row, config=dict(config, track="owl4b")))
         with self.assertRaises(ValueError):
             metrics(events, dict(row, task="B1"))
+
+
+class Exposure(unittest.TestCase):
+    def test_exposure_never_removes_unscored_or_partial_assignments(self):
+        from benchmarks.transfer import summarize
+        base = Path(__file__).resolve().parents[1] / "benchmarks"
+        prior = json.loads((base/"exposure.json").read_bytes())
+        pilot = json.loads((base/"pilot50.json").read_bytes())
+        profile = {"actorHash": "a"*64}
+        rows = [dict(domain=d, id=k, status="evaluated", reward=.5, steps=1, profile=profile)
+                for d, ids in pilot.items() for k in ids]
+        rows[0].update(status="blocked", reward=0, steps=0)
+        rows[1].update(reward=1)
+        report = summarize("osworld", rows, prior)
+        self.assertEqual(report["official"]["strict"], 1/50)
+        self.assertFalse(report["official"]["fully_evaluated"])
+        self.assertEqual(report["exposure"]["all"], {"n":50, "sum":1, "mean":1/50})
+        self.assertEqual(report["exposure"]["prior_runs"]["n"], 3)
+        self.assertEqual(report["exposure"]["no_prior_run_recorded"]["n"], 47)
+        with self.assertRaises(ValueError):
+            summarize("osworld", rows[1:], prior)
+        with self.assertRaises(ValueError):
+            summarize("osworld", [*rows[:-1], dict(rows[-1], profile={"actorHash": "b"*64})], prior)
+        with self.assertRaises(ValueError):
+            summarize("osworld", rows, {"osworld": ["unknown"]})
+        for row in rows:
+            row["profile"] = {}
+        with self.assertRaises(ValueError):
+            summarize("osworld", rows, prior)

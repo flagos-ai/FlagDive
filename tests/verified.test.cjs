@@ -433,3 +433,10 @@ test('All writable roles receive identical post-typing feedback with no next act
     assert.deepEqual(posts,[{action:'TYPING',text:'item'}]);
   }
 });
+
+test('The actor fingerprint binds the screenshot policy independent of the task',()=>{
+  const {fingerprint}=require('../benchmarks/verified.cjs');
+  assert.match(fingerprint('bound'),/^[a-f0-9]{64}$/);
+  assert.equal(fingerprint('bound'),fingerprint('bound'));
+  assert.notEqual(fingerprint('bound'),fingerprint('focus'));
+});

@@ -117,3 +117,35 @@ permissions, sampling, retries, target selection, timing and verification.
 - Demonstrate a general mechanism with unrelated instructions or applications.
   Use held-out tasks for claims. A higher score on known prompts alone does
   not establish generalization. Report capability restrictions and regressions.
+
+## Prior exposure
+
+The [exposure record](exposure.json) lists tasks exercised during development
+before the uniform-policy run. It is read only by the post-run reporter.
+All 13 Arena lobbies were opened to check setup and prompt transport. Two
+environments had prior live attempts and eleven had no recorded prior live
+run. The frozen OSWorld pilot has three assignments with previous attempts
+and 47 without. These labels describe our execution history. They do not
+prove absence of training exposure or a blind test.
+
+After collecting the complete cohort, run
+
+```sh
+python3 benchmarks/transfer.py arena entries/*.json
+python3 benchmarks/transfer.py osworld pilot-outcomes.jsonl
+```
+
+The official values and denominators remain intact. The additional means
+are points per Arena task and strict successes per assigned OSWorld task
+in each group. Blocked tasks count toward the pilot denominator. Missing
+rows or mixed profiles prevent reporting. Use the pilot exposure file only
+for this first fixed run. When transferring to new software, reserve a fresh
+set before changing the policy. The 360-task evaluation will need a separate
+exposure record that includes the pilot itself.
+
+The current pilot preflight verified all 611 tracked upstream files in the
+operator subset against the pinned checkout, the 50 selected IDs, and the
+presence of 67 cached setup downloads for tasks without a declared proxy or
+fixed IP requirement. Three browser cases declare additional connectivity.
+Cache presence does not establish that an assignment is runnable, authorized
+or solved.

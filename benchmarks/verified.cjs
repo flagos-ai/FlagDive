@@ -327,6 +327,15 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
   return null;
 }
 
+// No assignment, image, task text or expected result belongs in this identity.
+function fingerprint(policy){
+  const digest=require('node:crypto').createHash('sha256').update(JSON.stringify(toolsFor(policy)));
+  for(const source of [__filename,require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
+      require.resolve('../FlagDive/solo/realtime.cjs'),require.resolve('../FlagDive/solo/omni.cjs'),
+      require.resolve('../FlagDive/pi/runtime.mjs')])digest.update(fs.readFileSync(source));
+  return digest.digest('hex');
+}
+
 async function main(){
   const [key,dir,slices,...rest]=process.argv.slice(2),guest=process.env.FD_GUEST;
   const screenshotSlices=Number(slices??'1');
@@ -336,7 +345,8 @@ async function main(){
   if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
   const operatorHash=require('node:crypto').createHash('sha256')
     .update(fs.readFileSync(path.join(__dirname,'verified.py'))).digest('hex');
-  const profile={ram,model,service:'patched',track:'solo',screenshotSlices,screenshotPolicy,writeFence:true,operatorHash};
+  const profile={ram,model,service:'patched',track:'solo',screenshotSlices,screenshotPolicy,writeFence:true,operatorHash,
+    actorHash:fingerprint(screenshotPolicy)};
   const [domain,id]=String(key).split('/');
   if(!dir||rest.length||(slices!==undefined&&!['1','4','9'].includes(slices))||
     !path.isAbsolute(guest||'')||key!==domain+'/'+id||
@@ -424,4 +434,4 @@ async function main(){
   }
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={command,declarations,session,decide,WriteFence,toolsFor,inspectField,reviewedSession};
+module.exports={fingerprint,command,declarations,session,decide,WriteFence,toolsFor,inspectField,reviewedSession};
