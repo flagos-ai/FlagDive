@@ -4,6 +4,7 @@ import json
 import math
 import random
 import statistics
+import sys
 import time
 from unittest.mock import patch
 
@@ -77,7 +78,8 @@ def main():
         received += 1
 
     received = 0
-    with host.live_driver() as pw, pw.chromium.launch() as browser, patch.object(host, "send", sink):
+    options = dict(executable_path="/usr/bin/chromium", chromium_sandbox=True) if sys.argv[1:] == ["--system"] else {}
+    with host.live_driver() as pw, pw.chromium.launch(**options) as browser, patch.object(host, "send", sink):
         page = browser.new_page(viewport=host.VIEW, offline=True, service_workers="block")
         fixture(page)
         for n in range(20):

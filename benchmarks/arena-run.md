@@ -164,6 +164,15 @@ gave a respective image onset offset of +100, 0, or −100 ms on all six
 pulses per stream. This measures sample phase at 10 Hz. The experiment
 does not add latency to the live client or establish end-to-end sync.
 
+For the upstream half of the path, run
+`PYTHONPATH=. python3 tests/browser_sound.py` as the dedicated Linux
+operator with the same browser, PyAV and PulseAudio dependencies. The
+offline page emits six simultaneous flashes and calibration pulses through
+the private null sink. The check measures first decoded bright screenshot
+versus first monitor read above threshold. Capture rate and audio buffer
+phase limit the timing resolution. It exercises neither the gateway nor
+the model. Do not run concurrently with a scored assignment.
+
 The isolated operator uses Playwright 1.61.0's internal
 [font wait switch](https://github.com/microsoft/playwright/blob/v1.61.0/packages/playwright-core/src/server/screenshotter.ts#L259-L263)
 only when starting its private driver. Capture the current viewport, including
@@ -197,6 +206,7 @@ The old and new operators have different hashes. Neither frozen comparison
 actor used the new driver.
 
 Run `PYTHONPATH=. python3 tests/browser_drag.py` with the capture dependencies.
+Use `--system` for the Linux operator's sandboxed system Chromium.
 On a Mac, both drivers completed 20/20 HTML drops, 20/20 slider changes and
 20/20 pointer strokes each. The paired test alternated order and checked
 position, input events, straight paths and 240 decoded frames. P50/P95
