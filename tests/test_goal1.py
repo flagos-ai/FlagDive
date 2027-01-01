@@ -1,9 +1,49 @@
+import csv
 import hashlib
 import json
 from pathlib import Path
+import random
 import unittest
 
 from benchmarks import arena, osworld
+
+
+class WrapperYieldEvidence(unittest.TestCase):
+    def test_paired_files_and_unit_counts(self):
+        # Offline integrity check only. No imports from this test in the actor.
+        path = Path(__file__).resolve().parents[1] / "benchmarks" / "wrapper-yield.csv"
+        with path.open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        pairs = {}
+        arms = ("base", "yield", "resume")
+        self.assertEqual(len(rows), 60)
+        for i, row in enumerate(rows):
+            self.assertEqual((row["arm"], int(row["pair"])), (arms[i // 20], i % 20))
+            material = (row["seed"], row["city"], row["initial"])
+            self.assertEqual(pairs.setdefault(i % 20, material), material)
+            rng = random.Random(row["seed"])
+            cities = rng.sample(("成都", "广州", "杭州", "上海", "深圳"), 5)
+            number = rng.sample(range(10000, 100000), 5)[cities.index(row["city"])]
+            wanted = str(number).encode()
+            self.assertEqual(row["expected"], hashlib.sha256(wanted).hexdigest())
+            self.assertRegex(row["final"], r"^[0-9a-f]{64}$")
+            size = int(row["size"])
+            if not size:
+                self.assertEqual(row["final"], hashlib.sha256(b"").hexdigest())
+            matches = [len(b) for b in (wanted, wanted + b"\n")
+                       if hashlib.sha256(b).hexdigest() == row["final"]]
+            self.assertEqual(int(row["exact"]), int(bool(matches)))
+            if matches:
+                self.assertEqual(size, matches[0])
+            self.assertLessEqual(len(row["posts"].split()), 8)
+            self.assertEqual(int(row["reserved"]), sum(int(v) for k, v in row.items()
+                                                      if k.startswith("reserve_")))
+            self.assertLessEqual(int(row["reserved"]), int(row["challenges"]))
+            self.assertLessEqual(int(row["partial_after_call"]), int(row["partial"]))
+            self.assertLessEqual(int(row["multi"]), int(row["units"]))
+            if not int(row["wire_mismatch"]):
+                self.assertEqual(row["parsed"], row["wire"])
+        self.assertEqual(len({m[0] for m in pairs.values()}), 20)
 
 
 def fixture(code):
