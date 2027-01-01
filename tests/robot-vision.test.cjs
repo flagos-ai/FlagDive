@@ -223,3 +223,89 @@ test('speech review stays bounded and requires valid acknowledged intent',async(
   const {transport}=service({name:'robot_instruction',unitMs:200,proposals:{5:{intent:'pause'}}});
   assert.equal((await listen(audio,transport)).reviews,2);
 });
+
+test('a misnamed scope gets one format correction without a second audio playback',async()=>{
+  const {listen}=await import('../scripts/rua/listen.mjs');
+  const pcm=Buffer.alloc(6400,17);
+  const audio={...input,pcm,start:performance.now()-1000,scoped:true};
+  const mock=proposals=>service({unitMs:200,name:'robot_instruction',proposals});
+  const {transport,wire}=mock([{next:'C'},{intent:'next:C'}]);
+  const result=await listen(audio,transport);
+  assert.equal(result.intent,'next:C');
+  assert.equal(result.formatRepairs,1);
+  const replies=wire.filter(e=>e.item?.call_id).map(e=>JSON.parse(e.item.output));
+  assert.deepEqual(replies.map(r=>r.posted),[false,true]);
+  assert.equal(replies[0].status,'expected_intent_field');
+  const samples=Buffer.concat(wire.filter(e=>e.audio).map(e=>Buffer.from(e.audio,'base64')));
+  assert.deepEqual(samples,Buffer.concat([pcm,Buffer.alloc(samples.length-pcm.length)]));
+  const correction=wire.find(e=>e.item?.role==='system'&&e.item.content[0].text.includes('只纠正格式'));
+  assert.doesNotMatch(correction.item.content[0].text,/next|current|[ABC]/);
+  for(const [proposals,error] of [
+    [[{next:'C'},{intent:'current:C'}],/changed intent/],
+    [[{next:'C'},{intent:'next:B'}],/changed intent/],
+    [[{next:'C'},{intent:'resume'}],/changed intent/],
+    [[{next:'C'},{next:'C'},{intent:'next:C'}],/validation/],
+    [[{next:'C'}],/Missing corrected/],
+    [[{next:'C',extra:true},{intent:'next:C'}],/validation/],
+    [[{next:'D'},{intent:'next:C'}],/validation/]
+  ]){
+    const client=mock(proposals);
+    await assert.rejects(listen(audio,client.transport),error);
+    assert(!client.wire.some(e=>e.item?.call_id&&JSON.parse(e.item.output).posted));
+  }
+  const paused=await listen(audio,mock([{current:'A'},{intent:'unclear'}]).transport);
+  assert.equal(paused.intent,'unclear');
+});
+
+test('the queue listener sees all allowed order numbers and no actuator tools',async()=>{
+  const {listen}=await import('../scripts/rua/listen.mjs');
+  const audio={...input,pcm:Buffer.alloc(6400,11),start:performance.now()-1000,orderNumbers:[20,7,41]};
+  const mock=proposals=>service({unitMs:200,name:'robot_instruction',proposals});
+  const {transport,wire}=mock({1:{order41:'B'},2:{intent:'order41:B'}});
+  const result=await listen(audio,transport);
+  assert.equal(result.intent,'order41:B');
+  assert.equal(result.formatRepairs,1);
+  const {tools}=wire[0].session;
+  assert.deepEqual(tools.map(t=>t.name),['robot_instruction']);
+  const choices=tools[0].parameters.properties.intent.enum;
+  assert.equal(choices.length,12);
+  for(const id of audio.orderNumbers)for(const bin of 'ABC')assert(choices.includes('order'+id+':'+bin));
+  for(const intent of ['order3:B','next:B','order41:D']){
+    await assert.rejects(listen(audio,mock({1:{intent}}).transport),/validation/);
+  }
+  await assert.rejects(listen({...audio,orderNumbers:[1,1]},mock([]).transport),/Invalid order/);
+});
+
+test('a premature numbered order never authorizes motion without a fresh post-speech call',async()=>{
+  const {listen}=await import('../scripts/rua/listen.mjs');
+  const audio={...input,pcm:Buffer.alloc(12800,7),start:performance.now()-1000,orderNumbers:[1,2,3]};
+  const premature={intent:'order2:B'};
+  const serviceFor=proposals=>service({unitMs:200,name:'robot_instruction',proposals});
+  const silent=serviceFor({1:premature});
+  await assert.rejects(listen(audio,silent.transport),/No spoken instruction/);
+  assert.equal(silent.wire.filter(e=>e.image).length,14);
+  const marker=silent.wire.findIndex(e=>e.item?.content?.[0]?.text?.startsWith('【语音结束】'));
+  assert(marker>silent.wire.findIndex(e=>e.item?.call_id));
+  assert(!silent.wire.some(e=>e.item?.call_id&&JSON.parse(e.item.output).posted));
+  const fresh=serviceFor({0:premature,10:{intent:'order3:B'}});
+  const answer=await listen(audio,fresh.transport);
+  assert.deepEqual([answer.early,answer.reviews,answer.intent],[1,3,'order3:B']);
+  assert.deepEqual(fresh.wire.filter(e=>e.item?.call_id).map(e=>JSON.parse(e.item.output).posted),[false,true]);
+});
+
+test('an empty queue place session permits one new proposal, with no retry for an uncertain receipt',async()=>{
+  const {requestQueuePlace}=await import('../scripts/rua/pair.mjs');
+  const row={};
+  let attempts=0;
+  const result=await requestQueuePlace(async()=>{
+    if(++attempts===1)throw Error('No action proposed');
+    return {name:'place',args:{bin:'C'},jpeg:'fresh'};
+  },41,row);
+  assert.equal(result.jpeg,'fresh');
+  assert.deepEqual(row.emptyPlaceSessions,[41]);
+  for(const error of ['No action proposed','unapplied tools','Tool validation or permission failed','Superseded']){
+    let count=0;
+    await assert.rejects(requestQueuePlace(async()=>{count++;throw Error(error)},7,{}),{message:error});
+    assert.equal(count,error==='No action proposed'?2:1);
+  }
+});

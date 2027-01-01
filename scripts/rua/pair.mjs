@@ -10,18 +10,33 @@ import {locate,proposeAction} from './point.mjs';
 import {instruction} from './autonomy.mjs';
 import {listen} from './listen.mjs';
 import {sortPair,cases} from './sorting.mjs';
+import {orderScopes,queueCases,queueColors} from './redirects.mjs';
+
+// A proposal session cannot move the arm. Only an empty place session
+// may ask again, with a fresh image and the same order.
+export async function requestQueuePlace(propose,order,row){
+  try{return await propose()}
+  catch(error){
+    if(error.message!=='No action proposed')throw error;
+    (row.emptyPlaceSessions??=[]).push(order);
+    return propose();
+  }
+}
 
 export async function runPair({create,transport,python,dir,when,row,destinations=['A','A'],unconfirmed=false,
-  skills=false,seed=17,ticks=2000,sequence}){
+  skills=false,seed=17,ticks=2000,sequence,scoped=false,queued=false}){
+  if(queued)destinations=['A','A','C'];
+  const size=destinations.length,fixtures=queued?queueCases:orderScopes;
+  const colors=queued?queueColors(seed):['red','blue'];
   const game=await create({level:1,seed});
   let camera;
   try{
     prepare(game,ticks,true,true);
     if(sequence){
-      row.shapes=game.items.slice(0,2).map(i=>i.shape);
-      if(game.items[0].color!=='red'||game.items[1].color!=='blue')throw Error('Unexpected parcel order');
+      row.shapes=game.items.slice(0,size).map(i=>i.shape);
+      if(colors.some((color,i)=>game.items[i].color!==color))throw Error('Unexpected parcel order');
     }
-    // Keep exactly two parcels on the moving belt for this custom task.
+    // Defer the third arrival until the first two parcels clear the belt.
     game.cfg={...game.cfg,interval:60};
     const audio=async key=>{
       const pcm=wavPCM(await readFile(join(dir,key+'.wav')));
@@ -29,7 +44,7 @@ export async function runPair({create,transport,python,dir,when,row,destinations
       return pcm;
     };
     const clips=await Promise.all((sequence??[cases[when]]).map(key=>dir?audio(key):Buffer.alloc(1280,42)));
-    const expected=sequence?.map(key=>key.at(-1));
+    const expected=sequence?.map(key=>scoped?fixtures[key].intent:key.at(-1));
     const resume=dir&&when==='pause'?await audio('resume'):null;
     if(dir)camera=await openCamera(python,create.cameraInput(game));
     const capture=()=>camera.capture(game.data.qpos);
@@ -43,7 +58,7 @@ export async function runPair({create,transport,python,dir,when,row,destinations
       const view={item};
       (row.picks??=[]).push(view);
       return visualAim({clock,camera:capture,initial,predict:input=>locate(input,transport,200),
-        color:item?'blue':'red',row:view,
+        color:colors[item],row:view,
         async center(jpeg,point){
           try{return await center(python,jpeg,point)}
           catch(e){
@@ -60,47 +75,54 @@ export async function runPair({create,transport,python,dir,when,row,destinations
         const [x,y]=game.position(step.item);
         return {name:'pick',args:{x:Math.round(500+x*1000/1.28),y:Math.round(500-(y*1000+50)/.64)}};
       }
-      const color=step.item?'blue':'red';
+      const color=colors[step.item];
       const depositing=step.kind==='deposit';
+      // The single-transfer prompt assumes bin A and paused physics. A
+      // queued pick must not commit to a bin before the deposit is read.
       const taskPrompt=depositing?
         'Current order: deposit the '+color+' parcel in bin '+step.bin+'. Gripper commanded closed. '+
         'Call place once with the destination from the order. Do not narrate.':
+        queued?'Pick the '+color+' parcel on the moving horizontal conveyor belt. Ignore parcels already in bins. '+
+          'Gripper open. Call pick once at the parcel center in the current image. '+
+          'Coordinates range from (0,0) top left to (1000,1000) bottom right. The belt runs near y=500. Do not narrate.':
         instruction('skill',color,true,frame,[]);
-      const available=depositing?tools.filter(t=>t.name==='place'):tools;
-      return clock.during(async()=>{
+      const available=depositing||queued?tools.filter(t=>t.name===(depositing?'place':'pick')):tools;
+      const propose=()=>clock.during(async()=>{
         const jpeg=await capture();
         const action=await proposeAction({arm:'skill',jpeg,tools:available,taskPrompt},transport);
         return {...action,jpeg};
       });
+      return queued&&depositing?requestQueuePlace(propose,step.order,row):propose();
     }
-    async function interpret(restart,start,index=0){
+    async function interpret(restart,start,index=0,orderNumbers){
       if(!dir){
         for(let i=0;i<100;i++)game.tick();
         return {intent:restart?'resume':expected?.[index]??cases[when]};
       }
       const clip=restart?resume:clips[index];
-      const result=await clock.during(async()=>listen({jpeg:await capture(),pcm:clip,start},transport));
+      const result=await clock.during(async()=>listen({jpeg:await capture(),pcm:clip,start,scoped,orderNumbers},transport));
       return {...result,pcm_sha256:createHash('sha256').update(clip).digest('hex')};
     }
     await sortPair({game,clock,when,pcm:clips[0],followup:clips[1],expected,interpret,aim,row,destinations,unconfirmed,
+      scopeCase:scoped?fixtures[sequence[0]]:undefined,queued,
       proposeSkill:skills?proposeSkill:undefined});
     row.ok=true;
     return {
-      colors:game.items.slice(0,2).map(i=>i.color),
+      colors:game.items.slice(0,size).map(i=>i.color),
       lifts:[...game.lifts],
       releases:game.events.filter(e=>e.type==='release').map(e=>e.item),
-      bins:game.settled.slice(0,2),
+      bins:game.settled.slice(0,size),
       held:game.held,
       intent:row.decisions.at(-1).intent,
       settled:game.events
-        .filter(e=>e.type==='settle'&&(e.item===0||e.item===1)&&['A','B','C'].includes(e.where))
+        .filter(e=>e.type==='settle'&&e.item>=0&&e.item<size&&['A','B','C'].includes(e.where))
         .sort((a,b)=>a.item-b.item)
         .map(e=>e.where)
     };
   }catch(e){
     row.ok=false;
     row.error=e.message.slice(0,180);
-    row.bins=game.settled.slice(0,2);
+    row.bins=game.settled.slice(0,size);
     const releases=game.events.filter(e=>e.type==='release').map(e=>e.item);
     row.duplicates=releases.length-new Set(releases).size;
     row.releases=releases;
