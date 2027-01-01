@@ -142,6 +142,9 @@ function focusEarly(app,from='TextEdit'){
  }).finally(()=>release(owner));
 }
 function onCall(id,name,args){
+ if(overlap&&actions.saved){
+   voice.respond(id,{ok:false,status:'already_saved'});return;
+ }
  if(overlap&&actions.stalled){
    voice.respond(id,{ok:false,status:'closed'});return;
  }
@@ -235,8 +238,11 @@ process.once('SIGINT',()=>stop('cancelled'));process.once('SIGTERM',()=>stop('ca
        finish:n=>{
          if(fs.existsSync(file('stop'))){stop('cancelled');return true}
          progress?.tick(clock(),Boolean(working));
-         if(overlap){
-           if(doneTool&&!working&&[...voice.calls.values()].every(s=>s==='applied'))return true;
+         if(overlap&&actions.saved){
+           // The old 2.8 s settle timer cannot confirm a late denial. Wait
+           // for its real consumption even after the verified write.
+           if(continuation.drained(voice,doneTool&&!working,clock()-lastReply))return true;
+           if(progress.phase!=='failed')return false;
          }
          if(progress?.phase==='failed'&&!working)return true;
          if(n>=90)return true;

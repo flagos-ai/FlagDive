@@ -128,6 +128,11 @@ class Continuation {
       owner.target===frame?.app&&now-next.now<=1500&&now-frame.captured<450;
     return {...next,valid:!!valid};
   }
+  drained(voice,verified,elapsed){
+    if(verified&&[...voice.calls.values()].every(state=>state==='applied'))return true;
+    if(elapsed>=8000)throw Error('unconsumed terminal receipts');
+    return false;
+  }
   response({kind,response_id:id}){
     if(kind==='response.created')this.speaking=id;
     if(kind==='response.done'&&this.speaking===id)this.speaking=null;

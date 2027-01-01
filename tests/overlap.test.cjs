@@ -152,3 +152,11 @@ test('a denied response can carry a constrained selector, never the transcript o
   assert.deepEqual(results.map(r=>r.requested_row),['P4',undefined,undefined]);
   assert.ok(results.every(r=>!Object.hasOwn(r,'text')));
 });
+test('verified save does not retire a rejected follow-up before it is consumed',()=>{
+  const c=new Continuation(),voice={calls:new Map([['save','applied'],['late','received']])};
+  assert.equal(c.drained(voice,true,2900),false);
+  assert.throws(()=>c.drained(voice,true,8100),/unconsumed/);
+  voice.calls.set('late','applied');
+  assert.equal(c.drained(voice,false,4100),false);
+  assert.equal(c.drained(voice,true,4100),true);
+});
