@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from benchmarks.verified_batch import decisions, order, run, write
+from benchmarks.verified_batch import audit_pair, decisions, order, run, write
 
 
 class Batch(unittest.TestCase):
@@ -39,6 +39,50 @@ class Batch(unittest.TestCase):
         for bad in ("", plan+"\nalpha/a run", plan.replace("run","pending"), plan.replace("run","skip")):
             with self.assertRaises(ValueError):
                 decisions(self.keys, bad)
+
+    def test_closed_pair_requires_common_permissions_settings_and_matching_reports(self):
+        shared = dict(order=self.keys, review={k:"run" for k in self.keys})
+        shared["review"][self.keys[3]] = "permission"
+        folders = [self.root / name for name in ("solo", "owl4b")]
+        for index, folder in enumerate(folders):
+            profile = dict(track=folder.name, actorHash="ab"[index]*64, operatorHash="c"*64, screenshotSlices=4)
+            def attempt(key, out):
+                out.mkdir()
+                domain, uid = key.split("/")
+                reward = 1 if key in (self.keys[0], self.keys[index+1]) else .5
+                row = dict(domain=domain, id=uid, status="evaluated", guest_network="user",
+                           reward=reward, steps=3, profile=profile)
+                write(out/"outcome.json", row)
+                write(out/"events.jsonl", dict(type="result", ms=100, **row))
+            with contextlib.redirect_stdout(io.StringIO()):
+                run(self.cases, folder, dict(shared, profile=profile), attempt)
+
+        def audit():
+            return audit_pair(self.cases, shared, folders)
+
+        counts = audit()
+        self.assertEqual([counts[k] for k in ("both", "solo_only", "assisted_only", "neither")], [1]*4)
+        for result in counts["tracks"].values():
+            self.assertEqual((result["passed"], result["strict"], result["evaluated"]), (2, .5, 3))
+        with self.assertRaisesRegex(ValueError, "track"):
+            audit_pair(self.cases, shared, folders[::-1])
+        with self.assertRaisesRegex(ValueError, "plan"):
+            audit_pair(self.cases, dict(shared, review=self.plan["review"]), folders)
+        plan = folders[1]/"plan.json"
+        old = json.loads(plan.read_text())
+        for change in (dict(operatorHash="e"*64), dict(screenshotSlices=1), dict(followup="cold")):
+            plan.write_text(json.dumps(dict(old, profile=dict(old["profile"], **change))))
+            with self.assertRaisesRegex(ValueError, "settings"):
+                audit()
+        plan.write_text(json.dumps(old))
+        report = folders[0]/"outcomes.jsonl"
+        report.write_text("\n".join(report.read_text().splitlines()[1:]))
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            audit()
+        report.unlink()
+        with self.assertRaises(FileNotFoundError):
+            audit()
+        self.assertFalse(report.exists())
 
     def test_resume_retains_prior_attempt_and_blocked_denominator(self):
         self.plan["review"][self.keys[-1]] = "permission"

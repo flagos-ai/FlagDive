@@ -193,6 +193,26 @@ before boot. Keep the same authority and safety checks for both cohorts.
 
 ### Separate direct and assisted tracks
 
+After **both** reports close, check the pair without a model or guest.
+Use the original review sheet, the pinned upstream tree and the two
+output directories in solo then assisted order. Add `--full` for the
+independent full cohort.
+
+```sh
+python3 benchmarks/verified_batch.py "$lab/OSWorld" --review "$lab/pilot.tsv" \
+  --audit-pair "$lab/solo" "$lab/owl4b"
+```
+
+This read-only check recomputes the assignment order and spec digest,
+then reconciles each outcome, final event and ordered report. The two
+plans must agree on permissions, network choices, operator and runtime
+settings. Only the track and actor hash may differ. Record both hashes
+and verify the source revisions separately. Matching metadata cannot
+establish that a running service used the same weights. The overlap
+counts use strict passes across all assignments. A blocked, timed out or
+errored trial still counts as a failure. Check each track's evaluated
+count before interpreting the result.
+
 The default is `FD_OSWORLD_TRACK=solo`. For a controlled comparison, use
 `FD_OSWORLD_POLICY=bound` and `FD_OSWORLD_CHECK_POINTER=1` in **both**
 directories. Set `FD_OSWORLD_TRACK=owl4b` only in the assisted directory
