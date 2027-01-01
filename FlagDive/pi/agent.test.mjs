@@ -242,3 +242,63 @@ test('revoking resume permission while reading back leaves the effect unknown',a
   assert.equal(task.snapshot().status,'paused');
   assert.equal(task.receipts().at(-1).state,'unknown');
 });
+
+for(const kind of ['revise','append']){
+  test(kind+' cannot resume a paused task without an explicit grant',async()=>{
+    let resume=false;
+    const {runtime,writes}=fixture({authorize:request=>
+      request.type==='action'||request.event.kind!=='resume'||resume});
+    const task=runtime.start([arm]);
+    await task.control(event(task,'pause'));
+    const edit=kind==='append'?{steps:[desktop]}:{from:0,remove:1,steps:[desktop]};
+    const after=await task.control(event(task,kind,edit));
+    assert.equal(after.status,'paused');
+    assert.equal(after.next,null);
+    await assert.rejects(task.run(),/unavailable/);
+    await assert.rejects(task.control(event(task,'resume')),/Control denied/);
+    await assert.rejects(task.run(),/unavailable/);
+    assert.equal(writes.length,0);
+    resume=true;
+    await task.control(event(task,'resume'));
+    await task.run();
+    assert.equal(writes.length,1);
+    assert.equal(writes[0].revision,1);
+    assert.equal(writes[0].kind,kind==='append'?'pick':'read');
+  });
+}
+
+test('an asynchronous stop keeps the writer after the old dispatch settles',async()=>{
+  const scope={};
+  const {runtime,robot}=fixture({scope});
+  const other=fixture({scope}).runtime.start([arm]);
+  const stopping=Promise.withResolvers(),started=Promise.withResolvers(),reply=Promise.withResolvers();
+  const task=runtime.start([arm]);
+  let called=false;
+  robot.stop=()=>{called=true;return stopping.promise};
+  robot.dispatch=(_,ctx)=>{ctx.accepted();started.resolve();return reply.promise};
+  const result=assert.rejects(task.run(),/Superseded/);
+  await started.promise;
+  await task.control(event(task,'pause'));
+  assert.equal(called,true);
+  reply.resolve({done:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  try{
+    await assert.rejects(other.run(),/writer busy/);
+    await assert.rejects(task.control(event(task,'resume')),/writer busy/);
+  }finally{stopping.resolve();await result}
+  await other.run();
+});
+
+test('a failed device stop blocks other submissions in the same scope',async()=>{
+  for(const stop of [()=>false,()=>{throw Error('stop failed')},async()=>{throw Error('stop failed')}]){
+    const scope={};
+    const {runtime,robot}=fixture({scope});
+    robot.stop=stop;
+    robot.verify=()=>false;
+    const task=runtime.start([arm]);
+    await assert.rejects(task.run(),/Effect not verified/);
+    assert(task.receipts().some(r=>r.state==='stop_failed'));
+    await assert.rejects(task.control(event(task,'resume')),/stop failed/);
+    await assert.rejects(fixture({scope}).runtime.start([arm]).run(),/stop failed/);
+  }
+});

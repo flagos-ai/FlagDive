@@ -411,3 +411,40 @@ test('a stale window cannot verify a document changed during final reopen', asyn
   assert.equal(trace.reopen, false);
   assert.equal(sorts.length, 1);
 });
+
+test('a stale first desktop read never reaches the selector', async t => {
+  const fx = await fixtureFor(t);
+  const selects = [], sorts = [], desktop = desktopFor(fx);
+  desktop.read = () => template.replace('R17 | B | A', 'R17 | C | A');
+  await assert.rejects(fulfill({fixture: fx, id: 'R17', desktop,
+    select: selectFor(selects), sort: sortFor(sorts)}), /Source changed/);
+  assert.deepEqual([selects.length, sorts.length, desktop.stages], [0, 0, 0]);
+});
+
+test('a failed editor launch leaves a blank draft that recovery can stage exactly once', async t => {
+  const fx = await fixtureFor(t);
+  const selects = [], sorts = [], desktop = desktopFor(fx);
+  const options = {fixture: fx, id: 'R17', desktop, select: selectFor(selects), sort: sortFor(sorts)};
+  const broken = {read: desktop.read, stage() { throw Error('Editor unavailable'); }};
+  await assert.rejects(fulfill({...options, desktop: broken}), /Editor unavailable/);
+  assert.equal((await fsp.stat(fx.draft)).size, 0);
+  assert.equal(await fulfill(options), expected(sorts[0]));
+  assert.deepEqual([selects.length, sorts.length, desktop.stages], [1, 1, 1]);
+});
+
+test('recovery preserves an edit made to the blank draft during the source recheck', async t => {
+  const fx = await fixtureFor(t);
+  const sorts = [], desktop = desktopFor(fx);
+  const options = {fixture: fx, id: 'R17', desktop, select: selectFor([]), sort: sortFor(sorts)};
+  const broken = {read: desktop.read, stage() { throw Error('Editor unavailable'); }};
+  await assert.rejects(fulfill({...options, desktop: broken}), /Editor unavailable/);
+  const read = desktop.read;
+  desktop.read = async () => {
+    await fsp.writeFile(fx.draft, 'manual edit');
+    return read();
+  };
+  await assert.rejects(fulfill(options), /Draft mismatch/);
+  assert.equal(await fsp.readFile(fx.draft, 'utf8'), 'manual edit');
+  assert.equal(await fsp.readFile(fx.source, 'utf8'), template);
+  assert.deepEqual([sorts.length, desktop.stages], [1, 0]);
+});

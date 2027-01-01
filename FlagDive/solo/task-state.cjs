@@ -19,10 +19,12 @@ class TaskState {
   #status='active';
   #busy=false;
   #queue;
+  #resumeAfterEdit;
 
   #id;
-  constructor({plan,turns=new Generations(),taskId=randomUUID()}){
+  constructor({plan,turns=new Generations(),taskId=randomUUID(),resumeAfterEdit=true}){
     this.#id=taskId;
+    this.#resumeAfterEdit=resumeAfterEdit;
     this.#steps=pending(plan);
     this.#turns=turns;
     turns.current.signal.addEventListener('abort',this.#retire,{once:true});
@@ -160,7 +162,9 @@ class TaskState {
         amend();
         if(this.#confirmed<this.#steps.length)this.#status='paused';
       }
-      if(this.#status!=='complete'){
+      // Legacy voice commands authorize the edit and continuation together.
+      // Shared agent plans require a separate resume with the new revision.
+      if(this.#status!=='complete'&&(!amend||this.#resumeAfterEdit)){
         this.#status='active';
         signal.addEventListener('abort',this.#retire,{once:true});
       }

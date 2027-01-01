@@ -1,7 +1,7 @@
 import {createAgentRuntime} from '../../FlagDive/pi/agent.mjs';
 import {createRuntime} from '../../FlagDive/pi/runtime.mjs';
 import {createHash,randomBytes} from 'node:crypto';
-import {access,open,readFile,rename,stat,realpath,unlink} from 'node:fs/promises';
+import {lstat,open,readFile,rename,stat,realpath,unlink} from 'node:fs/promises';
 import {dirname,join,resolve} from 'node:path';
 
 export const template='ORDER | RED | BLUE | ACTUAL RED | ACTUAL BLUE\nR17 | B | A | - | -\nR28 | C | B | C | B\nR42 | A | B | - | -\n';
@@ -77,9 +77,12 @@ async function readOptional(path){
   catch(e){if(e.code==='ENOENT')return null;throw e;}
 }
 
-async function exists(path){
-  try{await access(path);return true;}
-  catch(e){if(e.code==='ENOENT')return false;throw e;}
+async function draftSize(path){
+  let info;
+  try{info=await lstat(path);}
+  catch(e){if(e.code==='ENOENT')return null;throw e;}
+  if(!info.isFile()||info.nlink!==1)throw Error('Draft mismatch');
+  return info.size;
 }
 
 async function createEmptyDraft(path){
@@ -209,7 +212,7 @@ export async function fulfill({fixture,id,desktop,select,sort,fault='none',trace
       if(!reopenedOnly&&!bytes?.equals(Buffer.from(state.original,'utf8')))throw Error('Source changed');
     }else{
       if(startedRaw!==null)throw Error('Started without verified result');
-      if(await exists(draftPath))throw Error('Draft exists');
+      if(await draftSize(draftPath)!==null)throw Error('Draft exists');
     }
 
     // The ledger holds the paths, document and evidence privately. The
@@ -224,6 +227,10 @@ export async function fulfill({fixture,id,desktop,select,sort,fault='none',trace
         if(ctx.action.kind==='read_order'){
           const original=await desktop.read(ctx);
           ctx.accepted();
+          // Selection can send the whole sheet to the model. Check it
+          // before disclosure and again after selection in verify().
+          if(typeof original!=='string')throw Error('Invalid document');
+          if(!(await readFile(sourcePath)).equals(Buffer.from(original)))throw Error('Source changed');
           const doc=parseDocument(original);
           const row=checkOpenRow(doc,id);
           ctx.guard();
@@ -238,12 +245,15 @@ export async function fulfill({fixture,id,desktop,select,sort,fault='none',trace
           return {id,reopened};
         }
         const {original,finalText}=state;
-        // Verified placement may predate even the creation of a draft.
-        // Recreate only a missing draft. Never overwrite a partial edit.
-        if(resultRaw===null||!await exists(draftPath)){
+        // The editor can fail after exclusive creation but before typing.
+        // Recover only a missing or still-empty draft for this journal.
+        const size=await draftSize(draftPath);
+        if(resultRaw===null&&size!==null)throw Error('Draft exists');
+        if(size===null||size===0){
           if(!await sourceIs(original,ctx))throw Error('Source changed');
           ctx.guard();
-          await createEmptyDraft(draftPath);
+          if(size===null)await createEmptyDraft(draftPath);
+          else if(await draftSize(draftPath)!==0)throw Error('Draft mismatch');
           ctx.guard();
           if(await desktop.stage(finalText,ctx)!==finalText||!await draftIs(finalText))
             throw Error('Draft mismatch');
@@ -253,7 +263,8 @@ export async function fulfill({fixture,id,desktop,select,sort,fault='none',trace
         if(!await sourceIs(original,ctx))throw Error('Source changed');
         return commit.dispatch({id:ctx.action.action_id,name:'commit_order',args:{id},
           model:'order-host',signal:ctx.signal,async execute(){
-            if(!await draftIs(finalText))throw Error('Draft mismatch');
+            if(await draftSize(draftPath)!==Buffer.byteLength(finalText)||!await draftIs(finalText))
+              throw Error('Draft mismatch');
             if(!(await readFile(sourcePath)).equals(Buffer.from(original)))throw Error('Source changed');
             if(fault==='interrupted')throw Error('Interrupted write');
             ctx.guard();

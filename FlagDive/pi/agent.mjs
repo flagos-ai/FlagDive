@@ -8,6 +8,7 @@ import {Generations} from '../solo/turns.cjs';
 // independent devices, never a substitute for device-side exclusion.
 const sharedScope={};
 const writers=new WeakMap();
+const stopFailed=Symbol('stop failed');
 const spaces={computer:['screen_px'],robot:['camera_px','robot_mm']};
 const id=value=>typeof value==='string'&&value.trim().length>0;
 const clone=structuredClone;
@@ -26,6 +27,11 @@ export function createAgentRuntime({devices,authorize,scope=sharedScope,now=()=>
   const adapters=new Map(Object.entries(devices));
   if(typeof authorize!=='function')throw Error('Missing host authorization');
   if(!scope||typeof scope!=='object')throw Error('Invalid writer scope');
+  function acquire(owner){
+    if(writers.get(scope)===stopFailed)throw Error('Device stop failed');
+    if(writers.has(scope))throw Error('Agent writer busy');
+    writers.set(scope,owner);
+  }
   function validate(plan){
     if(!Array.isArray(plan)||!plan.length)throw Error('Missing plan');
     for(const step of plan){
@@ -42,7 +48,7 @@ export function createAgentRuntime({devices,authorize,scope=sharedScope,now=()=>
   function start(plan){
     validate(plan);
     const turns=new Generations();
-    const task=new TaskState({plan,turns});
+    const task=new TaskState({plan,turns,resumeAfterEdit:false});
     let revision=0,preparing;
     const history=[];
     const last=new Map(),late=new Map();
@@ -97,8 +103,7 @@ export function createAgentRuntime({devices,authorize,scope=sharedScope,now=()=>
         current(event);
       }
       // A readback may use the same window or arm as another task.
-      if(writers.has(scope))throw Error('Agent writer busy');
-      writers.set(scope,owner);
+      acquire(owner);
       try{
         check();
         await task.control({kind,generation,from,remove,steps,authorized:true,
@@ -151,22 +156,24 @@ export function createAgentRuntime({devices,authorize,scope=sharedScope,now=()=>
         if(proposal?.kind!==step.kind||!proposal.args||Object.getPrototypeOf(proposal.args)!==Object.prototype||
           Object.keys(proposal).some(k=>!['kind','args'].includes(k)))throw Error('Invalid decision');
         permit();
-        if(writers.has(scope))throw Error('Agent writer busy');
-        writers.set(scope,meta.action_id);
+        acquire(meta.action_id);
       }finally{
         if(preparing===generation)preparing=undefined;
       }
 
       let submitted=false,accepted=false,observed=false,open=true,dispatching=true;
+      let stopping;
+      async function stop(reason){
+        try{return (await device.stop(clone(meta),reason))!==false}
+        catch{return false}
+      }
       const active=()=>{
         if(!open||writers.get(scope)!==meta.action_id)throw Error('Expired agent executor');
       };
       const queue={generation,
         invalidate(reason){
           if(!open||!submitted||!device.stop)return;
-          try{
-            Promise.resolve(device.stop(clone(meta),reason)).catch(()=>record(meta,'stop_failed'));
-          }catch{record(meta,'stop_failed')}
+          stopping=stop(reason);
         },
         dispatch:(_kind,_index,fn)=>fn(null,()=>{},active)
       };
@@ -216,7 +223,14 @@ export function createAgentRuntime({devices,authorize,scope=sharedScope,now=()=>
       }catch(error){
         record(meta,submitted?'unknown':'rejected');
         throw error;
-      }finally{open=false;writers.delete(scope)}
+      }finally{
+        open=false;
+        // Stop starts synchronously on abort. Only writer release waits.
+        if(stopping&&!await stopping){
+          writers.set(scope,stopFailed);
+          record(meta,'stop_failed');
+        }else writers.delete(scope);
+      }
     }
     return {snapshot,control,run,receipts:()=>clone(history),lateReply:actionId=>clone(late.get(actionId))};
   }

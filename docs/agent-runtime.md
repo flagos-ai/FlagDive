@@ -17,11 +17,13 @@ The adapter calls `ctx.accepted()` during dispatch. Its verifier calls `ctx.obse
 
 Runtimes share one process-local writer by default. Use a separate scope object only for independent devices. Busy writers reject concurrent submissions and recovery. The scope does not coordinate separate processes. Device limits, motion control and emergency stops remain device responsibilities. Time values use the host's monotonic clock in milliseconds. The host must translate device timestamps before comparing them.
 
+The adapter's optional `stop` hook starts immediately on cancellation or interruption. The writer remains occupied until both dispatch and stop settle. A thrown error, rejected promise or explicit false result records `stop_failed` and blocks the entire writer scope, including recovery. There is no automatic reset. The host must verify the device is safe before reinitializing that scope.
+
 ## First integration
 
 The [ledger](../scripts/rua/ledger.mjs) checks the selected row against the file, runs the E4 two-parcel skill, then publishes and reopens the order. The skill keeps its own interruptible sequence. Desktop and robot plugins check the parent grant at native action boundaries. The order pilot uses a private fixture lock and durable journals in addition to the process-local writer. The arm action ID links the start marker to verified placement evidence.
 
-A fresh invocation with a start marker alone refuses another pick. A verified placement can recover the staged write. If the source already matches the final sheet, only the reopen check runs. Other clients must provide their own persistent recovery. The shared runtime keeps its receipts in memory.
+The host compares the first desktop read with the saved sheet before passing its contents to the selector. It checks the sheet again after selection. A fresh invocation with a start marker alone refuses another pick. A verified placement can recover a missing or empty draft. An unexpected nonempty draft blocks publication. If the source already matches the final sheet, only the reopen check runs. Other clients must provide their own persistent recovery. The shared runtime keeps its receipts in memory.
 
 Run the local checks without a model, native desktop or physical robot.
 
