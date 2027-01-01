@@ -245,12 +245,19 @@ The final selection was correct in both runs of three pairs, only with
 follow-up in one pair, and in neither run of twelve pairs. A correct
 selection did not require a DONE. Of ten matching live views at the
 extra decision, all followed an idle reminder. Seven yielded no input.
-The other three produced a click on a requested option, but only one
-ended with the exact set. Neither wrong DONE in the enabled group used
+The other three produced clicks. Two hit a requested option, one landed
+outside, and only one session ended with the exact set. Neither wrong DONE in the enabled group used
 the extra decision. No format repair was exercised. The comparison
 does not establish a general gain, and the median session took 443 ms
 longer. Keep the [extension](verified.md#bounded-opportunity-after-feedback)
 off by default.
+
+Audit the immediate click separately from later inputs. In this sample
+every post is CLICK, WAIT or DONE, with one pointer hit per CLICK. For
+rows with `next_post=CLICK`, count the CLICKs before the zero-based
+`step` and use that count as the zero-based index into `hits` to recover
+`next_hit`. In block 0, arm 0, the follow-up was the fourth click
+(outside), while the fifth and last click hit a requested option.
 
 ### Pointer hit audit
 
