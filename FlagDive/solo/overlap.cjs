@@ -92,8 +92,9 @@ class OverlapActions extends TableActions {
     if(!this.fresh()||this.latest.app!==view.app||this.latest.epoch!==view.epoch)return refuse('stale_view');
     if(name==='switch_app'){
       const app=normalizeApp(args.app);
-      if(!this.allowed.includes(app)||(app==='TextEdit'&&(!this.seenSource||
-          (this.allowed.includes('Calculator')&&!this.computed))))return refuse('scope');
+      if(!this.allowed.includes(app)||(app==='TextEdit'&&!this.seenSource))return refuse('scope');
+      if(app==='TextEdit'&&this.allowed.includes('Calculator')&&!this.computed)
+        return refuse('calculator_not_used');
       if(this.returned&&app!=='TextEdit'&&state.app==='TextEdit'&&(this.value||this.extract(this.rowCheck.tag))){
         return this.unchangedFocus(state.app,'source_retained');
       }
@@ -186,6 +187,7 @@ class Continuation {
       owner.expired=true;
   }
   confirm(owner,result){
+    if(!result.ok&&result.status==='calculator_not_used')owner.blocked=result.status;
     // A confirmed foreground and an unresolved selector can coexist.
     owner.confirmed=!!owner.target&&owner.target===result.app&&
       (result.ok||result.status==='row_conflict');
@@ -215,7 +217,9 @@ class Continuation {
     const valid=!next.expired&&!owner.expired&&owner===next.owner&&!owner.signal.aborted&&owner.confirmed&&
       owner.target===frame?.app&&now-next.now<=1500&&now-frame.captured<450&&
       Number.isInteger(owner.epoch)&&frame.epoch===owner.epoch;
-    return {...next,valid:!!valid};
+    const blocked=!next.expired&&!owner.expired&&owner===next.owner&&!owner.signal.aborted&&
+      next.name==='save_text'&&now-next.now<=1500&&owner.blocked;
+    return {...next,valid:!!valid,reason:blocked||'stale_view'};
   }
   drained(voice,verified,elapsed){
     if(verified&&[...voice.calls.values()].every(state=>state==='applied'))return true;
@@ -224,6 +228,7 @@ class Continuation {
   }
   response({kind,response_id:id,status}){
     if(kind==='response.created'){
+      this.proposalResponse=null;
       if(this.next&&this.next.response!==id)this.next.expired=true;
       this.speaking=id;
     }
@@ -261,8 +266,11 @@ class Continuation {
       // A long spoken answer need not block a decision indefinitely. Only
       // use event identity and time, never the words as tool arguments.
       const elapsed=voice.units-Math.max(this.last,this.waitUntil);
-      const narrating=this.speaking&&this.speaking===this.narrator&&elapsed>=3;
-      if(this.used.has('rtc.remind')||(!repeat&&(this.speaking&&!narrating||voice.units-this.last<3)))return;
+      // An FC-only response may stay open until input EOS. After the last
+      // tool in this response was consumed it is not evidence of speech.
+      const silent=voice.quiet&&this.waitUntil>0&&this.proposalResponse===this.speaking;
+      const blocked=this.speaking&&!(elapsed>=3&&(silent||this.speaking===this.narrator));
+      if(this.used.has('rtc.remind')||(!repeat&&(blocked||voice.units-this.last<3)))return;
       kind='rtc.remind';
     }
     this.last=voice.units;

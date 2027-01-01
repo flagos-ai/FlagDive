@@ -77,6 +77,7 @@ function note(event,data={}){
  }
  if(overlap&&event==='frame'&&data.app==='Mask')actions.latest=null;
  if(overlap&&event==='wire')continuation.response(data);
+ if(overlap&&event==='tool_call')continuation.proposalResponse=data.response_id;
  if(overlap&&event==='text'&&!data.suppressed)continuation.narrator=data.response_id;
  if(overlap&&event==='tool_result')continuation.result(data.result,performance.now(),data.unchanged);
  if(overlap&&event==='tool.applied')continuation.applied(data.unit_id);
@@ -131,7 +132,7 @@ function release(owner){
    if(owner.calculating&&owner.confirmed)actions.tryReturn();
    return;
  }
- if(!next.valid)return voice.respond(next.id,{ok:false,status:'stale_view'});
+ if(!next.valid)return voice.respond(next.id,{ok:false,status:next.reason});
  note('flow.resumed',{id:next.id,delay_ms:Math.round(performance.now()-next.now)});
  onCall(next.id,next.name,next.args,next.response);
 }

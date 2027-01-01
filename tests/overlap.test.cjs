@@ -490,3 +490,51 @@ test('a verified write retires late proposals without creating work or counterfe
   assert.deepEqual(events.filter(x=>x.event==='tool.retired').map(x=>x.id),['late1','late2','late3']);
   assert.equal(events.filter(x=>x.event==='tool.applied').length,1);
 });
+
+test('an open FC-only response cannot suppress the final reminder after an acknowledged refusal',()=>{
+  const c=new Continuation(),v={quiet:true,units:16,canRemind:true,calls:new Map()};
+  const due=(opts={})=>c.due(v,{ended:16000*16,source:true,fresh:true,...opts});
+  assert.equal(due(),'rtc.resume');
+  c.response({kind:'response.created',response_id:'fc'});
+  c.proposalResponse='fc';
+  c.result({ok:false},0);
+  c.applied('unit_17');v.units=18;
+  assert.equal(due(),'rtc.retry');
+  v.calls.set('blocked','sent');
+  v.units=22;
+  assert.equal(due(),undefined);
+  v.calls.set('blocked','applied');
+  c.applied('unit_22');
+  v.units=25;
+  assert.equal(due(),undefined);
+  v.units++;
+  for(const opts of [{fresh:false},{terminal:true},{busy:true}])assert.equal(due(opts),undefined);
+  v.quiet=false;
+  assert.equal(due(),undefined);
+  v.quiet=true;
+  c.response({kind:'response.created',response_id:'other'});
+  assert.equal(due(),undefined);
+  c.proposalResponse='other';
+  c.applied('unit_26');
+  v.units=30;
+  assert.equal(due(),'rtc.remind');
+  v.units+=4;
+  assert.equal(due(),undefined);
+});
+
+test('an early return and its dependent save both explain the missing calculator step',async()=>{
+  const {run}=setup('Calculator');
+  const denied=await run('switch_app',{app:'TextEdit'});
+  assert.equal(denied.status,'calculator_not_used');
+  const c=new Continuation(),owner=new AbortController();
+  Object.assign(owner,{id:'focus',target:'TextEdit',response:'reply'});
+  const queue=()=>c.defer('write','save_text',{text:'27'},owner,1,100,'reply');
+  assert.ok(queue());
+  c.confirm(owner,denied);
+  const held=c.release(owner,{app:'Calculator',epoch:3,captured:110},120);
+  assert.equal(held.valid,false);
+  assert.equal(held.reason,'calculator_not_used');
+  assert.ok(queue());
+  owner.abort();
+  assert.equal(c.release(owner,null,160).reason,'stale_view');
+});
