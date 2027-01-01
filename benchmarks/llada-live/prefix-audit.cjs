@@ -39,6 +39,16 @@ for(const arm of process.argv.slice(3)){
     tamper('edited file',(_,r)=>r.document+='*');
     tamper('false completion',e=>e('cutoff').reason='error');
     tamper('revived speech',(e,r)=>r.events.push({event:'sink',active:true,ms:e('cutoff').ms}));
+    if(get('control.reread').length){
+      assert(!outcome.first);
+      tamper('wrong retry phase',e=>e('control.reread').seq--);
+      tamper('expired retry',e=>e('control.reread').revision--);
+      tamper('truncated retry',e=>e('control.reread').blocks--);
+      tamper('unclosed retry',e=>e('control.reread').status='missing');
+      tamper('retry after grant',e=>e('control.reread').ms=e('cutoff').ms);
+      tamper('retry without consent',e=>delete e('start').reread);
+      tamper('duplicate retry',(e,r)=>r.events.push({...e('control.reread')}));
+    }
     if(arm==='saved-aside'){
       tamper('missing assent',e=>e('route.end',1).intent='hold');
       tamper('renewed too soon',e=>e('clip',3).ms=e('discard',1).ms);

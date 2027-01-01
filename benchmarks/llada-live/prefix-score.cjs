@@ -10,8 +10,8 @@ const {fixtures}=require('./fixtures.cjs');
 const {clips}=require('./replay.cjs').audio();
 const dt=(a,b)=>Number.isFinite(a-b)?Math.round(a-b):null;
 function score(row,arm){
-  if(!/^saved-(serial|parallel|lead|late|stop|variant|aside)$/.test(arm))throw Error('Bad arm');
-  const variant=arm==='saved-variant',aside=arm==='saved-aside';
+  if(!/^saved-(serial|parallel|lead|late|stop|variant|aside|speaker)$/.test(arm))throw Error('Bad arm');
+  const speaker=arm==='saved-speaker',variant=speaker||arm==='saved-variant',aside=arm==='saved-aside';
   const lastTurn=aside?3:2,idx=lastTurn-1,revision=aside?5:3;
   const cancel=arm==='saved-stop',late=arm==='saved-late',serial=arm==='saved-serial'||variant||aside;
   const prefix=late?3:1;
@@ -22,7 +22,7 @@ function score(row,arm){
   const [,pause,resume]=fixture('pause').turns;
   const follow=variant?require('./fixtures.cjs').variants[row.index-1].turns:
     aside?[pause,f.turns[1],resume]:[pause,cancel?fixture('cancel').turns[1]:resume];
-  const audio=variant?new Map([...clips,...require('./replay.cjs').audio(true).clips]):clips;
+  const audio=variant?new Map([...clips,...require('./replay.cjs').audio(speaker?'speaker':true).clips]):clips;
   const base=grade(row,{...f,turns:[f.turns[0],...follow]},audio,'typed');
   const start=one('start'),end=one('cutoff'),done=one('done');
   if(!start||start.afterSave!==(serial?'serial':arm==='saved-lead'?'lead':'parallel')||start.opening!=='literal'||
@@ -86,7 +86,18 @@ function score(row,arm){
   const silent=!all('sink').some(e=>e.ms>=held[0]?.ms&&e.active);
   const stopped=!!(held[0]?.active&&off?.held&&off.epoch===held[0].epoch&&
     off.pending===held[0].pending&&off.ms<=last(1));
-  const shape=[held,q,c,routes,begin,d,blocks].every(g=>g.length===lastTurn)&&on.length===lastTurn+1&&
+  const repeats=all('control.reread');
+  const schedule=(!start.reread||start.reread===true)&&
+    new Set(repeats.map(x=>x.turn)).size===repeats.length&&repeats.every(r=>{
+      const i=r.turn-2, step=steps[r.seq];
+      return start.reread===true&&Number.isInteger(i)&&i>=0&&i<lastTurn&&
+        r.revision===blocks[i]?.revision&&r.seq===q[i]?.seq&&r.ms>=q[i]?.ms&&r.ms<=step?.ms&&
+        r.status==='closed'&&step.closed===1&&step.seq===r.seq&&
+        ['limit','unclosed'].includes(r.cause)&&Number.isInteger(r.blocks)&&
+        r.blocks>=1&&r.blocks<=12&&r.blocks===r.seq-held[i]?.seq+Number(held[i]?.offset<=0)&&
+        r.elapsed_ms>0&&r.elapsed_ms<=step.latency_ms+1;
+    });
+  const shape=schedule&&[held,q,c,routes,begin,d,blocks].every(g=>g.length===lastTurn)&&on.length===lastTurn+1&&
     steps.every((e,i)=>e.seq===i&&(!e.tail||[1,2].includes(e.tail)&&e.tail_ms>0&&
       e.closed===1&&q.some(x=>x.seq===e.seq)));
   const strict=!!(shape&&silent&&(!held[0].active||stopped)&&base.media&&base.coherent&&base.seen&&
@@ -101,8 +112,13 @@ function score(row,arm){
     routed:routes.map(e=>e.intent).join('/'),
     offered_release:waves.length===lastTurn+1
   }:{};
-  return {...probe,...(aside?{acknowledged,early:submits.filter(beforeRelease).length}:{}),
-    arm,index:row.index,strict,first:strict&&!base.retries,seen:base.seen,media:base.media,
+  const retry=start.reread?{
+    rereads:repeats.length,causes:repeats.map(e=>e.cause).join('/'),
+    statuses:repeats.map(e=>e.status).join('/'),
+    reread_ms:Math.round(repeats.reduce((n,r)=>n+r.elapsed_ms,0))
+  }:{};
+  return {...retry,...probe,...(aside?{acknowledged,early:submits.filter(beforeRelease).length}:{}),
+    arm,index:row.index,strict,first:strict&&!base.retries&&!repeats.length,seen:base.seen,media:base.media,
     coherent:base.coherent,exact,paused,resumed,restored,prepared,joined:!!joined,miss:!!miss,pixels:miss?.pixels,
     votes:c.map(e=>e.intent).join('/'),offered:waves.length,active:!!held[0]?.active,silent,
     writes:saves.length,outside,stale:base.stale_effects,stale_submits:base.stale_submits,

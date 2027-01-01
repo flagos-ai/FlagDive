@@ -129,10 +129,12 @@ const variants = [
 ].map((pair,i)=>({turns:pair.map((text,j)=>({file:'variant-0'+(i+1)+'/0'+(j+2)+'.wav',text}))}));
 
 function renderFixtures(variant=false) {
-  const folder=variant?path.join(ROOT,'experiments/llada-live/variants'):AUDIO;
+  const speaker=variant==='speaker';
+  const voice=speaker?'Meijia':VOICE;
+  const folder=variant?path.join(ROOT,'experiments/llada-live',speaker?'speaker':'variants'):AUDIO;
   const list=variant?variants:fixtures;
   const manifestPath = path.join(folder, 'manifest.json');
-  const recipe = { seed: SEED, voice: VOICE, rate: RATE, fixturesSha256: sha256(JSON.stringify(list)) };
+  const recipe = { seed: SEED, voice, rate: RATE, fixturesSha256: sha256(JSON.stringify(list)) };
   const turns = list.flatMap(f => f.turns);
   if (fs.existsSync(manifestPath)) {
     const prior = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -154,7 +156,7 @@ function renderFixtures(variant=false) {
       const output = path.join(stage, file);
       fs.mkdirSync(path.dirname(output), { recursive: true });
       const input = output + '.aiff';
-      execFileSync('/usr/bin/say', ['-v', VOICE, '-r', String(RATE), '-o', input, text], { cwd: stage });
+      execFileSync('/usr/bin/say', ['-v', voice, '-r', String(RATE), '-o', input, text], { cwd: stage });
       execFileSync('/usr/bin/afconvert', ['-f', 'WAVE', '-d', 'LEI16@16000', '-c', '1', input, output], { cwd: stage });
       fs.unlinkSync(input);
       files.push({ file, ...inspectWav(fs.readFileSync(output)) });
@@ -171,13 +173,13 @@ function renderFixtures(variant=false) {
 module.exports = { TASKS, fixtures, variants, makeFixtures, inspectWav, renderFixtures };
 
 if (require.main === module) {
-  if (process.argv.length !== 3 || !['--render','--variants'].includes(process.argv[2])) {
-    console.error('Usage: node benchmarks/llada-live/fixtures.cjs --render|--variants');
+  if (process.argv.length !== 3 || !['--render','--variants','--speaker'].includes(process.argv[2])) {
+    console.error('Usage: node benchmarks/llada-live/fixtures.cjs --render|--variants|--speaker');
     process.exitCode = 2;
   } else {
-    const alternate=process.argv[2]==='--variants';
+    const alternate=process.argv[2]==='--speaker'?'speaker':process.argv[2]==='--variants';
     const { files, fixturesSha256 } = renderFixtures(alternate);
     const durationMs = files.reduce((sum, file) => sum + file.durationMs, 0);
-    console.log(JSON.stringify({ files: files.length, durationMs, fixturesSha256, manifest: 'experiments/llada-live/'+(alternate?'variants':'audio')+'/manifest.json' }));
+    console.log(JSON.stringify({ files: files.length, durationMs, fixturesSha256, manifest: 'experiments/llada-live/'+(alternate==='speaker'?'speaker':alternate?'variants':'audio')+'/manifest.json' }));
   }
 }

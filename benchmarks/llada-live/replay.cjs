@@ -12,9 +12,10 @@ const root=path.resolve(__dirname,'../../experiments/llada-live');
 const hash=data=>createHash('sha256').update(data).digest('hex');
 
 function audio(variant=false){
-  const source=variant?require('./fixtures.cjs').variants:fixtures,folder=variant?'variants':'audio';
+  const source=variant?require('./fixtures.cjs').variants:fixtures,folder=variant==='speaker'?'speaker':variant?'variants':'audio';
   const data=fs.readFileSync(path.join(root,folder,'manifest.json'));
   const manifest=JSON.parse(data);
+  if(variant==='speaker'&&(manifest.voice!=='Meijia'||manifest.rate!==205))throw Error('Unexpected alternate voice');
   if(manifest.fixturesSha256!==hash(JSON.stringify(source)))throw Error('Wrong materials');
   const clips=new Map();
   for(const {file} of source.flatMap(f=>f.turns)){

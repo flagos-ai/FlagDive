@@ -71,7 +71,7 @@ async function drive({source,desk,emit,runtime}){
   const task_id=randomUUID(),wire=new LiveWire({browserClock}),prompt=amend?'flagdive-split/amend'+(opening?'/'+opening:''):aligned?'flagdive-split/aligned':native?'flagdive-split/native':contextLane?'flagdive-split/3':split?(feedback?'flagdive-split/2':PROFILE):source.overlap?undefined:await preset();
   const drain=process.env.LIVE_DRAIN==='yes';
   const reread=process.env.LIVE_REREAD==='yes';
-  if(reread&&(!drain||afterSave!=='serial'))throw Error('Reread requires bounded serial control');
+  if(reread&&(!drain||afterSave==='off'))throw Error('Reread requires bounded control');
   const repair=process.env.LIVE_REVIEW==='yes';
   if(afterSave!=='off'&&!(allowResume&&split&&parallel&&indexed))throw Error('Missing prefix guard');
   if(allowResume&&!repair)throw Error('Missing resume guard');
@@ -218,13 +218,13 @@ async function drive({source,desk,emit,runtime}){
       // Read-only speculation. Never send a tool or resume a job until
       // the speaker's intent, live document and current pixels all match.
       const classify=()=>interpret({goal:ticket.label,paused:paused||split.paused,signal,overlap:true,amend,repair,contextLane,proof:native||aligned,axes:native||aligned});
-      const preview=(afterSave==='parallel'||afterSave==='lead')&&split.paused&&split.original&&
+      const preview=!secondRead&&(afterSave==='parallel'||afterSave==='lead')&&split.paused&&split.original&&
         require('./route-proof.cjs').verify(ticket.label,{intent:'carry',voice:'',work:ticket.label},true)==='carry';
       // Classification uses only the delegation. When given priority it can
       // run during readback. A cancelled preview may abandon the promise.
       const pending=preview&&afterSave==='lead'?classify():null;
       pending?.catch(()=>{});
-      if(preview||parallel&&!split.paused&&split.original&&require('./row-scope.cjs').target(ticket.label)){
+      if(preview||!secondRead&&parallel&&!split.paused&&split.original&&require('./row-scope.cjs').target(ticket.label)){
         const {body}=require('./venus-channel.cjs');
         const {overlap}=require('./overlap-query.cjs');
         await tail;

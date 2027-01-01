@@ -28,7 +28,7 @@ follow=
 ready=no
 checkpoint=no
 case "${1:-original}" in
-  saved-variant|saved-aside|saved-serial|saved-lead|saved-parallel|saved-stop|saved-late|listen-resume|listen-drain|listen-proof|guard-listen-proof)
+  saved-speaker|saved-variant|saved-aside|saved-serial|saved-lead|saved-parallel|saved-stop|saved-late|listen-resume|listen-drain|listen-proof|guard-listen-proof)
     tasks=(backchannel interrupt); mode=typed; route=yes; clock=browser; native=aligned; prefix="$1-"
     parallel=initial; amend=yes; recover=once; ready=yes; checkpoint=serial
     drain=yes; positions=indexed; opening=literal
@@ -36,7 +36,7 @@ case "${1:-original}" in
     if [[ $1 = saved-* ]];then
       after=1;restore=parallel
       if [[ $1 = saved-lead ]];then restore=lead;fi
-      if [[ $1 = saved-serial || $1 = saved-variant || $1 = saved-aside ]];then restore=serial;fi
+      if [[ $1 = saved-speaker || $1 = saved-serial || $1 = saved-variant || $1 = saved-aside ]];then restore=serial;fi
       if [[ $1 = saved-late ]];then after=3;tasks=(interrupt);fi
     fi
     if [[ $1 = *-proof ]];then review=yes;fi
@@ -81,16 +81,23 @@ case "${1:-original}" in
   original) ;;
   *) exit 2 ;;
 esac
+if [[ ${1:-} = saved-speaker ]];then
+  [[ ${2:-} =~ ^[1-5]$ && ${LIVE_REREAD:-} =~ ^(yes|no)$ ]]
+  prefix="saved-speaker-$LIVE_REREAD-"
+fi
 for i in 1 2 3 4 5; do
+  if [[ ${1:-} = saved-speaker && $i != ${2:-} ]];then continue;fi
   if [[ "${1:-}" = split-pilot && $i -gt 1 ]]; then break; fi
   for task in "${tasks[@]}"; do
     trial="$task-0$i"
     if [[ "$resume" = yes ]];then
       follow="/lab/desk/stimuli/pause-0$i"
     fi
-    if [[ "$prefix" = saved-variant- ]];then
-      follow="/lab/desk/variants/variant-0$i"
-      for k in 02 03;do test -s "$folder/desk/variants/variant-0$i/$k.wav";done
+    if [[ ${1:-} = saved-variant || ${1:-} = saved-speaker ]];then
+      bank=variants
+      if [[ "$1" = saved-speaker ]];then bank=speaker;fi
+      follow="/lab/desk/$bank/variant-0$i"
+      for k in 02 03;do test -s "$folder/desk/$bank/variant-0$i/$k.wav";done
     fi
     if [[ "$prefix" = saved-aside- ]];then
       fourth=yes
@@ -145,7 +152,7 @@ for i in 1 2 3 4 5; do
     split=no; feedback=no
     if [[ "${1:-}" = feedback || "${1:-}" = routed || "$clock" = browser ]];then split=yes;feedback=yes;fi
     if [[ "${1:-}" == split* ]]; then split=yes; fi
-    runner=(nerdctl -n "$nsp" exec -e LIVE_FOURTH="$fourth" -e LIVE_AFTER_SAVE="$restore" -e LIVE_INTERRUPT_AFTER="$after" -e LIVE_RESUME="$resume" -e LIVE_REVIEW="$review" -e LIVE_DRAIN="$drain" -e LIVE_POSITIONS="$positions" -e LIVE_OPENING="$opening" -e LIVE_PARALLEL="$parallel" -e LIVE_FOLLOW="$follow" -e LIVE_AMEND="$amend" -e AB_DISPOSABLE=yes -e LIVE_SPLIT="$split" -e LIVE_ROUTE="$route" -e LIVE_CLOCK="$clock" -e LIVE_NATIVE="$native" -e LIVE_READY="$ready" -e LIVE_CHECKPOINT="$checkpoint" -e LIVE_ALTERNATE="$contrast" -e LIVE_CONTEXT="$context" -e LIVE_FEEDBACK="$feedback" -e LIVE_INTENT="$mode" -e LIVE_RECOVER="$recover" "$actor")
+    runner=(nerdctl -n "$nsp" exec -e LIVE_REREAD="${LIVE_REREAD:-no}" -e LIVE_FOURTH="$fourth" -e LIVE_AFTER_SAVE="$restore" -e LIVE_INTERRUPT_AFTER="$after" -e LIVE_RESUME="$resume" -e LIVE_REVIEW="$review" -e LIVE_DRAIN="$drain" -e LIVE_POSITIONS="$positions" -e LIVE_OPENING="$opening" -e LIVE_PARALLEL="$parallel" -e LIVE_FOLLOW="$follow" -e LIVE_AMEND="$amend" -e AB_DISPOSABLE=yes -e LIVE_SPLIT="$split" -e LIVE_ROUTE="$route" -e LIVE_CLOCK="$clock" -e LIVE_NATIVE="$native" -e LIVE_READY="$ready" -e LIVE_CHECKPOINT="$checkpoint" -e LIVE_ALTERNATE="$contrast" -e LIVE_CONTEXT="$context" -e LIVE_FEEDBACK="$feedback" -e LIVE_INTENT="$mode" -e LIVE_RECOVER="$recover" "$actor")
     "${runner[@]}" curl -fsS --max-time 5 -o /dev/null --unix-socket /link/venus.sock http://localhost/health
     "${runner[@]}" curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:18884/
     "${runner[@]}" bash -ec 'command -v xvfb-run dbus-run-session mousepad >/dev/null; test -x /lab/desk/project/runtime/bin/node'
