@@ -117,7 +117,11 @@ test('published keyboard contrast keeps the image fixed and verifies the request
 });
 
 function browserLedger(name){
-  const file=require.resolve('../benchmarks/browser-'+name+'.csv');
+  return readRows('browser-'+name);
+}
+
+function readRows(name){
+  const file=require.resolve('../benchmarks/'+name+'.csv');
   const raw=require('node:fs').readFileSync(file,'utf8').trim();
   assert.ok(!raw.includes('"'));
   const [fields,...rows]=raw.split(/\r?\n/).map(line=>line.split(','));
@@ -126,6 +130,65 @@ function browserLedger(name){
     return Object.fromEntries(fields.map((k,i)=>[k,row[i]]));
   });
 }
+
+test('the desktop transfer audit retains both tracks and never treats missing evidence as unchanged',()=>{
+  const rows=readRows('repoint-reach');
+  assert.equal(rows.length,100);
+  for(const [i,r] of rows.entries()){
+    const id=String(i%50+1).padStart(3,'0');
+    assert.equal(r.trial,(i<50?'solo-':'owl4b-')+id);
+    assert.ok(['','0','1'].includes(r.first_change));
+    assert.equal(+r.eligible,Number(r.first==='CLICK'&&r.first_change==='0'));
+    if(r.first==='-'){
+      assert.equal(r.no_input,'1');
+      assert.equal(r.first_change,'');
+    }
+    assert.ok(+r.click_unchanged_anywhere<=+r.single_clicks);
+    assert.ok(+r.click_unchanged_anywhere<=+r.unchanged_inputs);
+    if(r.status!=='evaluated')assert.equal(r.strict,'0');
+  }
+});
+
+test('browser repoint ledger preserves the pre-run pairing, scope, and receipt boundaries',()=>{
+  const rows=browserLedger('repoint');
+  const plan=rows.map(r=>({block:+r.block,fixture:r.fixture,mode:r.mode,order:+r.order,seed:r.seed}));
+  const digest=require('node:crypto').createHash('sha256').update(JSON.stringify(plan)+'\n').digest('hex');
+  assert.equal(digest,'7996f78229d9481c1a401b0dbcc0041c760c180789d335fb0eea68886da31511');
+  assert.equal(rows.length,160);
+  assert.equal(new Set(rows.map(r=>r.seed)).size,40);
+  const modes=['assisted','direct','on-demand','reset'];
+  for(let i=0;i<rows.length;i+=4){
+    const block=rows.slice(i,i+4);
+    assert.deepEqual(block.map(r=>r.mode).sort(),modes);
+    for(const field of ['seed','fixture','initial_sha256','matched_direct_point'])
+      assert.equal(new Set(block.map(r=>r[field])).size,1);
+    for(const [j,r] of block.entries()){
+      assert.equal(+r.index,i+j);
+      assert.equal(+r.order,j);
+      assert.equal(r.revision,'5ffeb35');
+      assert.match(r.initial_sha256,/^[0-9a-f]{64}$/);
+      const posts=r.posts?r.posts.split(' '):[];
+      assert.ok(posts.length<=6);
+      if(+r.unchanged)assert.equal(posts[0],'CLICK');
+      const renew=+r.unchanged===1&&['reset','on-demand'].includes(r.mode);
+      assert.equal(+r.renewed,Number(renew));
+      assert.equal(+r.contexts,1+Number(renew));
+      assert.equal(Boolean(r.renew_ms),renew);
+      assert.equal(Boolean(r.closedCalls),renew);
+      if(renew)assert.ok(+r.closedCalls>0&&+r.closedCalls<=+r.tool_call);
+      assert.equal(r.closedApplied,r.closedCalls);
+      assert.equal(r.tool_call,r.tool_applied);
+      if(r.mode!=='assisted'&&!(r.mode==='on-demand'&&renew))assert.equal(+r.locates,0);
+      assert.ok(+r.points<=+r.locates);
+      assert.equal(+r.locates,r.locator_ms?r.locator_ms.split(' ').length:0);
+      assert.equal(+r.done,Number(posts.at(-1)==='DONE'));
+      assert.equal(+r.wrong_done,Number(+r.done===1&&+r.exact===0));
+      assert.ok(+r.ever>=+r.exact);
+      for(const key of ['first_input_ms','first_change_ms','renew_ms'])
+        if(r[key])assert.ok(+r[key]>=0&&+r[key]<=+r.elapsed_ms);
+    }
+  }
+});
 
 test('delayed option trials conserve actions, receipts and the independently checked selections',()=>{
   const {form}=require('./browser-options.cjs');
