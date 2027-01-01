@@ -105,3 +105,73 @@ applied receipts. Transport acknowledgment did not imply progress.
 These small, exploratory comparisons show no improvement in final state
 or completion reporting. They provide no basis to enable either review
 mode in the default operator. No task-specific recovery policy was added.
+
+## Does a new reader recognize the final state?
+
+These reruns reuse the [same 20 layouts and two requests per layout](slot-probe.md#same-screen-different-requests).
+They are development data. The actor still had six posts including waits
+and terminal actions, the short navigation groups, a fresh offline Chromium
+page, four slices and the patched MiniCPM-o 5.5 service. The 1000 ms
+media unit contained silence and a screenshot. There was no microphone,
+live video, AX, grounding service or other decision model. These runs
+took place during guest startup, with a shared warm service. The operator
+had no path to the judge. Only the judge read the DOM after shutdown.
+
+Run at the revision below, in CSV order, using the columns `seed`,
+`fixture` and `order`. Order specifies the first of the two fresh readers.
+
+```sh
+node tests/browser-options.cjs "$PW" "$SEED" grouped 4 nav solo "$FIXTURE" 6 "$ORDER"
+```
+
+### Fresh judgment after the actor closes
+
+[40 trials at c06c00e](browser-closing.csv) had the same initial JPEG
+hashes as their earlier counterparts. Both readers saw the same stable
+final image, the original request and no action history. They received
+no other reader's output. The first reader was always confirm for
+`keyboard` and evidence for `keyboard-alt`, so order and request variant
+are confounded.
+
+* The actor met both selection and keyboard requirements on 13/40.
+  All 13 used the full budget. Both actual DONE posts were wrong.
+  All 326 actor calls had applied receipts. One trial used a pointer.
+* Of 34 attempts reaching the cap, only successful attempts produced
+  a finish name during receipt drain. Three produced that name alone,
+  three also proposed a key and seven successes produced only keys.
+  Late names are telemetry with unvalidated arguments. The session had
+  already sealed input. None of these calls count as a decision.
+* The fresh confirm reader could only finish or fail. It returned one
+  valid failure on an incorrect state and zero finishes. Of 39 unavailable
+  results, 28 had no call, ten had one unusable call and one had two.
+* The evidence reader reported satisfaction on 12/13 correct and **18/27
+  incorrect** states, contradicted one incorrect result and returned no
+  usable verdict on nine. A screenshot alone cannot attest to how an
+  input was made.
+
+Median / nearest-rank P95 elapsed time in ms was 3044.5 / 4085 for the
+actor, 890 / 1056 for confirm and 944 / 1015 for evidence. Readers
+include their own connection and drain, excluding image stability checks.
+
+### Reading the displayed values
+
+[20 new attempts at c621638](browser-readback.csv) used only the first
+request per layout in the previous ledger. The actor succeeded on 5/20.
+Both readers received a matching final JPEG on all 20 trials. Each could
+only describe the current values. The blind reader had no task text.
+The brief reader also saw the original request. Each ran first on five
+layouts of each request variant.
+
+| Reader | Returned text | Named exactly the selected options | Named exactly the requested options on a mismatch | P50 / P95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Blind | 17/20 | 4/20 | 0/15 | 1063.5 / 1136 |
+| Brief | 10/20 | 5/20 | 0/15 | 970.5 / 1104 |
+
+Both named the selected set on three screens, blind alone on one and
+brief alone on two. Neither did so on 14 screens. The offline check
+matches the set of option words in the response, ignoring other words.
+It cannot verify field binding, order, negation or a claim of uncertainty.
+Returned text includes any nonempty in-bounds string. Raw responses
+were discarded. This small probe does not establish that the request
+caused the false satisfaction reports. Neither reader is a reliable
+replacement for independent verification.
