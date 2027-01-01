@@ -4,7 +4,7 @@ from unittest import TestCase, mock
 
 from PIL import Image, ImageDraw
 
-from benchmarks.host import HeldInput, act, check_target, live_driver, pump
+from benchmarks.host import HeldInput, act, capture, check_target, dispatch_current, live_driver, pump, remember
 
 
 def sample(name, rect=None, created=5):
@@ -17,6 +17,63 @@ def sample(name, rect=None, created=5):
 
 
 class BrowserControls(TestCase):
+    def test_only_screenshot_timeouts_retry_within_the_original_budget(self):
+        api = mock.Mock(TimeoutError=TimeoutError)
+        with mock.patch.dict("sys.modules", {"playwright.sync_api": api, "av": mock.Mock()}), \
+             mock.patch("benchmarks.host.send") as send:
+            for error, elapsed, count in [(TimeoutError, .40, 2), (TimeoutError, 1.21, 1),
+                                          (RuntimeError, .05, 1)]:
+                page = mock.Mock()
+                page.screenshot.side_effect = error
+                with mock.patch("benchmarks.host.time.monotonic", side_effect=[1, 1 + elapsed]):
+                    with self.assertRaises(error):
+                        capture(page, None, None, 0)
+                self.assertEqual(page.screenshot.call_count, count)
+                self.assertEqual(page.screenshot.call_args_list[0].kwargs["timeout"], 300)
+                if count == 2:
+                    self.assertLessEqual(page.screenshot.call_args.kwargs["timeout"], 800)
+            send.assert_not_called()
+
+    def test_operator_rechecks_the_observation_before_posting_any_input(self):
+        writer = mock.Mock()
+        writer.dispatch.return_value = None
+        cache = [("same pixels", b"", 10 + n / 10) for n in range(7)]
+        with mock.patch("benchmarks.host.time.monotonic", return_value=10.60):
+            for kind in ("click", "drag", "type", "hold", "move", "key"):
+                for serial in (None, True, 2.0, -1, 0, 7):
+                    reason = dispatch_current(writer, dict(action=kind, observed=serial), cache, 7)
+                    self.assertEqual(reason, "expired_input")
+            writer.dispatch.assert_not_called()
+            cmd = dict(action="key", key="x", observed=1)
+            self.assertIsNone(dispatch_current(writer, cmd, cache, 7))
+            writer.dispatch.assert_called_once_with(cmd)
+
+    def test_stall_retires_old_commands_and_allows_owned_release(self):
+        held = HeldInput(mock.Mock())
+        held.dispatch(dict(action="hold", key="a"))
+        old = dict(action="key", key="b", observed=0)
+        with mock.patch("benchmarks.host.time.monotonic", return_value=4.32):
+            cache = [("old", b"", 4)]
+            self.assertEqual(dispatch_current(held, old, cache, 1), "expired_input")
+            remember(cache, ("delayed", b"", 4.01))
+            self.assertFalse(cache)
+            self.assertIsNone(dispatch_current(held, dict(action="release"), cache, 2))
+            held.page.keyboard.up.assert_called_once_with("a")
+            remember(cache, ("new", b"", 4.31))
+            self.assertEqual(dispatch_current(held, old, cache, 3), "expired_input")
+            held.page.keyboard.press.assert_not_called()
+            self.assertIsNone(dispatch_current(held, dict(old, observed=2), cache, 3))
+            held.page.keyboard.press.assert_called_once_with("b")
+
+    def test_interrupted_capture_history_keeps_only_a_bounded_contiguous_suffix(self):
+        cache = [("old", b"", 1)]
+        for n in range(24):
+            stamp = 1.4+n/10
+            with mock.patch("benchmarks.host.time.monotonic", return_value=stamp+.012):
+                remember(cache, (str(n), b"", stamp))
+            self.assertNotEqual(cache[0][0], "old")
+        self.assertEqual([x[0] for x in cache], list(map(str, range(11, 24))))
+
     def test_pcm_clock_does_not_backfill_before_listen_or_after_stop(self):
         gate = mock.Mock()
         gate.is_set.side_effect = [False, True, True, False]

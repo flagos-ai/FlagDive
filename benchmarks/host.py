@@ -122,7 +122,17 @@ def live_driver():
 
 def capture(page, enc, decoder, number):
     import av
-    raw = page.screenshot(type="jpeg", quality=91, timeout=1200, caret="initial")
+    from playwright.sync_api import TimeoutError as CaptureTimeout
+    started = time.monotonic()
+    try:
+        raw = page.screenshot(type="jpeg", quality=91, timeout=300, caret="initial")
+    except CaptureTimeout:
+        # Only retry the read. Share the existing deadline, and never
+        # present a slow read as a fresh basis for a queued write.
+        remaining = int((started + 1.2 - time.monotonic()) * 1000)
+        if remaining < 1:
+            raise
+        raw = page.screenshot(type="jpeg", quality=91, timeout=remaining, caret="initial")
     ready_us = source_us()
     image, = decoder.decode(av.Packet(raw))
     require((image.width, image.height) == (1280,800), "Frame size changed")
@@ -131,7 +141,32 @@ def capture(page, enc, decoder, number):
     packet, = enc.encode(frame)
     digest = hashlib.sha256(raw).hexdigest()
     send("frame", serial=number, ready_us=ready_us, digest=digest, data=base64.b64encode(bytes(packet)).decode())
-    return digest, raw, time.monotonic()
+    return digest, raw, started
+
+
+def remember(cache, frame):
+    """Keep a contiguous suffix of timely source frames for input validation."""
+    if time.monotonic() - frame[2] >= .30:
+        cache.clear()
+        return
+    if cache and frame[2] - cache[-1][2] >= .30:
+        cache.clear()
+    cache.append(frame)
+    del cache[:-13]
+
+
+def dispatch_current(held, cmd, cache, count):
+    # The browser can be busy between controller preflight and this call.
+    # Resolve a source serial locally. No wall clock synchronization or
+    # extension of the lease when the same image appears a second time.
+    if cmd["action"] != "release":
+        serial = cmd.get("observed")
+        if type(serial) is not int or not count - len(cache) <= serial < count:
+            return "expired_input"
+        now = time.monotonic()
+        if not (now < cache[serial-count][2] + .60 and now < cache[-1][2] + .30):
+            return "expired_input"
+    return held.dispatch(cmd)
 
 
 def check_target(cache, reference, at, now):
@@ -255,7 +290,7 @@ def host(code, path, browser, audio):
     import av
     enc = encoder()
     decoder = av.CodecContext.create("mjpeg","r")
-    send("lobby", prompt=prompt, browser=browser.version, protocol=3,
+    send("lobby", prompt=prompt, browser=browser.version, protocol=4,
          operator_hash=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     n = 0
     cache = []
@@ -284,8 +319,7 @@ def host(code, path, browser, audio):
         require(not revoked, "Operator already revoked input")
         require(page.url == original and len(page.context.pages) == 1, "Left benchmark")
         if kind == "frame":
-            cache.append(capture(page, enc, decoder, n))
-            cache = cache[-13:]
+            remember(cache, capture(page, enc, decoder, n))
             n += 1
             if not terminal and n % 3 == 0 and download.is_visible():
                 terminal = True
@@ -319,7 +353,7 @@ def host(code, path, browser, audio):
                 if verified not in ("exact", "stable_target"):
                     send("blocked", seq=msg["seq"], reason=verified)
                     continue
-            reason = held.dispatch(msg)
+            reason = dispatch_current(held, msg, cache, n)
             if reason:
                 send("blocked", seq=msg["seq"], reason=reason)
             else:

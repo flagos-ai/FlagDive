@@ -170,7 +170,7 @@ with a full ladder. Keep raw events and exports private.
 
 ### Live capture prerequisite
 
-Operator protocol 3 uses the same monotonic clock for screenshot readiness
+Since operator protocol 3 the same monotonic clock measures screenshot readiness
 and PCM reads. The host sequences 20 ms chunks starting at the listen gate.
 The client records the first read completion per 100 ms video slot and
 rejects a discontinuous packet sequence. The offline reporter joins each
@@ -201,13 +201,16 @@ the private null sink. The check measures first decoded bright screenshot
 versus first monitor read above threshold. Capture rate and audio buffer
 phase limit the timing resolution. It exercises neither the gateway nor
 the model. Do not run concurrently with a scored assignment.
+In one isolated Linux pass all six flashes and six pulses were detected
+across 72 captures and 320 PCM packets. Flash minus tone was 34.9, 24.5,
+24.0, 22.5, 47.6 and 56.8 ms (median 29.7 ms). These values do not
+justify a fixed offset in the actor.
 
 The isolated operator uses Playwright 1.61.0's internal
 [font wait switch](https://github.com/microsoft/playwright/blob/v1.61.0/packages/playwright-core/src/server/screenshotter.ts#L259-L263)
 only when starting its private driver. Capture the current viewport, including
 the caret and fallback fonts, without waiting for all web fonts to resolve.
-The 1,200 ms screenshot timeout, the RTC freshness fences and the input
-lease are unchanged. The same setting applies to every page. Do not replace a
+The same setting applies to every page. Do not replace a
 running operator or pool results with a different capture version.
 
 Before upgrading Playwright run `PYTHONPATH=. python3 tests/browser_capture.py`
@@ -218,6 +221,23 @@ editable viewport. In five Mac runs the stock call timed out 5/5 times. All
 read back. Per-run P95 capture plus encode and local decode was 27–38 ms.
 These figures exclude the guest, relay, WebRTC and inference. The original
 failure log ended in a font wait. Other renderer stalls remain possible.
+
+Protocol 4 also checks age when the browser is ready to commit input.
+The command carries the dispatch observation's source serial. The operator
+uses local capture start times, including screenshot, encoding and queue
+delay. A missing observation, an age of 600 ms or more, or a latest capture
+at least 300 ms old withholds the command. A slow capture or a 300 ms
+gap breaks the history, even if subsequent pixels match. The controller
+retires the queue on expiry. Only an owned release bypasses this check.
+This guard concerns the dispatch view. It cannot prove that the model based
+its decision on the same image.
+
+A screenshot timeout at 300 ms permits one more read within the original
+1,200 ms budget. No input is replayed. In a separate offline Mac Chromium
+run of the capture check, 12 renderer stalls of 370–500 ms each triggered
+a second screenshot. All 12 stale key presses were withheld before and
+after a new frame, and 12 independently submitted fresh keys were read
+back. This does not measure recovery through the RTC receiver or inference.
 
 ### Browser drag and capture
 
@@ -244,6 +264,13 @@ capture, encode and local decode, it went from 179.9/239.4 ms to 68.0/108.9 ms.
 HTML drops alone showed little change. Neither driver crossed 300 ms on
 this fixture. Linux RTC recovery, model decisions and task scores still need
 separate measurement.
+
+On the isolated Linux guest, system Chromium verified 20/20 in each of the
+same three categories for each driver. Across 60 per driver, P50/P95 input
+time went from 215.3/222.2 to 82.5/87.7 ms, and input through local decode
+from 265.0/273.1 to 133.1/143.1 ms. No interval exceeded 300 ms. These
+calibrations used the protocol 3 capture code before the source deadline
+change and did not involve model decisions.
 
 ### Actor and media policies
 

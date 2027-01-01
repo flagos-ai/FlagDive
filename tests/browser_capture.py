@@ -78,6 +78,35 @@ def main():
                   p50_ms=round(statistics.median(latency), 2),
                   p95_ms=round(sorted(latency)[math.ceil(.95*len(latency))-1], 2))))
 
+            # Delay the renderer itself while a write is pending. The first
+            # screenshot must time out. Only the read may be retried.
+            lease, cache = host.HeldInput(page), []
+            field = page.locator("input")
+            with patch.object(host, "send", sink):
+                for i in range(12):
+                    n = len(decoded)
+                    host.remember(cache, host.capture(page, enc, dec, n))
+                    queued = dict(action="key", key="z", observed=n)
+                    page.evaluate("""ms => {
+                      setTimeout(() => {
+                        const end = performance.now() + ms;
+                        while (performance.now() < end) {}
+                      }, 0);
+                    }""", 370 + i % 3 * 65)
+                    with patch.object(page, "screenshot", wraps=page.screenshot) as shots:
+                        host.remember(cache, host.capture(page, enc, dec, n+1))
+                        assert shots.call_count == 2
+                    assert not cache
+                    assert host.dispatch_current(lease, queued, cache, n+2) == "expired_input"
+                    host.remember(cache, host.capture(page, enc, dec, n+2))
+                    assert host.dispatch_current(lease, queued, cache, n+3) == "expired_input"
+                    assert field.input_value() == "xxxx" + "b"*i
+                    current = dict(action="key", key="b", observed=n+2)
+                    assert host.dispatch_current(lease, current, cache, n+3) is None
+                    assert field.input_value() == "xxxx" + "b"*(i+1)
+            assert len(decoded) == 76
+            print("12 interrupted reads recovered, 12 stale keys withheld, 12 fresh keys confirmed")
+
 
 if __name__ == "__main__":
     main()

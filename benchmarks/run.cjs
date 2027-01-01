@@ -124,7 +124,7 @@ async function run(){
   function refuse(id,name,reason,generation=serial.generation,hint){
     note('input.rejected',{id,name,reason});
     if(ended||terminal)return;
-    const status=recoverableDenial(reason)||['await_fresh_view','conflicting_actions',
+    const status=recoverableDenial(reason)||['await_fresh_view','expired_input','conflicting_actions',
       'verify_after_rejected_input'].includes(reason)?reason:'rejected';
     if(voice.respond(id,{posted:false,status,review:hint?.review})&&generation===serial.generation){
       decisions.rejected(generation,name==='finish'?undefined:id);
@@ -184,11 +184,11 @@ async function run(){
         const cmd=action(name,proposed),before=shown;
         inputGuard.check(cmd,before);
         const n=++seq;
-        note('input.request',{id,seq:n,frame:shown.id,...cmd});
+        note('input.request',{id,seq:n,frame:before.id,observed:before.serial,...cmd});
         const through=await new Promise((resolve,reject)=>{
           const alarm=setTimeout(()=>stop('input result unknown'),1500);
           pending={seq:n,id,resolve,reject,alarm};
-          post({type:'input',seq:n,...cmd,reference});
+          post({type:'input',seq:n,...cmd,reference,observed:before.serial});
         });
         issued.add(id);
         denials.reset();
@@ -235,7 +235,7 @@ async function run(){
   }
   function connect(msg){
     if(voice)throw Error('duplicate lobby');
-    if(msg.protocol!==3||msg.operator_hash!==operatorHash)throw Error('input operator revision mismatch');
+    if(msg.protocol!==4||msg.operator_hash!==operatorHash)throw Error('input operator revision mismatch');
     note('lobby',{browser:msg.browser,prompt_sha256:createHash('sha256').update(msg.prompt).digest('hex')});
     voice=new Realtime({scope:'live-input',taskPrompt:msg.prompt,hz:10,omni,quiet:omni,
       tools:runtime.declarations,onCall,
@@ -352,6 +352,7 @@ async function run(){
       note('input.withheld',{id:pending.id,seq:msg.seq});
       pending.reject(Error(msg.type==='retired'?'retired':msg.reason));
       pending=null;
+      if(msg.type==='blocked'&&msg.reason==='expired_input')invalidate();
     }else if(msg.type==='snapshot')snapshot?.(msg);
     else if(msg.type==='frame'){
       if(msg.serial!==captureSerial+1||!Number.isSafeInteger(msg.ready_us)||msg.ready_us<0)
