@@ -51,6 +51,30 @@ test('refuses malformed targets, wrong frame, mismatched model and additional ac
   assert.equal(await createLocator('2b','',()=>{},capture,respond({...answer,point:null}))(input),null);
 });
 
+test('a screenshot locator binds the original image to the final read and cancellation',async()=>{
+  const {screenshotLocator}=require('../scripts/x11/owl/locate.cjs');
+  for(const mode of ['same','different','abort']){
+    const ctl=new AbortController();
+    const locate=screenshotLocator({
+      encode:async jpeg=>{assert.equal(jpeg,'original');return 'png'},
+      read:async()=>{
+        if(mode==='abort')ctl.abort();
+        return mode==='different'?'changed':'original';
+      },
+      note(){},request:async(url,{body})=>{
+        assert.equal(url,'http://127.0.0.1:51282/locate');
+        const req=JSON.parse(body);
+        assert.deepEqual(Object.keys(req).sort(),['frame','png','target']);
+        assert.equal(req.target,'button');
+        return Response.json({frame:req.frame,point:[250,500],size:'4b',inference_ms:15});
+      }
+    });
+    const result=locate({jpeg:'original',target:'button',id:'p',signal:ctl.signal});
+    if(mode==='same')assert.equal(await result,'250,500');
+    else await assert.rejects(result,mode==='abort'?/abort/i:/scene_changed/);
+  }
+});
+
 test('an in-flight response cannot survive cancellation',async()=>{
   const ctl=new AbortController();
   const locate=createLocator('2b','',assert.fail,capture,async()=>{

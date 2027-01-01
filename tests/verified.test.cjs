@@ -35,6 +35,48 @@ test('split controls preserve the action space and typing policy',()=>{
   assert.deepEqual(toolsFor('bound',{slotGuidance:true}),common);
 });
 
+test('a named target changes only the coordinate field and cannot bypass Pi or reuse a stale frame',async()=>{
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const {toolsFor}=require('../benchmarks/verified.cjs');
+  for(const splitPointer of [true,false]){
+    const name=splitPointer?'click':'pointer';
+    for(const mode of ['valid','stale','miss','cancel','invalid','extra']){
+      let calls=0;
+      const cancel=new AbortController(),inputs=[],results=[];
+      const locate=async({jpeg,target})=>{
+        calls++;
+        assert.deepEqual([jpeg,target],['image','label']);
+        if(mode==='stale')throw Error('scene_changed');
+        if(mode==='cancel')cancel.abort();
+        return mode==='miss'?null:'250,500';
+      };
+      const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',{splitPointer,locate})}]});
+      const tool=runtime.declarations.find(t=>t.name===name);
+      assert.ok(tool.parameters.properties.target&&!tool.parameters.properties.point);
+      let n=0;
+      const actor={locate,reply:(id,r)=>results.push(r),
+        snapshot:async()=>{
+          if(n++)return null;
+          const args={target:'label'};
+          if(!splitPointer)args.kind=mode==='invalid'?'unknown':'click';
+          if(mode==='invalid'&&splitPointer)delete args.target;
+          if(mode==='extra')args.point='999,999';
+          return {id:'p',name,args};
+        }};
+      const task=decide({actor,runtime,signal:cancel.signal,note(){},observation:{jpeg:'image',step:0},
+        step:async input=>{inputs.push(input);return {type:'observation',step:1,jpeg:'new'}}});
+      if(mode==='cancel')await assert.rejects(task);
+      else await task;
+      assert.equal(calls,['invalid','extra'].includes(mode)?0:1);
+      if(mode==='stale'){
+        assert.equal(n,1);
+        assert.deepEqual(results,[{posted:false,status:'scene_changed'}]);
+      }
+      assert.deepEqual(inputs,mode==='valid'?[{action:'CLICK',x:480,y:540}]:[]);
+    }
+  }
+});
+
 test('isolated visual forms have identical pixels for a layout and require the exact requested set',()=>{
   const {form,judge}=require('./browser-options.cjs');
   const first=form('90b294be726805cd'),other=form('13c80b06ba8b9212');

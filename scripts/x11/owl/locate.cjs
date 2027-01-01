@@ -47,4 +47,22 @@ function createLocator(profile,executable,note,capture=snapshot,request=fetch){
     return xy?{point:xy.join(','),frame}:null;
   };
 }
-module.exports={createLocator};
+// Resolve a description against exactly the image the actor received.
+// The controller supplies only a format conversion and an isolated re-read.
+function screenshotLocator({encode,read,note,request}){
+  const digest=jpeg=>require('node:crypto').createHash('sha256').update(jpeg).digest('hex');
+  const locate=createLocator('4b-sglang',null,note,async(_,jpeg,signal)=>{
+    signal.throwIfAborted();
+    return {frame:digest(jpeg),png:await encode(jpeg,signal)};
+  },request);
+  return async({jpeg,target,id,signal})=>{
+    signal.throwIfAborted();
+    const hit=await locate({target,stamp:jpeg,id,signal});
+    let latest;
+    try{latest=await read(signal)}catch{throw Error('scene_changed')}
+    signal.throwIfAborted();
+    if(jpeg!==latest)throw Error('scene_changed');
+    return hit?.point??null;
+  };
+}
+module.exports={createLocator,screenshotLocator};

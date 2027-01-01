@@ -270,3 +270,24 @@ results support keeping four as the control for further tests. They cannot
 isolate the provider's resizing or tile layout, and eight independent
 layouts do not establish a universal optimum. The rate of desktop video
 capture was not a variable in this screenshot diagnostic.
+
+### Optional point-only localization
+
+Use a final argument of `solo` (default) or `owl4b` after the slice cap and
+review setting in the offline browser diagnostic. For example, use the same
+seed and rotation with `4 off solo` and `4 off owl4b`. Set up the existing
+private [SGLang locator](../scripts/x11/owl/engines.md) forward on loopback
+port 51282 for the assisted group. Never pool these tracks.
+
+MiniCPM-o still selects the action, its target and when to stop. In the
+assisted group a target description replaces the normalized point field.
+The existing locator receives that description and a 1600×900 PNG conversion
+of the same full 1920×1080 JPEG. It cannot return actions or receive the
+judge, task or history from the harness. The model can include visible
+labels in its description. The browser image is re-read before input.
+If it differs, retire the proposal and end that trial without acting on the
+old view. A null location or an unavailable service gives no fallback
+coordinates. Pi retains the only input path. A successful lookup merely
+returned a point. Use post-session pointer events and the final checked
+set to assess execution. This opt-in test does not enable a second model
+in the OSWorld operator.

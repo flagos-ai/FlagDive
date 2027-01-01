@@ -28,21 +28,23 @@ const declarations=[
   tool('finish','Stop after checking the result.'),
   tool('fail','Stop if the task is impossible.')
 ];
-function toolsFor(policy,{splitPointer=false}={}){
+function toolsFor(policy,{splitPointer=false,locate}={}){
   if(policy==='inspect')return [tool('field','Classify what would receive typing now.',{
     role:fieldLabels.join(', ')+'.'
   })];
   if(!['focus','bound'].includes(policy))return declarations;
   const key=tool('key','Use a standard shortcut in the active application or press one key.',
     {key:'One key or plus-separated Linux key combination.'});
+  const position=locate?{target:'Short visible label or description and relative position.'}:target;
   const pointer=tool('pointer','Use a mouse when no reliable shortcut is available.',
-    {kind:'click, double_click, right_click, move or drag_to.',...target});
+    {kind:'click, double_click, right_click, move or drag_to.',...position});
   const type=policy==='bound'?tool('type','Only type when the visible field matches the intended use.',{
     field:'Current focus: file, content, search, address or value.',
     purpose:'Intended destination: file, content, search, address or value.',
     text:'Literal printable ASCII, max 256 characters.'
   }):declarations.find(t=>t.name==='type');
-  const pointing=splitPointer?declarations.filter(t=>Object.hasOwn(mouse,t.name)):[pointer];
+  const pointing=splitPointer?declarations.filter(t=>Object.hasOwn(mouse,t.name))
+    .map(t=>locate?tool(t.name,t.description,position):t):[pointer];
   return [key,type,...declarations.filter(t=>['wait','finish','fail','scroll'].includes(t.name)),...pointing];
 }
 
@@ -59,6 +61,7 @@ function proposalInfo({id,name,args}){
   if(name==='pointer'&&!Object.hasOwn(args,'kind'))shape='missing_kind';
   else if(name==='pointer'&&typeof args.kind!=='string')shape='non_string_kind';
   else if(name==='pointer'&&!Object.hasOwn(mouse,args.kind))shape='unknown_kind';
+  else if(typeof args.target==='string'&&!Object.hasOwn(args,'point'))shape='description';
   else if(!Object.hasOwn(args,'point'))shape='missing_point';
   else if(Object.keys(args).length!==(name==='pointer'?2:1))shape='extra_fields';
   else try{point(args.point)}catch{shape='invalid_point'}
@@ -97,7 +100,7 @@ function refusal(proposal,error){
   const {name,args}=proposal;
   // Never include rejected text or arbitrary exception strings in feedback.
   if(['repeated_without_change','duplicate_input_check_focus','field_mismatch_refocus','verify_unchanged_pointer_effect',
-      'previous_shortcut_already_sent'].includes(error.message))return error.message;
+      'scene_changed','target_unconfirmed','locator_unavailable','previous_shortcut_already_sent'].includes(error.message))return error.message;
   if(name==='pointer'){
     if(typeof args?.kind!=='string'||!Object.hasOwn(mouse,args.kind))
       return 'pointer_requires_kind_and_point';
@@ -273,6 +276,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
   const recent=[];
   let reviewed;
   return {
+    locate:options?.locate,
     connect:()=>current.connect(),
     snapshot:jpeg=>current.snapshot(jpeg),
     reply:(id,result)=>current.reply(id,result),
@@ -308,7 +312,22 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
     if(!proposal){note('no_call',{step:observation.step,attempt});continue}
     let posted=false,next;
     try{
-      const facts=await runtime.dispatch({...proposal,signal,model,execute:async args=>{
+      const facts=await runtime.dispatch({...proposal,signal,model,execute:async(args,_,authorize)=>{
+        if(actor.locate&&(proposal.name==='pointer'||Object.hasOwn(mouse,proposal.name))){
+          const grouped=proposal.name==='pointer';
+          if(grouped&&(typeof args.kind!=='string'||!Object.hasOwn(mouse,args.kind)))throw Error('invalid pointer kind');
+          let point;
+          try{
+            point=await actor.locate({jpeg:observation.jpeg,target:args.target,id:proposal.id,signal});
+          }catch(err){
+            signal.throwIfAborted();
+            if(err.message==='scene_changed')throw err;
+            throw Error('locator_unavailable');
+          }
+          authorize();
+          if(!point)throw Error('target_unconfirmed');
+          args=grouped?{kind:args.kind,point}:{point};
+        }
         const input=command(proposal.name,args);
         actor.check?.(input);
         writes?.check(input);
@@ -359,6 +378,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
       const status=refusal(proposal,err);
       note('refused',{step:observation.step,status,attempt,action:proposal.name});
       actor.reply(proposal.id,{posted:false,status});
+      if(status==='scene_changed')return null; // no further decisions on this stale observation
     }
   }
   return null;
