@@ -26,7 +26,7 @@ const declarations=[
   tool('finish','Stop after checking the result.'),
   tool('fail','Stop if the task is impossible.')
 ];
-function toolsFor(policy){
+function toolsFor(policy,{splitPointer=false}={}){
   if(policy==='inspect')return [tool('field','Classify what would receive typing now.',{
     role:fieldLabels.join(', ')+'.'
   })];
@@ -40,7 +40,22 @@ function toolsFor(policy){
     purpose:'Intended destination: file, content, search, address or value.',
     text:'Literal printable ASCII, max 256 characters.'
   }):declarations.find(t=>t.name==='type');
-  return [key,type,...declarations.filter(t=>['wait','finish','fail','scroll'].includes(t.name)),pointer];
+  const pointing=splitPointer?declarations.filter(t=>Object.hasOwn(mouse,t.name)):[pointer];
+  return [key,type,...declarations.filter(t=>['wait','finish','fail','scroll'].includes(t.name)),...pointing];
+}
+
+// Diagnostic categories only. Never log model argument values or turn
+// a guessed pointer kind into an executable action.
+function proposalInfo({id,name,args}){
+  if(name!=='pointer'&&!Object.hasOwn(mouse,name))return {id,name};
+  let shape='valid';
+  if(name==='pointer'&&!Object.hasOwn(args,'kind'))shape='missing_kind';
+  else if(name==='pointer'&&typeof args.kind!=='string')shape='non_string_kind';
+  else if(name==='pointer'&&!Object.hasOwn(mouse,args.kind))shape='unknown_kind';
+  else if(!Object.hasOwn(args,'point'))shape='missing_point';
+  else if(Object.keys(args).length!==(name==='pointer'?2:1))shape='extra_fields';
+  else try{point(args.point)}catch{shape='invalid_point'}
+  return {id,name,shape};
 }
 function command(name,args){
   if(name==='pointer'){
@@ -125,13 +140,14 @@ class WriteFence {
   }
 }
 
-function session(instruction,note,cancel,transport,screenshotSlices,screenshotPolicy){
+function session(instruction,note,cancel,transport,screenshotSlices,screenshotPolicy,options){
   let next=Promise.withResolvers(),candidate,summary,idle=0,reminders=0;
   const closed=Promise.withResolvers();
-  const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:toolsFor(screenshotPolicy),transport,
-    hz:1,quiet:true,omni:true,screenshotSlices,screenshotPolicy,
+  const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:toolsFor(screenshotPolicy,options),transport,
+    hz:1,quiet:true,omni:true,screenshotSlices,
+    screenshotPolicy:screenshotPolicy==='bound'&&options?.slotGuidance?'slots':screenshotPolicy,
     emit(type,data){
-      if(!['wire','text'].includes(type))note(type,type==='tool_call'?{id:data.id,name:data.name}:data);
+      if(!['wire','text'].includes(type))note(type,type==='tool_call'?proposalInfo(data):data);
       if(type==='ready'||type==='unit.done')next.resolve();
     },
     onCall(id,name,args){
@@ -231,8 +247,8 @@ async function inspectField(jpeg,transport,slices,signal,note=()=>{}){
   }
 }
 
-function reviewedSession(instruction,note,cancel,transport,slices){
-  const open=()=>session(instruction,note,cancel,transport,slices,'bound');
+function reviewedSession(instruction,note,cancel,transport,slices,options){
+  const open=()=>session(instruction,note,cancel,transport,slices,'bound',options);
   let current=open();
   const recent=[];
   let reviewed;
@@ -461,4 +477,4 @@ async function main(){
   }
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={profileFor,assignment,fingerprint,command,declarations,session,decide,WriteFence,toolsFor,inspectField,reviewedSession};
+module.exports={profileFor,assignment,fingerprint,command,declarations,session,decide,WriteFence,toolsFor,inspectField,reviewedSession,proposalInfo};

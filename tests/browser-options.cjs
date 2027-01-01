@@ -1,0 +1,139 @@
+#!/usr/bin/env node
+'use strict';
+// Independent diagnostic only. No upstream data, external sites, profile,
+// native keyboard, task result feedback, microphone or visible desktop.
+const assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
+const {resolve}=require('node:path');
+const {WebSocket}=require('ws');
+const {model}=require('../FlagDive/solo/realtime.cjs');
+const {InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
+const {decide,toolsFor,reviewedSession,WriteFence}=require('../benchmarks/verified.cjs');
+const hash=b=>createHash('sha256').update(b).digest('hex');
+
+function form(seed){
+  const pool='Amber Birch Cobalt Dawn Elm Fir Grove Hazel Ivy Jade Kelp Lime Moss North Olive Pine'.split(' ');
+  const order=(names,salt)=>names.map(name=>[hash(seed+salt+name),name]).sort().map(x=>x[1]);
+  const labels=order(pool,'layout').slice(0,8);
+  const targets=order(labels,'request').slice(0,2);
+  const instruction='Select only '+targets.join(' and ')+' on this form. Leave all other options unchecked.';
+  const content='<style>body{margin:80px;font:44px sans-serif;color:#222}main{display:grid;'+
+    'grid-template-columns:repeat(2,1fr);gap:22px}label{padding:44px;background:#f1f3f4;'+
+    'border:2px solid #999}input{width:38px;height:38px;margin-right:28px}</style>'+
+    '<h2>Options</h2><main>'+labels.map(v=>'<label><input type="checkbox" value="'+v+'">'+v+'</label>').join('')+'</main>';
+  return {instruction,content,targets};
+}
+
+async function image(page,step){
+  assert.equal(page.url(),'about:blank');
+  assert.equal(page.context().pages().length,1);
+  const jpeg=await page.screenshot({type:'jpeg',quality:92,timeout:1800});
+  return {type:'observation',step,jpeg:jpeg.toString('base64')};
+}
+const keys={up:'ArrowUp',down:'ArrowDown',left:'ArrowLeft',right:'ArrowRight',ctrl:'Control',alt:'Alt',
+  shift:'Shift',space:'Space',esc:'Escape',pageup:'PageUp',pagedown:'PageDown',backspace:'Backspace'};
+const key=k=>keys[k]??(k.length===1?k:k[0].toUpperCase()+k.slice(1));
+
+async function post(page,{action,x,y,text,dy,...params}){
+  switch(action){
+    case 'CLICK':return page.mouse.click(x,y);
+    case 'DOUBLE_CLICK':return page.mouse.dblclick(x,y);
+    case 'RIGHT_CLICK':return page.mouse.click(x,y,{button:'right'});
+    case 'MOVE_TO':return page.mouse.move(x,y);
+    case 'DRAG_TO':
+      await page.mouse.down();
+      try{await page.mouse.move(x,y,{steps:4})}finally{await page.mouse.up()}
+      return;
+    case 'SCROLL':return page.mouse.wheel(0,-dy*100);
+    case 'PRESS':return page.keyboard.press(key(params.key));
+    case 'HOTKEY':return page.keyboard.press(params.keys.map(key).join('+'));
+    case 'TYPING':return page.keyboard.type(text);
+    case 'WAIT':return page.waitForTimeout(250);
+    default:throw Error('unknown input');
+  }
+}
+
+// The driver sees only a fresh page and a user instruction. The desired
+// selection is not passed to it. The caller reads the DOM after shutdown.
+async function trial(page,instruction,options,createRuntime,row){
+  const cancel=new AbortController(),start=performance.now();
+  const counts=row.events={},calls=row.calls=[],posts=row.posts=[];
+  function note(type,data){
+    if(['tool_call','tool.applied','tool.retired','argument.rejected','no_call','idle.review','refused'].includes(type))
+      counts[type]=(counts[type]||0)+1;
+    if(type==='tool_call')calls.push([data.name,data.shape||'-']);
+    if(type==='ready')row.contexts++;
+  }
+  const transport=()=>new WebSocket('ws://127.0.0.1:51284/v1/realtime?model='+model,
+    {perMessageDeflate:false,followRedirects:false,handshakeTimeout:6000,maxPayload:2097152});
+  const actor=reviewedSession(instruction,note,cancel,transport,4,options);
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
+  const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
+  let observation=await image(page,0);
+  row.initial=hash(observation.jpeg);
+  row.contexts=0;
+  try{
+    await actor.connect();
+    while(posts.length<6){
+      const next=await decide({actor,runtime,guard,writes,shortcuts,bound:true,signal:cancel.signal,observation,note,
+        async step(input){
+          posts.push(input.action);
+          if(['DONE','FAIL'].includes(input.action))return {type:'ended'};
+          if(input.action!=='WAIT')row.first_input_ms??=Math.round(performance.now()-start);
+          await post(page,input);
+          return image(page,posts.length);
+        }});
+      if(!next||next.type==='ended')break;
+      observation=next;
+    }
+    const stats=await actor.finish(observation.jpeg);
+    assert.equal(stats.errors,0);
+    row.elapsed_ms=Math.round(performance.now()-start);
+  }finally{cancel.abort()}
+}
+
+function judge(targets,checked,changes){
+  return {exact:checked.length===targets.length&&targets.every(v=>checked.includes(v)),
+    first_change_correct:changes.length?targets.includes(changes[0]):null,changes:changes.length};
+}
+async function main(folder,seed,rotation){
+  assert.match(seed,/^[a-f0-9]{16}$/);
+  assert.match(rotation,/^[0-3]$/);
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const {chromium}=require(resolve(folder));
+  const browser=await chromium.launch();
+  const {instruction,content,targets}=form(seed);
+  // Balanced predecessor order over each four independent layouts.
+  const arms=[0,1,3,2].map(n=>(n+Number(rotation))%4);
+  let initial;
+  try{
+    for(const arm of arms){
+      const context=await browser.newContext({viewport:{width:1920,height:1080},offline:true,
+        serviceWorkers:'block',acceptDownloads:false,permissions:[]});
+      const row={seed,arm,splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
+      try{
+        const page=await context.newPage();
+        await page.setContent(content);
+        await page.evaluate(()=>{
+          window.changes=[];
+          document.addEventListener('change',e=>window.changes.push(e.target.value));
+          for(const name of ['paste','copy','cut'])document.addEventListener(name,e=>e.preventDefault());
+        });
+        await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance},createRuntime,row);
+        initial??=row.initial;
+        assert.equal(row.initial,initial);
+        const [checked,changes]=await page.evaluate(()=>[
+          [...document.querySelectorAll('input:checked')].map(el=>el.value),window.changes]);
+        Object.assign(row,judge(targets,checked,changes));
+      }catch(err){
+        row.failed=true;
+        throw err;
+      }finally{
+        await context.close();
+        console.log(JSON.stringify(row));
+      }
+    }
+  }finally{await browser.close()}
+}
+if(require.main===module)main(...process.argv.slice(2)).catch(()=>{console.error('Diagnostic interrupted');process.exitCode=1});
+module.exports={form,judge,key};

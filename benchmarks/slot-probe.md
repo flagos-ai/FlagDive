@@ -112,3 +112,33 @@ a refusal. There is no evidence here that speech alone caused stalls.
 The sample is small, order was fixed, the desktop was static and all inputs
 were refused. Retain Pi arbitration, verification and terminal guards. Do
 not treat these probes as successful actions or benchmark trials.
+
+### Paired offline browser control
+
+Run `node tests/browser-options.cjs /absolute/path/to/playwright 8722d071fa02558d 0`
+with a local Playwright package, Chromium and a private Omni tunnel on
+127.0.0.1:51284. The 16-character hex seed produces an offline form with
+eight shuffled options and a request for two selections. Each arm starts in
+a fresh context at 1920×1080. The harness checks identical initial image hashes.
+Pi receives proposals from the screenshot session with four slices, silent
+one-second inputs and the same six-step cap. No judge feedback reaches the
+model. Browser input stays inside a disposable headless context.
+
+| Arm | Pointer tool schema | Instruction policy |
+| --- | --- | --- |
+| 0 | grouped | bound |
+| 1 | separate | bound |
+| 2 | grouped | slots |
+| 3 | separate | slots |
+
+Rotate the final argument through 0–3 over fresh seeds. Each block adds the
+rotation modulo four to the order 0,1,3,2. The policy comparison changes
+the entire instruction, including shortcut guidance. All arms retain the
+same input checks, field inspection and recovery policy. The default
+evaluation entry point does not select an arm based on task content.
+
+Read the checked set only after the session ends. Count exact sets, report
+failed or incomplete blocks separately and keep every trial. The first DOM
+change may follow several misses. Timing includes session startup and the
+local browser, with no estimate of microphone or physical desktop latency.
+This diagnostic provides no upstream benchmark score.

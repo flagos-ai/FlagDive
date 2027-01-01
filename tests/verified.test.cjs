@@ -4,6 +4,49 @@ const {EventEmitter}=require('node:events');
 const {session,command,decide,declarations}=require('../benchmarks/verified.cjs');
 const {model}=require('../FlagDive/solo/realtime.cjs');
 
+test('diagnostic pointer shapes carry no argument values or executable guesses',()=>{
+  const {proposalInfo}=require('../benchmarks/verified.cjs');
+  for(const [args,shape] of [
+    [{point:'sensitive'},'missing_kind'],
+    [{kind:[]},'non_string_kind'],
+    [{kind:'sensitive',point:'500,500'},'unknown_kind'],
+    [{kind:'click'},'missing_point'],
+    [{kind:'move',point:'sensitive'},'invalid_point'],
+    [{kind:'drag_to',point:'200,400',sensitive:'sensitive'},'extra_fields'],
+    [{kind:'double_click',point:'0,1000'},'valid']
+  ]){
+    const input={id:'a',name:'pointer',args},copy=structuredClone(input);
+    assert.deepEqual(proposalInfo(input),{id:'a',name:'pointer',shape});
+    assert.deepEqual(input,copy);
+  }
+  assert.deepEqual(proposalInfo({id:'b',name:'type',args:{text:'sensitive'}}),{id:'b',name:'type'});
+});
+
+test('split controls preserve the action space and typing policy',()=>{
+  const {toolsFor}=require('../benchmarks/verified.cjs');
+  const common=toolsFor('bound'),split=toolsFor('bound',{splitPointer:true});
+  assert.deepEqual(common.at(-1).name,'pointer');
+  assert.deepEqual(common.slice(0,-1),split.slice(0,common.length-1));
+  assert.deepEqual(split.slice(common.length-1).map(x=>x.name),['click','double_click','right_click','move','drag_to']);
+  for(const {name} of split.slice(common.length-1)){
+    const args={point:'307,205'};
+    assert.deepEqual(command('pointer',{kind:name,...args}),command(name,args));
+  }
+  assert.deepEqual(toolsFor('bound',{slotGuidance:true}),common);
+});
+
+test('isolated visual forms have identical pixels for a layout and require the exact requested set',()=>{
+  const {form,judge}=require('./browser-options.cjs');
+  const first=form('90b294be726805cd'),other=form('13c80b06ba8b9212');
+  assert.notEqual(first.content,other.content);
+  assert.deepEqual(first,form('90b294be726805cd'));
+  const [a,b]=first.targets;
+  assert.equal(judge([a,b],[a,b],[]).exact,true);
+  assert.equal(judge([a,b],[b],[b]).exact,false);
+  assert.equal(judge([a,b],[a,b,'extra'],['extra']).exact,false);
+  assert.equal(judge([a,b],[a,b],['extra']).first_change_correct,false);
+});
+
 test('batch boundaries do not change the screenshot actor or accept command fragments',()=>{
   const {assignment,profileFor}=require('../benchmarks/verified.cjs');
   const uid=require('../benchmarks/pilot50.json').os[0];
