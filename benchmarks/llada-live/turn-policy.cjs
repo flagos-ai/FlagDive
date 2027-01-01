@@ -11,12 +11,13 @@ const route={
 const playback=['ack','mute','pause','cancel','revise','hold'];
 const audioRoute={...route,parameters:{...route.parameters,
   properties:{intent:{type:'string',enum:playback}}}};
-async function interpret({goal,paused,signal,ask=query,overlap=false,scope=false}){
+async function interpret({goal,paused,signal,ask=query,overlap=false,scope=false,contextLane=false}){
   const tool=overlap?audioRoute:route;
   const instruction=overlap?[
     '判断用户对进行中任务的插话。只能调用 route，不操作桌面。',
     '纯附和、赞同或示意继续讲解选 ack。明确要求停止说话且继续原任务才选 mute。',
     '暂停工作选 pause，取消任务选 cancel，改动或增加要求选 revise。',
+    contextLane?'把工作和发声分开判断。单独要求继续工作，未指明发声意图时选 hold。等待后续指示属于 pause。明确不要讲解而且继续干活属于 mute。':'',
     '没有同时确认继续工作的静音要求、引用、冲突、问题或不确定均选 hold。'
   ].join(''):null;
   const prompt={

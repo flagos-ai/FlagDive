@@ -75,3 +75,16 @@ test('one closed natural control binds one Venus decision and a fresh ticket',()
     assert(!t.take(false));
   }
 });
+test('a delayed pre-quiet control or a wait mislabeled as ack cannot resume the original task',()=>{
+  for(const origin of [0,1,3]){
+    const t=new SplitTurn(()=>{},true,true,true);
+    t.boundary(0,0);
+    t.consume({seq:0,lanes:{goal:lane('task')}});
+    t.quiet(1);
+    const push=()=>t.consume({seq:1,lanes:{control:{...lane('等待用户的下一条指令'),origin}}});
+    if(origin===3)assert.throws(push,/origin/);
+    else if(origin===0)assert(!push());
+    else assert.equal(t.resolve(push(),'ack'),'hold');
+    assert(!t.take(false));
+  }
+});

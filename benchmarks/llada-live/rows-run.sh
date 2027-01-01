@@ -10,7 +10,11 @@ mode=original
 recover=off
 prefix=
 route=no
+clock=immediate
+context=no
 case "${1:-original}" in
+  context) tasks=(backchannel interrupt); mode=typed; route=yes; clock=browser; context=yes; prefix=context- ;;
+  clock) tasks=(backchannel interrupt); mode=typed; route=yes; clock=browser; prefix=clock- ;;
   routed) tasks=(backchannel interrupt); mode=typed; route=yes; prefix=typed- ;;
   scope-stop) tasks=(cancel); mode=scope; prefix=scope- ;;
   typed-stop) tasks=(cancel); mode=typed; prefix=typed- ;;
@@ -39,9 +43,9 @@ for i in 1 2 3 4 5; do
       if [[ "$role" = live ]]; then actor="$id"; fi
     done
     split=no; feedback=no
-    if [[ "${1:-}" = feedback || "${1:-}" = routed ]];then split=yes;feedback=yes;fi
+    if [[ "${1:-}" = feedback || "${1:-}" = routed || "$clock" = browser ]];then split=yes;feedback=yes;fi
     if [[ "${1:-}" == split* ]]; then split=yes; fi
-    runner=(nerdctl -n "$nsp" exec -e AB_DISPOSABLE=yes -e LIVE_SPLIT="$split" -e LIVE_ROUTE="$route" -e LIVE_FEEDBACK="$feedback" -e LIVE_INTENT="$mode" -e LIVE_RECOVER="$recover" "$actor")
+    runner=(nerdctl -n "$nsp" exec -e AB_DISPOSABLE=yes -e LIVE_SPLIT="$split" -e LIVE_ROUTE="$route" -e LIVE_CLOCK="$clock" -e LIVE_CONTEXT="$context" -e LIVE_FEEDBACK="$feedback" -e LIVE_INTENT="$mode" -e LIVE_RECOVER="$recover" "$actor")
     "${runner[@]}" curl -fsS --max-time 5 -o /dev/null --unix-socket /link/venus.sock http://localhost/health
     "${runner[@]}" curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:18884/
     "${runner[@]}" bash -ec 'command -v xvfb-run dbus-run-session mousepad >/dev/null; test -x /lab/desk/project/runtime/bin/node'

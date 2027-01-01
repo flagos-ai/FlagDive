@@ -31,10 +31,12 @@ function control(goal){
 const {tape}=require('./turn-tape.cjs');
 
 async function drive({source,desk,emit,runtime}){
+  const contextLane=process.env.LIVE_CONTEXT==='yes';
+  const browserClock=process.env.LIVE_CLOCK==='browser';
   const route=process.env.LIVE_ROUTE==='yes';
-  const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit,process.env.LIVE_FEEDBACK==='yes',route):null;
+  const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit,process.env.LIVE_FEEDBACK==='yes',route,contextLane):null;
   const feedback=split&&process.env.LIVE_FEEDBACK==='yes';
-  const task_id=randomUUID(),wire=new LiveWire(),prompt=split?(feedback?'flagdive-split/2':PROFILE):source.overlap?undefined:await preset();
+  const task_id=randomUUID(),wire=new LiveWire({browserClock}),prompt=contextLane?'flagdive-split/3':split?(feedback?'flagdive-split/2':PROFILE):source.overlap?undefined:await preset();
   const ws=new WebSocket('ws://127.0.0.1:18884/api/conversation',{
     origin:'http://127.0.0.1:18884',perMessageDeflate:false,handshakeTimeout:6000,maxPayload:4194304});
   const send=msg=>ws.send(JSON.stringify(msg));
@@ -74,7 +76,7 @@ async function drive({source,desk,emit,runtime}){
       if(split){
         const offset=Math.max(0,Math.round((onset-sent*400)*16));
         send(split.boundary(sent,offset));
-        emit('held.audio',{turn,active,epoch:wire.epoch,onset,seq:sent,offset});
+        emit('held.audio',{turn,active,pending:wire.pendingSamples,epoch:wire.epoch,onset,seq:sent,offset});
       }else{
       const msg=wire.stopAudio();
       speaking=false;
@@ -148,7 +150,7 @@ async function drive({source,desk,emit,runtime}){
     const {signal}=routing;
     emit('route.start',{revision,seq:ticket.seq});
     try{
-      const result=await interpret({goal:ticket.label,paused,signal,overlap:true});
+      const result=await interpret({goal:ticket.label,paused,signal,overlap:true,contextLane});
       if(done||rev!==revision||signal.aborted)return;
       emit('route.end',{revision,seq:ticket.seq,...result});
       applyIntent(split.resolve(ticket,result.intent));
@@ -173,7 +175,7 @@ async function drive({source,desk,emit,runtime}){
         wire.receive({...e,delegations:[]});
         if(done)return;
         const intent=split.consume(e);
-        emit('step',{seq:e.seq,latency_ms:e.latency_ms,queue_ms:e.queue_ms,goal:e.lanes.goal?.state,control:e.lanes.control?.state,closed:e.lanes.control?.delegations?.length});
+        emit('step',{seq:e.seq,latency_ms:e.latency_ms,queue_ms:e.queue_ms,goal:e.lanes.goal?.state,control:e.lanes.control?.state,origin:e.lanes.control?.origin,closed:e.lanes.control?.delegations?.length});
         if(typeof intent==='object')void routeControl(intent);
         else applyIntent(intent);
         request=split.take(gate.listening);
@@ -188,7 +190,7 @@ async function drive({source,desk,emit,runtime}){
       if(e.type==='ready'){
         if(e.system_prompt?.source!==(source.overlap&&!split?'default':'custom'))throw Error('Missing GUI prompt');
         started=performance.now();
-        emit('start',{task_id,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,browserClock,contextLane,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});
@@ -229,7 +231,7 @@ async function drive({source,desk,emit,runtime}){
       if(speaking!==audible){
         audible=speaking;
         if(audible)source.packet(performance.now());
-        emit('sink',{active:audible,epoch:wire.epoch,turn});
+        emit('sink',{active:audible,epoch:wire.epoch,turn,pending:wire.pendingSamples,held:!!split?.held});
       }
       blocks.push(chunk);
       if(blocks.length===20){

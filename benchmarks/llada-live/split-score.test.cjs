@@ -69,3 +69,21 @@ test('feedback cohorts require both tasks, endpoint coverage and the same contro
     assert(!score(x,'routed').permitted);
   }
 });
+test('natural starvation or a different epoch cannot demonstrate a causal audio hold',()=>{
+  const row=trace('interrupt',true),get=key=>row.events.find(e=>e.event===key);
+  Object.assign(get('start'),{browserClock:true,feedback:true,route:true});
+  get('sink').epoch=3;
+  Object.assign(get('held.audio'),{epoch:3,pending:960});
+  const off=row.events.find(e=>e.event==='sink'&&!e.active);
+  Object.assign(off,{epoch:3,pending:960,held:true});
+  assert(score(row,'clock').tail);
+  for(const patch of [{epoch:4},{pending:0},{held:false}]){
+    const saved={...off};
+    Object.assign(off,patch);
+    assert(!score(row,'clock').tail);
+    Object.assign(off,saved);
+  }
+  get('held.audio').pending=off.pending=0;
+  assert(!score(row,'clock').tail);
+  assert.throws(()=>score(row,'routed'),/Wrong cohort/);
+});

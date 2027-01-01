@@ -40,7 +40,14 @@ class LiveWire {
   #queue = [];
   #part = null;
 
-  constructor({ web = true } = {}) {
+  #lead;
+  #clock;
+  #due = 0;
+  #ends = new Map();
+
+  constructor({ web = true, browserClock = false, clock = () => performance.now() } = {}) {
+    this.#lead = browserClock ? 200 : 0;
+    this.#clock = clock;
     if (typeof web !== 'boolean') throw new TypeError('Invalid web mode');
     this.#web = web;
   }
@@ -48,6 +55,12 @@ class LiveWire {
   get ready() { return this.#ready; }
   get lastSeq() { return this.#lastSeq; }
   get epoch() { return this.#epoch; }
+
+  // Only samples still available to dispatch can demonstrate an interrupted tail.
+  get pendingSamples() {
+    const bytes = this.#queue.reduce((n,p) => n + p.pcm.length - p.offset, 0);
+    return (bytes - (this.#part?.pcm.length ?? 0)) / 4;
+  }
 
   current(request) { return this.#active !== null && request === this.#active; }
   cancel() { this.#active = null; }
@@ -86,8 +99,19 @@ class LiveWire {
         if (packet?.type !== 'audio') throw new Error('Invalid audio packet');
         if (index(packet.epoch, 'epoch') < this.#epoch) return null;
         this.#advance(packet.epoch);
+        if (this.#lead) {
+          const prior = this.#ends.get(packet.speech_id) ?? 0;
+          if (packet.audio_samples_end <= prior) return null;
+          if (packet.audio_samples_end - packet.samples !== prior) this.#fail('Noncontiguous audio');
+        }
         if (this.#queue.length >= MAX_PACKETS) this.#fail('Live playback overflow');
-        this.#queue.push(decode(packet));
+        const audio = decode(packet);
+        if (this.#lead) {
+          this.#ends.set(audio.speech_id, audio.end);
+          // Upstream web/static/call.js schedules a 200 ms lead only on a cold timeline.
+          if (!this.#queue.length) this.#due = this.#clock() + this.#lead;
+        }
+        this.#queue.push(audio);
         return null;
       case 'chunk':
         break;
@@ -128,6 +152,8 @@ class LiveWire {
   #advance(epoch) {
     if (index(epoch, 'epoch') <= this.#epoch) return;
     this.#epoch = epoch;
+    this.#ends.clear();
+    this.#due = 0;
     this.#queue.length = 0;
     this.#part = null;
   }
@@ -140,7 +166,7 @@ class LiveWire {
 
   // Exactly one output write in flight. Call played only after it completed.
   nextAudio() {
-    if (this.#part || !this.#queue.length) return null;
+    if (this.#part || !this.#queue.length || (this.#lead && this.#clock() < this.#due)) return null;
     const { pcm, speech_id, offset } = this.#queue[0];
     this.#part = Object.freeze({ epoch: this.#epoch, speech_id, pcm: pcm.subarray(offset, offset + SLICE) });
     return this.#part;

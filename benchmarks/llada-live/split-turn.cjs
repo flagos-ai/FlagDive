@@ -17,10 +17,12 @@ class SplitTurn {
   #last=-1;
   #issued=false;
   #endpoint;
+  #context;
   #feedback;
   #resolve;
   #pending;
-  constructor(emit,feedback=false,route=false){
+  constructor(emit,feedback=false,route=false,context=false){
+    this.#context=context;
     this.#resolve=route&&feedback;
     this.#feedback=feedback;
     this.emit=emit;
@@ -51,6 +53,8 @@ class SplitTurn {
       const event=lanes[key];
       if(!event)continue;
       if(key==='control'&&(this.#boundary===undefined||seq<this.#boundary))throw Error('Early control');
+      if(key==='control'&&this.#context&&(!Number.isSafeInteger(event.origin)||
+        event.origin>seq||event.origin<this.#boundary))throw Error('Invalid control origin');
       if(event.protocol_errors?.length||event.delegations?.length>1)throw Error('Invalid decision');
       const wire=key==='goal'?this.#goal:this.#ctrl;
       const r=wire.receive({type:'chunk',state:event.state,seq,delegations:event.delegations});
@@ -60,7 +64,7 @@ class SplitTurn {
         this.#action=r;
         this.emit('candidate',{seq,goal:r.goals[0]});
       }else{
-        if(this.#feedback&&(this.#endpoint===undefined||seq<this.#endpoint)){
+        if(this.#feedback&&(this.#endpoint===undefined||(this.#context?event.origin:seq)<this.#endpoint)){
           this.emit('early.control',{seq});
           continue;
         }
@@ -77,6 +81,11 @@ class SplitTurn {
   resolve(ticket,intent){
     if(!ticket||ticket!==this.#pending||this.#retired)throw Error('Expired classification');
     this.#pending=null;
+    // A classifier cannot convert an explicit instruction to wait into fresh authority.
+    if(this.#context&&['ack','mute'].includes(intent)&&/等待|暂停|暂缓|挂起|稍后|取消|终止|待命|等候|先别操作|不要继续|别再执行/u.test(ticket.label)){
+      this.emit('veto',{seq:ticket.seq,intent});
+      intent='hold';
+    }
     return this.#apply(ticket,intent);
   }
   #apply({seq,label},intent){

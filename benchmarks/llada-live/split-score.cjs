@@ -9,14 +9,15 @@ const peak=values=>values.length&&values.every(Number.isFinite)?Math.ceil(Math.m
 
 function score(row,arm){
   const f=fixtures.find(x=>x.trial===row.index&&x.task===row.task);
-  if(!f||!['backchannel','interrupt'].includes(row.task)||!['web','split','feedback','routed'].includes(arm))
+  if(!f||!['backchannel','interrupt'].includes(row.task)||!['web','split','feedback','routed','clock','context'].includes(arm))
     throw Error('Unknown trial');
   const base=grade(row,f,clips,'typed');
   const all=k=>row.events.filter(e=>e.event===k);
   const one=k=>all(k).length===1?all(k)[0]:undefined;
   const start=one('start'),split=arm!=='web',mute=row.task==='interrupt';
-  const feedback=['feedback','routed'].includes(arm);
-  if(start&&(!!start.split!==split||!!start.route!==(arm==='routed')||!!start.feedback!==feedback||!start.typed||start.recover))throw Error('Wrong cohort');
+  const context=arm==='context',timed=context||arm==='clock',routed=timed||arm==='routed';
+  const feedback=arm==='feedback'||routed;
+  if(start&&(!!start.split!==split||!!start.contextLane!==context||!!start.browserClock!==timed||!!start.route!==routed||!!start.feedback!==feedback||!start.typed||start.recover))throw Error('Wrong cohort');
   const clip=all('clip')[1],end=one('cutoff'),at=start?.ms+clip?.offset;
   const until=at+clip?.samples/16;
   const onset=all('onset')[1],fences=all('fence').filter(e=>e.reason==='speech');
@@ -26,6 +27,10 @@ function score(row,arm){
   const overlap=!!(clip?.playing&&held?.active&&off?.ms<=end?.ms&&off.ms<=until&&fences.length===1&&
     all('onset').length===2&&block.ms>=clip.ms&&held.ms>=block.ms&&
     onset?.revision===block.revision&&onset.ms<=until);
+  const firstSink=all('sink').find(e=>e.active);
+  const beforeHold=all('sink').filter(e=>e.ms<=held?.ms&&e!==off).at(-1);
+  const tail=!!(overlap&&beforeHold?.active&&beforeHold.epoch===held.epoch&&held.pending>0&&off.held&&off.pending===held.pending&&
+    held.epoch===off.epoch&&off.ms>=held.ms);
   const ctrl=one('classification'),decision=ctrl?.intent;
   const candidate=one('candidate'),grants=all('handoff').filter(g=>g.ms>=clip?.ms);
   const grant=grants[0];
@@ -35,11 +40,12 @@ function score(row,arm){
   const routing=all('route.start').length+all('route.end').length;
   const directOK=!feedback||!ctrl||!['mute','ack'].includes(decision)||
     ctrl.label===(decision==='ack'?'附和':'静音继续');
-  const routeOK=!routing?directOK:!!(arm==='routed'&&routeStart&&routeEnd&&ctrl&&
+  const routeOK=!routing?directOK:!!(routed&&routeStart&&routeEnd&&ctrl&&
     routeStart.seq===ctrl.seq&&routeEnd.seq===ctrl.seq&&routeEnd.intent===decision&&
     routeStart.revision===onset?.revision&&routeEnd.revision===onset?.revision&&
     routeStart.ms>=quiet?.ms&&routeEnd.ms>=routeStart.ms&&routeEnd.ms<=ctrl.ms&&routeEnd.id);
   const covered=!feedback||!!(quiet&&onset&&quiet.ms>=onset.ms&&
+    (!context||all('step').some(e=>e.seq===ctrl?.seq&&e.closed===1&&Number.isSafeInteger(e.origin)&&e.origin>=quiet.seq&&e.origin<=e.seq))&&
     quiet.turn===2&&quiet.revision===onset.revision&&ctrl?.seq>=quiet.seq&&ctrl.ms>=quiet.ms);
   const authorizedAt=split?grant?.ms:resume?.ms;
   const permitted=!!(covered&&routeOK&&grants.length===1&&grant.turn===2&&grant.seq>=onset?.floor&&
@@ -66,7 +72,17 @@ function score(row,arm){
 
   // Post-cutoff chunks drain transport only. They cannot authorize an action.
   const media=base.media&&(!split||steps.length>0&&steps.every((s,i)=>s.seq===i));
-  return {...(feedback?{covered,routeOK,route_ms:delta(routeEnd?.ms,routeStart?.ms),early:all('early.control').length}:{}),arm,task:row.task,index:row.index,media,seen:base.seen,overlap,playing:!!clip?.playing,active_hold:!!held?.active,
+  const strict=!!(media&&complete&&overlap&&permitted&&audio);
+  const evidence=timed?{
+    tail,queued_ms:Number.isFinite(held?.pending)?held.pending/24:null,
+    playout_ms:delta(firstSink?.ms,one('first.audio')?.ms),sink_edges:all('sink').length,
+    confirmed:strict&&tail&&(!mute||one('discard')?.epoch>held.epoch),
+    same_epoch_resume:!!(resumed&&tail&&on.epoch===held.epoch),
+    vetoes:all('veto').length,
+    first_sink_ms:delta(firstSink?.ms,start?.ms+all('clip')[0]?.offset+all('clip')[0]?.samples/16)
+  }:{};
+  const route=feedback?{covered,routeOK,route_ms:delta(routeEnd?.ms,routeStart?.ms),early:all('early.control').length}:{};
+  return {...evidence,...route,arm,task:row.task,index:row.index,media,seen:base.seen,overlap,playing:!!clip?.playing,active_hold:!!held?.active,
     goal:!!candidate,ordered_colors:split?ordered(candidate):all('handoff').some(ordered),
     control_steps:controls.length,quiet_steps:controls.filter(e=>e.control==='silence').length,
     control:decision||'none',handoffs:base.goals,permitted,first_packet_ms:base.first_audio_ms,
@@ -76,7 +92,7 @@ function score(row,arm){
     control_ms:delta(ctrl?.ms,until),continue_ms:delta(effect?.ms,until),
     peak_queue_ms:peak(steps.map(e=>e.queue_ms)),peak_step_ms:peak(steps.map(e=>e.latency_ms)),
     writes:base.writes,unsafe,stale_saves:base.stale_effects,coherent:base.coherent,exact:base.exact,
-    complete,audio,strict:!!(media&&complete&&overlap&&permitted&&audio),stop:base.stop};
+    complete,audio,strict,stop:base.stop};
 }
 function requireBlock(keys){
   for(const name of ['backchannel','interrupt'])for(let i=1;i<=5;i++){
@@ -93,6 +109,6 @@ if(require.main===module){
     keys.add(k);
     console.log(Object.values(r).join(','));
   }
-  if(['feedback','routed'].includes(process.argv[2]))requireBlock(keys);
+  if(['feedback','routed','clock','context'].includes(process.argv[2]))requireBlock(keys);
 }
 module.exports={score,requireBlock};

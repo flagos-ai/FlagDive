@@ -1,5 +1,6 @@
 """Experimental wrapper for the pinned Live Web server. No executor here."""
 import asyncio
+from collections import deque
 from contextlib import ExitStack
 import hashlib
 import json
@@ -8,6 +9,7 @@ from types import SimpleNamespace
 
 PROFILE = 'flagdive-split/1'
 FEEDBACK = 'flagdive-split/2'
+CONTEXT = 'flagdive-split/3'
 QUERY = ('桌面状态：用户刚才在任务进行中插话，执行已冻结。请根据本轮语音向后台委派且只委派一个控制词。'
          '仅表示在听或赞同用“附和”，要求停止播报但继续工作用“静音继续”，其余用“暂停”、“取消”、“修改”或“待确认”。'
          '没有听清或不确定用“待确认”。')
@@ -27,11 +29,12 @@ def project(event):
 
 class Split(ExitStack):
     """Shared weights, independent ordered KV state, same inference worker."""
-    def __init__(self, model, tokenizer, options, gui, feedback=False):
+    def __init__(self, model, tokenizer, options, gui, feedback=False, context=False):
         super().__init__()
         self.start = lambda prompt: self.enter_context(model.new_duplex_session(
             tokenizer, system_prompt=prompt, **options))
         try:
+            self.pending = deque() if context else None
             self.control_prompt = gui if feedback else CONTROL
             self.feedback = feedback
             self.endpoint = None
@@ -68,7 +71,13 @@ class Split(ExitStack):
             b = audio.copy()
             b[:offset] = 0
             a[offset:] = 0
-            if not self.control_started:
+            if self.pending is not None:
+                if len(self.pending) >= 10:
+                    raise RuntimeError("Unresolved handoff backlog")
+                if self.goal or self.control:
+                    self.pending.append((seq, b))
+                b = None
+            elif not self.control_started:
                 self.control = self.start(self.control_prompt)
                 self.control_started = True
         parts = {}
@@ -81,6 +90,21 @@ class Split(ExitStack):
             parts[name] = event
             if event['delegations'] or event['protocol_errors']:
                 setattr(self, name, None)
+                if (self.pending is not None and name == 'goal' and
+                        len(event['delegations']) == 1 and not event['protocol_errors']):
+                    # Keep Live's own GUI cache. Never re-inject text or replay an edit.
+                    self.control = lane
+        if self.pending is not None and self.control:
+            # Drain at most two inputs per voice step, preserving original sample order.
+            for _ in range(min(2, len(self.pending))):
+                origin, buf = self.pending.popleft()
+                hint = QUERY if origin == self.endpoint else ''
+                result = project(self.control.step(buf, prefix=hint))
+                parts['control'] = dict(result, origin=origin)
+                if result['delegations'] or result['protocol_errors']:
+                    self.control = None
+                    self.pending.clear()
+                    break
         self.events[seq] = parts
         return voice
 
@@ -119,9 +143,10 @@ def install(web, gui):
 
         async def run(self, model, options):
             def create(tokenizer, *, system_prompt, **kwargs):
-                if system_prompt not in (PROFILE, FEEDBACK):
+                if system_prompt not in (PROFILE, FEEDBACK, CONTEXT):
                     return model.new_duplex_session(tokenizer, system_prompt=system_prompt, **kwargs)
-                self.split = Split(model, tokenizer, kwargs, gui, system_prompt == FEEDBACK)
+                self.split = Split(model, tokenizer, kwargs, gui, system_prompt != PROFILE,
+                                   context=system_prompt == CONTEXT)
                 return self.split
             await super().run(SimpleNamespace(new_duplex_session=create), options)
 

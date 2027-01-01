@@ -58,6 +58,40 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 s.quiet(3)
 
+    def test_reuse_requires_closed_goal_and_preserves_control_input_order(self):
+        from split_web import QUERY
+        model = Model()
+        with Split(model, None, {}, 'gui', feedback=True, context=True) as s:
+            s.mark(0, 5)
+            s.step(Samples([1]*6400))
+            s.quiet(1)
+            s.step(Samples([2]*6400))
+            self.assertIsNone(s.control)
+            session = s.goal
+            def respond(audio, prefix=''):
+                return dict(state='response', delegations=[dict(content='original')] if s.goal else [])
+            original = session.step
+            def recording(audio, prefix=''):
+                original(audio, prefix=prefix)
+                return respond(audio, prefix)
+            session.step = recording
+            s.step(Samples([3]*6400))
+            self.assertIs(session, s.control)
+            self.assertEqual(len(model.sessions), 2)
+            self.assertEqual(s.events[2]['control']['origin'], 1)
+            self.assertEqual(session.blocks[-2:], [([0]*5+[1]*6395,''),([2]*6400,QUERY)])
+            s.step(Samples([4]*6400))
+            self.assertEqual(session.blocks[-2:], [([3]*6400,''),([4]*6400,'')])
+            self.assertFalse(s.pending)
+
+    def test_unresolved_goal_has_bounded_pending_audio(self):
+        with Split(Model(), None, {}, 'gui', feedback=True, context=True) as s:
+            s.mark(0, 0)
+            for _ in range(10):
+                s.step(Samples([1]*6400))
+            with self.assertRaises(RuntimeError):
+                s.step(Samples([1]*6400))
+
     def test_lanes(self):
         model = Model()
         audio = Samples([1] * 6400)

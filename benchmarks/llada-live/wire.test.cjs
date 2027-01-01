@@ -158,3 +158,35 @@ test('manual and remote audio-only stop fence pending and late audio independent
   assert.ok(wire.current(request));
   assert.equal(wire.lastSeq, 3);
 });
+
+test('web timeline primes once, exposes only unplayed samples and resets across epochs',()=>{
+  let t=0;
+  const w=new LiveWire({browserClock:true,clock:()=>t});
+  w.receive(packet(960));
+  t=199;
+  assert.equal(w.nextAudio(),null);
+  w.receive(packet(960)); // Duplicate delivery cannot extend playout.
+  assert.equal(w.pendingSamples,960);
+  t=200;
+  const a=w.nextAudio();
+  assert.equal(w.pendingSamples,480);
+  w.receive(packet(480,{audio_samples_end:1440}));
+  assert.equal(w.pendingSamples,960);
+  assert.equal(w.played(a),null);
+  assert.equal(w.played(w.nextAudio()).played_samples,960);
+  assert.equal(w.played(w.nextAudio()).played_samples,1440);
+  assert.equal(w.pendingSamples,0);
+  t=300;
+  w.receive(packet(480,{audio_samples_end:1920}));
+  t=499;
+  assert.equal(w.nextAudio(),null);
+  t=500;
+  const stale=w.nextAudio();
+  w.stopAudio();
+  w.receive(packet(480,{epoch:1}));
+  assert.equal(w.played(stale),null);
+  assert.equal(w.nextAudio(),null);
+  t=700;
+  assert.equal(w.played(w.nextAudio()).epoch,1);
+  assert.throws(()=>w.receive(packet(480,{epoch:1,audio_samples_end:1440})),/Noncontiguous/);
+});
