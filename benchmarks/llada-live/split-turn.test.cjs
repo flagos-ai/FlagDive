@@ -130,3 +130,19 @@ test('invalid split messages report only the affected lane and counts',()=>{
     }
   }
 });
+
+test('the tail budget is distinct from a parser error and both retire pending authority',()=>{
+  for(const [code,tail,reason] of [['Unsettled endpoint',2,'tail-limit'],['private',1,'protocol']]){
+    const log=[];
+    const t=new SplitTurn((key,d)=>log.push({key,...d}),true,true,false,true,true);
+    t.consume({seq:0,lanes:{goal:lane('job')}});
+    const old=t.take(false);
+    t.boundary(1,0);
+    t.quiet(1,0);
+    const pending=t.consume({seq:1,lanes:{control:lane('new decision')}});
+    assert.throws(()=>t.consume({seq:2,lanes:{control:{state:'response',tail,delegations:[],protocol_errors:[code]}}}));
+    assert.deepEqual(log.at(-1),{key:'lane.rejected',seq:2,lane:'control',tail,reason,errors:1,calls:0});
+    assert.throws(()=>t.resolve(pending,'mute'));
+    assert(!t.current(old)&&!t.take(false));
+  }
+});

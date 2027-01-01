@@ -79,8 +79,13 @@ class SplitTurn {
       const calls=event.delegations;
       if(!Array.isArray(errors)||errors.length||!Array.isArray(calls)||calls.length>1||
          calls.some(x=>typeof x!=='string'||!x.trim())){
-        // Keep model text and protocol payloads out of the failure diagnostic.
-        this.emit('lane.rejected',{seq,lane:key,errors:Array.isArray(errors)?errors.length:null,
+        // Retire pending permissions even if a host catches the exception.
+        this.#retired=true;
+        this.#permission=null;
+        const reason=Array.isArray(errors)&&errors.length?
+          (errors.length===1&&errors[0]==='Unsettled endpoint'?'tail-limit':'protocol'):'malformed';
+        const tail=Number.isInteger(event.tail)&&event.tail>=1&&event.tail<=2?event.tail:0;
+        this.emit('lane.rejected',{seq,lane:key,reason,tail,errors:Array.isArray(errors)?errors.length:null,
           calls:Array.isArray(calls)?calls.length:null});
         throw Error('Invalid decision');
       }
