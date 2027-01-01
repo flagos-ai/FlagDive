@@ -11,9 +11,9 @@ import statistics
 import sys
 
 if __package__:
-    from .arena import TASKS, detailed_score, require
+    from .arena import TASKS, detailed_score, fields, require
 else:
-    from arena import TASKS, detailed_score, require
+    from arena import TASKS, detailed_score, fields, require
 
 
 def quantiles(xs):
@@ -90,18 +90,44 @@ def metrics(events, entry=None):
     # Treat simultaneous events using stream order rather than a rounded clock.
     late = 0
     sealed = False
+    unit, conflicts, submitted = set(), set(), set()
     for x in events:
+        if x["type"] == "tool_call":
+            if x["name"] == "finish":
+                conflicts.update(unit)
+            else:
+                unit.add(x["id"])
+        if x["type"] == "unit.done":
+            unit.clear()
+        if x["type"] == "input.request" and x["id"] in conflicts and x["action"] != "release":
+            submitted.add(x["id"])
         if x["type"] in ("operator.cutoff", "input.end", "revoked"):
             sealed = True
         if sealed and x["type"] == "input.request":
             late += 1
     score = None
+    status, rounds = "missing", None
     if entry is not None:
         require(entry["task"] == task and entry["config"] == {k:v for k,v in t.items()
                 if k not in ("ms", "type", "code", "content")}, "Entry and trial disagree")
         require(last("result").get("exported") is True and len(grouped["export"]) == 1, "Unconfirmed export")
-        score = detailed_score(task, entry["report"])
+        report = entry["report"]
+        rounds = len(report["rounds"])
+        require(last("export").get("rounds", rounds) == rounds, "Inconsistent export length")
+        if task != "A1" and report.get("complete") is False:
+            # An interrupted or voided run can still produce a download.
+            # Retain its counters without accepting the partial average.
+            fields(report, id=TASKS[task], role="agent", mode="ladder", lang="en", initialLevel=1)
+            require(isinstance(report["rounds"], list) and 1 <= rounds <= 5, "Bad partial export")
+            status = "incomplete"
+        else:
+            score = detailed_score(task, report)
+            status = "validated"
+    else:
+        require(not grouped["export"] and not last("result").get("exported"), "Missing recorded export")
     return dict(task=task, policy=policy, track=t["track"], service=t["service"], score=score,
+                export_status=status, rounds=rounds, conflicting_requests=len(submitted),
+                conflicting_posts=len(submitted & posts),
                 ending=ending, media_drained=int(clean), units=len(grouped["unit.done"]),
                 sent=summary.get("frames"), frames=n, accepted=accepted, held=held, gap_events=len(grouped["rtc.gap"]),
                 recovered=len(grouped["rtc.caught_up"]), age_p50_ms=p50, age_p95_ms=p95,

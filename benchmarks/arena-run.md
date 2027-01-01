@@ -166,8 +166,14 @@ failure log ended in a font wait. Other renderer stalls remain possible.
 ## Interpreting delivery counters
 
 Run `python3 benchmarks/arena_trace.py --run LABEL COMMIT DIRECTORY` on
-finished attempts. Reuse `--run` to include multiple rows. Failed attempts
-without an export keep an empty score. The measurement window starts at the
+finished attempts. Reuse `--run` to include multiple rows. The audit separates
+missing reports, incomplete downloads and validated detailed scores. Missing
+and incomplete reports have blank scores and disqualify the aggregate.
+If the event log records an export but its file is absent, the audit fails.
+`conflicting_requests` counts earlier actions in a mixed native unit submitted
+after its finish proposal. `conflicting_posts` counts the subset acknowledged
+by the browser. An owned button or key release is excluded.
+The measurement window starts at the
 first sampled capture and ends at the last one. Pre-roll and drain cannot
 inflate the source span. Count the inclusive source and receiver ID ranges
 and the distinct capture IDs actually sampled. Two new captures of a static

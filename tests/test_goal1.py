@@ -113,6 +113,45 @@ class Verified(unittest.TestCase):
 
 
 class TraceAudit(unittest.TestCase):
+    def test_partial_download_is_retained_and_never_scores(self):
+        from benchmarks.arena_trace import metrics
+        config = dict(policy="uniform", track="solo", service="patched")
+        events = [dict(type="trial", code="C1", **config), dict(type="export", rounds=2),
+                  dict(type="result", ms=20, exported=True)]
+        report = fixture("C1")
+        report.update(complete=False, valid=2, average=150, rounds=report["rounds"][:2])
+        entry = dict(task="C1", config=config, report=report)
+        row = metrics(events, entry)
+        self.assertEqual((row["score"], row["rounds"], row["export_status"]), (None, 2, "incomplete"))
+        with self.assertRaises(ValueError):
+            arena.detailed_score("C1", report)
+        with self.assertRaises(ValueError):
+            metrics(events)
+        events[1]["rounds"] = 3
+        with self.assertRaises(ValueError):
+            metrics(events, entry)
+
+    def test_conflict_counter_tracks_original_batch_and_only_unposted_work(self):
+        from benchmarks.arena_trace import metrics
+        events = [dict(type="trial", code="C2", policy="uniform", track="solo", service="patched")]
+        def event(kind, id, **more):
+            events.append(dict(type=kind, id=id, ms=1, **more))
+        event("tool_call", "old", name="click")
+        event("unit.done", "prior")
+        for ident in ["sent", "pending", "blocked", "up"]:
+            event("tool_call", ident, name="key")
+        event("input.request", "sent", action="key")
+        event("tool_call", "end", name="finish")
+        event("unit.done", "current")
+        for ident in ["old", "pending", "blocked", "up"]:
+            event("input.request", ident, action="release" if ident == "up" else "key")
+        for ident in ["sent", "old", "pending", "up"]:
+            event("input.posted", ident)
+        event("result", "trial", exported=False)
+        row = metrics(events)
+        self.assertEqual((row["conflicting_requests"], row["conflicting_posts"]), (2, 1))
+        self.assertEqual(row["export_status"], "missing")
+
     def test_distinguish_capture_rate_transport_and_sampling(self):
         from benchmarks.arena_trace import delivery
         captures = [dict(id=i, ms=i*125, capture_ms=83, stamp="same") for i in range(12)]
