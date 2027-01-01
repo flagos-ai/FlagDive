@@ -23,7 +23,19 @@ const declarations=[
   tool('finish','Stop after checking the result.'),
   tool('fail','Stop if the task is impossible.')
 ];
+function toolsFor(policy){
+  if(policy!=='focus')return declarations;
+  const key=tool('key','Use a standard shortcut in the active application or press one key.',
+    {key:'Linux shortcut or key, e.g. ctrl+f, ctrl+shift+p, enter, tab or esc.'});
+  const pointer=tool('pointer','Use a mouse when no reliable shortcut is available.',
+    {kind:'click, double_click, right_click, move or drag_to.',...target});
+  return [key,...declarations.filter(t=>['type','wait','finish','fail','scroll'].includes(t.name)),pointer];
+}
 function command(name,args){
+  if(name==='pointer'){
+    if(typeof args.kind!=='string'||!Object.hasOwn(mouse,args.kind))throw Error('invalid pointer kind');
+    name=args.kind;
+  }
   if(Object.hasOwn(mouse,name)){
     const [x,y]=point(args.point,1920,1080);
     return {action:mouse[name],x,y};
@@ -68,7 +80,7 @@ class WriteFence {
 function session(instruction,note,cancel,transport,screenshotSlices,screenshotPolicy){
   let next=Promise.withResolvers(),candidate,summary;
   const closed=Promise.withResolvers();
-  const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:declarations,transport,
+  const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:toolsFor(screenshotPolicy),transport,
     hz:1,quiet:true,omni:true,screenshotSlices,screenshotPolicy,
     emit(type,data){
       if(!['wire','text'].includes(type))note(type,type==='tool_call'?{id:data.id,name:data.name}:data);
@@ -139,7 +151,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes})
         // Invalidate the previous scene on every visible transition, even
         // one caused by another kind of input.
         if(guard&&(click||changed))guard.record(input,before,seen?{stamp:next.jpeg}:null);
-        return {action:proposal.name,posted:true,status:seen?
+        return {action:proposal.name==='pointer'?args.kind:proposal.name,posted:true,status:seen?
           (changed?'screen_changed':'screen_unchanged'):'stepped'};
       }});
       actor.reply(proposal.id,facts);
@@ -158,7 +170,7 @@ async function main(){
   const [key,dir,slices,...rest]=process.argv.slice(2),guest=process.env.FD_GUEST;
   const screenshotSlices=Number(slices??'1');
   const screenshotPolicy=process.env.FD_OSWORLD_POLICY??'baseline';
-  if(!['baseline','slots'].includes(screenshotPolicy))throw Error('Invalid screenshot policy');
+  if(!['baseline','slots','focus'].includes(screenshotPolicy))throw Error('Invalid screenshot policy');
   const ram=process.env.FD_OSWORLD_RAM??'2560M';
   if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
   const operatorHash=require('node:crypto').createHash('sha256')
@@ -179,7 +191,7 @@ async function main(){
     const filename='step-'+String(obs.step).padStart(2,'0')+'.jpg';
     fs.writeFileSync(path.join(dir,filename),Buffer.from(obs.jpeg,'base64'),{flag:'wx',mode:0o600});
   }
-  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>declarations}],note});
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor(screenshotPolicy)}],note});
   const cancel=new AbortController(),{signal}=cancel;
   const cmd='cd ~/goal1/osworld && echo "'+operatorHash+'  verified.py" | sha256sum --check --status && '+
     'PYTHONPATH=upstream env/bin/python -Bu verified.py Ubuntu.qcow2 --ram '+ram+' --case '+key;
@@ -246,4 +258,4 @@ async function main(){
   }
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={command,declarations,session,decide,WriteFence};
+module.exports={command,declarations,session,decide,WriteFence,toolsFor};

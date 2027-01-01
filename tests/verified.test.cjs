@@ -166,3 +166,36 @@ test('duplicate writes trigger replanning with no payload in the receipt',async(
   assert.equal(next,null);
   assert.deepEqual(replies,Array(3).fill({posted:false,status:'duplicate_input_check_focus'}));
 });
+
+test('the compact screenshot tool surface retains every mouse primitive without an implicit click',()=>{
+  const {toolsFor}=require('../benchmarks/verified.cjs');
+  assert.equal(toolsFor('baseline'),declarations);
+  assert.equal(toolsFor('slots'),declarations);
+  assert.deepEqual(toolsFor('focus').map(t=>t.name),['key','type','scroll','wait','finish','fail','pointer']);
+  for(const kind of ['click','double_click','right_click','move','drag_to']){
+    const point='400,610';
+    assert.deepEqual(command('pointer',{kind,point}),command(kind,{point}));
+  }
+  for(const kind of [undefined,'','constructor','toString','key','type','finish','wait','press']){
+    assert.throws(()=>command('pointer',{kind,point:'123,20'}),/pointer kind/);
+  }
+  assert.throws(()=>command('pointer',{kind:'click',point:'1001,3'}),/point/);
+});
+
+test('Pi refuses ambiguous pointer requests, then passes the validated primitive to the operator',async()=>{
+  const {toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('focus')}]});
+  const inputs=[],replies=[],queue=[
+    {id:'bad',name:'pointer',args:{point:'50,30'}},
+    {id:'legacy',name:'click',args:{point:'50,30'}},
+    {id:'ok',name:'pointer',args:{point:'500,500',kind:'move'}}
+  ];
+  const actor={snapshot:()=>queue.shift(),reply:(id,r)=>replies.push([id,r])};
+  const next=await decide({actor,runtime,signal:new AbortController().signal,observation:{jpeg:'before',step:0},
+    note(){},step:input=>{inputs.push(input);return {type:'observation',step:1,jpeg:'after'}}});
+  assert.equal(next.step,1);
+  assert.deepEqual(inputs,[{action:'MOVE_TO',x:960,y:540}]);
+  assert.deepEqual(replies.map(([id,r])=>[id,r.posted,r.action]),
+    [['bad',false,undefined],['legacy',false,undefined],['ok',true,'move']]);
+});

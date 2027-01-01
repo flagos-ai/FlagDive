@@ -7,7 +7,7 @@ trials. The separate complete cohort is still pending.
 ## Boundary
 
 The Linux operator owns the upstream VM, original task configuration,
-`DesktopEnv.reset`, `step` (default pause) and `evaluate`. The clean boot gate
+`DesktopEnv.reset`, `step` and `evaluate`. The clean boot gate
 checks size and color variation before setup. After reset we follow the
 [pinned reference loop](https://github.com/xlang-ai/OSWorld/blob/d8fa07996d58e6d0b88932502716d91b6feb3f6a/lib_run_single.py#L15-L65)
 and wait 60 seconds before a fresh observation. The reset image may show
@@ -15,8 +15,9 @@ the launcher while an application is starting. We seal actor input before
 the 20-second pre-evaluation wait. Neither wait consumes an action or a
 model unit. We retain the 2-second step pause of the original diagnostic
 runs, explicitly overriding the upstream CLI default of zero. We do not
-use the reference loop's optional recording or arbitrary Python actions. The actor gets the instruction
-once and the current 1920×1080 screenshot as JPEG. Only the operator sees
+use the reference loop's optional recording or arbitrary Python actions.
+
+The actor gets the instruction once and the current 1920×1080 screenshot as JPEG. Only the operator sees
 evaluator inputs, task setup, screenshots before reset or final reward. The
 operator validates one `computer_13` command per step including WAIT, DONE and
 FAIL. It accepts no scripts. This interface is a restricted subset, including
@@ -211,3 +212,25 @@ inspection and the official evaluator gave 0 after 30 steps. Both attempts
 failed on the same assignment. Their action sequences differed, so this pair
 cannot establish a causal reduction in errors or an accuracy improvement.
 The frozen 50-case pilot excludes both diagnostic runs.
+
+
+## Focus policy
+
+Use `FD_OSWORLD_POLICY=focus` with the same runner and slice count. This
+experimental prompt asks the actor to use the foreground application and
+check the focused control. One pointer declaration multiplexes five mouse
+operations. The actor chooses a kind and normalized coordinates. A missing
+kind cannot default to a click. Keyboard shortcuts, typing, scrolling and
+explicit wait/finish/fail remain available. The same Pi checks, write fence,
+coordinate mapping, step budget and guest input limits apply. The choice of
+shortcut stays with the model. No application, path, sequence or solution
+appears in the policy.
+
+For a proposal-only comparison on a sanitized lab image, run
+`node benchmarks/slot-probe.cjs screen.jpg --first task.txt` through the
+same loopback forward. Use only the original user instruction in task.txt.
+This opens a fresh session per policy with four slices, sends a single
+observation and refuses every proposal. A sealed unit may drain receipts.
+The action column reports a decoded input category before Pi validation.
+An unrecognized proposal has no valid primitive. There is no desktop step,
+no tool execution and no score. Never count this as task completion.
