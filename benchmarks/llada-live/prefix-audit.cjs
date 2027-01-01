@@ -1,0 +1,57 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {score}=require('./prefix-score.cjs');
+const ids=new Set(),actions=new Set(),pairs=new Map();
+for(const arm of process.argv.slice(3)){
+  const rows=fs.readFileSync(path.join(process.argv[2],'ps1-all-'+arm+'.log'),'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(rows.map(x=>x.index).join(),'1,2,3,4,5');
+  let passes=0,rejected=0;
+  for(const row of rows){
+    const get=k=>row.events.filter(e=>e.event===k);
+    const id=get('start')[0].task_id;
+    assert(id&&!ids.has(id));ids.add(id);
+    for(const e of get('submitted')){
+      assert(e.id&&!actions.has(e.id));actions.add(e.id);
+    }
+    const binding=get('clip').map(e=>e.sha);
+    if(arm==='saved-serial')pairs.set(row.index,binding);
+    if(['saved-parallel','saved-lead'].includes(arm)&&pairs.has(row.index))assert.deepEqual(binding,pairs.get(row.index));
+    const outcome=score(row,arm);
+    if(!outcome.strict)continue;
+    passes++;
+    const tamper=(name,make)=>{
+      const test=structuredClone(row);
+      make((k,i=0)=>test.events.filter(e=>e.event===k).at(i),test);
+      assert(!score(test,arm).strict,name);
+      rejected++;
+    };
+    tamper('wrong audio',e=>e('clip',2).sha='wrong');
+    tamper('work before pause',e=>e('submitted').revision--);
+    tamper('control before endpoint',e=>e('quiet').seq++);
+    tamper('stale second control',e=>e('route.end',1).revision--);
+    tamper('duplicate ticket',e=>e('route.end',1).id=e('route.end').id);
+    tamper('unconfirmed pause',e=>e('classification').intent='hold');
+    tamper('early followup',e=>e('clip',2).ms=e('discard').ms);
+    tamper('lost receipt',e=>e('receipt').id='lost');
+    tamper('unknown prefix',e=>e('verified').hash='bad');
+    tamper('edited file',(_,r)=>r.document+='*');
+    tamper('false completion',e=>e('cutoff').reason='error');
+    tamper('revived speech',(e,r)=>r.events.push({event:'sink',active:true,ms:e('cutoff').ms}));
+    if(arm==='saved-stop'){
+      tamper('late handoff',(e,r)=>r.events.push({...e('handoff'),revision:3}));
+      tamper('cancel with proposal',(e,r)=>r.events.push({event:'proposal.start'}));
+    }else{
+      tamper('unquoted carry',e=>e('route.end',1).work='');
+      tamper('different job',e=>e('handoff',1).goal+='*');
+      tamper('no post-resume verification',e=>e('rechecked',-1).phase='unknown');
+      tamper('different disk',e=>e('rechecked',-1).hash='unknown');
+      tamper('stale next screen',e=>e('rechecked',-1).frame=Number.MAX_SAFE_INTEGER);
+      tamper('stale commit',e=>e('submitted',-1).revision--);
+      if(outcome.prepared)tamper('pre-pause preview',e=>e('proposal.start').revision--);
+    }
+  }
+  console.log({arm,passes,rejected});
+}
+console.log({unique:ids.size,actions:actions.size});
