@@ -178,4 +178,4 @@ async function main(folder,seed,fixture,order,compare='off'){
 if(require.main===module)main(...process.argv.slice(2)).catch(e=>{
   console.error(e.name);process.exitCode=1;
 });
-module.exports={views,score,selectedScore};
+module.exports={views,score,selectedScore,read};
