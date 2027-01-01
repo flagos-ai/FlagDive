@@ -38,7 +38,7 @@ function check(arm,row){
   if(a.prepared)tamper('proposal',(_,e)=>e('proposal.start').revision++);
 }
 for(const arm of process.argv.slice(3)){
-  const dir=process.argv[2],prefix=/^duet-(stock|literal|quote)/.test(arm)?'lt2':arm.startsWith('duet-fresh')?'du5':arm.startsWith('duet-initial')?'du4':arm.startsWith('duet-fast')?'du2':'du1';
+  const dir=process.argv[2],prefix=arm.startsWith('duet-positions')?'lt4':/^duet-(stock|literal|quote)/.test(arm)?'lt2':arm.startsWith('duet-fresh')?'du5':arm.startsWith('duet-initial')?'du4':arm.startsWith('duet-fast')?'du2':'du1';
   const data=fs.readFileSync(path.join(dir,prefix+'-all-'+arm+'.log'),'utf8');
   const rows=data.trim().split('\n').map(line=>JSON.parse(line));
   assert.equal(rows.map(r=>r.index).join(),'1,2,3,4,5');

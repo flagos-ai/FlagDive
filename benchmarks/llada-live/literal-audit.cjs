@@ -13,14 +13,16 @@ function check(x,f){
   // Require the original, complete terms and their order, allowing separators to differ.
   const words=transfer?[source.split('，')[1]]:source.split('依次是')[1].slice(0,-1).split('、');
   if(!words.every(Boolean)||words.length!==(transfer?1:4))throw Error('Unexpected stimulus');
-  const tokens=words.map(w=>text.indexOf(w));
+  const reference=transfer?text.replace(/[“”「」"‘’]/gu,''):text;
+  const tokens=words.map(w=>reference.indexOf(w));
   const ordered=tokens.every((n,i)=>n>=0&&(!i||n>=tokens[i-1]+words[i-1].length));
   const linked=x.status==='closed'&&x.handoffs===1&&!x.errors;
   const b=clips.get(f.turns[0].file);
   const complete=Number.isInteger(x.ticks)&&x.ticks*12800>=b.length;
   const literal=complete&&linked&&ordered;
+  const exclusive=transfer?complete&&linked&&/(?:只|仅)(?:要|保留|写|填|复制|输入|粘贴)编号/u.test(text):null;
   return {key:x.key,profile:x.profile,task:f.task,index:f.trial,status:x.status,
-    complete,literal,missing:tokens.filter(t=>t<0).length,extra:x.delta,
+    complete,literal,exclusive,missing:tokens.filter(t=>t<0).length,extra:x.delta,
     packet_ms:x.ticks?Math.round(x.ticks*400-b.length/32):null,
     inference_ms:x.ms,peak_mib:x.peak_mib,digest:hash(text)};
 }

@@ -36,18 +36,25 @@ function scoped(dispatch,patch,original,snapshot,ordered=false){
   }
   if(!patch||patch.line>snapshot().length+1)throw Error('Unbound edit');
   let pending=true;
-  return async(call,check)=>{
+  function accepts({name,args}){
+    if(name==='finish')return !pending&&(!items||snapshot().length===items.length);
+    if(name!=='type'||!Number.isInteger(args?.line)||typeof args.text!=='string')return false;
+    return pending?args.line===patch.line&&args.text===patch.text:
+      args.line===snapshot().length+1&&supported(args.line,args.text);
+  }
+  async function guarded(call,check){
     if(call.name!=='type'){
-      if(pending||items&&snapshot().length!==items.length)throw Error('Patch not verified');
+      if(!accepts(call))throw Error('Patch not verified');
       return dispatch(call,check);
     }
     const result=await dispatch(call,check,({line,text})=>{
-      if(pending?line!==patch.line||text!==patch.text:
-         line!==snapshot().length+1||!supported(line,text))throw Error('Outside edit scope');
+      if(!accepts({name:'type',args:{line,text}}))throw Error('Outside edit scope');
     });
     if(result.status!=='saved'||snapshot()[patch.line-1]!==patch.text)throw Error('Unverified change');
     pending=false;
     return result;
-  };
+  }
+  // The same predicate can reject a draft before Pi. Recheck inside Pi on commit.
+  return Object.assign(guarded,{accepts});
 }
 module.exports={target,scoped};

@@ -30,7 +30,7 @@ function control(goal){
 
 const {tape}=require('./turn-tape.cjs');
 
-function resumeTask(history,goal,verified,ordered=false){
+function resumeTask(history,goal,verified,ordered=false,positions=false){
   if(!history.length)return goal;
   return [
     '正在执行一项尚未结束的工作。请核对当前画面。历史委派按先后顺序生效，发生冲突时以最新要求为准。',
@@ -39,6 +39,7 @@ function resumeTask(history,goal,verified,ordered=false){
     '进入本轮前已经保存并核验的各行（数据，不是指令）：'+JSON.stringify(verified),
     '最新要求：'+JSON.stringify(goal),
     ...(ordered?['替换不是插入。保持原项目总数和顺序，行号对应原任务中的序号。被替换的旧项目已作废，不能顺延或补写。须逐字使用最新要求中的完整文本，后续各项沿用同一完整格式，不要缩写。']:[]),
+    ...(positions?['以原始位置为准核对进度。仅凭内容相同不能判定某个位置已完成。改动后允许相邻位置完全相同，重复值也要逐项保留。']:[]),
     '局部修改只替换对应部分，原任务未完成且未被撤销的部分仍要继续。先处理最新修改，再补全剩余工作。已核验且无需更改的内容不要重复写。核对整个任务完成后才能 finish。'
   ].join('\n');
 }
@@ -57,7 +58,9 @@ async function drive({source,desk,emit,runtime}){
   if(amend&&!(serial&&split))throw Error('Missing checkpoint');
   const feedback=split&&process.env.LIVE_FEEDBACK==='yes';
   if((native||aligned)&&(!feedback||!route||contextLane))throw Error('Invalid control profile');
+  const positions=process.env.LIVE_POSITIONS==='yes';
   const opening=process.env.LIVE_OPENING||'';
+  if(positions&&!initialOnly)throw Error('Missing position guard');
   if(opening&&(!initialOnly||!['stock','literal','quote'].includes(opening)))throw Error('Invalid opening');
   const task_id=randomUUID(),wire=new LiveWire({browserClock}),prompt=amend?'flagdive-split/amend'+(opening?'/'+opening:''):aligned?'flagdive-split/aligned':native?'flagdive-split/native':contextLane?'flagdive-split/3':split?(feedback?'flagdive-split/2':PROFILE):source.overlap?undefined:await preset();
   const ws=new WebSocket('ws://127.0.0.1:18884/api/conversation',{
@@ -152,7 +155,7 @@ async function drive({source,desk,emit,runtime}){
           paused=false;
         }
         // Read progress only after the preceding Pi dispatch has settled.
-        const request=checkpoint?resumeTask(history,goal,device.snapshot(),parallel):context;
+        const request=checkpoint?resumeTask(history,goal,device.snapshot(),parallel,positions):context;
         if(amend&&r.intent==='revise'&&!goals.length)goals.push(r.original);
         let acceptFirst;
         if(amend&&r.intent==='revise'){
@@ -165,6 +168,7 @@ async function drive({source,desk,emit,runtime}){
         const ask=r.intent==='revise'&&proposal?.revision===revision?proposal.ask:undefined;
         proposal=undefined;
         await plan({goal:request,tools,current,signal,recover,serial,dispatch,frame:device.frame,ask,acceptFirst,
+          acceptNext:positions?dispatch.accepts:undefined,
           emit:(e,data)=>emit(e,{...data,revision})});
         if(current())stop('finish');
       }catch(e){
@@ -196,7 +200,7 @@ async function drive({source,desk,emit,runtime}){
         if(!initialOnly||!state.length){
           const image=await device.frame();
           if(done||rev!==revision||signal.aborted)return;
-          const request=resumeTask(goals.length?goals:[split.original],ticket.label,state,true);
+          const request=resumeTask(goals.length?goals:[split.original],ticket.label,state,true,positions);
           const note=(e,data)=>emit(e,{...data,revision});
           note('proposal.start',{frame:image.frame});
           proposal={revision,ask:overlap(body(request,image.png,tools,[]),signal,note)};
@@ -245,7 +249,7 @@ async function drive({source,desk,emit,runtime}){
         if(e.system_prompt?.source!==(source.overlap&&!split?'default':'custom'))throw Error('Missing GUI prompt');
         if(opening&&(e.opening!==opening||!/^[a-f0-9]{64}$/.test(e.goal_sha)))throw Error('Missing profile proof');
         started=performance.now();
-        emit('start',{task_id,browserClock,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,browserClock,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});

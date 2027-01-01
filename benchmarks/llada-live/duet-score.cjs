@@ -29,7 +29,8 @@ function expected(index,cancel,other=false){
 }
 function score(row,arm){
   const {events:events,index}=row;
-  const opening=/^duet-(stock|literal|quote)(?:-stop|-other)?$/.exec(arm)?.[1];
+  const variant=/^duet-(stock|literal|quote|positions)(?:-stop|-other)?$/.exec(arm)?.[1];
+  const positions=variant==='positions',opening=positions?'literal':variant;
   const other=arm.endsWith('-other');
   const initialOnly=!!opening||arm.startsWith('duet-initial')||arm.startsWith('duet-fresh');
   const cancel=arm.endsWith('-stop'),parallel=initialOnly||arm.startsWith('duet-fast'),amend=arm!=='duet-base';
@@ -40,7 +41,7 @@ function score(row,arm){
   const s=one('start'),end=one('cutoff'),goals=all('handoff'),candidate=one('candidate');
   if(!s?.split||!!s.initialOnly!==initialOnly||!!s.parallel!==parallel||!s.feedback||!s.route||!s.aligned||!s.typed||!s.browserClock||
      [s.amend,s.serial,s.checkpoint,s.recover].some(x=>x!==amend))throw Error('Bad collection profile');
-  if((s.opening||undefined)!==opening||opening&&s.goal_sha!==openingHashes[opening])throw Error('Opening drift');
+  if(!!s.positions!==positions||(s.opening||undefined)!==opening||opening&&s.goal_sha!==openingHashes[opening])throw Error('Opening drift');
   const {changes,commits,finished,reads}=ledger(events,s,end,goals);
   const waves=all('clip'),voice=all('onset'),holds=all('held.audio');
   const stop=all('fence').filter(x=>x.reason==='speech');
