@@ -221,6 +221,14 @@ class Realtime {
        typeof result.requested_row==='string'&&/^[A-Z][0-9]{1,4}$/.test(result.requested_row)
        ?result.requested_row:undefined;
      result={ok:result.ok===true,status:unchanged?'visible':result.status??'rejected',app:result.app,display,requested_row};
+     // Reject the late operation without suggesting that the verified
+     // document still needs repair. Never count the rejected call as run.
+     if(!result.ok&&result.status==='already_saved'){
+       result.executed=false;
+       result.task_status='saved';
+     }else if(result.ok&&['visible','source_retained','calculated'].includes(result.status)){
+       result.task_status='pending';
+     }
    }
    else if(this.omni)result=require('./omni.cjs').receipt(result);
    this.post({type:'conversation.item.create',item:{type:'function_call_output',call_id:id,output:JSON.stringify(result)}});

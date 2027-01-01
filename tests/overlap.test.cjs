@@ -287,7 +287,21 @@ test('no-op detection is local and keeps a known visible receipt on the wire',()
   v.calls.set('x','waiting');
   v.respond('x',{ok:true,status:'already_visible',app:'Calculator'});
   assert.equal(local.unchanged,true);
-  assert.deepEqual(remote,{ok:true,status:'visible',app:'Calculator'});
+  assert.deepEqual(remote,{ok:true,status:'visible',app:'Calculator',task_status:'pending'});
+  v.calls.set('late','waiting');
+  v.respond('late',{ok:false,status:'already_saved'});
+  assert.deepEqual(remote,{ok:false,status:'already_saved',executed:false,task_status:'saved'});
+});
+
+test('same-target focus can join a local activation without switching the target',()=>{
+  const c=new Continuation(),o=new AbortController();
+  o.target='Preview';
+  assert.equal(c.defer('a','switch_app',{app:'TextEdit'},o,0,100,'r'),false);
+  assert.equal(c.defer('a','switch_app',{app:'预览'},o,0,101,'r'),true);
+  const f={app:'Preview',epoch:3,captured:600};
+  c.observe(o,f);
+  c.confirm(o,{app:'Preview',ok:true});
+  assert.equal(c.release(o,f,620).valid,true);
 });
 
 test('end cue may join the last PCM unit only after the last packet and previous receipt unit',()=>{

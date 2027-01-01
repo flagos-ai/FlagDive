@@ -169,7 +169,11 @@ class Continuation {
   defer(id,name,args,owner,ended,now,response){
     if(this.next||!owner?.target||owner.signal.aborted||owner.expired||
        (owner.id&&(!response||response!==owner.response)))return false;
-    const allowed=owner.target==='Calculator'&&!owner.calculating&&name==='calculator_keys'||
+    // A local focus and a matching model request can race. Admit the
+    // complete request after focus is confirmed, for a no-op readback.
+    const joining=!owner.id&&name==='switch_app'&&typeof args.app==='string'&&
+      normalizeApp(args.app)===owner.target;
+    const allowed=joining||owner.target==='Calculator'&&!owner.calculating&&name==='calculator_keys'||
       ended&&owner.target==='Preview'&&name==='save_table'||
       owner.calculating&&(ended&&name==='save_text'||
         name==='switch_app'&&typeof args.app==='string'&&normalizeApp(args.app)==='TextEdit')||
