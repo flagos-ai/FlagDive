@@ -1,0 +1,41 @@
+--- a/sglang_omni/models/minicpm_o/session_adapters.py
++++ b/sglang_omni/models/minicpm_o/session_adapters.py
+@@ -3,6 +3,7 @@
+ 
+ import json
+ import logging
++import os
+ import re
+ from array import array
+ from dataclasses import dataclass, field, replace
+@@ -1331,6 +1332,30 @@
+         state.is_prefix_pending = False
+         state.unit_starts.append(data.session_history_length + data.unit_token_index)
+         tool_calls = self.parse_fc_tool_calls(session_identity, state)
++        # Opt-in observer for disposable test workers. Never log operands,
++        # images, audio, token IDs, text or an unhashed session identifier.
++        trace = os.getenv("FLAGDIVE_FC_COUNTERS")
++        if trace:
++            fc = self.special.fc
++            ids = state.fc_non_spoken_ids
++            record = dict(
++                session=sha256(session_identity.id.encode()).hexdigest()[:16],
++                unit=data.unit_index,
++                applied=len(data.applied_call_ids),
++                no_action=ids.count(fc.no_action),
++                starts=ids.count(fc.tool_call_start),
++                ends=ids.count(fc.tool_call_end),
++                aborts=ids.count(fc.non_spoken_abort),
++                budget=ids.count(fc.non_spoken_budget_reached),
++                pending=bool(state.fc_in_tool_call),
++                parsed=len(tool_calls),
++            )
++            try:
++                with open(trace, "a", encoding="ascii") as out:
++                    print(json.dumps(record, separators=(",", ":")), file=out)
++            except OSError:
++                # An unavailable observer cannot change a model decision.
++                logger.warning("FC counters unavailable")
+         text = self.tokenizer.decode(data.generated_unit_ids, skip_special_tokens=True)
+         first_spoken_token_id = state.fc_spoken_ids[0] if state.fc_spoken_ids else None
+         if first_spoken_token_id == self.special.listen:

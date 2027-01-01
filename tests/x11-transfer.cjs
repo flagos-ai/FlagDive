@@ -52,7 +52,9 @@ async function run(seed,city,mode,scope='broad'){
   }
   const cancel=new AbortController(),signal=cancel.signal;
   const row={seed,city,mode,scope,posts:[],events:{},failures:[]};
+  const audit=process.env.FD_TRACE_SLOTS==='1'?require('./slot-audit.cjs').observe(row.slots=[]):null;
   const note=(type,data)=>{
+    audit?.note(type,data);
     if(type==='decision.challenge')row.challenge={...data,proposals:0,idle:0,refused:0};
     if(row.challenge&&!row.challenge.advanced){
       if(type==='pi.dispatch')row.challenge.proposals++;
@@ -70,8 +72,12 @@ async function run(seed,city,mode,scope='broad'){
     if(type==='decision.followup')row.followup=data;
     if(type==='decision.restart')row.restart=data;
   };
-  const transport=()=>new WebSocket('ws://127.0.0.1:51284/v1/realtime?model='+model,
-    {perMessageDeflate:false,followRedirects:false,handshakeTimeout:6000,maxPayload:2097152});
+  const transport=()=>{
+    const socket=new WebSocket('ws://127.0.0.1:51284/v1/realtime?model='+model,
+      {perMessageDeflate:false,followRedirects:false,handshakeTimeout:6000,maxPayload:2097152});
+    if(audit)socket.on('message',data=>audit.incoming(JSON.parse(data)));
+    return socket;
+  };
   const matchView=async()=> (await exchange({match:true})).same===true;
   const options={followup:mode==='cold'?'cold':false,reviewDenied:review,matchView,checkPointer:matchView,
     reserveReview:mode==='reserve',keyDenial:mode==='reserve'||mode==='limits'?x11.keyDenial:undefined};
