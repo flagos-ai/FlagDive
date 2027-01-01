@@ -15,8 +15,8 @@ class SerialActions {
   running=false;
   edited=false;
   observed=false;
-  constructor({signal,snapshot,note,refuse,execute}){
-    Object.assign(this,{signal,snapshot,note,refuse,execute});
+  constructor({signal,snapshot,note,refuse,execute,live=false}){
+    Object.assign(this,{signal,snapshot,note,refuse,execute,live});
   }
   suspend(){
     // Retire the backlog without discarding a pending native readback.
@@ -45,19 +45,31 @@ class SerialActions {
   }
   enqueue(id,name,args){
     if(this.signal.aborted)return;
-    if(this.queue.length>=3)return this.refuse(id,name,'Queue full');
+    if(this.queue.length>=(this.live?1:3))return this.refuse(id,name,'Queue full');
     const queued=this.running;
     if(queued)this.note('input.queued',{id,name,depth:this.queue.length+1});
-    this.queue.push({id,name,args,queued,generation:this.generation,at:performance.now()});
+    const origin=this.live&&queued?this.snapshot():null;
+    this.queue.push({id,name,args,queued,origin,generation:this.generation,at:performance.now()});
     if(!queued)return this.drain();
   }
   async drain(){
     this.running=true;
     try{
       while(this.queue.length&&!this.signal.aborted){
-        const {id,name,args,queued,at,generation}=this.queue.shift();
+        const {id,name,args,queued,origin,at,generation}=this.queue.shift();
         const frame=this.snapshot();
-        if(queued){
+        if(queued&&this.live){
+          // A short dependent pointer/key proposal can survive only if the
+          // actor has seen a newer frame of the exact same scene.
+          const age=performance.now()-at;
+          if(!origin||!frame||generation!==this.generation||age>500||frame.id<=origin.id||
+              origin.stamp!==frame.stamp||origin.epoch!==frame.epoch||
+              !['click','move','drag','key'].includes(name)){
+            this.refuse(id,name,'Stale dependent action');
+            continue;
+          }
+          this.note('input.resumed',{id,name,wait_ms:Math.round(age)});
+        }else if(queued){
           const age=performance.now()-at;
           const same=frame&&frame.stamp===this.last?.stamp&&frame.epoch===this.last.epoch;
           // Never replay coordinates against a different scene or switch

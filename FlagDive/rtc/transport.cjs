@@ -10,9 +10,10 @@ const {setTimeout:delay}=require('node:timers/promises');
 // The Realtime client still validates all native session, tool and drain
 // events. This adapter routes just the RTC telemetry to the local bench.
 class RTCTransport extends EventEmitter {
-  constructor({binary,doc,image,table,note,shown,observed,test=false,turns=false,shortUnits=false,omni=false,overlap=false,native76=false,deferCapture=false}){
+  constructor({binary,doc,image,table,note,shown,observed,test=false,turns=false,shortUnits=false,omni=false,overlap=false,native76=false,deferCapture=false,arena=false}){
     super();
     this.readyState=0;
+    this.size=arena?{width:1280,height:800}:{width:980,height:752};
     this.frames=new Map();
     this.sent=new Map();
     Object.assign(this,{note,shown,observed,omni});
@@ -21,6 +22,7 @@ class RTCTransport extends EventEmitter {
     const {existsSync}=require('node:fs');
     const python=setting('RTC_PYTHON')||(existsSync(env)||!existsSync(legacy)?env:legacy);
     const argv=['-Bu',path.join(__dirname,'peer.py'),'--send','--host',gateway()];
+    if(arena)argv.push('--arena');
     if(native76)argv.push('--native76');
     if(omni)argv.push('--omni');
     if(overlap)argv.push('--overlap');
@@ -64,7 +66,7 @@ class RTCTransport extends EventEmitter {
         this.lagging=false;
         this.note('rtc.caught_up',{index:d.index});
       }
-      this.note('frame',{...d,app:f.app,width:980,height:752,skew_ms:sent.skew,
+      this.note('frame',{...d,app:f.app,...this.size,skew_ms:sent.skew,
           ...(this.lagging?{retired:true}:{}),
           age_ms:Math.round(now-f.captured),slot_rtt_ms:Math.round(now-sent.at)});
       if(!this.lagging&&f.app!=='Mask')this.shown(f);

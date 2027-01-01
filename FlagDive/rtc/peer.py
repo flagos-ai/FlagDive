@@ -79,7 +79,17 @@ def send(channel, data):
     channel.send(data if isinstance(data, (str, bytes)) else json.dumps(data, separators=(",", ":")))
 
 
-def jpeg(frame):
+def jpeg(frame, arena=False):
+    if arena:
+        # The receiver groups 10 images and 1 s of PCM in a 1 MiB chunk.
+        # Keep native dimensions even on a busy screen. Never drop a slot.
+        image = frame.to_image()
+        for quality in (88, 78, 65, 50, 35, 20):
+            output = io.BytesIO()
+            image.save(output, "JPEG", quality=quality, subsampling=2)
+            if output.tell() <= 95_000:
+                return output.getvalue()
+        raise ValueError("Arena frame over chunk budget")
     buffer = io.BytesIO()
     frame.to_image().save(buffer, "JPEG", quality=89, subsampling=0)
     data = buffer.getvalue()
@@ -89,7 +99,9 @@ def jpeg(frame):
 
 class Latest:
     """Always drain the video track. A slow model cannot create a video FIFO."""
-    def __init__(self):
+    def __init__(self, arena=False):
+        self.arena = arena
+        self.size = (1280, 800) if arena else (980, 752)
         self.ready = asyncio.Event()
         self.count = 0
         self.previous = -1
@@ -101,7 +113,7 @@ class Latest:
         check(track.kind == "video", "unexpected track")
         while True:
             frame = await track.recv()
-            check((frame.width, frame.height) == (980, 752), "video dimensions")
+            check((frame.width, frame.height) == self.size, "video dimensions")
             idx = round(frame.pts * frame.time_base * HZ)
             check(idx > self.id, "RTP ordering")
             self.frame = frame
@@ -122,9 +134,18 @@ class Latest:
             except TimeoutError:
                 pass
         age = time.monotonic() - self.last
+        if self.arena and age >= .38:
+            # Do not feed a stale image after a brief capture hiccup. Keep
+            # the browser running, allow one bounded wait for a new RTP id.
+            self.ready.clear()
+            try:
+                await asyncio.wait_for(self.ready.wait(), .25)
+            except TimeoutError:
+                pass
+            age = time.monotonic() - self.last
         check(age < .38, "video stalled")
         idx, count, at, raw = self.id, self.count, self.last, self.frame
-        data = await asyncio.to_thread(jpeg, raw)
+        data = await asyncio.to_thread(jpeg, raw, self.arena)
         info = dict(type="rtc.slot", index=index, t_ms=media_ms, capture_id=idx,
                     received=count, rx_ms=round((at-self.first)*1000),
                     rx_age_ms=round(age*1000), held=idx == self.previous, bytes=len(data))
@@ -137,6 +158,7 @@ class Latest:
 async def upload(ws, channel, queue, video, turn=None, omni=False, short_units=False):
     hz = frames = packets = events = 0
     reminders = set()
+    prompted = False
     desktop = False
     while True:
         data = await queue.get()
@@ -194,7 +216,16 @@ async def upload(ws, channel, queue, video, turn=None, omni=False, short_units=F
                 msg = dict(type="conversation.item.create", item=dict(
                     type="message", role="system", content=[dict(type="input_text", text=text)]))
             elif kind == "conversation.item.create":
-                check(msg["item"]["type"] == "function_call_output", "unsupported item")
+                item = msg["item"]
+                if item["type"] == "message":
+                    parts = item.get("content")
+                    check(getattr(video, "arena", False) and not prompted and hz and not packets and
+                          item.get("role") == "user" and isinstance(parts, list) and len(parts) == 1 and
+                          parts[0].get("type") == "input_text" and isinstance(parts[0].get("text"), str)
+                          and 0 < len(parts[0]["text"]) < 8000, "unsupported brief")
+                    prompted = True
+                else:
+                    check(item["type"] == "function_call_output", "unsupported item")
             else:
                 check(kind in ("sglang.input_audio.end", "session.close"), "unsupported event")
         if omni:
@@ -250,11 +281,11 @@ async def model_sessions(channel, queue, video, pc, rotate=False, omni=False, na
                 await asyncio.gather(up, down, return_exceptions=True)
 
 
-async def receive(host, rotate=False, omni=False, native76=False, short_units=False):
+async def receive(host, rotate=False, omni=False, native76=False, short_units=False, arena=False):
     reader = await standard_input()
     pc = peer()
     offer = json.loads(await asyncio.wait_for(reader.readline(), 10))
-    video = Latest()
+    video = Latest(arena)
     connected = asyncio.Event()
     disconnected = asyncio.Event()
     queue = asyncio.Queue(maxsize=64)
@@ -295,7 +326,7 @@ async def receive(host, rotate=False, omni=False, native76=False, short_units=Fa
             await video.ready.wait()
         tasks += [asyncio.create_task(reader.read(1)), asyncio.create_task(disconnected.wait())]
         tasks.append(asyncio.create_task(model_sessions(channel, queue, video, pc, rotate, omni, native76, short_units)))
-        done, _ = await asyncio.wait(tasks, timeout=110, return_when=asyncio.FIRST_COMPLETED)
+        done, _ = await asyncio.wait(tasks, timeout=680 if arena else 110, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             try:
                 task.result()
@@ -443,7 +474,10 @@ async def transmit(args):
 
         await pc.setLocalDescription(await pc.createOffer())
         receiver = 'PYTHONPATH=lib python3 -Bu peer.py --receive --host ' + args.host
-        if args.omni:
+        if args.arena:
+            receiver = ('PYTHONPATH=lib python3 -Bu peer-arena-v1.py --receive --arena '
+                        + ('--omni ' if args.omni else '') + '--host ' + args.host)
+        elif args.omni:
             # A missing experimental gateway must fail closed, never run the control.
             script = 'peer-omni-mac-v1.py' if args.overlap else 'peer-omni-v4.py'
             receiver = ('PYTHONPATH=lib python3 -Bu ' + script + ' --receive --omni '
@@ -469,12 +503,12 @@ async def transmit(args):
             await authorize_capture(reader)
         await pc.setRemoteDescription(RTCSessionDescription(**answer))
         x11 = args.image == "--x11"
-        emit(dict(type="rtc.negotiated", codec="H264", encoder="libx264" if x11 else "VideoToolbox-hw",
-                  hz=HZ, audio="pcm16-sctp", capture="test" if args.test else "X11" if x11 else "SCStream"))
+        emit(dict(type="rtc.negotiated", codec="H264", encoder="libx264" if x11 or args.arena else "VideoToolbox-hw",
+                  hz=HZ, audio="pcm16-sctp", capture="Chromium" if args.arena else "test" if args.test else "X11" if x11 else "SCStream"))
         worker = asyncio.create_task(commands(reader, channel, desktop if args.image == "--pixels" else None))
         exit_task = asyncio.create_task(remote.wait())
         finished, _ = await asyncio.wait([worker, failed, exit_task],
-                                         timeout=110, return_when=asyncio.FIRST_COMPLETED)
+                                         timeout=680 if args.arena else 110, return_when=asyncio.FIRST_COMPLETED)
         if failed in finished:
             failed.result()
         if worker in finished:
@@ -500,6 +534,7 @@ if __name__ == "__main__":
     profiles.add_argument("--omni", action="store_true")
     profiles.add_argument("--native76", action="store_true")
     parser.add_argument("--overlap", action="store_true")
+    parser.add_argument("--arena", action="store_true")
     parser.add_argument("--short-units", action="store_true")
     parser.add_argument("--defer-capture", action="store_true")
     parser.add_argument("--table", action="store_true")
@@ -507,10 +542,12 @@ if __name__ == "__main__":
     parser.add_argument("doc", nargs="?")
     parser.add_argument("image", nargs="?")
     opts = parser.parse_args()
+    if opts.arena and any((opts.native76, opts.turns, opts.overlap, opts.short_units, opts.test, opts.table)):
+        parser.error("incompatible arena profile")
     if opts.short_units and not opts.omni:
         parser.error("short units require --omni")
     try:
-        asyncio.run(receive(opts.host, opts.turns, opts.omni, opts.native76, opts.short_units) if opts.receive else transmit(opts))
+        asyncio.run(receive(opts.host, opts.turns, opts.omni, opts.native76, opts.short_units, opts.arena) if opts.receive else transmit(opts))
     except Exception as exc:
         if opts.send:
             emit(dict(type="rtc.failure", reason=str(exc)[:80] if type(exc) in (ValueError, ConnectionError)

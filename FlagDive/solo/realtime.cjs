@@ -3,32 +3,39 @@
 // back to fewer frames or another endpoint after a failed negotiation.
 const {WebSocket}=require('../duplex.cjs');
 const model='MiniCPM-o-5_5';
-// Only the bounded, action-only Mac trials. The input clock stops by unit 90.
+// Mac trials stop by unit 90. Arena has a separate bounded clock.
 const quietUnits=96;
 const {gateway}=require('../gateway.cjs');
 const actions=['switch_app','calculator_keys','save_text','calculate_and_save','save_table'];
 const presentation=['write_and_export_pptx'];
 function ensure(ok,message){if(!ok)throw Error(message)}
 class Realtime {
- constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz=1,transport,unitMs=1000,omni=false,scope='desktop',quiet=false}){
-   const overlap=scope==='overlap';
+ constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz=1,transport,unitMs=1000,omni=false,scope='desktop',quiet=false,arenaPrompt}){
+   const overlap=scope==='overlap',arena=scope==='arena';
+   if(arena){
+     ensure(transport&&hz===10&&unitMs===1000&&typeof arenaPrompt==='string'&&
+       arenaPrompt.length>0&&arenaPrompt.length<8000,'invalid arena session');
+     this.arenaPrompt=arenaPrompt;
+   }
    const allowed=overlap?['switch_app','calculator_keys','save_text','save_table']:scope==='desktop'?actions:scope==='presentation'?presentation:
      scope==='scoped-presentation'?['focus','open_text','type',...presentation]:
      scope==='scoped'?['focus','open_text','type']:
+     arena?['click','move','drag','key','finish']:
      scope==='pixels'?['switch_app','next_window','click','double_click','type','key','scroll','finish','observe']:
      scope==='computer'?['observe','focus','readback','click','type','replace','open_text','request_plan']:
      scope==='live-presentation'?[...presentation,'edit_keynote','add_slide','replace_text']:null;
    ensure(allowed&&(transport?[1,5,10]:[1,5]).includes(hz)&&Array.isArray(tools)&&tools.every(t=>allowed.includes(t.name)),'invalid policy');
-   ensure(!omni||((scope==='pixels'||overlap)&&transport&&hz===10),'invalid Omni profile');
+   ensure(!omni||((scope==='pixels'||overlap||arena)&&transport&&hz===10),'invalid Omni profile');
    ensure(!overlap||(omni&&unitMs===1000),'invalid overlap profile');
-   ensure(!quiet||overlap,'quiet mode requires a bounded overlap session');
+   ensure(!quiet||overlap||(arena&&omni),'quiet mode requires a bounded overlap session or patched arena');
+   this.listenUnits=arena?601:quietUnits;
    this.quiet=quiet;
    this.overlap=overlap;
    ensure(unitMs===1000||(omni&&[100,200,500].includes(unitMs)),'invalid unit cadence');
    this.unitMs=unitMs;
    this.stack=hz*unitMs/1000;
    this.omni=omni;
-   this.audit=overlap||['pixels','scoped','scoped-presentation'].includes(scope);
+   this.audit=arena||overlap||['pixels','scoped','scoped-presentation'].includes(scope);
    if(overlap||['scoped','pixels'].includes(scope))this.transcript=new (require('./transcript.cjs').Transcript)(['computer',...tools.map(t=>t.name)]);
    this.argumentLimit=overlap||scope==='desktop'?512:scope==='computer'?5000:12000;
    Object.assign(this,{tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz,transport});
@@ -81,10 +88,18 @@ class Realtime {
      const session={type:'realtime',sglang:{stack_frames:this.stack},tools:this.tools.map(x=>({...x,type:'function'}))};
      if(this.unitMs!==1000)session.sglang.timebase={native_unit_ms:this.unitMs};
      if(this.omni)require('./omni.cjs').configureOmni(session,this.overlap);
+     if(this.arenaPrompt&&!this.omni){
+       // This upstream profile rejects session.instructions. Keep the same
+       // official brief, attach it once to a declared tool, and verify echo.
+       this.briefTool=session.tools.find(t=>t.name==='finish');
+       ensure(this.briefTool,'missing finish tool');
+       this.briefTool.description+='\nUser task:\n'+this.arenaPrompt;
+     }
+     if(this.arenaPrompt&&this.omni)session.instructions='You are operating in duplex Agent mode. Use the non-spoken tool channel for actions. Do not narrate. Continue from the current screen and sound after each tool result. A posted click is not proof of success. If the screen stays unchanged, locate the intended control again and correct the point.';
      // Listen occupies only the spoken slot. Leave the FC slot, PCM,
      // receipts and the model's choice of actions untouched.
      if(this.quiet){
-       session.sglang.sampling={force_listen_count:quietUnits};
+       session.sglang.sampling={force_listen_count:this.listenUnits};
        session.sglang.finish_mode='input_end';
      }
      this.post({type:'session.update',event_id:'cfg-1',session});
@@ -100,13 +115,23 @@ class Realtime {
      this.receipts=this.omni&&g.tool_result_receipts===true;
      ensure(!this.overlap||this.receipts,'missing explicit result receipts');
      if(this.quiet)ensure(g.sampling_parameters?.includes('force_listen_count')&&
-       s.sglang.sampling?.force_listen_count===quietUnits&&s.sglang.finish_mode==='input_end',
+       s.sglang.sampling?.force_listen_count===this.listenUnits&&s.sglang.finish_mode==='input_end',
        'missing action-only sampling grant');
      this.canRemind=this.receipts&&g.supports_text_injection===true;
      this.maxBytes=fmt.max_bytes;
      this.state='ready';this.arm();
+     if(this.arenaPrompt){
+       if(this.briefTool){
+         ensure(s.tools.some(t=>t.name==='finish'&&t.description===this.briefTool.description),'unconfirmed task brief');
+       }else{
+         ensure(g.supports_text_injection===true,'task input unsupported');
+         this.post({type:'conversation.item.create',item:{type:'message',role:'user',
+           content:[{type:'input_text',text:this.arenaPrompt}]}});
+       }
+       this.emit('brief',{channel:this.briefTool?'tool-description':'input_text'});
+     }
      this.emit('ready',{mode:'realtime',model,input_hz:16000,unit_ms:g.native_unit_ms,video_hz:this.hz,
-       format:fmt,receipts:this.receipts,...(this.quiet?{listen_units:quietUnits}:{}),
+       format:fmt,receipts:this.receipts,...(this.quiet?{listen_units:this.listenUnits}:{}),
        handshake_ms:Math.round(performance.now()-this.start)});
      return;
    }
@@ -162,11 +187,12 @@ class Realtime {
        this.sealedFinish=null;
        return;
      }
-     if(this.documentSeal&&(this.state==='ready'||this.state==='draining')){
+     const seal=this.documentSeal||this.arenaSeal;
+     if(seal&&(this.state==='ready'||this.state==='draining')){
        // Never feed a fresh refusal into the last decode unit: that would
        // require another full unit and may elicit another proposal. These
        // events were never admitted. Keep them out of the receipt ledger.
-       const {retired,write}=this.documentSeal;
+       const {retired,write}=seal;
        ensure(typeof id==='string'&&id&&id.length<240&&!this.calls.has(id)&&!retired.has(id)&&
          this.tools.some(t=>t.name===e.name)&&retired.size<32,'invalid late proposal');
        retired.add(id);
@@ -267,6 +293,10 @@ class Realtime {
    if(this.omni&&this.receipts&&this.state==='ready'&&this.calls.get(id)==='applied')
      this.sealedFinish=id;
  }
+ sealArena(){
+   ensure(this.arenaPrompt&&this.state==='ready','invalid arena cutoff');
+   this.arenaSeal??={retired:new Set()};
+ }
  sealDocument(task){
    const write=task.writeId;
    ensure(this.overlap&&this.receipts&&this.state==='ready'&&!this.documentSeal&&
@@ -277,6 +307,7 @@ class Realtime {
  }
  end(){
    if(this.state!=='ready')return;
+   if(this.arenaPrompt)this.sealArena();
    for(const [id,status] of this.calls)if(status==='waiting')this.respond(id,{ok:false,reason:'time limit'});
    this.state='draining';this.arm();this.post({type:'sglang.input_audio.end'});
  }

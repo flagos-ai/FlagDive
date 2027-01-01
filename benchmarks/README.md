@@ -34,6 +34,7 @@ python3 benchmarks/osworld.py "$out/OSWorld" --full > "$out/all.json"
 ### Skydive-Arena
 
 [Upstream interface](https://github.com/MiG-NJU/MiniSkydive/tree/55382bfa4b0734debf00c2dde039a44ac342f878/skydive-arena).
+See the [live browser runner](arena-run.md) for separate, isolated trials.
 Preflight opens fresh offline English agent lobbies at 1280×800 and prints the
 hashes of the supplied prompts. Start is an **agent** action. No preflight or
 upstream navigation check earns points. Use the default editions, continuous

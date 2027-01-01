@@ -1,0 +1,46 @@
+'use strict';
+// The actor never receives selectors, scores, DOM state or a binding to a game.
+function tools(owl=false){
+  const point='x,y normalized over the full image, 0,0 at top left and 1000,1000 at bottom right.';
+  const tool=(name,description,fields={})=>({name,description,parameters:{type:'object',additionalProperties:false,
+    properties:Object.fromEntries(Object.entries(fields).map(([key,description])=>[key,{type:'string',description}])),
+    required:Object.keys(fields)}});
+  return [
+    owl?tool('click','Click once on a visible target.',{target:'Short description of the intended control, exact label and relative position. No actions.'}):
+      tool('click','Click once at a visible point.',{point}),
+    tool('move','Move the mouse without pressing.',{point}),
+    tool('drag','Press and drag the mouse in a straight line, then release.',{start:point,end:point}),
+    tool('key','Press a single key.',{key:'One letter or digit, Space, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Shift, Enter, Backspace, Tab or Escape.'}),
+    tool('finish','Stop only at the final results.')
+  ];
+}
+function point(value){
+  const text=typeof value==='string'?value.trim():'';
+  const input=text.startsWith('[')&&text.endsWith(']')?text.slice(1,-1):text;
+  const pair=/^([0-9]{1,4}), ?([0-9]{1,4})$/.exec(input);
+  if(!pair||+pair[1]>1000||+pair[2]>1000)throw Error('invalid point');
+  return [Math.round(pair[1]*1279/1000),Math.round(pair[2]*799/1000)];
+}
+function action(name,args){
+  if(name==='click'||name==='move')return {action:name,at:point(args.point)};
+  if(name==='drag')return {action:name,at:point(args.start),end:point(args.end)};
+  if(name==='key'&&typeof args.key==='string'&&/^(?:[a-zA-Z0-9]|Space|Arrow(?:Left|Right|Up|Down)|Shift|Enter|Backspace|Tab|Escape)$/.test(args.key))
+    return {action:name,key:args.key};
+  throw Error('invalid input');
+}
+// Repeated non-progress on identical pixels is a reason to reconsider, not
+// a reason to synthesize an alternative input. New pixels reset this budget.
+class InputGuard {
+  check(cmd,frame){
+    const key=JSON.stringify(cmd);
+    if(this.key===key&&this.stamp===frame.stamp&&this.epoch===frame.epoch&&this.count>=2)
+      throw Error('repeated_without_change');
+  }
+  record(cmd,before,after){
+    const key=JSON.stringify(cmd);
+    if(!after||before.stamp!==after.stamp||before.epoch!==after.epoch){this.count=0;return}
+    this.count=this.key===key&&this.stamp===after.stamp&&this.epoch===after.epoch?this.count+1:1;
+    Object.assign(this,{key,stamp:after.stamp,epoch:after.epoch});
+  }
+}
+module.exports={tools,action,InputGuard};

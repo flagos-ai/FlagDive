@@ -1,0 +1,104 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
+const {tools,action}=require('../benchmarks/actions.cjs');
+
+test('Arena maps both edges, refuses off-image guesses and shortcuts',()=>{
+  assert.deepEqual(action('click',{point:'500, 500'}),{action:'click',at:[640,400]});
+  assert.deepEqual(action('drag',{start:'0,0',end:'1000,1000'}),{action:'drag',at:[0,0],end:[1279,799]});
+  for(const point of ['-1,0','1,1001','0,0,0','0.2,0.2','',{},null])assert.throws(()=>action('click',{point}));
+  for(const key of ['Cmd+Q','Ctrl+W','F12','Alt','AB',''])assert.throws(()=>action('key',{key}));
+  assert.equal(action('key',{key:'ArrowUp'}).key,'ArrowUp');
+  assert.throws(()=>action('switch_app',{}));
+  assert.throws(()=>action('click',{target:'supplied by locator only'}));
+  assert.deepEqual(tools(true)[0].parameters.required,['target']);
+  assert.deepEqual(tools()[0].parameters.required,['point']);
+});
+
+test('Arena has a dedicated tool, prompt, clock and service policy',t=>{
+  const options={scope:'arena',arenaPrompt:'Opaque official prompt',hz:10,transport(){},
+    tools:tools(),emit(){},onClose(){}};
+  for(const bad of [{tools:[{name:'observe'}]},{tools:[{name:'request_plan'}]},{hz:5},
+    {arenaPrompt:''},{arenaPrompt:undefined},{transport:null},{quiet:true},{unitMs:200,omni:true}]){
+    assert.throws(()=>new Realtime({...options,...bad}));
+  }
+  for(const omni of [false,true]){
+    let session,brief;
+    const s=new Realtime({...options,omni,quiet:omni});
+    t.after(()=>s.close());
+    s.ws={readyState:1,bufferedAmount:0,send:line=>{const m=JSON.parse(line);if(m.session)session=m.session;else brief=m.item},terminate(){}};
+    s.state='connecting';
+    s.event({type:'session.created',session:{model}});
+    if(omni)assert.ok(!session.instructions.includes(options.arenaPrompt));
+    else {
+      assert.equal(session.instructions,undefined);
+      assert.ok(session.tools.at(-1).description.endsWith(options.arenaPrompt));
+    }
+    assert.equal(session.sglang.stack_frames,10);
+    assert.equal(session.sglang.sampling?.force_listen_count,omni?601:undefined);
+    assert.equal(Boolean(session.sglang.post_audio_instructions),omni);
+    assert.deepEqual(session.tools.map(x=>x.name),['click','move','drag','key','finish']);
+    const granted={native_full_duplex:true,native_unit_ms:1000,supports_text_injection:omni,
+      sampling_parameters:['force_listen_count'],input_image_format:{types:['image/jpeg'],max_stack_frames:10,max_frames_per_unit:10}};
+    s.start=performance.now();
+    s.event({type:'session.updated',session:{...session,model,sglang:{...session.sglang,granted},
+      audio:{input:{format:{rate:16000}},output:{format:{rate:24000}}}}});
+    if(omni)assert.deepEqual(brief,{type:'message',role:'user',content:[{type:'input_text',text:options.arenaPrompt}]});
+    else assert.equal(brief,undefined);
+  }
+});
+
+test('Unchanged screen limits a repeated key without assuming a goal or new target',()=>{
+  const {InputGuard}=require('../benchmarks/actions.cjs');
+  const guard=new InputGuard(),a={stamp:'a',epoch:1},b={stamp:'b',epoch:1};
+  const cmd=action('key',{key:'1'});
+  guard.record(cmd,a,a);
+  guard.check(cmd,a);
+  guard.record(cmd,a,a);
+  assert.throws(()=>guard.check(cmd,a),/repeated_without_change/);
+  guard.check(cmd,b);
+  guard.check(action('key',{key:'2'}),a);
+  guard.record(cmd,a,b);
+  guard.check(cmd,a);
+  assert.deepEqual(action('move',{point:'[500, 300]'}).at,[640,240]);
+  assert.throws(()=>action('move',{point:'[500, 300'}));
+});
+
+test('Live Pi capacity is one pending proposal, retired on a changed, stale or cancelled view',async()=>{
+  const {SerialActions}=require('../FlagDive/plugins/computer/serial.cjs');
+  for(const mode of ['same','changed','stale','cancelled','expired']){
+    const gate=Promise.withResolvers(),posted=[],refused=[];
+    let frame={id:1,stamp:'a',epoch:2};
+    const serial=new SerialActions({signal:new AbortController().signal,note(){},live:true,
+      snapshot:()=>frame,refuse:id=>{refused.push(id)},
+      execute:async id=>{posted.push(id);await gate.promise}});
+    const running=serial.enqueue('a','key',{key:'a'});
+    serial.enqueue('b','click',{point:'1,2'});
+    serial.enqueue('c','move',{point:'3,4'});
+    if(mode!=='stale')frame={...frame,id:2,stamp:mode==='changed'?'b':'a'};
+    if(mode==='cancelled')serial.invalidate();
+    if(mode==='expired')serial.queue[0].at-=501;
+    gate.resolve();
+    await running;
+    assert.deepEqual(posted,mode==='same'?['a','b']:['a']);
+    assert.deepEqual(refused,mode==='same'?['c']:['c','b']);
+  }
+});
+
+test('Arena cutoff retires late proposals through drain without posting new results',()=>{
+  const notes=[],wire=[];
+  const s=new Realtime({scope:'arena',arenaPrompt:'Task',tools:tools(),transport(){},hz:10,
+    onCall:()=>assert.fail('late action'),onClose(){},emit:type=>notes.push(type)});
+  s.state='ready';
+  s.ws={readyState:1,bufferedAmount:0,send:line=>wire.push(JSON.parse(line).type),terminate(){}};
+  const late=id=>s.event({type:'response.function_call_arguments.done',name:'click',call_id:id,arguments:'{}'});
+  s.sealArena();
+  late('one');
+  s.end();
+  late('two');
+  assert.throws(()=>late('two'),/late proposal/);
+  assert.deepEqual(wire,['sglang.input_audio.end']);
+  assert.equal(notes.filter(x=>x==='tool.retired').length,2);
+  s.close();
+});

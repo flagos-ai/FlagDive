@@ -1,6 +1,7 @@
 """Offline tests. No microphone, desktop capture, ICE or model connection."""
 import asyncio
 import json
+import io
 import subprocess
 import time
 import unittest
@@ -11,6 +12,16 @@ from FlagDive.rtc.peer import Latest, lan, upload, authorize_capture, Desktop, c
 
 
 class GatewayTest(unittest.IsolatedAsyncioTestCase):
+    def test_arena_budget_is_per_slot_and_preserves_dimensions(self):
+        from PIL import Image
+        from FlagDive.rtc.peer import jpeg
+        self.assertEqual(Latest().size, (980, 752))
+        self.assertEqual(Latest(arena=True).size, (1280, 800))
+        image = Image.effect_noise((1280, 800), 20).convert("RGB")
+        packet = jpeg(av.VideoFrame.from_image(image), arena=True)
+        self.assertLessEqual(len(packet)*10 + 32000, 1048576)
+        self.assertEqual(Image.open(io.BytesIO(packet)).size, image.size)
+
     async def test_capture_stays_locked_until_local_activation(self):
         for invalid in (b"", b"{}\n", b'{"type":"rtc.sample"}\n', b'{"type":"rtc.activate","x":1}\n'):
             reader = asyncio.StreamReader()
@@ -43,6 +54,27 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(desktop.terminal_until, time.monotonic()+20)
         with self.assertRaises(ValueError):
             await mark(desktop)
+
+    async def test_only_arena_accepts_one_pre_media_user_brief(self):
+        class Sink:
+            def __init__(self):
+                self.sent = []
+
+            async def send(self, data):
+                self.sent.append(data)
+
+        brief = {"type": "conversation.item.create", "item": {"type": "message", "role": "user",
+                 "content": [{"type": "input_text", "text": "objective"}]}}
+        for arena, role, expected in [(False, "user", 1), (True, "system", 1), (True, "user", 2)]:
+            sink = Sink()
+            q = asyncio.Queue()
+            q.put_nowait(json.dumps({"type":"session.update","session":{"sglang":{"stack_frames":10}}}))
+            brief["item"]["role"] = role
+            for _ in range(2):
+                q.put_nowait(json.dumps(brief))
+            with self.assertRaisesRegex(ValueError, "unsupported brief"):
+                await upload(sink, None, q, Latest(arena))
+            self.assertEqual(len(sink.sent), expected)
 
     def test_lan(self):
         self.assertEqual(lan("10.0.0.2"), "10.0.0.2")
