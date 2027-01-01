@@ -29,10 +29,19 @@ export async function locate({jpeg,color},transport,unitMs=1000){
   return {point:result,frames};
 }
 
-// One read-only capability per fresh session. Require acknowledged results
+// A proposal receipt only acknowledges parsing. The arm dispatcher still
+// checks the original frame, task generation and release authority.
+export async function proposeAction({jpeg,arm,tools,taskPrompt},transport){
+  if(!['gui','native','skill'].includes(arm))throw Error('Unknown arm');
+  const {name,result,frames}=await observe({jpeg,transport,unitMs:200,
+    scope:'arm-'+arm,tools,taskPrompt});
+  return {name,args:result,frames};
+}
+
+// One read-only proposal per fresh session. Require acknowledged results
 // and a clean drain before the caller may consider a proposal.
-async function observe({jpeg,transport,unitMs,scope,tool,taskPrompt}){
-  const pi=createRuntime({plugins:[{id:scope,label:scope,tools:()=>[tool]}]});
+async function observe({jpeg,transport,unitMs,scope,tool,tools=[tool],taskPrompt}){
+  const pi=createRuntime({plugins:[{id:scope,label:scope,tools:()=>tools}]});
   let next=Promise.withResolvers(),candidate,failure;
   const closed=Promise.withResolvers();
   const voice=new Realtime({scope,omni:true,quiet:true,unitMs,hz:1000/unitMs,transport,tools:pi.declarations,
@@ -62,14 +71,14 @@ async function observe({jpeg,transport,unitMs,scope,tool,taskPrompt}){
       await wait();
     }
     voice.sealInputs();
-    if(!candidate)throw Error(tool===point?'No camera point':'No order selection');
+    if(!candidate)throw Error(!tool?'No action proposed':tool===point?'No camera point':'No order selection');
     const result=await pi.dispatch({...candidate,model,signal:new AbortController().signal,execute:args=>args});
-    if(!voice.respond(candidate.id,{posted:true,action:tool.name,...(tool===point?{point:result}:{})}))throw Error('Observation rejected');
+    if(!voice.respond(candidate.id,{posted:true,action:candidate.name,...(tool===point?{point:result}:{})}))throw Error('Observation rejected');
     voice.screenshot(jpeg);
     await wait();
     voice.end();
     const stats=await closed.promise;
     if(failure)throw failure;
-    return {result,frames:stats.accepted};
+    return {name:candidate.name,result,frames:stats.accepted};
   }finally{voice.close()}
 }

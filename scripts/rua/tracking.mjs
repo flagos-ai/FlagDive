@@ -17,18 +17,19 @@ export function checkTrack(expected,point){
 
 // No simulator or judge handle. The model locates once. Two later crops
 // must independently reacquire a nearby parcel before approaching and picking.
-export function visualAim({clock,camera,predict,center,color,row}){
+export function visualAim({clock,camera,predict,center,color,row,initial}){
   return async({capture,move,now})=>{
-    const origin=now();
+    const origin=initial?.frame.captured_ms??now();
     async function observe(prior){
       return clock.during(async()=>{
-        const frame=capture();
+        const supplied=prior?null:initial;
+        const frame=supplied?.frame??capture();
         const time=frame.captured_ms-origin;
-        const jpeg=await camera();
+        const jpeg=supplied?.jpeg??await camera();
         let point;
         if(!prior){
           row.image=createHash('sha256').update(jpeg,'base64').digest('hex');
-          const prediction=await predict({jpeg,color});
+          const prediction=supplied?.prediction??await predict({jpeg,color});
           row.raw=prediction.point;
           row.frames=prediction.frames;
           row.model_ms=now()-frame.captured_ms;

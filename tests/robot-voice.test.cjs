@@ -50,6 +50,59 @@ test('a correction changes exactly the interrupted deposit and preserves the nex
   assert.deepEqual(seen,[{kind:'deposit',item:0,bin:'B'},{kind:'deposit',item:1,bin:'A'}]);
 });
 
+test('a second correction retires both older places without consuming the next item',async()=>{
+  const {armInterrupt,applyInstruction}=await plugin();
+  for(const [first,last] of [['C','B'],['B','C']]){
+    const {task,run}=fixture();
+    const next=task.snapshot().steps[1].step_id;
+    const seen=[];
+    async function interrupt(){
+      const feed=armInterrupt(task,0,0);
+      let ticket;
+      await assert.rejects(run(step=>{
+        seen.push(step.bin);
+        feed(loud,0);ticket=feed(loud,20);
+      }),/Superseded/);
+      return ticket;
+    }
+    const initial=await interrupt();
+    assert.equal(await applyInstruction(task,initial,first,()=> 'absent'),'redirected');
+    const second=await interrupt();
+    assert.notEqual(second.stepId,initial.stepId);
+    assert.ok(second.generation>initial.generation);
+    await assert.rejects(applyInstruction(task,initial,first,()=> 'absent'),/Superseded/);
+    assert.equal(await applyInstruction(task,second,'unclear',()=> 'absent'),'paused');
+    await assert.rejects(run(()=>assert.fail('unexpected release')),/unavailable/);
+    await assert.rejects(applyInstruction(task,second,last,()=> 'unknown'),/still unknown/);
+    assert.equal(task.snapshot().status,'paused');
+    assert.equal(await applyInstruction(task,second,last,()=> 'absent'),'redirected');
+    await run(step=>seen.push(step.bin));
+    assert.equal(task.snapshot().steps[1].step_id,next);
+    await run(step=>seen.push(step.bin));
+    assert.deepEqual(seen,['A',first,last,'A']);
+    assert.equal(task.snapshot().status,'complete');
+  }
+});
+
+test('if release is confirmed on second readback the first correction stands',async()=>{
+  const {armInterrupt,applyInstruction}=await plugin();
+  const {task,run}=fixture();
+  let ticket;
+  for(const [bin,decision,result] of [['A','C','redirected'],['C','B','too_late']]){
+    const feed=armInterrupt(task,0,0);
+    await assert.rejects(run(step=>{
+      assert.equal(step.bin,bin);
+      feed(loud,0);ticket=feed(loud,20);
+    }),/Superseded/);
+    assert.equal(await applyInstruction(task,ticket,decision,step=>{
+      assert.equal(step.bin,bin);
+      return bin==='C'?'confirmed':'absent';
+    }),result);
+  }
+  assert.equal(task.snapshot().confirmed,1);
+  await run(step=>assert.deepEqual(step,{kind:'deposit',item:1,bin:'A'}));
+});
+
 test('after release a settled placement is retained whether confirmation was pending or complete',async()=>{
   const {armInterrupt,applyInstruction}=await plugin();
   for(const confirmed of [true,false]){
@@ -84,7 +137,7 @@ test('a delayed decision cannot change a newer pause or another task',async()=>{
 
 test('voice scope has no point, motion, release or desktop capability',()=>{
   const options={scope:'robot-voice',omni:true,quiet:true,taskPrompt:'listen',transport(){}};
-  for(const name of ['robot_point','robot_move','robot_grip','click']){
+  for(const name of ['robot_point','robot_move','robot_grip','click','pick','place']){
     assert.throws(()=>new Realtime({...options,tools:[{name}]}),/invalid policy/);
   }
   const s=new Realtime({...options,tools:[{name:'robot_instruction'}]});
