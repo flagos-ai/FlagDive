@@ -13,7 +13,7 @@ notice = re.compile(r"dbus-daemon\[\d+\]: \[session uid=\d+ pid=\d+\] "
 for trial in sys.argv[1:]:
     binding = re.fullmatch(r'[a-z0-9-]+-([abcd])([1-5])', trial)
     multi = re.fullmatch(r'(?:test|pilot2?)-([abijkl])-(cancel|pause|revise|backchannel|interrupt)-0([1-5])', trial)
-    turns = re.fullmatch(r'(?:(?:duet(?:-stop|-base|-fast(?:-stop)?)?|typed|recover|ready|checkpoint|serial|split|pilot|scope|(?:guard-)?(?:clock|context|native|aligned))-)?(cancel|revise|pause|backchannel|interrupt)-0([1-5])', trial)
+    turns = re.fullmatch(r'(?:(?:duet(?:-stop|-base|-(?:initial|fast)(?:-stop)?)?|typed|recover|ready|checkpoint|serial|split|pilot|scope|(?:guard-)?(?:clock|context|native|aligned))-)?(cancel|revise|pause|backchannel|interrupt)-0([1-5])', trial)
     if not binding and not turns and not multi:
         raise ValueError(trial)
     folder = Path(trial)

@@ -2,6 +2,25 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {overlap}=require('./overlap-query.cjs');
+const {plan,model}=require('./venus-channel.cjs');
+test('retry an unsubmitted scope miss once and never replay its tool ID',async()=>{
+  for(const mode of ['ok','stale','wrong']){
+    let frame=0;
+    const sent=[],log=[];
+    const attempt=plan({goal:'edit',tools:[{name:'type'},{name:'finish'}],serial:true,
+      current:()=>true,signal:new AbortController().signal,emit:(e,d)=>log.push([e,d]),
+      frame:async()=>({png:'view',frame:++frame}),
+      ask:async()=>({model,choices:[{finish_reason:'tool_calls',message:{tool_calls:[{
+        id:mode==='stale'?'old':String(frame),type:'function',function:{
+          name:frame===3?'finish':'type',arguments:JSON.stringify(frame===3?{}:{text:frame===1||mode==='wrong'?'a':'ab'})}
+      }]}}]}),
+      acceptFirst:call=>call.args.text==='ab',
+      dispatch:async call=>{sent.push(call.id);return {ok:true}}});
+    if(mode==='ok'){await attempt;assert.deepEqual(sent,['2','3'])}
+    else{await assert.rejects(attempt);assert.deepEqual(sent,[])}
+    assert.deepEqual(log.filter(([e])=>e==='retry').map(([,e])=>e.status),['scope']);
+  }
+});
 test('parallel proposal requires exact image, history and request and is single use',async()=>{
   const route=new AbortController(),task=new AbortController();
   const prompt={task:'one',image:'frame1',history:[]};

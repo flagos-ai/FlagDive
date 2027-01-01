@@ -43,7 +43,8 @@ function resumeTask(history,goal,verified,ordered=false){
   ].join('\n');
 }
 async function drive({source,desk,emit,runtime}){
-  const parallel=process.env.LIVE_PARALLEL==='yes';
+  const initialOnly=process.env.LIVE_PARALLEL==='initial';
+  const parallel=initialOnly||process.env.LIVE_PARALLEL==='yes';
   const amend=process.env.LIVE_AMEND==='yes';
   const serial=process.env.LIVE_CHECKPOINT==='serial';
   const checkpoint=serial||process.env.LIVE_CHECKPOINT==='yes';
@@ -151,14 +152,17 @@ async function drive({source,desk,emit,runtime}){
         // Read progress only after the preceding Pi dispatch has settled.
         const request=checkpoint?resumeTask(history,goal,device.snapshot(),parallel):context;
         if(amend&&r.intent==='revise'&&!goals.length)goals.push(r.original);
+        let acceptFirst;
         if(amend&&r.intent==='revise'){
           const {scoped,target}=require('./row-scope.cjs');
-          dispatch=scoped(dispatch,target(goal),r.original,device.snapshot,parallel);
+          const bound=target(goal);
+          dispatch=scoped(dispatch,bound,r.original,device.snapshot,parallel);
+          if(initialOnly)acceptFirst=call=>call.name==='type'&&call.args.line===bound.line&&call.args.text===bound.text;
         }
         goals.push(goal);
         const ask=r.intent==='revise'&&proposal?.revision===revision?proposal.ask:undefined;
         proposal=undefined;
-        await plan({goal:request,tools,current,signal,recover,serial,dispatch,frame:device.frame,ask,
+        await plan({goal:request,tools,current,signal,recover,serial,dispatch,frame:device.frame,ask,acceptFirst,
           emit:(e,data)=>emit(e,{...data,revision})});
         if(current())stop('finish');
       }catch(e){
@@ -186,12 +190,15 @@ async function drive({source,desk,emit,runtime}){
         const {overlap}=require('./overlap-query.cjs');
         await tail;
         if(done||rev!==revision||signal.aborted)return;
-        const image=await device.frame();
-        if(done||rev!==revision||signal.aborted)return;
-        const request=resumeTask(goals.length?goals:[split.original],ticket.label,device.snapshot(),parallel);
-        const note=(e,data)=>emit(e,{...data,revision});
-        note('proposal.start',{frame:image.frame});
-        proposal={revision,ask:overlap(body(request,image.png,tools,[]),signal,note)};
+        const state=device.snapshot();
+        if(!initialOnly||!state.length){
+          const image=await device.frame();
+          if(done||rev!==revision||signal.aborted)return;
+          const request=resumeTask(goals.length?goals:[split.original],ticket.label,state,true);
+          const note=(e,data)=>emit(e,{...data,revision});
+          note('proposal.start',{frame:image.frame});
+          proposal={revision,ask:overlap(body(request,image.png,tools,[]),signal,note)};
+        }
       }
       const result=await interpret({goal:ticket.label,paused,signal,overlap:true,amend,contextLane,proof:native||aligned,axes:native||aligned});
       if(done||rev!==revision||signal.aborted)return;
@@ -235,7 +242,7 @@ async function drive({source,desk,emit,runtime}){
       if(e.type==='ready'){
         if(e.system_prompt?.source!==(source.overlap&&!split?'default':'custom'))throw Error('Missing GUI prompt');
         started=performance.now();
-        emit('start',{task_id,browserClock,amend,parallel,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,browserClock,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});

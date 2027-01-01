@@ -20,8 +20,9 @@ follow=
 ready=no
 checkpoint=no
 case "${1:-original}" in
-  duet|duet-stop|duet-base|duet-fast|duet-fast-stop) tasks=(backchannel); mode=typed; route=yes; clock=browser; native=aligned; prefix="$1-"
+  duet|duet-stop|duet-base|duet-fast|duet-fast-stop|duet-initial|duet-initial-stop) tasks=(backchannel); mode=typed; route=yes; clock=browser; native=aligned; prefix="$1-"
     if [[ "$1" = duet-fast* ]];then parallel=yes;fi
+    if [[ "$1" = duet-initial* ]];then parallel=initial;fi
     if [[ "$1" != duet-base ]];then amend=yes;recover=once;ready=yes;checkpoint=serial;fi ;;
   serial) tasks=(revise); recover=once; ready=yes; checkpoint=serial; prefix=serial- ;;
   checkpoint) tasks=(revise); recover=once; ready=yes; checkpoint=yes; prefix=checkpoint- ;;
