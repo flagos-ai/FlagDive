@@ -779,6 +779,69 @@ test('mixed waits never grant a second input or reuse one from a previous screen
   }
 });
 
+test('a stale target can request one fresh decision but cannot carry its input across screens',async()=>{
+  const {reviewedSession,toolsFor,decide}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const mode of ['fresh','off','revoked','same','unstable','late','again','cancel','pending','unknown']){
+    const streams=[],sent=[],cancel=new AbortController(),events=[];
+    const old='/9j/AA==',fresh='/9j/AQ==';
+    const pointer=['pointer',{kind:'click',target:'one control'}];
+    const {transport}=serialTransport(streams,[pointer,mode==='again'?pointer:['key',{key:'tab'}]]);
+    let captures=0,checks=0;
+    const options={
+      locate:async()=>{throw Error('scene_changed')},
+      refreshView:mode==='off'?undefined:async()=>{
+        captures++;
+        if(mode==='cancel')cancel.abort();
+        return mode==='same'?old:mode==='revoked'?null:fresh;
+      },
+      matchView:async jpeg=>{
+        checks++;
+        return jpeg===fresh&&mode!=='unstable'&&(mode!=='late'||checks===1);
+      }
+    };
+    const note=(kind,data)=>events.push([kind,data]);
+    const actor=reviewedSession('private task',note,cancel,transport,4,options);
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}]});
+    await actor.connect();
+    const choose=observation=>decide({actor,runtime,note,observation,signal:cancel.signal,bound:true,
+      step(input){
+        sent.push(input);
+        if(mode==='unknown')throw Error('unknown outcome');
+        return {type:'ended'};
+      }});
+    const first=choose({type:'observation',jpeg:old,step:3});
+    if(mode==='cancel'){
+      await assert.rejects(first,/abort/i);
+      assert.equal(sent.length,0);
+      continue;
+    }
+    const next=await first;
+    assert.equal(sent.length,0);
+    if(['off','revoked','same','unstable'].includes(mode))assert.equal(next,null);
+    else{
+      assert.deepEqual(next,{type:'observation',jpeg:fresh,step:3,reobserved:true});
+      if(mode==='pending')actor.receiptFence=()=>()=>false;
+      if(mode==='unknown'){
+        await assert.rejects(choose(next),/unknown outcome/);
+        cancel.abort();
+        assert.equal(sent.length,1);
+        assert.equal(captures,1);
+        continue;
+      }
+      assert.deepEqual(await choose(next),mode==='fresh'?{type:'ended'}:null);
+      assert.equal(await actor.reobserve(next),null);
+    }
+    assert.equal((await actor.finish(next?.jpeg??old)).errors,0);
+    assert.equal(captures,mode==='off'?0:1);
+    assert.deepEqual(sent,mode==='fresh'?[{action:'PRESS',key:'tab'}]:[]);
+    const outputs=streams[0].filter(e=>e.item?.call_id).map(e=>JSON.parse(e.item.output));
+    assert.deepEqual(outputs[0],{posted:false,status:'scene_changed'});
+    assert.equal(outputs.filter(r=>r.posted).length,sent.length);
+    assert.equal(events.filter(([kind])=>kind==='decision.reobserved').length,Number(!!next));
+  }
+});
+
 test('wait conflicts report only a known completed wait, without reusing an old input',async()=>{
   const {reviewedSession}=require('../benchmarks/verified.cjs');
   const wait=['wait'],key=['key',{key:'down'}];

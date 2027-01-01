@@ -405,7 +405,8 @@ async function inspectValues(brief,jpeg,transport,slices,signal,note=()=>{}){
 function reviewedSession(instruction,note,cancel,transport,slices,options){
   const outcome=options?.reviewOutcome?new OutcomeReview():null;
   let followup=options?.followup===true;
-  if((outcome||followup)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
+  let refresh=options?.refreshView;
+  if((outcome||followup||refresh)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
   const open=()=>session(instruction,note,cancel,transport,slices,'bound',options);
   let current=open();
   const recent=[];
@@ -415,6 +416,21 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     checkPointer:options?.checkPointer,
     outcome,
     matchView:options?.matchView,
+    // Only a provider with permission to read this same surface can opt in.
+    // Take one new observation, never carry the old proposal to that screen.
+    async reobserve(previous){
+      if(!refresh||outcome?.needsView||current.atLimit())return null;
+      const owner=current,read=refresh;
+      refresh=undefined;
+      cancel.signal.throwIfAborted();
+      const jpeg=await read(cancel.signal);
+      cancel.signal.throwIfAborted();
+      if(typeof jpeg!=='string'||!jpeg||jpeg===previous.jpeg)return null;
+      const matches=await options.matchView(jpeg);
+      cancel.signal.throwIfAborted();
+      if(matches!==true||owner!==current)return null;
+      return {type:'observation',step:previous.step,jpeg,reobserved:true};
+    },
     atLimit:()=>current.atLimit(),
     receiptFence(){
       const owner=current,settled=owner.receiptFence();
@@ -518,9 +534,10 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
     }
     // A focus or outcome review drains the old session and opens a new
     // one. Capture the live connection on each attempt, even after review.
-    const settled=extra&&actor.receiptFence();
+    const fenced=!!extra||observation.reobserved===true;
+    const settled=fenced&&actor.receiptFence();
     const proposal=await actor.snapshot(observation.jpeg);
-    const ready=!extra||settled();
+    const ready=!fenced||settled();
     if(!ready){
       if(ready===false&&proposal)actor.reply(proposal.id,{posted:false,status:'receipt_pending'});
       note('decision.unsettled',{step:observation.step,attempt});
@@ -551,11 +568,11 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         const before={stamp:observation.jpeg};
         shortcuts?.check(input,before.stamp);
         if(guarded)guard?.check(input,before);
-        if(extra||actor.outcome?.needsView||proposal.heldUntil!==undefined){
+        if(fenced||actor.outcome?.needsView||proposal.heldUntil!==undefined){
           if((await actor.matchView(observation.jpeg))!==true)throw Error('scene_changed');
           authorize();
           if(proposal.heldUntil!==undefined&&!(performance.now()<proposal.heldUntil))throw Error('expired_input');
-          if(extra&&!settled())throw Error('receipt_pending');
+          if(fenced&&!settled())throw Error('receipt_pending');
         }
         signal.throwIfAborted();
         posted=true;
@@ -606,7 +623,13 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
       }
       const status=refusal(proposal,err,!!actor.locate);
       note('refused',{step:observation.step,status,attempt,action:proposal.name});
-      actor.reply(proposal.id,{posted:false,status});
+      const refused=actor.reply(proposal.id,{posted:false,status});
+      if(status==='scene_changed'&&refused&&bound&&!extra&&!observation.reobserved&&
+          proposal.heldUntil===undefined&&actor.reobserve){
+        const fresh=await actor.reobserve(observation);
+        if(fresh)note('decision.reobserved',{step:observation.step});
+        return fresh;
+      }
       if(status==='scene_changed'||status==='expired_input')return null; // no further decisions on this stale observation
     }
   }
