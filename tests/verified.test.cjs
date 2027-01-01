@@ -116,6 +116,50 @@ test('published keyboard contrast keeps the image fixed and verifies the request
   }
 });
 
+test('closing diagnostics preserve the independent score across readers and never post a late claim',()=>{
+  const {form}=require('./browser-options.cjs');
+  const read=name=>{
+    const file=require.resolve('../benchmarks/browser-'+name+'.csv');
+    const raw=require('node:fs').readFileSync(file,'utf8').trim();
+    assert.ok(!raw.includes('"'));
+    const [fields,...rows]=raw.split(/\r?\n/).map(line=>line.split(','));
+    return rows.map(row=>{
+      assert.equal(row.length,fields.length);
+      return Object.fromEntries(fields.map((k,i)=>[k,row[i]]));
+    });
+  };
+  const baseline=read('navigation-contrast').filter(r=>r.mode==='nav');
+  for(const arm of ['closing','readback','boundary']){
+    const expected=baseline.filter((_,i)=>arm!=='readback'||i%2===0);
+    const rows=read(arm);
+    assert.equal(rows.length,expected.length);
+    for(const [i,r] of rows.entries()){
+      for(const key of ['fixture','seed','initial_sha256'])assert.equal(r[key],expected[i][key]);
+      const {targets}=form(r.seed,r.fixture);
+      const goal=require('node:crypto').createHash('sha256').update(JSON.stringify(targets)).digest('hex');
+      const actions=r.posts.split(' ').filter(Boolean);
+      const exact=goal===r.final_selection_sha256;
+      assert.equal(+r.exact,+exact);
+      assert.ok(actions.length<=6);
+      const keys=actions.every(a=>['PRESS','HOTKEY','TYPING','WAIT','DONE','FAIL'].includes(a));
+      assert.equal(+r.success,Number(exact&&keys));
+      assert.equal(+r.done,Number(actions.at(-1)==='DONE'));
+      if(arm!=='boundary')continue;
+      const eligible=actions.length===6&&!['DONE','FAIL'].includes(actions.at(-1));
+      assert.equal(r.claim==='skipped',!eligible);
+      assert.equal(r.boundary_names.split(' ').filter(Boolean).length,Number(r.proposals));
+      if(['finish','fail'].includes(r.claim)){
+        assert.equal(r.boundary_names,r.claim);
+        assert.equal(r.units,'1');
+        assert.equal(r.proposals,'1');
+        assert.equal(r.drain_units,'1');
+        assert.equal(r.stable,'1');
+        assert.equal(r.done,'0');
+      }
+    }
+  }
+});
+
 test('isolated visual forms have identical pixels for a layout and require the exact requested set',()=>{
   const {form,judge}=require('./browser-options.cjs');
   const first=form('90b294be726805cd'),other=form('13c80b06ba8b9212');

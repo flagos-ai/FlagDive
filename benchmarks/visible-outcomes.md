@@ -175,3 +175,38 @@ Returned text includes any nonempty in-bounds string. Raw responses
 were discarded. This small probe does not establish that the request
 caused the false satisfaction reports. Neither reader is a reliable
 replacement for independent verification.
+
+### One terminal decision before sealing input
+
+[40 new attempts at d88dd02](browser-boundary.csv) replay the same
+requests in the same order in fresh pages, with `ORDER=boundary`. The
+same session sees the last observation before sealing only when the
+budget ends without a terminal post. No additional hints or tools are
+sent. Any pending navigation tail is refused. There is no desktop
+callback in this phase. Pi can validate only an isolated, argument-free
+finish or fail with settled prior receipts and a matching live view.
+A further sealed unit may drain the result. Model claims and late tool
+names never change the score.
+
+| Run | Successful state | Correct / wrong DONE posts | Extra valid finish on correct / incorrect state | Actor P50 / P95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Seal immediately, c06c00e | 13/40 | 0 / 2 | No observer | 3044.5 / 4085 |
+| Final observation, d88dd02 | 11/40 | 0 / 2 | 3/11 and 0/22 eligible | 3521.5 / 4739 |
+
+There were 33 eligible sessions, six early stops and one DONE on the
+sixth post. The 11 successful states produced three isolated finishes,
+three key-plus-finish conflicts and five key-only batches. The other
+22 reviews proposed only keys or nothing. Across the 40 sessions all
+421 calls, including the 66 read-only proposals, had applied receipts.
+Two late finish names arrived on incorrect states during the subsequent
+drain. They were ignored. The observer does not prevent incorrect DONE
+posts earlier in the session.
+
+Initial hashes matched across all 40 pairs. Nine succeeded in both
+runs, four only in the first, two only in the second and 25 in neither.
+Only 26 final selection hashes matched across runs. The intervention
+begins after the last possible input, so it cannot repair the selection.
+These are separate runs, with no estimate of a causal accuracy effect.
+The same-session report captured some valid intent but missed eight
+successes and added elapsed time. Keep it opt-in. The unit tests
+recompute target hashes and check that a late report never becomes DONE.
