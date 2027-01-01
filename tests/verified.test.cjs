@@ -116,13 +116,36 @@ test('profile freezes view checks, grounding authority and argument surface sepa
   const profiles=[fingerprint('bound'),fingerprint('bound','solo',true),fingerprint('bound','owl4b',true)];
   assert.equal(new Set(profiles).size,3);
   const script=require.resolve('../benchmarks/verified.cjs');
-  const run=(track,policy='bound')=>require('node:child_process').spawnSync(
+  const run=(track,policy='bound',layout='grouped')=>require('node:child_process').spawnSync(
     process.execPath,[script,'--profile','4'],{encoding:'utf8',
-      env:{...process.env,FD_OSWORLD_TRACK:track,FD_OSWORLD_POLICY:policy,FD_OSWORLD_CHECK_POINTER:'0'}});
+      env:{...process.env,FD_OSWORLD_TRACK:track,FD_OSWORLD_POLICY:policy,FD_OSWORLD_CHECK_POINTER:'0',
+        FD_OSWORLD_INTERFACE:layout}});
   assert.equal(JSON.parse(run('solo').stdout).checkPointer,false);
   assert.equal(JSON.parse(run('owl4b').stdout).actorHash,profiles[2]);
   assert.notEqual(run('unknown').status,0);
   assert.notEqual(run('owl4b','baseline').status,0);
+  for(const track of ['solo','owl4b']){
+    const candidate=JSON.parse(run(track,'bound','discrete').stdout);
+    assert.equal(candidate.layout,'discrete');
+    assert.equal(candidate.checkPointer,true);
+    assert.equal(candidate.actorHash,fingerprint('bound',track,true,'discrete'));
+    assert.ok(!profiles.includes(candidate.actorHash));
+  }
+  assert.notEqual(run('solo','baseline','discrete').status,0);
+  assert.notEqual(run('solo','bound','automatic').status,0);
+});
+
+test('discrete projections preserve the field gate and separate pointer authority',()=>{
+  const {toolsFor,interfaceFor}=require('../benchmarks/verified.cjs');
+  for(const assisted of [false,true]){
+    const actor=interfaceFor('discrete',assisted?async()=>null:false);
+    assert.equal(actor.slotGuidance,true);
+    const tools=toolsFor('bound',actor);
+    assert.deepEqual(tools,toolsFor('bound',interfaceFor('discrete',assisted)));
+    assert.equal(tools.some(t=>t.name==='pointer'),false);
+    assert.deepEqual(tools.find(t=>t.name==='click').parameters.required,[assisted?'target':'point']);
+    assert.deepEqual(tools.find(t=>t.name==='type').parameters.required,['field','purpose','text']);
+  }
 });
 
 test('direct and named points never commit after a negative view check',async()=>{

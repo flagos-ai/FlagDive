@@ -201,6 +201,18 @@ This track always requires the view check. The profile, tool declarations
 and actor hash distinguish the runs. Never pool scores or substitute
 assisted trials for missing solo assignments.
 
+The default `FD_OSWORLD_INTERFACE=grouped` uses a single pointer tool
+with an explicit action kind. An experimental `discrete` setting uses
+five distinct pointer verbs and the non-spoken slot instructions from
+the [cold-start controls](slot-probe.md#cold-start-proposals-on-a-clean-desktop).
+It requires the bound policy and enforces the pre-pointer view check.
+It preserves focus inspection, typing constraints, Pi permissions, one
+input per step and the chosen localization track. A field inspection
+still has only its read-only classification tool. Each profile fixes one
+interface for the entire cohort. Never choose a tool set from an assignment
+or switch it after seeing the result. Start a new batch for a new profile.
+These interface controls have no OSWorld completion result yet.
+
 On a named pointer proposal the operator converts only the current JPEG
 to a 1600×900 PNG. The point service receives this and the short target
 description. The model retains the decision to click, move or drag.

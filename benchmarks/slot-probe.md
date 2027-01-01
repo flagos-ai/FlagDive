@@ -369,3 +369,49 @@ arm 3 had a proposal in the first unit. All its converted inputs were
 clicks. Conversion alone says nothing about target accuracy, authorization
 or completion. Keep this control separate from end-to-end measurements.
 The label and interface variations do not change operating defaults.
+
+## Where would the click land?
+
+[All 80 first-request trials](desktop-points.csv) used the same isolated
+1920×1080 Ubuntu image as the screenshot diagnostics above. We chose 12
+visible dock icons before testing, with a 50×50 scoring box centered on
+each. Eight were also requested in Chinese in a later block, with different
+wording and order. Each request used four fresh patched MiniCPM-o 5.5
+sessions. Order within the block was 0, 1, 3, 2 rotated by request index.
+Pi checked the first proposal. No input was posted. The actor received the
+image and the request only. A separate local comparison counted a hit for
+a single left click within the target box, including the left and top edges
+and excluding the right and bottom edges. Misses include absent proposals,
+rejections and null points. The scoring boxes never enter tool selection,
+input conversion, prompts or feedback.
+
+| Arm | Track / interface | English hits | Chinese hits | Multiple calls EN / ZH | Ready to result P50 / P95 ms EN | ZH |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | Solo / grouped | 6/12 | 2/8 | 12 / 8 | 561.5 / 766 | 553 / 579 |
+| 1 | Solo / discrete | 8/12 | 5/8 | 7 / 2 | 503 / 580 | 471 / 583 |
+| 2 | GUI-Owl 4B / grouped | 12/12 | 6/8 | 2 / 2 | 998 / 1107 | 1063.5 / 1164 |
+| 3 | GUI-Owl 4B / discrete | 12/12 | 5/8 | 0 / 0 | 949 / 1061 | 992 / 1384 |
+
+Result time includes Pi validation and optional coordinate lookup with
+preconverted PNG. P50 is the median, P95 nearest rank. Both exclude one
+missing Chinese proposal in each discrete arm. The denominator there is
+7/8 for timing, 8/8 for accuracy. All 111 calls received applied negative
+receipts. The assisted track changes the pointer argument to a description
+and uses GUI-Owl only for coordinates. Discrete changes both the system
+instructions and the tool vocabulary. The Chinese assisted result declined
+by one hit. No per-language policy or default change follows from this.
+Repeated targets on one static screen are correlated. These are neither
+application launches nor measurements of task completion.
+
+To exercise this diagnostic on a clean local desktop, create a JSON array
+of request strings only. Do not give the runner a file with labels or
+coordinates. With Python 3 and Pillow available, run
+`node tests/desktop-points.cjs clean.jpg requests.json 0 6` and then
+use offset 6 and count 6 for the remaining English block. The separate
+Chinese block used offset 0 and count 8. Both private service forwards
+are required. The reference English conversion used Pillow 11.0.0 and
+the Chinese conversion used 11.3.0. They were run in guest setup gaps
+with no other active inference. The published runner shares its pointer
+conversion with the live operator after a refactor. Raw desktop captures
+are kept private. To audit the table independently, compare the recorded
+points to the boxes and check call counts against applied receipts.

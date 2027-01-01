@@ -306,6 +306,32 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
   };
 }
 
+// Pi validates the tool and arguments first. Resolving a proposal has
+// no input authority: the driver still owns every subsequent write gate.
+async function resolveInput(actor,proposal,args,jpeg,signal,authorize){
+  if(actor.locate&&(proposal.name==='pointer'||Object.hasOwn(mouse,proposal.name))){
+    const grouped=proposal.name==='pointer';
+    if(grouped&&(typeof args.kind!=='string'||!Object.hasOwn(mouse,args.kind)))throw Error('invalid pointer kind');
+    let point;
+    try{
+      point=await actor.locate({jpeg,target:args.target,id:proposal.id,signal});
+    }catch(err){
+      signal.throwIfAborted();
+      if(err.message==='scene_changed')throw err;
+      throw Error('locator_unavailable');
+    }
+    authorize();
+    if(!point)throw Error('target_unconfirmed');
+    args=grouped?{kind:args.kind,point}:{point};
+  }
+  const input=command(proposal.name,args);
+  if(actor.checkPointer&&(proposal.name==='pointer'||Object.hasOwn(mouse,proposal.name))){
+    if(!await actor.checkPointer(jpeg))throw Error('scene_changed');
+    authorize();
+  }
+  return input;
+}
+
 async function decide({actor,runtime,signal,observation,step,note,guard,writes,shortcuts,bound=false}){
   let focus;
   for(let attempt=1;attempt<=(focus?4:3);attempt++){
@@ -314,26 +340,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
     let posted=false,next;
     try{
       const facts=await runtime.dispatch({...proposal,signal,model,execute:async(args,_,authorize)=>{
-        if(actor.locate&&(proposal.name==='pointer'||Object.hasOwn(mouse,proposal.name))){
-          const grouped=proposal.name==='pointer';
-          if(grouped&&(typeof args.kind!=='string'||!Object.hasOwn(mouse,args.kind)))throw Error('invalid pointer kind');
-          let point;
-          try{
-            point=await actor.locate({jpeg:observation.jpeg,target:args.target,id:proposal.id,signal});
-          }catch(err){
-            signal.throwIfAborted();
-            if(err.message==='scene_changed')throw err;
-            throw Error('locator_unavailable');
-          }
-          authorize();
-          if(!point)throw Error('target_unconfirmed');
-          args=grouped?{kind:args.kind,point}:{point};
-        }
-        const input=command(proposal.name,args);
-        if(actor.checkPointer&&(proposal.name==='pointer'||Object.hasOwn(mouse,proposal.name))){
-          if(!await actor.checkPointer(observation.jpeg))throw Error('scene_changed');
-          authorize();
-        }
+        const input=await resolveInput(actor,proposal,args,observation.jpeg,signal,authorize);
         actor.check?.(input);
         writes?.check(input);
         if(bound&&input.action==='TYPING'){
@@ -389,10 +396,18 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
   return null;
 }
 
+// A connection uses one immutable tool vocabulary. Apply it identically to
+// Pi, the model and the batch identity, independently of the current task.
+function interfaceFor(layout='grouped',locate=false){
+  if(!['grouped','discrete'].includes(layout))throw Error('Invalid tool interface');
+  const discrete=layout==='discrete';
+  return {splitPointer:discrete,slotGuidance:discrete,locate};
+}
+
 // No assignment, image, task text or expected result belongs in this identity.
-function fingerprint(policy,track='solo',checkPointer=false){
+function fingerprint(policy,track='solo',checkPointer=false,layout='grouped'){
   const digest=require('node:crypto').createHash('sha256').update(JSON.stringify({
-    tools:toolsFor(policy,{locate:track==='owl4b'}),track,checkPointer}));
+    tools:toolsFor(policy,interfaceFor(layout,track==='owl4b')),track,checkPointer,layout}));
   if(track==='owl4b')digest.update(fs.readFileSync(require.resolve('../scripts/x11/owl/locate.cjs')));
   for(const source of [__filename,require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
       require.resolve('../FlagDive/plugins/computer/guards.cjs'),
@@ -410,14 +425,15 @@ function profileFor(slices='1'){
   const screenshotPolicy=process.env.FD_OSWORLD_POLICY??'baseline';
   if(!['baseline','slots','focus','bound'].includes(screenshotPolicy))throw Error('Invalid screenshot policy');
   const track=process.env.FD_OSWORLD_TRACK??'solo';
-  const checkPointer=track==='owl4b'||process.env.FD_OSWORLD_CHECK_POINTER==='1';
+  const layout=process.env.FD_OSWORLD_INTERFACE??'grouped';
+  const checkPointer=track==='owl4b'||layout==='discrete'||process.env.FD_OSWORLD_CHECK_POINTER==='1';
   if(!['solo','owl4b'].includes(track)||checkPointer&&screenshotPolicy!=='bound')throw Error('Invalid pointer profile');
   const ram=process.env.FD_OSWORLD_RAM??'2560M';
   if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
   const operatorHash=require('node:crypto').createHash('sha256')
     .update(fs.readFileSync(path.join(__dirname,'verified.py'))).digest('hex');
-  return {ram,model,service:'patched',track,checkPointer,screenshotSlices,screenshotPolicy,writeFence:true,operatorHash,
-    actorHash:fingerprint(screenshotPolicy,track,checkPointer)};
+  return {ram,model,service:'patched',track,layout,checkPointer,screenshotSlices,screenshotPolicy,writeFence:true,operatorHash,
+    actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout)};
 }
 
 function assignment(key,full){
@@ -456,7 +472,8 @@ async function main(){
     fs.writeFileSync(path.join(dir,filename),Buffer.from(obs.jpeg,'base64'),{flag:'wx',mode:0o600});
   }
   const assisted=profile.track==='owl4b';
-  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor(screenshotPolicy,{locate:assisted})}],note});
+  const vocabulary=interfaceFor(profile.layout,assisted);
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor(screenshotPolicy,vocabulary)}],note});
   const cancel=new AbortController(),{signal}=cancel;
   const cmd='cd ~/goal1/osworld && op=verified-'+operatorHash+'.py && '+
     'if [ ! -f "$op" ]; then op=verified.py; fi && echo "'+operatorHash+'  $op" | sha256sum --check --status && '+
@@ -489,7 +506,7 @@ async function main(){
     const transport=()=>new WebSocket(
       'ws://127.0.0.1:51284/v1/realtime?model='+model,
       {perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152});
-    const options={};
+    const options=interfaceFor(profile.layout);
     if(profile.checkPointer){
       async function view(kind){
         signal.throwIfAborted();
@@ -556,4 +573,4 @@ async function main(){
   }
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={profileFor,assignment,fingerprint,command,declarations,session,decide,WriteFence,toolsFor,inspectField,reviewedSession,proposalInfo};
+module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,reviewedSession,proposalInfo};
