@@ -16,6 +16,10 @@ def rate(n, span_ms):
     return round(n*1000 / span_ms, 3) if span_ms > 0 else None
 
 
+def stale_slots(frames):
+    return sum(not (0 <= f["rx_age_ms"] < 380 and 0 <= f["age_ms"] <= 650) for f in frames)
+
+
 def continuation_metrics(log):
     """Separate client submission, server consumption and a subsequent proposal.
 
@@ -98,7 +102,6 @@ def measure(path):
     for i, (f, ack) in enumerate(zip(frames, acks)):
         assert f["index"] == i == ack["index"] and f["t_ms"]*hz == 1000*i
         assert f["app"] == captures[f["capture_id"]]["app"]
-        assert 0 <= f["rx_age_ms"] < 380 and 0 <= f["age_ms"] <= 650
         assert f["held"] == (i > 0 and frames[i-1]["capture_id"] == f["capture_id"])
         assert not i or f["capture_id"] >= frames[i-1]["capture_id"]
         assert ack["ms"] >= f["ms"]
@@ -147,7 +150,11 @@ def measure(path):
     for f in captures:
         serial[f["epoch"]] = max(serial[f["epoch"]], f["serial"])
     first, last = frames[0], frames[-1]
-    info.update(complete=True, seconds=len(units), accepted=len(acks), masks=sum(f["app"]=="Mask" for f in frames),
+    # Preserve the age gate while reporting this attempt alongside the rest.
+    stale = stale_slots(frames)
+    if stale:
+        info["error"] = "stale_video"
+    info.update(complete=not stale, stale_slots=stale, seconds=len(units), accepted=len(acks), masks=sum(f["app"]=="Mask" for f in frames),
                 held=sum(f["held"] for f in frames), packets=rtp["packets"], lost=rtp["lost"],
                 decoded_fps=rate(last["received"]-first["received"], last["rx_ms"]-first["rx_ms"]),
                 sender_fps=rate(len(captures)-1, captures[-1]["mono_ms"]-captures[0]["mono_ms"]),

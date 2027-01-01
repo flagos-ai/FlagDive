@@ -13,7 +13,7 @@ const {Realtime}=require('../../FlagDive/solo/realtime.cjs');
 const {streamNative}=require('../../FlagDive/solo/native-stream.cjs');
 const {RTCTransport,streamRTC}=require('../../FlagDive/rtc/transport.cjs');
 const {DocumentTask}=require('../../FlagDive/solo/task.cjs');
-const {OverlapActions,Continuation}=require('../../FlagDive/solo/overlap.cjs');
+const {OverlapActions,Continuation,clearOnly}=require('../../FlagDive/solo/overlap.cjs');
 const {QuickActions,EarlyFocus}=require('../../FlagDive/solo/early.cjs');
 const {GuardedActions,Reminder,statusPCM}=require('../../FlagDive/solo/guarded.cjs');
 const {TableActions}=require('../../FlagDive/solo/table.cjs');
@@ -76,6 +76,7 @@ function note(event,data={}){
  }
  if(overlap&&event==='frame'&&data.app==='Mask')actions.latest=null;
  if(overlap&&event==='wire')continuation.response(data);
+ if(overlap&&event==='text'&&!data.suppressed)continuation.narrator=data.response_id;
  if(overlap&&event==='tool_result')continuation.result(data.result,performance.now(),data.unchanged);
  if(overlap&&event==='tool.applied')continuation.applied(data.unit_id);
  const msg=record(event,data);
@@ -167,7 +168,7 @@ function onCall(id,name,args,response){
  if(overlap){
    owner.response=response;
    if(name==='switch_app'&&typeof args.app==='string')owner.target=normalizeApp(args.app);
-   if(name==='calculator_keys'){owner.calculating=true;owner.target='Calculator'}
+   if(name==='calculator_keys'){owner.calculating=true;owner.clearing=clearOnly(args.keys);owner.target='Calculator'}
    if(actions.latest)continuation.observe(owner,actions.latest);
  }
  working=runtime.dispatch({id,name,args,signal:owner.signal,model}).then(result=>{

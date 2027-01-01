@@ -3,10 +3,17 @@ from pathlib import Path
 import runpy
 import unittest
 
-score = runpy.run_path(str(Path(__file__).resolve().parents[1] / "bench/score_rtc.py"))["continuation_metrics"]
+scorer = runpy.run_path(str(Path(__file__).resolve().parents[1] / "bench/score_rtc.py"))
+score = scorer["continuation_metrics"]
 
 
 class ReceiptTests(unittest.TestCase):
+    def test_age_limits_still_exclude_stale_media(self):
+        check = scorer["stale_slots"]
+        self.assertEqual(check([dict(rx_age_ms=379, age_ms=650)]), 0)
+        self.assertEqual(check([dict(rx_age_ms=380, age_ms=100),
+                                dict(rx_age_ms=10, age_ms=651)]), 2)
+
     def setUp(self):
         self.burst = [
             dict(event="tool_call", id="a", ms=0),

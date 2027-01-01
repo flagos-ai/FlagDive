@@ -116,11 +116,13 @@ class Actions {
    }
    throw Error('clear not verified');
  }
- async compute(value){
+ async compute(value,verifyStart){
    const keys=parseKeys(value);
    if(!keys)return {ok:false,message:'请传入实际计算器按键，若需清零用C，最后按=。'};
    if(!this.allowed.includes('Calculator')||(await this.current()).app!=='Calculator')return {ok:false,message:'请先切换到计算器'};
-   const initial=await this.current('Calculator');this.note('initial_calculator',{display:initial.display});
+   const initial=await this.current('Calculator');
+   if(verifyStart)verifyStart(initial);
+   else this.note('initial_calculator',{display:initial.display});
    for(const key of keys){
      if(key==='clear')await this.clearCalculator();
      else await this.sendKey('Calculator',key);

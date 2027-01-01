@@ -1,17 +1,18 @@
 'use strict';
 // Named, disposable windows only. A spoken or partial reply never authorizes
-// a write. Calculator keys require a complete expression on a test calculator.
+// a write. Only a clear or a complete expression may reach the test calculator.
 const {definitions,normalizeApp,parseKeys}=require('./tools.cjs');
 const {verifiedNumber}=require('./early.cjs');
 const {TableActions,tableTools,fromCells}=require('./table.cjs');
 const {rowTag}=require('./guarded.cjs');
 const {observeAfterInput,sameActions}=require('../../third_party/desktop-feedback/stream.cjs');
 const refuse=status=>({ok:false,status});
+const clearOnly=keys=>typeof keys==='string'&&/^\s*A?C\s*$/i.test(keys);
 
 function overlapTools(actions){
   const [focus,calculate,save]=definitions(false);
   focus.description='听到明确切窗要求立刻调用，边听边看。只切换已授权的窗口。已在前台就直接读画面。';
-  calculate.description='在前台计算器按键。用户已说出完整算式时直接调用，含清零和等号。请从新画面读取结果。';
+  calculate.description='在前台计算器按键。用户已说出完整算式时直接调用，含清零和等号。若单独发了 C，收到 cleared 后只发带等号的完整算式。请从新画面读取结果。';
   save.description='听完整条指令后，直接传入用户要求的最终纯文本。自动返回文本编辑，替换全文并按 Command S 核验。禁止传入解释、命令或占位符。';
   if(actions?.table&&actions.allowed.includes('Preview')){
     const transfer=tableTools()[0];
@@ -130,9 +131,31 @@ class OverlapActions extends TableActions {
       return result.ok?{ok:true,status:'saved',app:'TextEdit'}:refuse('check_text');
     }
     if(name==='calculator_keys'){
-      if(state.app!=='Calculator'||this.computed||!/^\s*(?:AC|C)/i.test(args.keys)||!parseKeys(args.keys))
-        return refuse('check_expression');
-      await this.compute(args.keys);
+      if(state.app!=='Calculator'||this.computed||typeof args.keys!=='string')return refuse('check_expression');
+      const prior=this.clearStep;
+      const sameClear=s=>s.display==='0'&&this.fresh()&&this.latest.app==='Calculator'&&
+        Number.isInteger(prior.epoch)&&this.latest.epoch===prior.epoch&&performance.now()-prior.at<=15000;
+      if(prior&&!sameClear(state))return refuse('stale_view');
+      if(clearOnly(args.keys)){
+        if(!prior){
+          this.note('initial_calculator',{display:state.display});
+          await this.clearCalculator();
+          await this.waitFrame('Calculator',performance.now());
+          const read=await this.current('Calculator');
+          if(read.display!=='0'||!this.fresh()||this.latest.app!=='Calculator'||this.latest.epoch!==view.epoch)
+            throw Error('clear view changed');
+          this.clearStep={epoch:view.epoch,at:performance.now()};
+          this.idle.length=0;
+        }else this.unchanged('calculator:cleared');
+        return {ok:true,status:'cleared',app:state.app};
+      }
+      if(!parseKeys(args.keys)||(!prior&&!/^\s*A?C/i.test(args.keys)))return refuse('check_expression');
+      // A separate clear is already verified. Do not press it twice, concatenate
+      // incomplete digits, or accept the model's proposed answer as evidence.
+      const keys=prior?args.keys.normalize('NFKC').replace(/\s/g,'').replace(/^A?C/i,''):args.keys;
+      await this.compute(keys,prior?s=>{
+        if(!sameClear(s))throw Error('calculator changed after clear');
+      }:undefined);
       const sample=await observeAfterInput(signal,()=>this.current('Calculator'),
         s=>verifiedNumber(args.keys,s)!==null);
       if(!sample)throw Error('unverified calculator display');
@@ -176,9 +199,9 @@ class Continuation {
     // complete request after focus is confirmed, for a no-op readback.
     const joining=!owner.id&&name==='switch_app'&&typeof args.app==='string'&&
       normalizeApp(args.app)===owner.target;
-    const allowed=joining||owner.target==='Calculator'&&!owner.calculating&&name==='calculator_keys'||
+    const allowed=joining||owner.target==='Calculator'&&(!owner.calculating||owner.clearing)&&name==='calculator_keys'||
       ended&&owner.target==='Preview'&&name==='save_table'||
-      owner.calculating&&(ended&&name==='save_text'||
+      owner.calculating&&!owner.clearing&&(ended&&name==='save_text'||
         name==='switch_app'&&typeof args.app==='string'&&normalizeApp(args.app)==='TextEdit')||
       ended&&owner.target==='TextEdit'&&['save_text','save_table'].includes(name);
     if(!allowed)return false;
@@ -235,7 +258,11 @@ class Continuation {
     let kind=this.denied?'rtc.retry':source?'rtc.resume':'rtc.speech_end';
     if(this.used.has(kind)){
       const repeat=this.noChange&&this.waitUntil>this.last;
-      if(this.used.has('rtc.remind')||(!repeat&&(this.speaking||voice.units-this.last<3)))return;
+      // A long spoken answer need not block a decision indefinitely. Only
+      // use event identity and time, never the words as tool arguments.
+      const elapsed=voice.units-Math.max(this.last,this.waitUntil);
+      const narrating=this.speaking&&this.speaking===this.narrator&&elapsed>=3;
+      if(this.used.has('rtc.remind')||(!repeat&&(this.speaking&&!narrating||voice.units-this.last<3)))return;
       kind='rtc.remind';
     }
     this.last=voice.units;
@@ -243,4 +270,4 @@ class Continuation {
     return kind;
   }
 }
-module.exports={OverlapActions,overlapTools,Continuation};
+module.exports={OverlapActions,overlapTools,Continuation,clearOnly};

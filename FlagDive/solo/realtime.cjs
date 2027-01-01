@@ -226,7 +226,7 @@ class Realtime {
      if(!result.ok&&result.status==='already_saved'){
        result.executed=false;
        result.task_status='saved';
-     }else if(result.ok&&['visible','source_retained','calculated'].includes(result.status)){
+     }else if(result.ok&&['visible','source_retained','cleared','calculated'].includes(result.status)){
        result.task_status='pending';
      }
    }

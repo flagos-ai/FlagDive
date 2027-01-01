@@ -359,3 +359,72 @@ test('a guessed answer cannot replace calculator use, even when numerically corr
   actions.save=async text=>({ok:text==='27'});
   assert.equal((await run('save_text',{text:'27'})).status,'saved');
 });
+
+test('split clear must be observed and cannot write or authorize a different calculator',async()=>{
+  const {actions,run}=setup('Calculator');
+  let display='7',expression='',clears=0;
+  actions.current=async()=>({app:'Calculator',display,expression});
+  actions.clearCalculator=async()=>{clears++;display='0'};
+  actions.waitFrame=async()=>{};
+  actions.canWrite=()=>true;
+  const keys=keys=>run('calculator_keys',{keys});
+  assert.equal((await keys('9*3=')).ok,false);
+  assert.equal((await keys('C')).status,'cleared');
+  assert.equal((await run('save_text',{text:'0'})).ok,false);
+  assert.equal((await keys('AC')).status,'cleared');
+  assert.equal(clears,1);
+  assert.equal((await keys('9*')).ok,false);
+  display='1';
+  assert.equal((await keys('9*3=')).status,'stale_view');
+  display='0';
+  actions.latest.epoch++;
+  assert.equal((await keys('9*3=')).status,'stale_view');
+});
+
+test('split calculator expression enters keys exactly once and reads the actual display',async()=>{
+  for(const formula of ['9*3=','C9*3=']){
+    const {actions,run}=setup('Calculator');
+    let display='7',expression='',clears=0;
+    const pressed=[];
+    actions.current=async()=>({app:'Calculator',display,expression});
+    actions.clearCalculator=async()=>{clears++;display='0'};
+    actions.sendKey=async(app,k)=>{pressed.push(k);if(k==='return'){display='27';expression='9×3'}};
+    actions.waitFrame=async()=>{actions.latest.captured=performance.now()};
+    delete actions.compute;
+    const keys=keys=>run('calculator_keys',{keys});
+    assert.equal((await keys('C')).status,'cleared');
+    assert.equal((await keys(formula)).display,'27');
+    assert.equal((await keys(formula)).ok,false);
+    assert.equal(clears,1);
+    assert.deepEqual(pressed,['9','shift+8','3','return']);
+  }
+});
+
+test('only a verified clear may release one waiting calculator call in the same response',()=>{
+  const c=new Continuation(),owner=new AbortController();
+  Object.assign(owner,{id:'c',response:'r',target:'Calculator',epoch:3,clearing:true,calculating:true});
+  assert.equal(c.defer('s','save_text',{},owner,1,10,'r'),false);
+  assert.equal(c.defer('a','calculator_keys',{keys:'5+6='},owner,0,10,'r'),true);
+  c.confirm(owner,{ok:true,status:'cleared',app:'Calculator'});
+  assert.equal(c.release(owner,{app:'Calculator',epoch:3,captured:120},150).valid,true);
+});
+
+test('long narration can trigger one reminder after three units, never during an open receipt',()=>{
+  const c=new Continuation(),voice={units:4,calls:new Map(),canRemind:true};
+  const due=()=>c.due(voice,{ended:64000,source:true,fresh:true});
+  assert.equal(due(),'rtc.resume');
+  c.response({kind:'response.created',response_id:'live'});
+  c.narrator='live';
+  voice.units=6;
+  assert.equal(due(),undefined);
+  voice.calls.set('x','sent');
+  voice.units=7;
+  assert.equal(due(),undefined);
+  voice.calls.set('x','applied');
+  c.applied('unit_7');
+  voice.units=8;
+  assert.equal(due(),undefined);
+  voice.units=11;
+  assert.equal(due(),'rtc.remind');
+  assert.equal(due(),undefined);
+});
