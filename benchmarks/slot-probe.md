@@ -259,6 +259,57 @@ rows with `next_post=CLICK`, count the CLICKs before the zero-based
 `next_hit`. In block 0, arm 0, the follow-up was the fourth click
 (outside), while the fifth and last click hit a requested option.
 
+### Waiting and single-action feedback
+
+The [32 browser sessions](browser-wait.csv) use the `6d54be5` browser
+actor on the patched MiniCPM-o 5.5 service. The operator ran the
+unrestricted fixtures before adding the keyboard instruction. The
+actor and tool code matched in both snapshots. Run
+`node tests/browser-options.cjs /absolute/path/to/playwright SEED grouped 4 off solo FIXTURE`
+and replace `off` with `separate` for the comparison. Use the order,
+fixture and random seed in the ledger. Every pair started on identical
+pixels in a new offline Chromium context. There were no task hints,
+other models, DOM input to the actor, or live video or voice.
+The judge checked the controls after session close. Only one input
+per unit could pass Pi. The six-post limit includes WAIT and DONE.
+
+The separate policy describes waiting as a stand-alone action. Any
+conflict involving a wait receives a specific refusal. Neither policy
+queues a discarded action for later execution. The descriptions and
+refusals changed together.
+
+| Policy | Exact lists | Exact checkboxes | Correct DONE | Wrong DONE | Mixed wait and input units | Calls applied | Session P50 / P95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 1/8 | 2/8 | 3/16 | 3/16 | 10 | 78/78 | 2538 / 10434 |
+| Separate | 0/8 | 3/8 | 0/16 | 0/16 | 0 | 79/79 | 2857.5 / 6779 |
+
+Two pairs passed in both arms. Each arm had one unique success. Of the
+ten mixed units, only one posted WAIT first. The experimental policy
+never triggered its new refusal. Stand-alone DONE disappeared, including
+all correct DONEs. First input P50 / P95 was 842.5 / 937 ms for 16/16
+reference attempts and 851 / 3806 ms for 15/16 separate attempts. The
+other session had no input. Keep this policy out of the default.
+
+In the two arms, 10 and 12 units contained a pointer proposal and
+finish together. Finish was refused. Eight and ten of those units were
+followed by three units without a new tool call and then a stop.
+The final selection was wrong in 8/8 and 7/10 of those cases. This
+temporal association cannot establish what the model believed.
+`batches` uses a pipe between completed units and a dash for no admitted
+call. The ledger includes receipt drains. `post_units` is zero-based.
+
+The [keyboard-only diagnostic](browser-wait-keyboard.csv) reused the
+eight list layouts with identical initial image hashes. Use fixture
+`keyboard`. The request specified keyboard input without describing
+steps. The judge also required keyboard-only posts. All 16 sessions
+met the input restriction but neither arm solved any of the eight
+assignments. Zero waits occurred. Off admitted 112 calls and separate
+110. Each issued 48 key presses over eight sessions. In all eight
+reference sessions, the six decision units proposed 2, 2, 3, 2, 2 and
+3 keys respectively. These counts do not show that the keys were
+identical or that executing them together would have worked. This
+diagnostic cannot measure recovery after waiting.
+
 ### Pointer hit audit
 
 [Matched trials](browser-hits.csv) on eight **new** layouts used the same
