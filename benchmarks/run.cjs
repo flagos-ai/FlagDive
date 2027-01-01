@@ -7,7 +7,7 @@ const {once}=require('node:events');
 const {createInterface}=require('node:readline');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {RTCTransport}=require('../FlagDive/rtc/transport.cjs');
-const {tools,controls,action,InputGuard,retirePending}=require('./actions.cjs');
+const {tools,action,InputGuard,retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
 const {SerialActions}=require('../FlagDive/plugins/computer/serial.cjs');
 const revision='55382bfa4b0734debf00c2dde039a44ac342f878';
 const content='93a2986d845071e4d61031bb8e1a06905b27562c019f58ae7f82bffb7b06ff24';
@@ -16,9 +16,8 @@ async function run(){
   const [code,dir,service,limit='600',track='solo',...rest]=process.argv.slice(2);
   const guest=process.env.FD_GUEST,seconds=Number(limit);
   const owl=track==='owl4b';
-  const policy=process.env.FD_ARENA_POLICY??'baseline';
-  if(!['baseline','grounded','bounded'].includes(policy))throw Error('invalid arena policy');
-  const bounded=policy==='bounded';
+  if(process.env.FD_ARENA_POLICY)throw Error('Per-task control selection is disabled. Remove FD_ARENA_POLICY.');
+  const policy='uniform';
   if(!['solo','owl4b'].includes(track)||!dir||!/^(?:A[12]|B[123]|C[12]|D[12]|E[1234])$/.test(code)||!path.isAbsolute(guest||'')||
     !['upstream','patched'].includes(service)||rest.length||!Number.isInteger(seconds)||seconds<5||seconds>600)
     throw Error('Set FD_GUEST and pass task, fresh directory, upstream|patched, seconds (5–600), optional solo|owl4b');
@@ -28,12 +27,23 @@ async function run(){
   const log=fs.openSync(path.join(out,'events.jsonl'),'wx',0o600);
   const t0=performance.now();
   const note=(type,data={})=>fs.writeSync(log,JSON.stringify({...data,type,ms:Math.round(performance.now()-t0)})+'\n');
-  const omni=service==='patched',config={revision,model,track,policy,quiet:omni,service,lang:'en',viewport:[1280,800],
+  const controls=tools(owl);
+  const operatorHash=createHash('sha256').update(fs.readFileSync(path.join(__dirname,'host.py'))).digest('hex');
+  const policyHash=createHash('sha256').update(JSON.stringify(controls));
+  for(const src of [__filename,require.resolve('../FlagDive/solo/realtime.cjs'),
+      require.resolve('../FlagDive/solo/omni.cjs'),require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
+      require.resolve('../FlagDive/plugins/computer/serial.cjs'),require.resolve('../FlagDive/pi/runtime.mjs'),
+      path.join(__dirname,'host.py')])policyHash.update(fs.readFileSync(src));
+  const actor_sha256=policyHash.digest('hex');
+  const omni=service==='patched',config={revision,model,track,policy,actor_sha256,quiet:omni,service,lang:'en',viewport:[1280,800],
     model_size:omni?[1280,800]:[1024,640],
     actions:'mouse+keyboard',input:'screen+audio',hz:10,unit_ms:1000,seconds};
   note('trial',{...config,code,content});
   const abort=new AbortController(),signal=abort.signal;
-  let runtime,permissions;
+  // Bind tools before the operator starts or supplies any instructions.
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>controls}],note});
+  note('controls',{tools:runtime.declarations.map(t=>t.name),
+    sha256:createHash('sha256').update(JSON.stringify(runtime.declarations)).digest('hex')});
   const priv=fs.mkdtempSync('/tmp/fd-arena-'),sock=path.join(priv,'video');
   let surface,voice,rtc,seq=0,pending,shown,done,summary,finish,ended=false,bytes=0,sound=0;
   const host=spawn(guest,["sudo -n -Hu fdtrial sh -c 'cd ~/goal1 && pw/bin/python -Bu host.py "+code+" "+content+"'"],
@@ -41,7 +51,7 @@ async function run(){
   const closed=once(host,'close');
   const post=obj=>host.stdin.write(JSON.stringify(obj)+'\n');
   function release(){
-    if(bounded&&!ended&&host.stdin.writable)post({type:'release'});
+    if(!ended&&host.stdin.writable)post({type:'release'});
   }
   let snapshot;
   function capture(_,frame,active){
@@ -104,7 +114,7 @@ async function run(){
   const inputGuard=new InputGuard();
   function refuse(id,name,reason){
     note('input.rejected',{id,name,reason});
-    if(!ended&&!terminal)refused=voice.respond(id,{posted:false,status:['repeated_without_change','key_not_authorized',
+    if(!ended&&!terminal)refused=voice.respond(id,{posted:false,status:['repeated_without_change',
       'pointer_already_there','release_required','nothing_held','target_changed','expired_target',
       'scene_changed'].includes(reason)?reason:'rejected'});
   }
@@ -123,23 +133,16 @@ async function run(){
           finish=id;
           return {posted:true,action:name};
         }
-        if(name==='watch'){
-          note('observe.chosen',{id,frame:shown.id});
-          return {posted:false,status:'observing'};
-        }
         let proposed=data,reference;
         if(name==='click'&&locate){
           const ref=shown;
           const found=await locate({target:data.target,stamp:ref.stamp,id,signal});
-          if(!found||!fresh()||(!bounded&&shown.stamp!==ref.stamp))throw Error('unconfirmed target');
-          if(bounded){
-            if(performance.now()-ref.captured>1200)throw Error('expired_target');
-            reference=ref.stamp;
-          }
+          if(!found||!fresh())throw Error('unconfirmed target');
+          if(performance.now()-ref.captured>1200)throw Error('expired_target');
+          reference=ref.stamp;
           proposed=found;
         }
         const cmd=action(name,proposed),before=shown;
-        permissions?.check(cmd);
         if(generation!==serial.generation||!fresh())throw Error('stale action');
         inputGuard.check(cmd,before);
         const n=++seq;
@@ -150,7 +153,7 @@ async function run(){
           post({type:'input',seq:n,...cmd,reference});
         });
         issued.add(id);
-        permissions?.posted(cmd);
+        inputGuard.posted(cmd);
         note('input.posted',{id,seq:n});
         const until=performance.now()+550,first=shown.id;
         while(!signal.aborted&&shown.id<first+3&&performance.now()<until)
@@ -173,12 +176,9 @@ async function run(){
   }
   function connect(msg){
     if(voice)throw Error('duplicate lobby');
-    if(bounded&&msg.protocol!==2)throw Error('bounded input operator required');
-    if(policy!=='baseline')permissions=controls(msg.prompt,owl,bounded);
-    runtime=createRuntime({plugins:[{id:'computer',tools:()=>permissions?.declarations??tools(owl)}],note});
-    note('controls',{tools:runtime.declarations.map(t=>t.name)});
+    if(msg.protocol!==2||msg.operator_hash!==operatorHash)throw Error('input operator revision mismatch');
     note('lobby',{browser:msg.browser,prompt_sha256:createHash('sha256').update(msg.prompt).digest('hex')});
-    voice=new Realtime({scope:'arena',taskPrompt:msg.prompt,hz:10,omni,quiet:omni,arenaPolicy:policy,
+    voice=new Realtime({scope:'live-input',taskPrompt:msg.prompt,hz:10,omni,quiet:omni,
       tools:runtime.declarations,onCall,
       transport:()=>rtc=new RTCTransport({arena:true,binary:path.join(__dirname,'relay.cjs'),
         doc:sock,image:'arena',omni,shown:f=>{shown=f},note:(type,data)=>{
@@ -190,7 +190,7 @@ async function run(){
         note(type,data);
         if(type==='wire'&&data.kind==='response.done'&&data.status==='cancelled'){serial.invalidate();release()}
         if(type==='tool.applied')lastAck=voice.units;
-        const retry=bounded&&refused&&!retried;
+        const retry=refused&&!retried;
         if(type==='unit.done'&&voice.canRemind&&voice.state==='ready'&&(!reminded||retry)&&!serial.running&&!pending&&!finish&&fresh()&&
             voice.units-Math.max(lastCall,lastAck)>=4&&[...voice.calls.values()].every(v=>v==='applied')){
           if(retry)retried=true;

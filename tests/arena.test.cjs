@@ -2,49 +2,31 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
-const {tools,action}=require('../benchmarks/actions.cjs');
+const {tools,action}=require('../FlagDive/plugins/computer/live-input.cjs');
 
-test('A device mention alone grants no key action and the policy never picks a target',()=>{
-  const {controls}=require('../benchmarks/actions.cjs');
-  for(const owl of [true,false]){
-    const p=controls('Use the screen, keyboard and mouse. Choose an item.',owl);
-    assert.deepEqual(p.declarations,tools(owl).filter(t=>t.name!=='key'));
-    assert.throws(()=>p.check(action('key',{key:'Enter'})),/key_not_authorized/);
-    assert.throws(()=>p.check(action('key',{key:'5'})),/key_not_authorized/);
-    assert.equal(p.check(action('click',{point:'331,120'})),undefined);
+test('Live controls are fixed by operator capabilities and have no task input',()=>{
+  const {InputGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
+  const expected=['click','move','drag','key','type','hold','release','finish'];
+  for(const owl of [false,true]){
+    const list=tools(owl);
+    assert.deepEqual(list.map(t=>t.name),expected);
+    assert.deepEqual(list.slice(1),tools().slice(1));
+    for(const prompt of ['Type 123','拖动画面','Observe quietly','No keyboard']){
+      assert.throws(()=>tools(prompt),/localization flag/);
+    }
   }
-});
-
-test('Explicit keyboard intent keeps controls available without advertising unrelated keys',()=>{
-  const {controls}=require('../benchmarks/actions.cjs');
-  const p=controls('Use arrows and Enter. Type a number.');
-  const key=p.declarations.find(t=>t.name==='key');
-  assert.ok(key);
-  assert.doesNotMatch(JSON.stringify(key),/Space|Tab|Escape/);
-  for(const k of ['ArrowUp','Enter','5'])p.check(action('key',{key:k}));
-  for(const k of ['Escape','Space','Tab'])assert.throws(()=>p.check(action('key',{key:k})),/key_not_authorized/);
-  controls('Press Space on cue').check(action('key',{key:'Space'}));
-  assert.throws(()=>new Realtime({scope:'desktop',arenaPolicy:'grounded',tools:[]}),/invalid live policy/);
-});
-
-test('Bounded input has no browser action for watch and gates extended primitives by intent',()=>{
-  const {controls}=require('../benchmarks/actions.cjs');
-  const p=controls('Select an icon.',true,true);
-  assert.deepEqual(p.declarations.map(t=>t.name),['click','finish','watch']);
+  const q=new InputGuard();
   assert.throws(()=>action('watch',{}),/invalid input/);
   for(const text of ['a'.repeat(25),'\n','<script>','evil\0',';'])assert.throws(()=>action('type',{text}));
   assert.deepEqual(action('type',{text:'=1+2'}),{action:'type',text:'=1+2'});
-  const q=controls('Hold the pointer, drag and type a value.',false,true);
-  assert.ok(q.declarations.some(t=>t.name==='release'));
-  assert.ok(q.declarations.some(t=>t.name==='type'));
   assert.throws(()=>action('hold',{control:'ctrl+w'}));
   assert.deepEqual(action('hold',{control:'z'}),{action:'hold',key:'z'});
   q.posted(action('hold',{control:'120,700'}));
-  assert.throws(()=>q.check(action('move',{point:'120,700'})),/pointer_already_there/);
-  q.check(action('move',{point:'121,700'}));
+  assert.throws(()=>q.check(action('move',{point:'120,700'}),{}),/pointer_already_there/);
+  q.check(action('move',{point:'121,700'}),{});
   q.posted(action('drag',{start:'0,0',end:'302,401'}));
-  assert.throws(()=>q.check(action('move',{point:'302,401'})),/pointer_already_there/);
-  q.check(action('click',{point:'302,401'}));
+  assert.throws(()=>q.check(action('move',{point:'302,401'}),{}),/pointer_already_there/);
+  q.check(action('click',{point:'302,401'}),{});
 });
 
 test('Arena maps both edges, refuses off-image guesses and shortcuts',()=>{
@@ -60,7 +42,7 @@ test('Arena maps both edges, refuses off-image guesses and shortcuts',()=>{
 });
 
 test('Arena has a dedicated tool, prompt, clock and service policy',t=>{
-  const options={scope:'arena',taskPrompt:'Opaque official prompt — '.repeat(38),hz:10,transport(){},
+  const options={scope:'live-input',taskPrompt:'Opaque official prompt — '.repeat(38),hz:10,transport(){},
     tools:tools(),emit(){},onClose(){}};
   for(const bad of [{tools:[{name:'observe'}]},{tools:[{name:'request_plan'}]},{hz:5},
     {taskPrompt:''},{taskPrompt:undefined},{transport:null},{quiet:true},{unitMs:200,omni:true}]){
@@ -82,7 +64,7 @@ test('Arena has a dedicated tool, prompt, clock and service policy',t=>{
     assert.equal(session.sglang.stack_frames,10);
     assert.equal(session.sglang.sampling?.force_listen_count,omni?601:undefined);
     assert.equal(Boolean(session.sglang.post_audio_instructions),omni);
-    assert.deepEqual(session.tools.map(x=>x.name),['click','move','drag','key','finish']);
+    assert.deepEqual(session.tools.map(x=>x.name),['click','move','drag','key','type','hold','release','finish']);
     const granted={native_full_duplex:true,native_unit_ms:1000,supports_text_injection:omni,
       sampling_parameters:['force_listen_count'],input_image_format:{types:['image/jpeg'],max_stack_frames:10,max_frames_per_unit:10}};
     s.start=performance.now();
@@ -94,7 +76,7 @@ test('Arena has a dedicated tool, prompt, clock and service policy',t=>{
 });
 
 test('Unchanged screen limits a repeated key without assuming a goal or new target',()=>{
-  const {InputGuard}=require('../benchmarks/actions.cjs');
+  const {InputGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
   const guard=new InputGuard(),a={stamp:'a',epoch:1},b={stamp:'b',epoch:1};
   const cmd=action('key',{key:'1'});
   guard.record(cmd,a,a);
@@ -132,7 +114,7 @@ test('Live Pi capacity is one pending proposal, retired on a changed, stale or c
 
 test('Arena cutoff retires late proposals through drain without posting new results',()=>{
   const notes=[],wire=[];
-  const s=new Realtime({scope:'arena',taskPrompt:'Task',tools:tools(),transport(){},hz:10,
+  const s=new Realtime({scope:'live-input',taskPrompt:'Task',tools:tools(),transport(){},hz:10,
     onCall:()=>assert.fail('late action'),onClose(){},emit:type=>notes.push(type)});
   s.state='ready';
   s.ws={readyState:1,bufferedAmount:0,send:line=>wire.push(JSON.parse(line).type),terminate(){}};
@@ -148,7 +130,7 @@ test('Arena cutoff retires late proposals through drain without posting new resu
 });
 
 test('Alternating ineffective actions exhaust the same-scene budget',()=>{
-  const {InputGuard}=require('../benchmarks/actions.cjs');
+  const {InputGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
   const guard=new InputGuard(),frame={stamp:'flat',epoch:1};
   const a=action('key',{key:'1'}),b=action('move',{point:'309,210'});
   for(const cmd of [a,b,a,b]){
@@ -162,11 +144,39 @@ test('Alternating ineffective actions exhaust the same-scene budget',()=>{
 });
 
 test('Revocation preserves a dispatched input when review was cut short',()=>{
-  const {retirePending}=require('../benchmarks/actions.cjs');
+  const {retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
   const results=[];
   const voice={calls:new Map([['a','waiting'],['b','waiting'],['c','waiting'],['d','applied']]),
     respond:(id,r)=>results.push([id,r])};
   retirePending(voice,new Set(['a']),'b');
   assert.deepEqual(results,[['a',{posted:true,status:'effect_unknown'}],
     ['b',{posted:false,status:'posting_unknown'}],['c',{posted:false,status:'cancelled'}]]);
+});
+
+test('Changing the user instruction cannot change the live actor or its permissions',t=>{
+  const requests=['Observe the highlighted card','PRESS Space, TAB, move, drag, hold, release',
+    '在界面上找到文件，先等我说完','اكتب الرقم ثم توقف','Do not touch the keyboard.'];
+  for(const owl of [false,true])for(const omni of [false,true]){
+    const schemas=requests.map(taskPrompt=>{
+      let config;
+      const s=new Realtime({scope:'live-input',taskPrompt,hz:10,transport(){},omni,quiet:omni,
+        tools:tools(owl),emit(){},onClose(){}});
+      t.after(()=>s.close());
+      s.ws={readyState:1,bufferedAmount:0,send:line=>{config=JSON.parse(line).session},terminate(){}};
+      s.state='connecting';
+      s.event({type:'session.created',session:{model}});
+      if(!omni){
+        // Legacy text transport is the only variable field in session.update.
+        let wire='';
+        for(const tool of config.tools){
+          const [description,part]=tool.description.split(/\nUser task part [0-9]+:\n/);
+          if(part)wire+=part;
+          tool.description=description;
+        }
+        assert.equal(wire,taskPrompt);
+      }
+      return config;
+    });
+    for(const schema of schemas.slice(1))assert.deepEqual(schema,schemas[0]);
+  }
 });

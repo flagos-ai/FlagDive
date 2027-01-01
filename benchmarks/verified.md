@@ -282,9 +282,10 @@ results, an identical shortcut on a previously seen ineffective scene is
 refused. A new screen stays eligible. Another active input or a visible
 shortcut effect clears that history. On the first decision after field
 review, the controller refuses repeating the previous shortcut until the
-next accepted guest step. A file-role observation asks the actor to include
-any requested directory. The actor still supplies the entire input string.
-The controller never assembles a path from task text.
+next accepted guest step. The actor supplies the entire input string.
+The controller never assembles a path from task text. The diagnostic
+file-role prompt and file-only reminder have been retired. Treat previous
+development runs as separate from the uniform field policy.
 
 ## Summarizing diagnostics
 
@@ -306,9 +307,9 @@ rank. These are within-run latencies. Neither is the time to a verified
 effect. Total elapsed time includes VM startup, settlement and teardown.
 Use the [cohort scorer](README.md) separately for official rewards.
 
-A file-field typing receipt reports `file_field_pending` and asks the actor
-to check the intended value, destination and the dialog's acceptance state.
-It never posts the primary action itself. A subsequent DONE still requires
+In the bound profile, every field type now receives the same
+`field_pending` status after typing. No shortcut, path format, confirmation
+or next action is supplied. The model examines the next screen. A subsequent DONE still requires
 the upstream evaluator. In a single episode the last four distinct role
 observations can veto a conflicting destination on byte-identical screenshots.
 A cache match cannot grant a write, and an unknown role is not cached.

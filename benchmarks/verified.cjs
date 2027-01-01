@@ -7,7 +7,7 @@ const {spawn}=require('node:child_process');
 const {createInterface}=require('node:readline');
 const {WebSocket}=require('ws');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
-const {tool,point,InputGuard,ShortcutGuard}=require('./actions.cjs');
+const {tool,point,InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
 const target={point:'x,y normalized from 0,0 (top left) to 1000,1000 (bottom right).'};
 const roles=['file','content','search','address','value'];
 const fieldLabels=['file for a file dialog','search for a query','content for a document',
@@ -19,7 +19,7 @@ const declarations=[
   tool('right_click','Open a context menu.',target),
   tool('move','Move pointer without clicking.',target),
   tool('drag_to','Drag from the current pointer to this point.',target),
-  tool('key','Press a key or shortcut.',{key:'Key name, e.g. enter, tab, esc, down, or ctrl+s.'}),
+  tool('key','Press a key or shortcut.',{key:'One key or plus-separated Linux key combination.'}),
   tool('type','Type printable ASCII, max 256 characters.',{text:'Literal text.'}),
   tool('scroll','Scroll at pointer.',{dy:'Signed number of ticks from -12 to 12. Positive means up.'}),
   tool('wait','Wait for the screen to update.'),
@@ -32,7 +32,7 @@ function toolsFor(policy){
   })];
   if(!['focus','bound'].includes(policy))return declarations;
   const key=tool('key','Use a standard shortcut in the active application or press one key.',
-    {key:'Linux shortcut or key, e.g. ctrl+f, ctrl+shift+p, enter, tab or esc.'});
+    {key:'One key or plus-separated Linux key combination.'});
   const pointer=tool('pointer','Use a mouse when no reliable shortcut is available.',
     {kind:'click, double_click, right_click, move or drag_to.',...target});
   const type=policy==='bound'?tool('type','Only type when the visible field matches the intended use.',{
@@ -181,9 +181,9 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     reply(id,facts){
       const sent=voice.respond(id,facts);
       if(sent&&screenshotPolicy==='bound'&&facts.posted&&facts.action==='type'&&
-          facts.status==='file_field_pending'){
+          facts.status==='field_pending'){
         voice.post({type:'conversation.item.create',item:{type:'message',role:'system',
-          content:[{type:'input_text',text:'Text input was sent to a file field. The dialog may still be open. Inspect the value and destination. If correct and authorized, use the dialog default action. Verify the resulting screen. Do not retype unchanged text or reopen the same dialog.'}]}});
+          content:[{type:'input_text',text:'Typing was sent. Inspect the current field and the effect on the screen. Decide what remains from the original request. Do not repeat a completed change.'}]}});
         note('field.pending',{unit:voice.units});
       }
       return sent;
@@ -258,9 +258,7 @@ function reviewedSession(instruction,note,cancel,transport,slices){
       reviewed=recent.at(-1);
       await current.connect('Continue the task. Already sent: '+(recent.join(', ')||'none')+
         '. Do not repeat the last shortcut. Typing was withheld. Current focus estimate: '+role+
-        '. Decide again from the image.'+(role==='file'?
-          ' When a directory is specified, enter the full absolute path including the filename.':
-          ' Change focus first if the field does not match the intended destination.'));
+        '. Decide again from the image. Change focus first if it does not match the intended destination.');
       return role;
     }
   };
@@ -303,9 +301,9 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         // one caused by another kind of input.
         if(guard&&(guarded||changed))guard.record(input,before,seen?{stamp:next.jpeg}:null);
         const status=seen?(changed?'screen_changed':'screen_unchanged'):'stepped';
-        const pending=seen&&bound&&input.action==='TYPING'&&focus==='file';
+        const pending=seen&&bound&&input.action==='TYPING';
         return {action:proposal.name==='pointer'?args.kind:proposal.name,posted:true,
-          status:pending?'file_field_pending':status};
+          status:pending?'field_pending':status};
       }});
       actor.reply(proposal.id,facts);
       return next;

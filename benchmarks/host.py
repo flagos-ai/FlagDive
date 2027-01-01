@@ -219,7 +219,8 @@ def host(code, path, browser, audio):
     import av
     enc = encoder()
     decoder = av.CodecContext.create("mjpeg","r")
-    send("lobby", prompt=prompt, browser=browser.version, protocol=2)
+    send("lobby", prompt=prompt, browser=browser.version, protocol=2,
+         operator_hash=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     n = 0
     cache = []
     # A one-way cutoff in the operator. No score, selector, visibility or

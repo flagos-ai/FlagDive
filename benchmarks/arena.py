@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 
 REV = "55382bfa4b0734debf00c2dde039a44ac342f878"
@@ -119,7 +120,9 @@ def aggregate(entries):
         code, run = entry["task"], entry["config"]
         require(code in TASKS and code not in scores, "Unknown or duplicate task")
         fields(run, revision=REV, lang="en", viewport=[1280, 800], model="MiniCPM-o-5_5",
-               input="screen+audio", actions="mouse+keyboard")
+               input="screen+audio", actions="mouse+keyboard", policy="uniform",
+               hz=10, unit_ms=1000, seconds=600)
+        require(re.fullmatch("[a-f0-9]{64}", run.get("actor_sha256", "")), "Missing actor fingerprint")
         require(run["track"] in ("solo", "owl4b") and run["service"] in ("upstream", "patched"),
                 "Unregistered track")
         require(config is None or config == run, "Mixed cohorts")

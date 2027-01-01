@@ -23,6 +23,7 @@ def fixture(code):
 class Arena(unittest.TestCase):
     def setUp(self):
         config = dict(revision=arena.REV, viewport=[1280,800], lang="en", track="solo",
+                      policy="uniform", actor_sha256="a"*64, hz=10, unit_ms=1000, seconds=600,
                       service="upstream", model="MiniCPM-o-5_5", input="screen+audio", actions="mouse+keyboard")
         self.rows = [dict(config=config.copy(), task=k, report=fixture(k)) for k in arena.TASKS]
 
@@ -35,9 +36,16 @@ class Arena(unittest.TestCase):
         for rows in [self.rows[:-1], self.rows+self.rows[:1]]:
             with self.assertRaises(ValueError):
                 arena.aggregate(rows)
-        for field, value in (("track","owl4b"), ("service","patched"), ("actions","AX")):
+        for field, value in (("track","owl4b"), ("service","patched"), ("actions","AX"),
+                             ("actor_sha256","b"*64)):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 arena.aggregate([*self.rows[:-1], dict(self.rows[-1], config=dict(self.rows[-1]["config"], **{field:value}))])
+
+    def test_even_a_uniformly_retired_policy_cannot_be_scored(self):
+        for overrides in ({"policy": "grounded"}, {"policy": "bounded"}, {"actor_sha256": ""},
+                          {"hz": 1}, {"seconds": 10}):
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                arena.aggregate([dict(r, config={**r["config"], **overrides}) for r in self.rows])
 
     def test_reject_rounds(self):
         for code, field, value in [("A1","points",90), ("A1","flags",["tab-hidden"]),

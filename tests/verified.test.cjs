@@ -79,7 +79,7 @@ test('Pi does not replay uncertain inputs or send a dummy FAIL when idle',async(
 
 test('no-effect budget survives waits and expires on a visible transition',async()=>{
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
-  const {InputGuard}=require('../benchmarks/actions.cjs');
+  const {InputGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>declarations}]});
   const actions=[],replies=[],guard=new InputGuard();
   const counter={value:0};
@@ -113,7 +113,7 @@ test('slot wording and higher slicing are isolated and require an explicit grant
   const options={scope:'verified',taskPrompt:'A user objective.',quiet:true,omni:true,hz:1,
     screenshotPolicy:'slots',screenshotSlices:4,transport(){},tools:declarations,emit(){},onClose(){}};
   assert.throws(()=>new Realtime({...options,screenshotSlices:3}),/invalid screenshot slices/);
-  assert.throws(()=>new Realtime({...options,scope:'arena',hz:10}),/invalid screenshot policy/);
+  assert.throws(()=>new Realtime({...options,scope:'live-input',hz:10}),/invalid screenshot policy/);
   let cfg;
   const s=new Realtime(options);
   s.ws={readyState:1,bufferedAmount:0,send:line=>{cfg=JSON.parse(line).session},terminate(){}};
@@ -220,12 +220,12 @@ test('a field mismatch cannot reach the guest, and Pi requires both roles',async
 
 test('a shortcut loop on unchanged pixels is interrupted without blocking a new strategy',async()=>{
   const {toolsFor}=require('../benchmarks/verified.cjs');
-  const {InputGuard}=require('../benchmarks/actions.cjs');
+  const {InputGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
   const inputs=[],replies=[],keys=['alt+h','alt+h','alt+h','esc','alt+h'];
   let seq=0,observation={step:0,jpeg:'menu'};
-  const guard=new InputGuard(),shortcuts=new (require('../benchmarks/actions.cjs').ShortcutGuard)(),actor={snapshot:()=>({id:String(++seq),name:'key',args:{key:keys.shift()}}),
+  const guard=new InputGuard(),shortcuts=new (require('../FlagDive/plugins/computer/live-input.cjs').ShortcutGuard)(),actor={snapshot:()=>({id:String(++seq),name:'key',args:{key:keys.shift()}}),
     reply:(_,r)=>replies.push(r.status)};
   for(let i=0;i<4;i++){
     observation=await decide({actor,runtime,signal:new AbortController().signal,observation,note(){},guard,shortcuts,bound:true,
@@ -351,7 +351,7 @@ test('serial review drains the first call, hides task and payload and requires a
 });
 
 test('unproductive shortcuts on recurring scenes survive waits but leave new targets and edits available',()=>{
-  const {ShortcutGuard}=require('../benchmarks/actions.cjs');
+  const {ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
   const guard=new ShortcutGuard();
   const key={action:'HOTKEY',keys:['alt','w']};
   guard.record(key,'first',false);
@@ -412,6 +412,24 @@ test('an identical scene can veto a wrong destination but never authorizes typin
   writes.remember(observation.jpeg,'file');
   assert.equal((await run()).step,2);
   assert.equal(reads,1);
-  assert.deepEqual(replies.slice(-2),['review_before_typing','file_field_pending']);
+  assert.deepEqual(replies.slice(-2),['review_before_typing','field_pending']);
   assert.deepEqual(posts,[{action:'TYPING',text:args.text}]);
+});
+
+test('All writable roles receive identical post-typing feedback with no next action',async()=>{
+  const {toolsFor,WriteFence}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+  let n=0;
+  for(const role of ['file','search','value','address','content']){
+    const replies=[],posts=[];
+    const args={field:role,purpose:role,text:'item'};
+    const actor={snapshot:()=>({id:String(++n),name:'type',args}),
+      inspect:async()=>role,reply:(_,r)=>replies.push(r)};
+    await decide({actor,runtime,signal:new AbortController().signal,observation:{step:1,jpeg:'screen'},
+      note(){},bound:true,writes:new WriteFence(),
+      step:input=>{posts.push(input);return {type:'observation',step:2,jpeg:'new'}}});
+    assert.deepEqual(replies.at(-1),{action:'type',posted:true,status:'field_pending'});
+    assert.deepEqual(posts,[{action:'TYPING',text:'item'}]);
+  }
 });

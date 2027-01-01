@@ -95,3 +95,25 @@ Run at least 20 independent trials per in-house category. Publish denominators,
 first-pass and recovered outcomes, P50/P95 and known regressions. Live human
 duplex, user takeover, offline private deployment and service compatibility
 need separate checks. A playback or a local diagnostic cannot satisfy them.
+
+## Generalization and evaluation integrity
+
+Train and improve for use across applications. Never implement a rule whose
+purpose is to raise a benchmark score. This applies to prompts, routing,
+permissions, sampling, retries, target selection, timing and verification.
+
+- Register controls before receiving user text. The fixed actor can use
+  the user's words, pixels, sound and receipts. The controller must never
+  parse a brief, fixture, seed, task ID, app label or evaluator state to
+  choose an input, alter tools, add hints or supply an answer.
+- Keep environment setup, transport, safety boundaries, action translation
+  and scoring separate from model decisions. Host-only terminal detection
+  can revoke input and collect a result. No score or condition for success
+  returns to the actor. Never drive an action from judge state.
+- Freeze the source, tool and service profile before a cohort. Record
+  first attempts, unsuccessful runs, retirements and operator interventions.
+  Exclude prompt-dependent historic controls and special-purpose demos.
+  A changed profile starts a new cohort. Do not pool versions or pick retries.
+- Demonstrate a general mechanism with unrelated instructions or applications.
+  Use held-out tasks for claims. A higher score on known prompts alone does
+  not establish generalization. Report capability restrictions and regressions.
