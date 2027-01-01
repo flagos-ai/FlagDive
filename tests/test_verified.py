@@ -305,6 +305,19 @@ class Diagnostics(unittest.TestCase):
             idle_cold=2, idle_posted=1, idle_refused=1, idle_mixed=1, idle_proposal=1, idle_other=3))
         self.assertNotIn("private", str(flow))
 
+    def test_handoff_coverage_counts_only_confirmed_prior_actions(self):
+        from benchmarks.verified_stats import handoff_evidence
+        events = [dict(type="focus.read", step=0), dict(type="focus.intent_changed")]
+        for i, action in enumerate(["TYPING"] + ["WAIT"] * 5 + ["TYPING"], 1):
+            events.extend([dict(type="post", action=action), dict(type="stepped", step=i),
+                           dict(type="focus.read", step=i, role="private")])
+        self.assertIsNone(handoff_evidence(events)["redirects_blocked"])
+        events.append(dict(type="result", profile=dict(stepHistory=True)))
+        self.assertEqual(handoff_evidence(events), dict(reviews_beyond_recent=2,
+                         reviews_without_prior_typing_label=1, redirects_blocked=1))
+        with self.assertRaisesRegex(ValueError, "Unmatched focus"):
+            handoff_evidence(events + [dict(type="post", action="PRESS"), dict(type="focus.read", step=7)])
+
     def test_optional_flow_audit_preserves_original_schema_and_hides_coordinates(self):
         from benchmarks.verified_stats import summarize
         events = [dict(type="boot"), dict(type="pointer.checked", same=True),

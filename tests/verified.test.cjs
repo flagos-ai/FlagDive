@@ -1294,6 +1294,169 @@ test('serial review drains the first call, hides task and payload and requires a
   assert.equal(resumed.filter(e=>e.item?.role==='user').length,1);
 });
 
+test('handoff facts are bounded, step-checked and independent of action payloads',()=>{
+  const {StepHistory}=require('../FlagDive/plugins/computer/step-history.cjs');
+  const h=new StepHistory();
+  h.confirmed('TYPING',{step:1,changed:true,purpose:'content',text:'private draft'});
+  h.result({posted:false,status:'private error'});
+  h.result({posted:true});
+  h.result({status:'posting_unknown'});
+  for(let i=2;i<=10;i++)h.confirmed(i%2?'CLICK':'WAIT',{step:i,changed:true,purpose:'private'});
+  for(const step of [9,10,12,null,NaN])assert.throws(()=>h.confirmed('TYPING',{step,changed:true}));
+  assert.throws(()=>h.confirmed('PRESS',{step:11}));
+  assert.deepEqual(h.counts(),{inputs:5,changed:5,waits:5,declined:1,typed:1,lastWriteStep:1});
+  assert.equal(h.accepts('private'),false);
+  assert.match(h.describe(),/last at step 1 for content/);
+  assert.doesNotMatch(h.describe(),/private/);
+  assert.ok(h.describe().length<320);
+  assert.equal(JSON.stringify(h),'{}');
+  assert.equal(new StepHistory().counts().inputs,0);
+});
+
+test('an idle frame or ineffective input cannot redirect a pending write',()=>{
+  const {StepHistory}=require('../FlagDive/plugins/computer/step-history.cjs');
+  const h=new StepHistory();
+  assert.ok(h.accepts('content'));
+  for(const [step,action] of ['WAIT','MOVE_TO','CLICK'].entries()){
+    h.confirmed(action,{step:step+1,changed:action!=='CLICK'});
+    assert.equal(h.accepts('search'),false);
+  }
+  h.confirmed('PRESS',{step:4,changed:true});
+  assert.equal(h.accepts('search'),true);
+  h.confirmed('TYPING',{step:5,changed:false,purpose:'search'});
+  assert.equal(h.accepts('content'),true);
+});
+
+// A scripted actor tries to redirect an edit to a search field after the
+// blind observer reports a mismatch. A fresh Tab and new proposal follow.
+function redirectScript(text,final=text){
+  const payload=(role,value)=>['type',{field:role,purpose:role,text:value}];
+  return (index,unit)=>{
+    if(index===0&&unit===0)return [payload('content',text),['key',{key:'enter'}]];
+    if(index===1&&unit===0)return ['field',{role:'search for a query'}];
+    if(index===2&&unit===0)return payload('search',text);
+    if(index===2&&unit===1)return ['key',{key:'tab'}];
+    if(index===2&&unit===2)return payload('content',text);
+    if(index===3&&unit===0)return ['field',{role:'content for a document'}];
+    if(index===4&&unit===0)return payload('content',final);
+  };
+}
+
+test('a focus handoff retains earlier sends but never grants a new destination or replays typing',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const history of [false,true]){
+    const streams=[],notes=[],posted=[],cancel=new AbortController();
+    const {transport,isActive}=serialTransport(streams,redirectScript('sensitive draft','new draft'));
+    const note=(t,d)=>notes.push([t,d]);
+    const actor=reviewedSession('private request',note,cancel,transport,4,{stepHistory:history});
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+    const jpeg='/9j/AA==';
+    await actor.connect();
+    for(let step=1;step<=7;step++){
+      const action=step===1?'TYPING':'WAIT';
+      actor.record({action,text:'old payload'});
+      actor.history?.confirmed(action,{step,changed:step===1,purpose:'value'});
+    }
+    let observation={type:'observation',step:7,jpeg};
+    const run=()=>decide({actor,runtime,note,signal:cancel.signal,bound:true,observation,step(input){
+      posted.push(input);
+      return {type:'observation',step:observation.step+1,jpeg:'/9j/AQ=='};
+    }});
+    observation=await run();
+    if(history)observation=await run();
+    await actor.finish(observation.jpeg);
+    assert.equal(isActive(),false);
+    const text=JSON.stringify(streams[2].filter(e=>e.item?.role==='system'));
+    assert.doesNotMatch(text,/old payload|sensitive draft|private request/);
+    assert.doesNotMatch(JSON.stringify(streams[1]),/sensitive draft|old payload|private request|last at step/);
+    if(history){
+      assert.match(text,/last at step 1 for value/);
+      assert.match(text,/2 proposals were declined/);
+      assert.match(text,/withheld request was for content/);
+      assert.deepEqual(posted,[{action:'PRESS',key:'tab'},{action:'TYPING',text:'new draft'}]);
+      assert.equal(notes.filter(([k])=>k==='focus.intent_changed').length,1);
+      assert.deepEqual(notes.filter(([k])=>k==='focus.handoff').map(([,d])=>[d.inputs,d.declined]),[[1,2],[2,4]]);
+    }else{
+      assert.doesNotMatch(text,/last at step/);
+      assert.deepEqual(posted,[{action:'TYPING',text:'sensitive draft'}]);
+    }
+  }
+});
+
+test('step history is bound to an explicit reviewed profile and actor fingerprint',()=>{
+  const read=(policy,history)=>require('node:child_process').spawnSync(process.execPath,
+    [require.resolve('../benchmarks/verified.cjs'),'--profile','4'],{encoding:'utf8',env:{
+      ...process.env,FD_OSWORLD_POLICY:policy,FD_OSWORLD_STEP_HISTORY:history}});
+  const on=JSON.parse(read('bound','1').stdout),off=JSON.parse(read('bound','0').stdout);
+  assert.equal(on.stepHistory,true);
+  assert.equal(off.stepHistory,false);
+  assert.notEqual(on.actorHash,off.actorHash);
+  assert.notEqual(read('bound','yes').status,0);
+  assert.notEqual(read('baseline','1').status,0);
+});
+
+if(process.env.FD_HISTORY_PLAYWRIGHT)test('offline Chromium focus handoff with scripted proposals',async t=>{
+  const {chromium}=require(process.env.FD_HISTORY_PLAYWRIGHT);
+  const {image,post}=require('./browser-options.cjs');
+  const {reviewedSession,toolsFor,WriteFence}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const browser=await chromium.launch({headless:true});
+  t.after(()=>browser.close());
+  for(let pair=0;pair<20;pair++){
+    const text=require('node:crypto').randomBytes(10).toString('hex');
+    let initial;
+    for(const stepHistory of [!!(pair%2),!(pair%2)]){
+      const page=await browser.newPage({viewport:{width:1920,height:1080},offline:true});
+      const cancel=new AbortController(),note=()=>{};
+      try{
+        await page.setContent('<style>body{margin:'+(10+pair*13)+'px}</style><input type=search><textarea></textarea>');
+        await page.focus('input');
+        let observation=await image(page,0);
+        initial??=observation.jpeg;
+        assert.ok(initial===observation.jpeg,'unmatched starting pixels');
+        const {transport}=serialTransport([],redirectScript(text));
+        const actor=reviewedSession('Edit the document.',note,cancel,transport,4,{stepHistory});
+        const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+        const writes=new WriteFence();
+        await actor.connect();
+        let writesSent=0;
+        for(let i=0;i<2&&!writesSent;i++){
+          observation=await decide({actor,runtime,note,signal:cancel.signal,bound:true,observation,writes,
+            async step(input){
+              await post(page,input);
+              if(input.action==='TYPING')writesSent++;
+              return image(page,observation.step+1);
+            }});
+          assert.ok(observation);
+        }
+        await actor.finish(observation.jpeg);
+        assert.equal(writesSent,1);
+        assert.equal(await page.inputValue('input'),stepHistory?'':text);
+        assert.equal(await page.inputValue('textarea'),stepHistory?text:'');
+      }finally{cancel.abort();await page.close()}
+    }
+  }
+});
+
+test('a cached focus conflict cannot turn a refused write into a search',async()=>{
+  const {toolsFor,WriteFence}=require('../benchmarks/verified.cjs');
+  const {StepHistory}=require('../FlagDive/plugins/computer/step-history.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+  const writes=new WriteFence(),replies=[];
+  writes.remember('screen','search');
+  let seq=0;
+  const actor={history:new StepHistory(),snapshot(){
+    const purpose=seq++?'search':'content';
+    return {id:String(seq),name:'type',args:{purpose,field:purpose,text:'private'}};
+  },reply:(_,r)=>replies.push(r.status),inspect:()=>assert.fail('no new destination')};
+  const result=await decide({actor,runtime,writes,signal:new AbortController().signal,bound:true,
+    observation:{jpeg:'screen',step:0},note(){},step:()=>assert.fail('no side effects')});
+  assert.equal(result,null);
+  assert.deepEqual(replies,Array(3).fill('field_mismatch_refocus'));
+});
+
 test('screenshot sessions stop before sending task or media if text input is not granted',async()=>{
   const {reviewedSession}=require('../benchmarks/verified.cjs');
   const streams=[],cancel=new AbortController();

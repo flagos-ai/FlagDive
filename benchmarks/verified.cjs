@@ -11,7 +11,7 @@ const {ScreenReview,OutcomeReview}=require('../FlagDive/plugins/computer/guards.
 const {linuxChord}=require('../FlagDive/plugins/computer/key-name.cjs');
 const {tool,point,InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
 const target={point:'x,y normalized from 0,0 (top left) to 1000,1000 (bottom right).'};
-const roles=['file','content','search','address','value'];
+const {StepHistory,roles}=require('../FlagDive/plugins/computer/step-history.cjs');
 const fieldLabels=['file for a file dialog','search for a query','content for a document',
   'address for navigation','value for a form','none if unclear'];
 const mouse={click:'CLICK',double_click:'DOUBLE_CLICK',right_click:'RIGHT_CLICK',move:'MOVE_TO',drag_to:'DRAG_TO'};
@@ -406,7 +406,12 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
   const outcome=options?.reviewOutcome?new OutcomeReview():null;
   let followup=options?.followup===true;
   if((outcome||followup)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
-  const open=()=>session(instruction,note,cancel,transport,slices,'bound',options);
+  const history=options?.stepHistory?new StepHistory():null;
+  const actorNote=history?(kind,data)=>{
+    if(kind==='tool_result')history.result(data.result);
+    note(kind,data);
+  }:note;
+  const open=()=>session(instruction,actorNote,cancel,transport,slices,'bound',options);
   let current=open();
   const recent=[];
   let reviewed;
@@ -414,6 +419,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     locate:options?.locate,
     checkPointer:options?.checkPointer,
     outcome,
+    history,
     matchView:options?.matchView,
     atLimit:()=>current.atLimit(),
     receiptFence(){
@@ -465,9 +471,11 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
       const role=await inspectField(jpeg,transport,slices,cancel.signal,note);
       current=open();
       reviewed=recent.at(-1);
-      await current.connect('Continue the task. Already sent: '+(recent.join(', ')||'none')+
+      await current.connect('Continue the task. '+(history?history.describe()+'Recent steps were ':'Already sent: ')+
+        (recent.join(', ')||'none')+
         '. Do not repeat the last shortcut. Typing was withheld. Current focus estimate: '+role+
         '. Decide again from the image. Change focus first if it does not match the intended destination.');
+      if(history)note('focus.handoff',history.counts());
       return role;
     }
   };
@@ -536,6 +544,11 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         const input=await resolveInput(actor,proposal,args,observation.jpeg,signal,authorize);
         actor.check?.(input);
         writes?.check(input);
+        // Bind intent before any cached or fresh focus decision can reject it.
+        if(actor.history&&input.action==='TYPING'&&!actor.history.accepts(args.purpose)){
+          note('focus.intent_changed',{step:observation.step});
+          throw Error('field_mismatch_refocus');
+        }
         if(input.action==='DONE'&&actor.outcome?.needsCheck)throw Error('review_before_finish');
         if(bound&&input.action==='TYPING'){
           if(!focus&&writes?.veto(observation.jpeg,args.purpose)){
@@ -563,6 +576,10 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         actor.record?.(input);
         const seen=next.type==='observation';
         const changed=seen&&next.jpeg!==before.stamp;
+        if(actor.history&&next.type!=='ended'){
+          if(!seen||!next.jpeg)throw Error('Missing observation');
+          actor.history.confirmed(input.action,{step:next.step,changed,purpose:args.purpose});
+        }
         if(changed&&actor.outcome?.needsView)actor.outcome.observed(screenHash(next.jpeg));
         writes?.record(input,changed);
         shortcuts?.record(input,before.stamp,changed);
@@ -621,14 +638,15 @@ function interfaceFor(layout='grouped',locate=false){
 }
 
 // No assignment, image, task text or expected result belongs in this identity.
-function fingerprint(policy,track='solo',checkPointer=false,layout='grouped',followup=false){
+function fingerprint(policy,track='solo',checkPointer=false,layout='grouped',followup=false,stepHistory=false){
   const digest=require('node:crypto').createHash('sha256').update(JSON.stringify({
-    tools:toolsFor(policy,interfaceFor(layout,track==='owl4b')),track,checkPointer,layout,followup}));
+    tools:toolsFor(policy,interfaceFor(layout,track==='owl4b')),track,checkPointer,layout,followup,stepHistory}));
   if(track==='owl4b')digest.update(fs.readFileSync(require.resolve('../scripts/x11/owl/locate.cjs')));
   for(const source of [__filename,require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
       require.resolve('../FlagDive/plugins/computer/guards.cjs'),
       require.resolve('../third_party/desktop-feedback/history.cjs'),
       require.resolve('../third_party/desktop-feedback/guard.cjs'),
+      require.resolve('../FlagDive/plugins/computer/step-history.cjs'),
       require.resolve('../FlagDive/plugins/computer/key-name.cjs'),
       require.resolve('../FlagDive/solo/realtime.cjs'),require.resolve('../FlagDive/solo/omni.cjs'),
       require.resolve('../FlagDive/pi/runtime.mjs')])digest.update(fs.readFileSync(source));
@@ -639,6 +657,9 @@ function profileFor(slices='1'){
   if(!['1','4','9'].includes(slices))throw Error('Invalid screenshot slice count');
   const screenshotSlices=Number(slices);
   const screenshotPolicy=process.env.FD_OSWORLD_POLICY??'baseline';
+  const stepHistory=process.env.FD_OSWORLD_STEP_HISTORY==='1';
+  if(!['0','1'].includes(process.env.FD_OSWORLD_STEP_HISTORY??'0')||stepHistory&&screenshotPolicy!=='bound')
+    throw Error('Step history requires independent focus review');
   if(!['baseline','slots','focus','bound'].includes(screenshotPolicy))throw Error('Invalid screenshot policy');
   const track=process.env.FD_OSWORLD_TRACK??'solo';
   const layout=process.env.FD_OSWORLD_INTERFACE??'grouped';
@@ -652,7 +673,7 @@ function profileFor(slices='1'){
   const operatorHash=require('node:crypto').createHash('sha256')
     .update(fs.readFileSync(path.join(__dirname,'verified.py'))).digest('hex');
   return {ram,model,service:'patched',track,layout,checkPointer,screenshotSlices,screenshotPolicy,writeFence:true,operatorHash,
-    followup,actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout,followup)};
+    followup,stepHistory,actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout,followup,stepHistory)};
 }
 
 function assignment(key,full){
@@ -727,6 +748,7 @@ async function main(){
       {perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152});
     const options=interfaceFor(profile.layout);
     let viewReads=0;
+    options.stepHistory=profile.stepHistory;
     if(profile.checkPointer){
       async function view(kind){
         signal.throwIfAborted();
