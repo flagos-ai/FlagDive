@@ -246,3 +246,27 @@ The comparison cannot establish a benefit or attribute the lost case to
 the review. Keep it off by default. To reproduce with the current runner,
 pass `4 review` after rotation to enable the experiment or `4 off` for the
 reference. The user instruction, action permissions and scoring stay fixed.
+
+### Image slice comparison
+
+We reused the 32 review-enabled rows for `1bb2f0d` from [the hit audit](browser-hits.csv)
+and ran [32 paired sessions](browser-single-slice.csv) at `b8b021c` with
+the cap set to one. These are 96 unique sessions across the hit audit and
+slice comparison combined. Match on block, position, seed, arm and initial
+JPEG hash. Both configurations used the same actor, model, input image,
+screen review and action permissions. Only the slice cap supplied to the
+session changed. The four-slice condition ran first. On the current runner,
+specify `4 review` or `1 review` after rotation.
+
+| Maximum slices | First requested / other / outside | Exact | Wrong DONE | Calls / applied | First input P50 / P95 (ms) | Session P50 / P95 (ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 4 | 11 / 6 / 15 | 4/32 | 3 | 176 / 176 | 972 / 1121 | 3656 / 7432 |
+| 1 | 1 / 11 / 20 | 1/32 | 2 | 243 / 243 | 820 / 975 | 4058.5 / 5748 |
+
+Of the eleven first hits at four slices, one remained a hit at one slice,
+eight landed outside the controls and two hit other options. No first miss
+became a first hit. Three formerly correct sets became incorrect. These
+results support keeping four as the control for further tests. They cannot
+isolate the provider's resizing or tile layout, and eight independent
+layouts do not establish a universal optimum. The rate of desktop video
+capture was not a variable in this screenshot diagnostic.
