@@ -8,6 +8,7 @@ const {createInterface}=require('node:readline');
 const {WebSocket}=require('ws');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {ScreenReview,OutcomeReview}=require('../FlagDive/plugins/computer/guards.cjs');
+const {WaitTurn}=require('../FlagDive/plugins/computer/wait-turn.cjs');
 const {linuxChord}=require('../FlagDive/plugins/computer/key-name.cjs');
 const {tool,point,InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
 const target={point:'x,y normalized from 0,0 (top left) to 1000,1000 (bottom right).'};
@@ -167,6 +168,10 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
   const navigation=options?.navigation;
   if(navigation&&typeof options.matchView!=='function')throw Error('navigation requires a live view check');
   const review=screenshotPolicy==='bound'&&options?.reviewEffects===true?new ScreenReview():null;
+  const waits=options?.waitTurn?new WaitTurn():null;
+  if(waits&&(screenshotPolicy!=='bound'||typeof options.matchView!=='function'||navigation||
+      options.followup||options.reviewOutcome||options.separateWait||options.reviewWait||review))
+    throw Error('Wait turn requires isolated bound decisions with live checks');
   let next=Promise.withResolvers(),candidate,summary,idle=0,reminders=0;
   let reminderAt=-Infinity,repair,conflictId,reviewAt,closing=false;
   let waitConflict;
@@ -175,6 +180,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     hz:1,quiet:true,omni:true,screenshotSlices,
     screenshotPolicy:screenshotPolicy==='bound'&&options?.slotGuidance?'slots':screenshotPolicy,
     emit(type,data){
+      if(waits&&!closing&&data)waits.observe(type,data);
       if(navigation&&(type==='input.rejected'||type==='argument.rejected'))navigation.invalidate();
       if(type==='tool.applied')review?.consumed(data.id);
       if(options?.reviewMixed&&type==='input.rejected'&&data.name==='finish'&&data.reason==='conflicting_actions')
@@ -228,6 +234,10 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     voice.screenshot(jpeg);
     await next.promise;
     cancel.signal.throwIfAborted();
+    if(waits&&!closing){
+      const turn=waits.end(screenHash(jpeg));
+      if(candidate)candidate.waitTurn=turn;
+    }
     if(!closing&&navigation&&!navigation.ready())declineTail();
     if(!closing&&screenshotPolicy==='bound'&&!voice.inputSeal){
       idle=candidate?0:idle+1;
@@ -506,7 +516,11 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
       note('decision.limit',{step:observation.step,attempt});
       return null;
     }
-    if(attempt>3+Number(!!focus)+Number(reviewed)+Number(!!extra)){
+    // A conflicting wait uses the normal refusal budget. Other recovery
+    // tickets can grant one extra unit.
+    const reconsider=extra?.reason==='wait_conflict';
+    if(attempt>3+Number(!!focus)+Number(reviewed)+Number(!!extra&&!reconsider)){
+      if(reconsider)note('wait.exhausted',{step:observation.step,attempt});
       if(extra||!bound)return null;
       extra=actor.opportunity?.();
       if(!extra)return null;
@@ -518,15 +532,30 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
     }
     // A focus or outcome review drains the old session and opens a new
     // one. Capture the live connection on each attempt, even after review.
+    if(reconsider){
+      signal.throwIfAborted();
+      const same=await actor.matchView(observation.jpeg);
+      signal.throwIfAborted();
+      if(same!==true){note('wait.stale',{step:observation.step,attempt});return null}
+    }
     const settled=extra&&actor.receiptFence();
     const proposal=await actor.snapshot(observation.jpeg);
-    const ready=!extra||settled();
+    const ready=!extra||settled()&&!(reconsider&&proposal?.waitTurn?.late);
     if(!ready){
       if(ready===false&&proposal)actor.reply(proposal.id,{posted:false,status:'receipt_pending'});
       note('decision.unsettled',{step:observation.step,attempt});
       return null;
     }
     if(!proposal){note('no_call',{step:observation.step,attempt});continue}
+    // Refuse the entire conflict, including WAIT. Only a later decision
+    // on the same live view may post. A standalone WAIT is always legal.
+    if(proposal.waitTurn?.repeat||reconsider&&proposal.waitTurn?.mixed){
+      if(!actor.reply(proposal.id,{posted:false,status:'wait_must_be_alone_reassess_next_screen'}))
+        throw Error('missing wait refusal');
+      note('wait.reconsider',{step:observation.step,attempt});
+      extra={reason:'wait_conflict'};
+      continue;
+    }
     let posted=false,next;
     try{
       const facts=await runtime.dispatch({...proposal,signal,model,execute:async(args,_,authorize)=>{
@@ -621,9 +650,10 @@ function interfaceFor(layout='grouped',locate=false){
 }
 
 // No assignment, image, task text or expected result belongs in this identity.
-function fingerprint(policy,track='solo',checkPointer=false,layout='grouped',followup=false){
+function fingerprint(policy,track='solo',checkPointer=false,layout='grouped',followup=false,waitTurn=false){
   const digest=require('node:crypto').createHash('sha256').update(JSON.stringify({
-    tools:toolsFor(policy,interfaceFor(layout,track==='owl4b')),track,checkPointer,layout,followup}));
+    tools:toolsFor(policy,interfaceFor(layout,track==='owl4b')),track,checkPointer,layout,followup,waitTurn}));
+  digest.update(fs.readFileSync(require.resolve('../FlagDive/plugins/computer/wait-turn.cjs')));
   if(track==='owl4b')digest.update(fs.readFileSync(require.resolve('../scripts/x11/owl/locate.cjs')));
   for(const source of [__filename,require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
       require.resolve('../FlagDive/plugins/computer/guards.cjs'),
@@ -647,12 +677,16 @@ function profileFor(slices='1'){
   const followup=process.env.FD_OSWORLD_FOLLOWUP==='1';
   if(!['0','1'].includes(process.env.FD_OSWORLD_FOLLOWUP??'0')||followup&&!checkPointer)
     throw Error('Follow-up requires the bound profile with live checks');
+  const waitTurn=process.env.FD_OSWORLD_WAIT_TURN==='1';
+  if(!['0','1'].includes(process.env.FD_OSWORLD_WAIT_TURN??'0')||
+      waitTurn&&(!checkPointer||followup||!['grouped','discrete'].includes(layout)))
+    throw Error('Wait turn requires live checks without follow-up');
   const ram=process.env.FD_OSWORLD_RAM??'2560M';
   if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
   const operatorHash=require('node:crypto').createHash('sha256')
     .update(fs.readFileSync(path.join(__dirname,'verified.py'))).digest('hex');
   return {ram,model,service:'patched',track,layout,checkPointer,screenshotSlices,screenshotPolicy,writeFence:true,operatorHash,
-    followup,actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout,followup)};
+    followup,waitTurn,actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout,followup,waitTurn)};
 }
 
 function assignment(key,full){
@@ -730,6 +764,10 @@ async function main(){
     if(profile.checkPointer){
       async function view(kind){
         signal.throwIfAborted();
+        if(profile.waitTurn&&viewReads>=8){
+          note('wait.view_limit',{step:steps});
+          throw Error('scene_changed');
+        }
         viewReads++;
         child.stdin.write(JSON.stringify({step:steps,view:kind})+'\n');
         const reply=await read(kind==='png'?4000000:256);
@@ -740,6 +778,15 @@ async function main(){
         const same=jpeg===obs.jpeg&&(await view('match')).same===true;
         note('pointer.checked',{step:steps,same});
         return same;
+      }
+      if(profile.waitTurn){
+        options.waitTurn=true;
+        options.matchView=async jpeg=>{
+          if(viewReads>=8){note('wait.view_limit',{step:steps});return false}
+          const same=jpeg===obs.jpeg&&(await view('match')).same===true;
+          note('wait.checked',{step:steps,same});
+          return same;
+        };
       }
       if(profile.followup){
         options.followup=true;

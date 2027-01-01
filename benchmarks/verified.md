@@ -213,6 +213,57 @@ interface for the entire cohort. Never choose a tool set from an assignment
 or switch it after seeing the result. Start a new batch for a new profile.
 These interface controls have no OSWorld completion result yet.
 
+### Repeated waits with competing input
+
+For a separate screenshot experiment, set `FD_OSWORLD_WAIT_TURN=1`,
+`FD_OSWORLD_POLICY=bound` and `FD_OSWORLD_CHECK_POINTER=1`. Leave
+`FD_OSWORLD_FOLLOWUP` unset. Use a fresh output directory. Unset
+`FD_OSWORLD_WAIT_TURN` to restore the reference. The batch profile
+and actor hash bind this choice across all assignments.
+
+The first wait runs normally. Reconsider a second wait only when both
+consecutive units start with a wait and also propose input. The earlier
+wait must have returned unchanged pixels, the operator must have refused
+every trailing call, and all earlier receipts must have been applied
+before the next unit's first proposal. This checks observed event order.
+The service may have begun generating a call earlier.
+
+The actor refuses the entire repeated conflict and asks for a fresh
+decision within the existing attempt budget. A standalone wait remains
+available. No discarded action or argument is saved for execution. The
+screen must match before re-observation and immediately before posting.
+A mismatch, late receipt on the retry or exhausted budget stops the step.
+Pi retains all input checks. The actor cannot read the evaluator.
+
+#### Historical coverage
+
+The [audit](wait-turn.csv) covers both 50-assignment tracks of the
+[frozen pilot](https://github.com/flagos-ai/FlagDive/pull/39) at
+`377dbbe`. Each first attempt used MiniCPM-o 5.5 on the patched service,
+four slices and one desktop screenshot per decision unit. GUI-Owl 4B
+only located pointer targets in the assisted track. There was no live
+microphone or continuous video in this pilot.
+
+| Track | First eligible conflict | Original wait unchanged | Original wait changed | Original strict passes |
+| --- | ---: | ---: | ---: | ---: |
+| Solo | 5/50 | 5 | 0 | 0/50 |
+| Assisted | 3/50 | 2 | 1 | 1/50 |
+
+For a complete private run, `node benchmarks/wait-audit.cjs "$RUN/solo"`
+replays only tool metadata and transition flags. Repeat with `"$RUN/owl4b"`.
+The audit stops detecting at the first divergence per trial. The final
+columns give the **original** post-to-observation effect and elapsed
+milliseconds. The old trace cannot establish a fresh view match, the
+next model response or any time saved. In particular, one historical
+wait coincided with a visible transition. The new profile has no live
+task score yet.
+
+To test the dispatch boundary in a disposable offline Chromium, set
+`FD_WAIT_PLAYWRIGHT` to an absolute path to the installed Playwright
+module and run `node --test tests/verified.test.cjs`. This uses scripted
+proposals and real browser input. It tests stale views and dropped
+clicks without measuring model behavior.
+
 ### Bounded opportunity after feedback
 
 Set `FD_OSWORLD_FOLLOWUP=1` only with the bound policy and live view
