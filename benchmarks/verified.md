@@ -327,6 +327,9 @@ controller drains the actor and closes the input stream with a final stop.
 The operator then settles and runs the pinned evaluator once. It sends no
 additional observation, action or feedback to the actor. An interrupted
 drain, disconnected actor or wait-only attempt cannot authorize the check.
+If cancellation arrives after authorization, the controller discards
+the pending result and records an error. An already authorized operator
+may still finish evaluation and clean up its guest.
 The private outcome records `timeout_check` as a number in [0, 1] or
 `error`. A positive check can flag a possible missed completion for
 inspection. All timeouts stay unevaluated for scoring with zero reward,

@@ -25,6 +25,21 @@ test('only isolated audit mode defers the timeout signal until a clean drain',as
   }
 });
 
+test('late terminal checks cannot commit after cancellation',async()=>{
+  const {terminalResult}=require('../benchmarks/verified.cjs');
+  const {getEventListeners}=require('node:events');
+  const ctl=new AbortController(),ok=new AbortController();
+  const row={status:'timeout',reward:0,timeout_check:1};
+  let finish;
+  const pending=terminalResult(()=>new Promise(resolve=>{finish=resolve}),ctl.signal);
+  ctl.abort(Error('cancelled during settlement'));
+  await assert.rejects(pending,/cancelled during settlement/);
+  finish(row);
+  await assert.rejects(terminalResult(()=>assert.fail('already aborted'),ctl.signal),/cancelled/);
+  assert.deepEqual(await terminalResult(async()=>row,ok.signal),row);
+  assert.equal(getEventListeners(ok.signal,'abort').length,0);
+});
+
 test('timeout diagnostics require a separate explicit profile',()=>{
   const {profileFor}=require('../benchmarks/verified.cjs');
   const key='FD_OSWORLD_TIMEOUT_AUDIT',before=process.env[key];

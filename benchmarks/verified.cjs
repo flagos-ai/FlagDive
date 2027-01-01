@@ -678,6 +678,24 @@ async function closeEpisode(actor,jpeg,pipe,signal,exhausted,steps,audit=false){
   if(defer)pipe.end(stop);
 }
 
+// The isolated guest may still need to unwind its evaluator and delete
+// disposable state. Retire the result without killing its cleanup process.
+async function terminalResult(read,signal){
+  signal.throwIfAborted();
+  let cancel;
+  const aborted=new Promise((_,reject)=>{
+    cancel=()=>reject(signal.reason);
+    signal.addEventListener('abort',cancel,{once:true});
+  });
+  try{
+    const result=await Promise.race([read(),aborted]);
+    signal.throwIfAborted();
+    return result;
+  }finally{
+    signal.removeEventListener('abort',cancel);
+  }
+}
+
 async function main(){
   const argv=process.argv.slice(2),guest=process.env.FD_GUEST;
   if(argv[0]==='--profile'&&argv.length<=2){
@@ -809,7 +827,8 @@ async function main(){
       obs=next;
     }
     await closeEpisode(actor,obs.jpeg,child.stdin,signal,exhausted,steps,profile.timeoutAudit);
-    const result=await read();
+    const result=await terminalResult(read,signal);
+    signal.throwIfAborted();
     if(result.domain!==domain||result.id!==id||result.steps!==steps||result.guest_network!==guest_network||
         !['evaluated','timeout'].includes(result.status))
       throw Error('invalid operator outcome');
@@ -828,4 +847,4 @@ async function main(){
   }
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,inspectOutcome,inspectFinish,inspectValues,reviewedSession,proposalInfo,closeEpisode};
+module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,inspectOutcome,inspectFinish,inspectValues,reviewedSession,proposalInfo,closeEpisode,terminalResult};
