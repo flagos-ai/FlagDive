@@ -1,5 +1,7 @@
 # 数据与权限
 
+简体中文 · [English](#data-and-permissions)
+
 FlagDive 是开发中的 macOS 实验程序。请只在受控的本机账户、内网网关和推理服务上使用。
 
 ## 启动前
@@ -18,3 +20,28 @@ FlagDive 是开发中的 macOS 实验程序。请只在受控的本机账户、�
 ## 报告问题
 
 请勿在公开 Issue 中披露私人数据或可直接滥用的细节。若仓库的 Security 页面提供私密报告入口，请优先使用。否则可在公开 Issue 中只请求维护者建立私下联系。请提供影响范围、出现条件、版本信息与脱敏复现步骤。
+
+---
+
+## Data and permissions
+
+[简体中文](#数据与权限) · English
+
+Run FlagDive in a controlled test account with a trusted private gateway and inference service.
+
+### Before a run
+
+- Offline unit tests and neutral image encoding checks need no private windows. The connection test sends only a neutral image and silence. Live window experiments send window content, audio and tool results to the configured gateway and service.
+- Use synthetic documents and close private windows. Accessibility and Screen Recording permissions extend beyond individual test windows.
+- Some desktop tests load external Python modules and run the CPM-o Desktop helper. Use trusted components and a non-administrator account.
+- Keep SSH host verification enabled. Keep service endpoints private and exclude real addresses, credentials and personal identifiers from source files, documentation, issues and builds.
+
+### During and after a run
+
+Check the shared content and recipient before enabling the microphone or confirming delegation. The voice panel and WebRTC experiments have different access scopes. Inspect target files after stopping and revoke permissions when appropriate.
+
+Logs can include task content, tool arguments, model responses and window information. Review files and Git history before sharing. Keep raw logs, audio, video and personal paths private.
+
+### Reporting a problem
+
+If the repository’s [Security page](https://github.com/flagos-ai/FlagDive/security) offers private reporting, use it. Otherwise, open a public issue asking only for a private contact channel. Share the impact, conditions, version and sanitized reproduction steps privately. Keep sensitive data and details that could enable misuse out of public issues.

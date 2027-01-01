@@ -1,52 +1,31 @@
-<h1 align="center">FlagDive</h1>
+<h1 align="center"><img src="docs/assets/flagdive.svg" alt="FlagDive" width="100%"></h1>
 
-<p align="center"><strong>开源、可私有部署的实时多模态电脑操作智能体</strong></p>
+<p align="center"><strong>边看、边听、边操作。你随时可以改口。</strong><br>
+开源实时多模态框架，面向电脑操作与机器人仿真</p>
 
 <p align="center">
   <a href="https://github.com/flagos-ai/FlagDive/actions/workflows/checks.yml"><img alt="离线检查" src="https://github.com/flagos-ai/FlagDive/actions/workflows/checks.yml/badge.svg?branch=main"></a>
   <a href="LICENSE"><img alt="MIT 许可" src="https://img.shields.io/badge/license-MIT-237a57"></a>
   <img alt="Apple 芯片 Mac" src="https://img.shields.io/badge/macOS-Apple%20silicon-24292f">
-  <img alt="开发预览" src="https://img.shields.io/badge/status-development-orange">
+  <img alt="开发预览" src="https://img.shields.io/badge/status-preview-6941c6">
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · 简体中文 · <a href="#快速开始">快速开始</a> · <a href="docs/setup.md">搭建与运行</a> · <a href="docs/architecture.md">架构</a> · <a href="docs/benchmarks.md">测量方法</a>
+  <a href="README.md">English</a> · 中文 · <a href="#快速开始">快速开始</a> · <a href="#实测记录">实测</a> · <a href="#机器人仿真">RUA</a> · <a href="#flagos-软件栈">架构</a> · <a href="#参与开发">贡献</a>
 </p>
 
-FlagDive 直接操作现有的 macOS 软件。当前实验覆盖跨窗口传递信息、编辑文稿和中途改口。Keynote 用于回归测试复杂的多步任务，下一阶段优先完善[通用跨应用操作](docs/roadmap.md)。
+**FlagDive** 将语音和窗口视频传给内网的 MiniCPM-o 5.5。模型决定下一步，Mac 端检查权限、执行操作并核验结果。
 
-[第一阶段](docs/phase-1.md)只运行 MiniCPM-o，验收入口不开放委派。通用能力过关后，再核实私有部署条件，开展[第二阶段双模型实验](docs/local-planning.md)。
+> “等一下，第一页标题改成『出发前的准备』，正文不变，继续做完。”
 
-**FlagOS 同时支撑模型推理和智能体执行。** 内网的 MiniCPM-o 5.5 结合语音和实时窗口画面决定下一步操作。Mac 上的 FlagDive Harness 校验工具调用、操作原生应用，并根据实际保存的文件检查结果。
+**6 页文稿、2 次改口、12 个可编辑文本框。** 在一次[使用中文录音的 Keynote 实验](docs/live.md)中，FlagDive 按新指令改好标题，接着完成整份文稿，最后重开原稿并核验导出的 PowerPoint 文件。
 
-> **开发中，尚未发布。** 主分支供源码研究和复测。当前的实时视频实验与麦克风面板是两个独立入口。首个版本 `0.1.0` 计划在实时看屏、语音打断、工具执行和结果核验能在同一个会话中稳定协作后再发布。
-
-## 现在可以做什么
-
-| 入口 | 已验证的能力 | 使用条件 |
-| --- | --- | --- |
-| [跨应用控制](docs/computer.md) | 观察访达文件夹，可选读取 Safari 本地网页，向文本编辑输入并回读 | 离线检查使用脚本指定的 Pi 调用。内网测试单独评估模型自主调用，视频轨只传中性画面 |
-| [真实窗口视频对照](docs/pixels.md) | 用原始录音和实时窗口画面测试键鼠操作，分别评估纯视觉和 AX 辅助 | 无任务文字提示、无第二模型。[首批实测](docs/phase-1.md)可打开文件，尚未完成跨应用摘录 |
-| 离线检查 | 校验音视频时钟、工具约束、硬编和解码 | 单元测试可单独运行。硬编测试需要 Apple 芯片 Mac |
-| WebRTC 连通测试 | 向网关发送 5 秒中性画面和静音，检查 50 帧确认 | 需要内网网关及兼容的 Realtime 服务，不开麦、不采集桌面 |
-| [Keynote 实验](docs/keynote.md) | 实时共享新文稿窗口，模型提交多页内容，本机通过 Keynote 原生接口逐页编辑、保存、导出并核验 | 已在中文 Keynote 16 上验证。使用任务录音，可选同文文字稿。关闭 M4 |
-| [实时交互](docs/live.md) | 原生悬浮语音条、增量听写、暂停改口、停止、接管与当前页单文本框修改 | [Pi Core 工具分发](docs/pi.md)。已用录音测试，麦克风需另行实测 |
-| 桌面实验 | 回放中文指令，在预览中读表或用计算器运算，写入指定的文本编辑副本 | 需要下文列出的外部组件。M4 关闭，开启本机语音识别和 Vision 核对 |
-| 语音面板 | SwiftUI 面板、双向语音、停止播放、确认后委派 | 旧版双工音频服务。面板尚未接入上面的 WebRTC 视频轨 |
-
-## FlagOS 软件栈
-
-[![FlagDive 六层架构，涵盖 macOS 应用、智能体执行框架、MiniCPM-o 5.5 推理服务、框架适配插件、FlagOS 核心库与异构 AI 芯片。](docs/assets/architecture.zh-CN.svg)](docs/assets/architecture.zh-CN.svg)
-
-图中展示了面向桌面智能体的 [FlagOS 架构](https://docs.flagos.io/zh-cn/latest/overview.html)。可按所用框架选择 Torch-FL、vllm-plugin-FL 或 sglang-plugin-FL。底层由 FlagGems 提供算子，FlagTree 负责编译，FlagCX 负责集合通信。
-
-FlagDive Harness 负责会话时序、权限检查、打断与结果核验。Pi Agent Core 只校验和分发模型发出的工具调用。Keynote 与桌面插件分别提供适用于当前任务的原生操作。
-
-Mac 端直接把窗口像素缓冲交给硬件编码器。网关只取最新解码帧，根据音频时间戳转成模型接口接受的 JPEG。当前 WebRTC 会话终止在网关。模型端每秒处理一组输入，视频轨速率与模型收图频率分别测量。
+- **电脑操作（CUA）** 已可从源码运行。[跨应用读写](docs/computer.md) · [实时窗口视频](docs/pixels.md) · [阶段一验收](docs/phase-1.md)
+- **机器人操作（RUA）** 正在研究仿真抓放和语音改派。[RUA-1 里程碑](https://github.com/flagos-ai/FlagDive/milestone/6) · [研究任务](https://github.com/flagos-ai/FlagDive/issues/21)
 
 ## 快速开始
 
-只运行逻辑测试需要 Node.js 22.19.0 或更新版本，测试不会连接模型、读取屏幕或操作桌面。
+**1. 在 Linux 或 macOS 上运行离线测试**，需要 Node.js 22.19.0 或更新版本。无需模型、麦克风或桌面访问权限。
 
 ```sh
 git clone https://github.com/flagos-ai/FlagDive.git
@@ -55,7 +34,10 @@ npm ci --ignore-scripts
 npm test
 ```
 
-在 Apple 芯片 Mac 上准备 Xcode 26 或更新的 SDK 和 Python 3.12。执行下列命令会在项目内生成辅助程序，并用中性画面做编码测试。无需设备控制权限。
+<details>
+<summary><strong>2. 在 Mac 上试用访达 → 文本编辑，无需模型</strong></summary>
+
+在 **Apple 芯片 Mac** 上准备 Xcode 26 或更新版本和 Python 3.12，构建辅助程序并运行媒体测试。
 
 ```sh
 python3.12 -m venv .venv
@@ -64,40 +46,92 @@ scripts/build-media.sh
 .venv/bin/python -B -m unittest discover -s tests -v
 ```
 
-下一步可按[内网配置](docs/setup.md)连接已有的模型服务，先运行静音测试。要做真实桌面实验，还需要可信的 CPM-o Desktop、本机中文语音资源和测试副本。模型权重、第三方桌面程序和服务端部署包需要单独准备。
+下一步会实际操作桌面。请使用测试账户，为运行脚本的程序开启辅助功能权限，并将访达设为列表视图。脚本会打开访达和文本编辑，切换窗口，把随机生成的文件名写进新文稿。结束后窗口会保持打开。
+
+```sh
+mkdir -p experiments
+node scripts/smoke-computer.cjs --out "$PWD/experiments/finder-$(date +%s)"
+```
+
+输出应包含 `"verified":true` 和 `"model":null`。这次由脚本选择动作，通过 macOS 辅助功能（AX）回读编辑器里的文字。想加入 Safari 或让模型自主选择动作，请看[跨应用操作指南](docs/computer.md)。
+
+</details>
+
+<details>
+<summary><strong>3. 接入模型，试做一份 Keynote</strong></summary>
+
+当前预览版需要单独部署模型服务。建议使用录音复测，真人麦克风交互仍在实验中。
+
+按[内网搭建指南](docs/setup.md)连接 Linux 网关和兼容的 MiniCPM-o Realtime 服务。先运行 `node scripts/smoke-rtc.cjs`，用静音和中性画面测试链路。预期 5 秒内收到 50 帧确认。
+
+阅读[数据与权限](#数据与权限)，首次打开 Keynote 并按[实验说明](docs/keynote.md)授权。将 1 至 45 秒的中文指令存为 `$HOME/task.wav`（16 kHz、单声道、16 位 PCM），逐字稿存为 `$HOME/task.txt`。只用语音时，去掉 `--brief` 及其路径。
+
+```sh
+node scripts/keynote.cjs --wav "$HOME/task.wav" --brief "$HOME/task.txt" \
+  --out "$PWD/experiments/keynote-$(date +%s)" \
+  --fullscreen --status --reopen --now
+```
+
+检查输出目录中的 `Deck.key` 和 `Deck.pptx`。在 `result.json` 中确认 `ok`、`reopened` 和 `file_verified` 均为 `true`。想在编辑过程中改口，可以继续做[双录音实验](docs/live.md)。
+
+</details>
 
 ## 实测记录
 
-以下各行来自不同的开发试次，使用中文录音和真实应用。唯一的决策模型是 MiniCPM-o 5.5。
+以下小样本实验均使用中文录音。[阶段一](docs/phase-1.md)只用 MiniCPM-o 5.5 做决策，关闭 MiniMax M4。
 
 | 实验 | 观察结果 | 适用范围 |
 | --- | --- | --- |
-| [六页 Keynote 导出](docs/pi.md) | Pi 组在语音附逐字稿条件下通过 3/3 | 同组的纯语音试次未写入。样本不足以推断成功率。 |
-| [插话改标题](docs/live.md) | 只改标题，正文保持原样，导出与重开核验通过 | 该次改口后重连耗时约 2.87 秒。 |
-| [中止六页任务](docs/live.md) | 检测到插话后 24 毫秒停止派发，只保留第一页 | 当时播放器空闲，未测扬声器停播延迟。 |
+| [访达 + Safari → 文本编辑](docs/phase-1.md) | 5 次首试全部通过，磁盘上的文字与预期一致。 | 模型通过 macOS 辅助功能（AX）获取内容，有逐字稿辅助，视频轨为中性画面。 |
+| [真实窗口视频](docs/continuous-comparison.md) | 20 次中有 3 次文件核验通过，均为摘录任务，其中 1 次重放过录音。 | 无逐字稿。三应用任务在纯视觉和 AX 辅助两组合计 10 次中均未通过。 |
+| [导出六页 Keynote](docs/pi.md) | 附逐字稿的 3 次均通过核验。纯语音试了 1 次，未写入。 | 共享真实窗口视频，由 Pi 分发工具调用。 |
+| [同一份文稿中途改口两次](docs/live.md) | 两次均在 22 毫秒内阻断旧指令派发。改口说完到读回新标题分别用时 4.006 秒和 4.194 秒。 | 修复窗口绑定后重试 1 次通过。未测扬声器停播时间。 |
+
+[Linux 桌面实验](scripts/x11/README.md) · [Skydive-Arena](benchmarks/arena-run.md) · [OSWorld-Verified](benchmarks/verified.md) · [评测协议](benchmarks/README.md)
+
+## 机器人仿真
+
+机械臂正在搬运时，用户说“这件改放 C 箱”，智能体该怎么做？[计划中的 MuJoCo 实验](https://github.com/flagos-ai/FlagDive/issues/21)会测试两种情况。松爪前，智能体需要确认仍夹着物品，再改变目的地。松爪后，要先核实物品落在哪里，再决定如何补救。
+
+- 定义[机器人动作接口](https://github.com/flagos-ai/FlagDive/issues/22)，实现[仿真插件](https://github.com/flagos-ai/FlagDive/issues/23)。
+- 分别测试[视觉定位与抓放](https://github.com/flagos-ai/FlagDive/issues/24)和[语音打断与改派](https://github.com/flagos-ai/FlagDive/issues/25)，独立检查物品最终落在哪个箱子里。
+- 在[联合实验](https://github.com/flagos-ai/FlagDive/issues/26)中读取电脑上的订单，在仿真环境中分拣，再把核验过的结果写回文稿。
+
+RUA-1 仅覆盖仿真。模型自主视觉抓取和真机操作均待验证。
+
+## FlagOS 软件栈
+
+桌面实验中，Mac 把窗口画面编码为 H.264。WebRTC 网关按音频时钟采样画面并送入 MiniCPM-o。[Pi Agent Core](FlagDive/pi/runtime.mjs) 校验和分发工具调用。FlagDive 检查目标窗口，再通过应用回读或保存的文件核验结果。
+
+[FlagOS](https://docs.flagos.io/zh-cn/latest/overview.html) 提供框架适配、算子（FlagGems）、编译（FlagTree）和集合通信（FlagCX）能力。桌面端和网关的设计见[架构说明](docs/architecture.md)。
+
+<details>
+<summary>查看桌面端六层架构图</summary>
+
+[![FlagDive 在 FlagOS 上的桌面架构，从 macOS 应用和智能体执行框架到模型推理与加速器基础库。](docs/assets/architecture.zh-CN.svg)](docs/assets/architecture.zh-CN.svg)
+
+</details>
 
 ## 项目结构
 
 | 路径 | 作用 |
 | --- | --- |
-| [FlagDive/](FlagDive/) | macOS 面板、音频、增量语音识别和本机控制接口 |
-| [FlagDive/solo/](FlagDive/solo/) | 窗口采集、H.264 编码、Realtime 时钟与工具执行 |
-| [FlagDive/rtc/](FlagDive/rtc/) | Mac 发送端和网关接收端共享的 WebRTC 实现 |
-| [FlagDive/plugins/keynote/](FlagDive/plugins/keynote/) | 工具定义、原生文稿操作和独立 PPTX 核验 |
-| [FlagDive/pi/](FlagDive/pi/) | Pi Agent Core 工具分发、参数校验和执行回执 |
-| [bench/](bench/) | 合成测试素材生成器、语音任务、独立观察器和评分器 |
-| [scripts/](scripts/) | 原生组件构建和无桌面连通测试 |
-| [tests/](tests/) | 传输、网关和硬件编码测试。任务级测试位于 [bench/voice-tools/](bench/voice-tools/) |
-| [docs/](docs/) | 设计、部署、测量口径和发布条件 |
+| [FlagDive/solo/](FlagDive/solo/) · [FlagDive/rtc/](FlagDive/rtc/) | 画面采集、媒体传输、会话时序、打断与任务状态 |
+| [FlagDive/pi/](FlagDive/pi/) · [FlagDive/plugins/](FlagDive/plugins/) | 工具分发、电脑操作和应用插件 |
+| [scripts/](scripts/) · [tests/](tests/) | 原生组件构建、连通检查和回归测试 |
+| [bench/](bench/) · [benchmarks/](benchmarks/) | 任务素材、独立评分与评测程序 |
 
-## 当前限制
+## 数据与权限
 
-最新一轮同配置三题中，三次都提前切到目标窗口，两次正确写盘。一次模型口头给出了正确编号，但没有发出保存调用。**能传 10 FPS 与能可靠完成任务是两个独立指标。** [实验记录](docs/benchmarks.md)列出了解码速率、遮罩帧、重复帧及工具失误。
-
-真实实验会切换窗口、输入文字并保存指定测试文件。请使用隔离的测试环境，先阅读[数据与权限说明](SECURITY.md)。不应把实验工具直接用于日常文稿。
+请使用测试账户和文稿副本。接入模型后，语音、所选窗口的内容和工具回执会发送到已配置的网关及推理服务。先关闭私人窗口。停止操作会阻断后续派发，已提交的操作仍可能完成，重试前请核对文稿。请勿公开录音、截图和原始日志。详见[安全说明](SECURITY.md)。
 
 ## 参与开发
 
-当前优先解决漏调用、改口撤销和麦克风与视频合流。[发布条件](docs/roadmap.md)列出仍需验证的行为。请阅读[贡献指南](CONTRIBUTING.md)。欢迎提交带有复现步骤和脱敏计时数据的 [Issue](https://github.com/flagos-ai/FlagDive/issues) 或 Pull Request。
+- **第一次贡献**可以从[打断与恢复测试](tests/task-state.test.cjs)开始。运行 `node --test tests/task-state.test.cjs`，检查旧指令如何失效，或补充一个失败用例。无需 Mac 或模型。
+- **复现实验**请参考[评测协议](benchmarks/README.md)。[提交问题](https://github.com/flagos-ai/FlagDive/issues/new)时附上版本、运行环境、预期行为和脱敏后的复现步骤。敏感问题请走[私下报告流程](SECURITY.md#报告问题)。
 
-FlagDive 源码使用 [MIT 许可](LICENSE)。模型、系统语音、第三方程序及其依赖沿用各自的许可。
+[贡献指南](CONTRIBUTING.md) · [电脑操作路线图](docs/roadmap.md) · [机器人仿真任务](https://github.com/flagos-ai/FlagDive/milestone/6) · [贡献者](https://github.com/flagos-ai/FlagDive/graphs/contributors)
+
+## 许可
+
+FlagDive 源码使用 [MIT 许可](LICENSE)。模型、系统语音和第三方组件沿用各自的许可。参见 [第三方代码说明](third_party/)。

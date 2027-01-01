@@ -1,42 +1,31 @@
-<h1 align="center">FlagDive</h1>
+<h1 align="center"><img src="docs/assets/flagdive.svg" alt="FlagDive" width="100%"></h1>
 
-<p align="center"><strong>An open-source, privately deployable computer use agent for real-time speech, vision and native desktop actions.</strong></p>
+<p align="center"><strong>Change your mind mid-task.</strong><br>
+An open-source multimodal framework for real-time computer use and robot simulation.</p>
 
 <p align="center">
   <a href="https://github.com/flagos-ai/FlagDive/actions/workflows/checks.yml"><img alt="Offline checks" src="https://github.com/flagos-ai/FlagDive/actions/workflows/checks.yml/badge.svg?branch=main"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-237a57"></a>
   <img alt="macOS on Apple silicon" src="https://img.shields.io/badge/macOS-Apple%20silicon-24292f">
-  <img alt="Development preview" src="https://img.shields.io/badge/status-development-orange">
+  <img alt="Development preview" src="https://img.shields.io/badge/status-preview-6941c6">
 </p>
 
 <p align="center">
-  English · <a href="README.zh-CN.md">简体中文</a> · <a href="#quick-start">Quick start</a> · <a href="#the-flagos-stack">Architecture</a> · <a href="#what-we-measured">Results</a> · <a href="docs/english.md">Setup guide</a>
+  English · <a href="README.zh-CN.md">简体中文</a> · <a href="#quick-start">Quick&nbsp;start</a> · <a href="#what-we-measured">Results</a> · <a href="#robot-use-in-simulation">RUA</a> · <a href="#the-flagos-stack">Architecture</a> · <a href="#contributing">Contribute</a>
 </p>
 
-FlagDive operates existing macOS applications. The current experiments cover moving data between windows, editing documents and interrupting an ongoing task. Keynote is a regression test for multi-step work. The [roadmap](docs/roadmap.md) prioritizes reusable cross-application controls.
+**FlagDive** streams speech and live window video to MiniCPM-o 5.5 on your private network. The Mac client checks permissions, runs tools and verifies the result.
 
-[Phase 1](docs/phase-1.md) uses MiniCPM-o alone. Its benchmark has no delegation switch. [Private planning](docs/local-planning.md) is deferred until the general control tests pass and an authorized local MiniMax M4 deployment is verified.
+> “Wait, change the first title to *Before You Leave*. Keep the body and finish the deck.”
 
-**FlagOS provides the software stack for both inference and agent execution.** In our deployment, MiniCPM-o 5.5 interprets speech and a live window stream on a private network. The FlagDive harness on the Mac checks tool calls, operates native apps and verifies the result against the saved file.
+**Six slides, two corrections, 12 editable text boxes.** In a [Keynote trial with recorded Mandarin](docs/live.md), FlagDive revised the titles mid-task, finished the deck, reopened the original and verified the PowerPoint export.
 
-> [!NOTE]
-> **Development preview.** The most reproducible path uses recorded Mandarin speech. Live microphone use is experimental. There is no packaged release yet. The model service is deployed separately.
-
-## What you can try
-
-| Task | What happens on the Mac | Evidence |
-| --- | --- | --- |
-| [Cross-app control](docs/computer.md) | Inspect a Finder folder, read an optional local Safari page, and type into a new TextEdit document. | The offline check uses scripted Pi calls. The separate LAN test uses model-selected tools and a neutral video track. |
-| [Live window comparison](docs/pixels.md) | Test low-level pointer and keyboard actions with real window video and recorded speech, with or without AX support. | No transcript or second model. The [first trials](docs/phase-1.md) opened files but stalled before entering text. |
-| [Create a deck](docs/keynote.md) | MiniCPM-o chooses layouts and writes slide text. Keynote creates native objects, saves the original and exports PowerPoint. | Reopen the `.key` file and compare editable PPTX text with the model's request. |
-| [Interrupt an edit](docs/live.md) | A floating voice bar shows audio activity and partial transcription. A new instruction can pause pending writes and revise the current title or body. | Check the changed field, unchanged text and any writes after cancellation. |
-| [Move data between apps](docs/benchmarks.md) | Read a table in Preview or calculate a result in Calculator, then save it in a disposable TextEdit document. | An independent observer checks the file on disk. |
+- **Computer Use Agent (CUA)** runs from source on macOS. [Cross-app controls](docs/computer.md) · [Live video](docs/pixels.md) · [Phase 1](https://github.com/flagos-ai/FlagDive/issues/1)
+- **Robot Use Agent (RUA)** is a simulation research track. [RUA-1 milestone](https://github.com/flagos-ai/FlagDive/milestone/6) · [Research plan](https://github.com/flagos-ai/FlagDive/issues/21)
 
 ## Quick start
 
-### 1. Run the offline tests
-
-Use **Node.js 22.19.0 or later**. These tests run without a Mac, a model endpoint, screen access or a microphone.
+**1. Run the offline tests** on Linux or macOS with Node.js 22.19.0 or later. No model, microphone or desktop permissions required.
 
 ```sh
 git clone https://github.com/flagos-ai/FlagDive.git
@@ -45,9 +34,10 @@ npm ci --ignore-scripts
 npm test
 ```
 
-### 2. Build the Mac helpers
+<details>
+<summary><strong>2. Try Finder → TextEdit on a Mac without a model</strong></summary>
 
-Use an **Apple silicon Mac**, Xcode 26 or later and Python 3.12. The hardware test encodes a neutral image. It does not capture your desktop.
+On an **Apple silicon Mac** with Xcode 26 or later and Python 3.12, build the helpers and run the media tests.
 
 ```sh
 python3.12 -m venv .venv
@@ -56,11 +46,26 @@ scripts/build-media.sh
 .venv/bin/python -B -m unittest discover -s tests -v
 ```
 
-### 3. Connect a model and try Keynote
+Use a test account, grant Accessibility access to the process running the script and set Finder to list view. This check opens Finder and TextEdit, copies a random filename into a new draft and leaves both windows open.
 
-Follow the [English setup guide](docs/english.md) to connect a Linux LAN gateway to a compatible MiniCPM-o Realtime service. First run `node scripts/smoke-rtc.cjs`. Expect **50 accepted frames in five seconds** with silent audio and no tools enabled.
+```sh
+mkdir -p experiments
+node scripts/smoke-computer.cjs --out "$PWD/experiments/finder-$(date +%s)"
+```
 
-For a real run, open Keynote once, review [permissions and data sharing](#privacy-and-control), and prepare a 16 kHz mono PCM16 WAV of a short instruction. The optional text file contains the same words as the recording. Omit `--brief` for audio-only input.
+Look for `"verified":true` and `"model":null`. The script selects the actions and checks the draft through macOS Accessibility (AX). [Try Safari or let the model choose actions](docs/computer.md).
+
+</details>
+
+<a name="3-connect-a-model-and-try-keynote"></a>
+<details>
+<summary><strong>3. Connect a model and try Keynote</strong></summary>
+
+This preview requires a separately deployed model service. Use a recording for reproducible tests. Live microphone input is experimental.
+
+Follow the [setup guide](docs/english.md) to connect a Linux gateway and a compatible MiniCPM-o Realtime service. Run `node scripts/smoke-rtc.cjs` first. Expect 50 accepted frames in five seconds with silent audio and a neutral image.
+
+Review [privacy and control](#privacy-and-control), open Keynote once and grant the permissions in the guide. Prepare a 1–45 second instruction in `$HOME/task.wav` (16 kHz, mono, 16-bit PCM) and a matching transcript in `$HOME/task.txt`. Omit `--brief` and its path for audio alone.
 
 ```sh
 node scripts/keynote.cjs --wav "$HOME/task.wav" --brief "$HOME/task.txt" \
@@ -68,36 +73,66 @@ node scripts/keynote.cjs --wav "$HOME/task.wav" --brief "$HOME/task.txt" \
   --fullscreen --status --reopen --now
 ```
 
-On success, the new directory contains `Deck.key`, `Deck.pptx`, `result.json` and `events.jsonl`. Check `ok`, `reopened` and `file_verified` before treating the run as complete. For corrections, use the [two-recording walkthrough](docs/english.md#interrupt-an-edit).
+Check `Deck.key` and `Deck.pptx` in the output directory. In `result.json`, look for `ok`, `reopened` and `file_verified` all set to `true`. To change an instruction mid-task, follow the [two-recording walkthrough](docs/english.md#interrupt-an-edit).
 
-## The FlagOS stack
-
-[![FlagDive on FlagOS, from macOS apps and the agent harness through MiniCPM-o 5.5 inference, framework adapters and core libraries to AI accelerators.](docs/assets/architecture.svg)](docs/assets/architecture.svg)
-
-The diagram shows the [FlagOS architecture](https://docs.flagos.io/en/latest/overview.html) for desktop agents. Torch-FL, vllm-plugin-FL and sglang-plugin-FL are framework-specific integration options. The core libraries provide operators (FlagGems), compilation (FlagTree) and collective communication (FlagCX).
-
-- **Foundation model inference.** MiniCPM-o 5.5 processes speech and window frames together. The video track targets 10 FPS. The gateway samples decoded frames against the audio clock and sends them in one-second groups.
-- **Agent harness.** [FlagDive](FlagDive/solo/) owns session timing, window checks, cancellation and verification. [Pi Agent Core](FlagDive/pi/runtime.mjs) validates and dispatches the model's tool calls without starting a second model loop.
-- **Native execution.** The [Keynote](FlagDive/plugins/keynote/) and [desktop](FlagDive/plugins/desktop/) plugins expose different tools. The desktop benchmark also uses local speech recognition, Apple Vision and an external CPM-o Desktop helper.
+</details>
 
 ## What we measured
 
-Selected development runs used recorded Mandarin, real apps and MiniCPM-o 5.5 as the only decision model. Each row describes a separate test.
+These small trials used recorded Mandarin. [Phase 1](docs/phase-1.md) uses MiniCPM-o 5.5 as the sole decision model, with MiniMax M4 disabled.
 
-| Experiment | Observed result | Limit |
+| Experiment | Observed outcome | Conditions |
 | --- | --- | --- |
-| [Six-slide Keynote export](docs/pi.md) | The Pi harness verified 3 of 3 runs with audio and a matching transcript. | The audio-only Pi trial produced no edits. The sample is too small to estimate reliability. |
-| [Correct a title](docs/live.md) | The title changed, the body stayed intact and the exported deck passed verification. | Reconnecting after interruption took about 2.87 s in this run. |
-| [Stop a six-slide job](docs/live.md) | Dispatch stopped 24 ms after detected speech onset. Only the first slide remained. | The player was idle. This measures cancellation of pending actions, not speaker latency. |
+| [Finder + Safari → TextEdit](docs/phase-1.md) | 5/5 first attempts matched the expected text on disk. | The model received macOS Accessibility (AX) observations and a transcript. The video was a neutral image. |
+| [Live window video](docs/continuous-comparison.md) | 3/20 verified files, including one after audio replay. All three were excerpt tasks. | No transcript. The three-app task failed in all 10 attempts across the pixel-only and AX-assisted groups. |
+| [Six-slide Keynote export](docs/pi.md) | 3/3 verified exports with a transcript. The audio-only trial produced no edits. | Live window video and Pi tool dispatch. |
+| [Two corrections in one deck](docs/live.md) | Both corrections blocked old tool dispatch in 22 ms. Title readback took 4.006 s and 4.194 s after speech ended. | One successful retry after a window binding fix. Speaker latency was untested. |
+
+[Linux desktop trials](scripts/x11/README.md) · [Skydive-Arena](benchmarks/arena-run.md) · [OSWorld-Verified](benchmarks/verified.md) · [Evaluation protocol](benchmarks/README.md)
+
+## Robot use in simulation
+
+What if someone says “Put this one in bin C” halfway through a transfer? In the [proposed MuJoCo task](https://github.com/flagos-ai/FlagDive/issues/21), the agent should check its grip before redirecting the item. If it already let go, it should check where the item landed before attempting recovery.
+
+- **Build** the [action interface](https://github.com/flagos-ai/FlagDive/issues/22) and [simulation plugin](https://github.com/flagos-ai/FlagDive/issues/23).
+- **Evaluate** [visual manipulation](https://github.com/flagos-ai/FlagDive/issues/24) and [spoken corrections](https://github.com/flagos-ai/FlagDive/issues/25) against independent checks of the final bin.
+- **Connect** both tracks in a [desktop-to-simulator pilot](https://github.com/flagos-ai/FlagDive/issues/26). Read an order, sort an item and write the verified outcome back to the document.
+
+RUA-1 covers simulation only. Autonomous visual grasping and physical robot operation remain unverified.
+
+## The FlagOS stack
+
+In the desktop experiments, the Mac encodes window frames as H.264. A WebRTC gateway samples frames against the audio clock and forwards them to MiniCPM-o. [Pi Agent Core](FlagDive/pi/runtime.mjs) validates and dispatches tool calls. FlagDive checks the target window and reads back the result through the application or saved file.
+
+[FlagOS](https://docs.flagos.io/en/latest/overview.html) provides framework integrations, operators (FlagGems), compilation (FlagTree) and collective communication (FlagCX). See the [architecture notes](docs/architecture.md) for the desktop and gateway design.
+
+<details>
+<summary>View the desktop architecture diagram</summary>
+
+[![FlagDive desktop architecture on FlagOS, from macOS applications and the agent harness to model inference and accelerator libraries.](docs/assets/architecture.svg)](docs/assets/architecture.svg)
+
+</details>
+
+## Project layout
+
+| Path | Purpose |
+| --- | --- |
+| [FlagDive/solo/](FlagDive/solo/) · [FlagDive/rtc/](FlagDive/rtc/) | Capture, media transport, session timing, interruption and task state |
+| [FlagDive/pi/](FlagDive/pi/) · [FlagDive/plugins/](FlagDive/plugins/) | Tool dispatch, computer controls and application integrations |
+| [scripts/](scripts/) · [tests/](tests/) | Native builds, smoke checks and regression tests |
+| [bench/](bench/) · [benchmarks/](benchmarks/) | Task fixtures, independent scoring and benchmark runners |
 
 ## Privacy and control
 
-Only use test documents on a trusted network. A real run sends the selected window, audio and tool results to your gateway and model service. The window can include sidebar content and tab titles. Close private documents first.
-
-Stopping blocks pending actions. An action already sent to macOS may still finish. Inspect the document before retrying. Keep raw logs, screen captures and recordings private. See the [security policy](SECURITY.md).
+Use a test account and disposable documents. Model runs send audio, selected window content and tool results to the configured gateway and service. Close private windows first. Stopping blocks pending actions, but a submitted action may still finish. Check the document before retrying. Keep recordings, captures and raw logs private. See [data and permissions](SECURITY.md#data-and-permissions).
 
 ## Contributing
 
-Start with the [setup guide](docs/english.md), [roadmap](docs/roadmap.md) and [contribution guide](CONTRIBUTING.md). For help, [open an issue](https://github.com/flagos-ai/FlagDive/issues) with your commit, environment, input mode and sanitized reproduction steps. Report sensitive findings through the [security policy](SECURITY.md).
+- **First contribution?** Run `node --test tests/task-state.test.cjs` after installation. Explore how [interrupted tasks](tests/task-state.test.cjs) reject stale actions or add a regression case. No Mac or model required.
+- **Reproducing a result?** Follow the [evaluation protocol](benchmarks/README.md). [Report an issue](https://github.com/flagos-ai/FlagDive/issues/new) with the revision, environment, expected behavior and sanitized steps. Use the [private reporting guidance](SECURITY.md#reporting-a-problem) for sensitive findings.
 
-[MIT](LICENSE) covers the FlagDive source. Model weights, third-party tools and system voices retain their own licenses.
+[Contributing guide](CONTRIBUTING.md#contributing-to-flagdive) · [Desktop roadmap](docs/roadmap.md) · [Robot use tasks](https://github.com/flagos-ai/FlagDive/milestone/6) · [Contributors](https://github.com/flagos-ai/FlagDive/graphs/contributors)
+
+## License
+
+FlagDive source code is available under the [MIT License](LICENSE). Models, system voices and [third-party components](third_party/) retain their own licenses.
