@@ -5,6 +5,64 @@ the separate 360-assignment cohort. Treat bring-up runs as diagnostics.
 Do not substitute them for predeclared trials or reuse pilot outcomes in
 the full run.
 
+## First frozen pilot
+
+[50 first attempts](verified-pilot-01.csv) with actor `aff8cbd` scored
+**0/50 strict passes**, mean reward 0. All assignments reached a terminal
+disposition. Only 15 reached the upstream evaluator, so this is an
+incompletely evaluated pilot. The separate 360-task cohort remains unscored.
+No attempts were replaced or retried.
+
+| Guest network | Assigned | Local timeout | Upstream evaluated | Strict passes |
+| --- | ---: | ---: | ---: | ---: |
+| Internal bridge | 41 | 28 | 13 | 0 |
+| User networking | 9 | 7 | 2 | 0 |
+
+Of the 15 evaluated attempts, 14 exhausted 30 steps. The only submitted
+DONE came at step 17 and earned zero. A local timeout means that the actor
+ran out of proposals for the current observation before posting another
+step. At the last observation of these 35 attempts, 20 had three refusals,
+eight had three missing proposals, and seven had a mixture. This status
+does not diagnose a network timeout. Sixteen attempts posted no steps.
+Twenty issued no keyboard or pointer input, including four with no proposals.
+
+The 562 environment steps comprised 360 keyboard or pointer inputs, 201
+waits and one DONE. We observed different pixels after 255 of the inputs.
+Of 201 waits, 151 returned identical pixels. These comparisons cannot prove
+semantic progress. The primary sessions emitted 1,836 proposals and received
+1,836 applied receipts including refusals. Another 37 isolated field reads
+were acknowledged separately. Only six typing inputs were actually posted.
+The transport recorded 1,096 early results that overtook earlier outcomes.
+This operator predates [ordered replies](slot-probe.md#receipt-ordering-control)
+and the subsequent named-key changes. No causal attribution to a particular
+component is justified.
+
+| Measured interval | Eligible | P50 (ms) | P95 (ms) |
+| --- | ---: | ---: | ---: |
+| Initial desktop to first keyboard or pointer input | 30/50 | 1432 | 6655 |
+| Initial desktop to first changed observation following input | 30/50 | 4391.5 | 9534 |
+| Full episode including setup and unsuccessful attempts | 50/50 | 162246 | 313896 |
+
+P50 uses the median, P95 the nearest rank. Do not impute zero time for
+missing inputs. The first two clocks start after desktop preparation.
+These are text-instruction screenshot times. They do not measure spoken
+commands, live video cadence or real-time interruption.
+
+The pinned Ubuntu guest used 2 GiB RAM and the 30-step limit described
+below. The solo actor used Pi, MiniCPM-o 5.5 on the patched service,
+bound instructions, a four-slice cap, and no OCR, accessibility, auxiliary
+grounding or delegated reasoning model. The operator and actor received
+different data. The operator processed original task configurations and
+the actor received only the instruction and allowed observations. Separate
+synthetic browser controls ran during some guest setup gaps with no
+simultaneous inference. Provider cache effects cannot be excluded.
+
+The CSV uses one-based positions in the pinned batch order. Match each
+network column to the reviewed sheet, keep every row and use the scoring
+commands below. The recheck matched the plan order, each final event and
+outcome, the batch JSONL and the separately computed score. Raw screens,
+instructions, key values, account information and machine paths stay private.
+
 ## Boundary
 
 The Linux operator owns the upstream VM, original task configuration,

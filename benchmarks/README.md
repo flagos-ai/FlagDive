@@ -71,7 +71,9 @@ Use upstream reset, step and evaluate. Keep setup and judge data outside the
 actor. Skip unsafe or unauthorized actions, record the block and retain the
 denominator. No personal accounts or shared desktop.
 
-See the [isolated screenshot runner](verified.md) for the pilot implementation.
+See the [isolated screenshot runner](verified.md) and
+[first frozen pilot](verified.md#first-frozen-pilot). That pilot had 0/50
+strict passes, including 35 local timeouts. The full cohort remains unscored.
 For each cohort use `python3 benchmarks/osworld.py "$out/OSWorld" --score trials.jsonl`
 (add `--full` for 360). Each line has domain, id, steps, status and reward.
 Use evaluated for official rewards and zero for error, timeout or blocked.
