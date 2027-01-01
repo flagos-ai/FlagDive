@@ -10,7 +10,60 @@ from statistics import median
 import sys
 
 
-def summarize(events):
+def decision_flow(events):
+    """Classify missing candidates by direct unit evidence, never elapsed time."""
+    totals = Counter()
+    responses, applied = {}, defaultdict(list)
+    seen, last, proposed = False, None, False
+    for e in events:
+        kind = e["type"]
+        if kind == "closed":
+            responses.clear()
+            applied.clear()
+            seen, last, proposed = False, None, False
+        elif kind == "tool_result":
+            seen = True
+            if e.get("id"):
+                responses[e["id"]] = (e.get("result") or {}).get("posted")
+        elif kind == "tool.applied" and e.get("unit_id"):
+            applied[e["unit_id"]].append(responses.pop(e.get("id"), None))
+        elif kind in ("tool_call", "argument.rejected"):
+            proposed = True
+        elif kind == "unit.done":
+            flags = applied.pop(e.get("unit_id"), [])
+            # A refusal may share a unit with a posted action. Do not
+            # attribute the next decision to one particular receipt.
+            if proposed:
+                last = "proposal"
+            elif not seen and not flags:
+                last = "cold"
+            elif flags and all(v is True for v in flags):
+                last = "posted"
+            elif flags and all(v is False for v in flags):
+                last = "refused"
+            elif flags and all(type(v) is bool for v in flags):
+                last = "mixed"
+            else:
+                last = "other"
+            proposed = False
+        elif kind == "no_call":
+            totals[last or "other"] += 1
+            last = None
+        elif kind == "pointer.checked":
+            totals["checked"] += 1
+            totals["stale"] += e.get("same") is False
+        elif kind == "locator.result":
+            totals["located"] += 1
+            totals["missing"] += e.get("point") is None
+    return {**{"idle_" + name: totals[name] for name in
+               ("cold", "posted", "refused", "mixed", "proposal", "other")},
+            "view_checks": totals["checked"], "view_mismatches": totals["stale"],
+            "locator_replies": totals["located"], "locator_no_point": totals["missing"]}
+
+
+def summarize(events, flow=False):
+    if flow:
+        events = list(events)
     by = defaultdict(list)
     batch, pending = [], {}
     early = overtaking = multi = 0
@@ -85,18 +138,21 @@ def summarize(events):
         next_post_p50_ms=median(gaps) if gaps else None,
         next_post_p95_ms=sorted(gaps)[math.ceil(.95 * len(gaps))-1] if gaps else None,
         elapsed_ms=int(result["ms"]), output_packets=sum(c["output_packets"] for c in closed) if closed else None,
-        actor_contexts=len(by["closed"]), read_contexts=len(by["inspect.closed"]))
+        actor_contexts=len(by["closed"]), read_contexts=len(by["inspect.closed"]),
+        **(decision_flow(events) if flow else {}))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--flow", action="store_true", help="Include unit-level receipt and pointer diagnostics")
     parser.add_argument("--run", nargs=3, action="append", required=True, metavar=("LABEL", "REVISION", "DIR"))
     writer = None
-    for label, revision, folder in parser.parse_args().run:
+    args = parser.parse_args()
+    for label, revision, folder in args.run:
         if not re.fullmatch("[a-z][a-z0-9-]{0,35}", label) or not re.fullmatch("[0-9a-f]{7,40}", revision):
             parser.error("Use a neutral label and Git revision")
         with (Path(folder) / "events.jsonl").open() as f:
-            data = dict(trial=label, revision=revision, **summarize(map(json.loads, f)))
+            data = dict(trial=label, revision=revision, **summarize(map(json.loads, f), args.flow))
         if writer is None:
             writer = csv.DictWriter(sys.stdout, fieldnames=list(data), lineterminator="\n")
             writer.writeheader()

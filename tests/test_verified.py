@@ -155,6 +155,44 @@ class Operator(unittest.TestCase):
 
 
 class Diagnostics(unittest.TestCase):
+    def test_candidate_gaps_bind_to_matching_units_only(self):
+        from benchmarks.verified_stats import decision_flow
+
+        def window(index, posted=(), candidate=False):
+            events = []
+            for i, value in enumerate(posted):
+                call = f"private-{index}-{i}"
+                events.extend([dict(type="tool_result", id=call, result=dict(posted=value)),
+                               dict(type="tool.applied", id=call, unit_id=index)])
+            if candidate:
+                events.append(dict(type="argument.rejected"))
+            return events + [dict(type="unit.done", unit_id=index), dict(type="no_call")]
+
+        events = [*window("u0"), *window("u1", [True]), *window("u2", [False]),
+                  *window("u3", [True, False]), *window("u4"), *window("u5", [None]),
+                  *window("u6", [True], True),
+                  dict(type="tool_result", id="private", result=dict(posted=True)),
+                  dict(type="tool.applied", id="private", unit_id="u8"), *window("u7"),
+                  dict(type="closed"), dict(type="inspect.tool.applied", id="private", unit_id="u8"),
+                  *window("u8"), dict(type="unit.done", unit_id="drain")]
+        flow = decision_flow(events)
+        self.assertEqual({k:v for k, v in flow.items() if k.startswith("idle_")}, dict(
+            idle_cold=2, idle_posted=1, idle_refused=1, idle_mixed=1, idle_proposal=1, idle_other=3))
+        self.assertNotIn("private", str(flow))
+
+    def test_optional_flow_audit_preserves_original_schema_and_hides_coordinates(self):
+        from benchmarks.verified_stats import summarize
+        events = [dict(type="boot"), dict(type="pointer.checked", same=True),
+                  dict(type="locator.result", point=[917, 843]), dict(type="locator.result", point=None),
+                  dict(type="pointer.checked", same=False),
+                  dict(type="result", status="timeout", steps=0, reward=0, ms=450,
+                       profile=dict(screenshotPolicy="bound"))]
+        self.assertNotIn("view_checks", summarize(iter(events)))
+        row = summarize(iter(events), flow=True)
+        self.assertEqual((row["view_checks"], row["view_mismatches"],
+                          row["locator_replies"], row["locator_no_point"]), (2, 1, 2, 1))
+        self.assertNotIn("917", str(row))
+
     def test_wait_and_finish_do_not_advance_the_input_clock(self):
         from benchmarks.verified_stats import summarize
         events = [dict(type="boot"), dict(type="desktop", ms=100)]

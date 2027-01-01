@@ -443,6 +443,30 @@ multiple admitted calls, results before the unit boundary, and results sent
 ahead of an earlier outstanding call. Malformed arguments also need replies.
 These counts can overlap. Call IDs are used only within a connection.
 
+Add `--flow` to classify every `no_call` marker. [The first pilot](verified-pilot-01-flow.csv)
+had 68 such markers across 50 attempts. The columns partition these
+markers, not attempts, and a connection can span many units.
+
+| Context of the missing candidate | Units |
+| --- | ---: |
+| Before any result sent on this connection | 31 |
+| Applied results for posted actions only | 17 |
+| Applied results for refusals only | 2 |
+| Both posted and refused | 6 |
+| A proposal or rejected argument was seen but no candidate was delivered | 0 |
+| Other, including later idle units with no matching receipt | 12 |
+
+Match each applied event to a result by call ID and to a completed
+unit by the provider's unit ID, within the same connection. A refusal may
+include a discarded extra call. A new connection after focus inspection
+starts cold, even mid-task. Unmatched flags stay unattributed. A unit with
+no candidate can be followed by a successful action. These counts do not
+diagnose token generation or establish that a receipt caused a pause.
+Only decision snapshots generate `no_call`. Ignore the read-only inspection
+stream and final drain. The same flag reports view comparisons, mismatches,
+location replies and null points without exporting target descriptions or
+coordinates. Leave the flag off to reproduce the original CSV schema.
+
 The optional [screen review experiment](slot-probe.md#pointer-hit-audit)
 is disabled for the standard operator. A second
 consecutive wait on identical pixels can attach a single `check_goal` hint
