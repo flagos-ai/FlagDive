@@ -5,7 +5,21 @@ const {check,screen}=require('./literal-audit.cjs');
 const {fixtures}=require('./fixtures.cjs');
 const {expected}=require('./duet-score.cjs');
 const {plan,model}=require('./venus-channel.cjs');
-const {scoped}=require('./row-scope.cjs');
+const {scoped,indexedSource}=require('./row-scope.cjs');
+test('the source index retains original duplicates and never projects the patch',()=>{
+  const original='请填写，依次是灯、山、山、海。';
+  const before=indexedSource(original);
+  assert.deepEqual(before.map(x=>x.position),[1,2,3,4]);
+  assert.deepEqual(before.map(x=>x.value),['灯','山','山','海']);
+  assert.equal(indexedSource('按描述完成操作'),undefined);
+  assert.equal(indexedSource('依次是江、山，依次是松、林。'),undefined);
+  const {resumeTask}=require('./rows.cjs');
+  for(const update of ['将第一行改为海','将第二行改为河']){
+    const input=resumeTask([original],update,['光'],true,true,true);
+    assert(input.includes(JSON.stringify(before)));
+    assert.equal(input.split(update).length,2);
+  }
+});
 test('a shifted continuation can be re-observed once, with no Pi submission for the rejected ID',async()=>{
   for(const behavior of ['correct','wrong','cancel']){
     const abort=new AbortController();

@@ -22,10 +22,11 @@ follow=
 ready=no
 checkpoint=no
 case "${1:-original}" in
-  duet-positions|duet-positions-other|duet-positions-stop|duet-stock|duet-literal|duet-quote|duet-stock-stop|duet-literal-stop|duet-quote-stop|duet-stock-other|duet-literal-other|duet-quote-other)
+  duet-indexed|duet-indexed-other|duet-indexed-stop|duet-positions|duet-positions-other|duet-positions-stop|duet-stock|duet-literal|duet-quote|duet-stock-stop|duet-literal-stop|duet-quote-stop|duet-stock-other|duet-literal-other|duet-quote-other)
     tasks=(backchannel); mode=typed; route=yes; clock=browser; native=aligned; prefix="$1-"
     parallel=initial; amend=yes; recover=once; ready=yes; checkpoint=serial
     opening=${1#duet-}; opening=${opening%%-*}
+    if [[ "$opening" = indexed ]];then positions=indexed;opening=literal;fi
     if [[ "$opening" = positions ]];then positions=yes;opening=literal;fi
     if [[ "$1" = *-other ]];then tasks=(interrupt);fi ;;
   duet|duet-stop|duet-base|duet-fast|duet-fast-stop|duet-initial|duet-initial-stop|duet-fresh|duet-fresh-stop) tasks=(backchannel); mode=typed; route=yes; clock=browser; native=aligned; prefix="$1-"

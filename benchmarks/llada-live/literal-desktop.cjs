@@ -25,6 +25,15 @@ function evidence(arm,row){
   const images=all('vision').map(e=>e.frame);
   const nextImages=later.filter((e,i)=>i<later.length-1&&all('vision').some(v=>v.ms>=e.ms&&
     v.ms<=later[i+1].ms&&v.frame>all('submitted').find(s=>s.id===e.id)?.frame)).length;
+  const fixes=all('retry').filter(e=>e.status==='scope');
+  for(const retry of fixes){
+    const previous=all('vision').find(x=>x.step===retry.step&&x.revision===retry.revision);
+    if(!previous||previous.ms>retry.ms||previous.frame>=retry.frame||
+        all('submitted').some(x=>x.revision===retry.revision&&x.ms>=previous.ms&&x.ms<=retry.ms))
+      throw Error('Unproven pre-dispatch repair');
+    if(all('retry').filter(x=>x.revision===retry.revision&&x.status==='scope').length>1)
+      throw Error('Multiple scope repairs');
+  }
   const legs={};
   for(const rev of [1,2]){
     const wave=all('clip')[rev],end=start.ms+wave?.offset+wave?.samples/16;
@@ -56,12 +65,12 @@ function evidence(arm,row){
     first_submit_ms:dt(firstWrite?.ms,start.ms+second?.offset+second?.samples/16),
     first_device_ms:dt(later[0]?.ms,firstWrite?.ms),
     views:images.length,next_views:nextImages,between_writes:Math.max(0,later.length-1),
-    ...legs,sha:goal?hash(goal):''};
+    scope_retries:fixes.length,...legs,sha:goal?hash(goal):''};
 }
 if(require.main===module){
   const records=[];
   for(const arm of process.argv.slice(3)){
-    const prefix=arm.startsWith('duet-positions')?'lt4':'lt2';
+    const prefix=arm.startsWith('duet-indexed')?'lt5':arm.startsWith('duet-positions')?'lt4':'lt2';
     const raw=fs.readFileSync(path.join(process.argv[2],prefix+'-all-'+arm+'.log'),'utf8');
     const batch=raw.trim().split('\n').map(line=>evidence(arm,JSON.parse(line)));
     if(batch.map(x=>x.index).join()!=='1,2,3,4,5')throw Error('Invalid block');

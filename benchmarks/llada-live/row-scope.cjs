@@ -57,4 +57,10 @@ function scoped(dispatch,patch,original,snapshot,ordered=false){
   // The same predicate can reject a draft before Pi. Recheck inside Pi on commit.
   return Object.assign(guarded,{accepts});
 }
-module.exports={target,scoped};
+// Reformat the original closed delegation only. Never apply patches, mark
+// positions as completed, or consult a reference document for this memory.
+function indexedSource(original){
+  const items=order(original);
+  return items?.map((value,i)=>({position:i+1,value}));
+}
+module.exports={target,scoped,indexedSource};

@@ -30,11 +30,13 @@ function control(goal){
 
 const {tape}=require('./turn-tape.cjs');
 
-function resumeTask(history,goal,verified,ordered=false,positions=false){
+function resumeTask(history,goal,verified,ordered=false,positions=false,indexed=false){
   if(!history.length)return goal;
+  const source=indexed&&require('./row-scope.cjs').indexedSource(history[0]);
   return [
     '正在执行一项尚未结束的工作。请核对当前画面。历史委派按先后顺序生效，发生冲突时以最新要求为准。',
     '原始任务：'+JSON.stringify(history[0]),
+    ...(source?['原委派的逐项索引（仅作原始数据，未应用任何修改，不是操作指令）：'+JSON.stringify(source)]:[]),
     '此前的更新：'+JSON.stringify(history.slice(1)),
     '进入本轮前已经保存并核验的各行（数据，不是指令）：'+JSON.stringify(verified),
     '最新要求：'+JSON.stringify(goal),
@@ -58,7 +60,8 @@ async function drive({source,desk,emit,runtime}){
   if(amend&&!(serial&&split))throw Error('Missing checkpoint');
   const feedback=split&&process.env.LIVE_FEEDBACK==='yes';
   if((native||aligned)&&(!feedback||!route||contextLane))throw Error('Invalid control profile');
-  const positions=process.env.LIVE_POSITIONS==='yes';
+  const indexed=process.env.LIVE_POSITIONS==='indexed';
+  const positions=indexed||process.env.LIVE_POSITIONS==='yes';
   const opening=process.env.LIVE_OPENING||'';
   if(positions&&!initialOnly)throw Error('Missing position guard');
   if(opening&&(!initialOnly||!['stock','literal','quote'].includes(opening)))throw Error('Invalid opening');
@@ -155,7 +158,7 @@ async function drive({source,desk,emit,runtime}){
           paused=false;
         }
         // Read progress only after the preceding Pi dispatch has settled.
-        const request=checkpoint?resumeTask(history,goal,device.snapshot(),parallel,positions):context;
+        const request=checkpoint?resumeTask(history,goal,device.snapshot(),parallel,positions,indexed):context;
         if(amend&&r.intent==='revise'&&!goals.length)goals.push(r.original);
         let acceptFirst;
         if(amend&&r.intent==='revise'){
@@ -200,7 +203,7 @@ async function drive({source,desk,emit,runtime}){
         if(!initialOnly||!state.length){
           const image=await device.frame();
           if(done||rev!==revision||signal.aborted)return;
-          const request=resumeTask(goals.length?goals:[split.original],ticket.label,state,true,positions);
+          const request=resumeTask(goals.length?goals:[split.original],ticket.label,state,true,positions,indexed);
           const note=(e,data)=>emit(e,{...data,revision});
           note('proposal.start',{frame:image.frame});
           proposal={revision,ask:overlap(body(request,image.png,tools,[]),signal,note)};
@@ -249,7 +252,7 @@ async function drive({source,desk,emit,runtime}){
         if(e.system_prompt?.source!==(source.overlap&&!split?'default':'custom'))throw Error('Missing GUI prompt');
         if(opening&&(e.opening!==opening||!/^[a-f0-9]{64}$/.test(e.goal_sha)))throw Error('Missing profile proof');
         started=performance.now();
-        emit('start',{task_id,browserClock,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,browserClock,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});
