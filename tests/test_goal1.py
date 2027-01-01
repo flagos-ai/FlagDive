@@ -1,0 +1,77 @@
+import hashlib
+import json
+from pathlib import Path
+import unittest
+
+from benchmarks import arena, osworld
+
+
+def fixture(code):
+    task = arena.TASKS[code]
+    if code == "A1":
+        rounds = [dict(idx=i, level=i//2+1, seed=f"A1-official-v1/L{i//2+1}/R{i%2+1}",
+                       correct=False, outcome="timeout", flags=[], points=0) for i in range(10)]
+        return dict(game="A1-cups", version="A1-cups v1.1", player={"type": "agent"}, level=None,
+                    mode="ladder", seedBase="A1-official-v1", endedAt="end", rounds=rounds, score=0)
+    meta = dict(version="0.5", role="agent", lang="en", mode="ladder", seed="live-01",
+                id=task, edition="mujoco-wasm" if code == "E4" else
+                "advanced" if code in ("B1","B2","B3","D1","D2","E1","E2") else "classic")
+    rounds = [dict(meta, level=i, score=100*i, voided=False) for i in range(1,6)]
+    return dict(meta, rounds=rounds, complete=True, initialLevel=1, average=300, valid=5)
+
+
+class Arena(unittest.TestCase):
+    def setUp(self):
+        config = dict(revision=arena.REV, viewport=[1280,800], lang="en", track="solo",
+                      service="upstream", model="MiniCPM-o-5_5", input="screen+audio", actions="mouse+keyboard")
+        self.rows = [dict(config=config.copy(), task=k, report=fixture(k)) for k in arena.TASKS]
+
+    def test_task_average(self):
+        score = arena.aggregate(self.rows)
+        self.assertEqual(score["overall"], 3600/13)
+        self.assertEqual(score["audio_visual"], 300)
+
+    def test_reject_mixing(self):
+        for rows in [self.rows[:-1], self.rows+self.rows[:1]]:
+            with self.assertRaises(ValueError):
+                arena.aggregate(rows)
+        for field, value in (("track","owl4b"), ("service","patched"), ("actions","AX")):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                arena.aggregate([*self.rows[:-1], dict(self.rows[-1], config=dict(self.rows[-1]["config"], **{field:value}))])
+
+    def test_reject_rounds(self):
+        for code, field, value in [("A1","points",90), ("A1","flags",["tab-hidden"]),
+                                   ("A1","seed","custom"), ("B1","edition","classic"),
+                                   ("C1","score",901), ("D1","lang","zh"), ("E4","voided",True)]:
+            report = fixture(code)
+            report["rounds"][0][field] = value
+            with self.subTest(code=code, field=field), self.assertRaises(ValueError):
+                arena.detailed_score(code, report)
+        with self.assertRaises(ValueError):
+            arena.detailed_score("B1", dict(fixture("B1"), complete=False))
+
+
+class Verified(unittest.TestCase):
+    def test_pilot(self):
+        rows = {"z": list("abcdef"), "a": list("ghijkl"), "b":list("mnop")}
+        result = osworld.pilot(rows, 4)
+        self.assertEqual({d:len(v) for d,v in result.items()}, {"a":2,"b":1,"z":1})
+        self.assertEqual(result, osworld.pilot({k:rows[k][::-1] for k in reversed(rows)}, 4))
+        path = Path(__file__).resolve().parents[1] / "benchmarks/pilot50.json"
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(),
+                         "e163058faf81ba19ba40e5ee4611abf58b58b578dbca1164c62f669832d5a55b")
+        self.assertEqual(len({uid for ids in json.loads(path.read_bytes()).values() for uid in ids}), 50)
+
+    def test_strict(self):
+        rows = [dict(domain="os", id=i, steps=30, reward=r, status="evaluated")
+                for i,r in enumerate([0,0.5,1])]
+        tasks = {"os":[0,1,2]}
+        rows[0]["status"] = "blocked"
+        score = osworld.results(tasks, rows)
+        self.assertEqual(score["strict"], 1/3)
+        self.assertEqual(score["mean_reward"], 0.5)
+        self.assertFalse(score["fully_evaluated"])
+        for altered in [rows[:2], rows+rows[:1], [*rows[:2],dict(rows[2],steps=31)],
+                        [*rows[:2],dict(rows[2],reward=True)], [*rows[:2],dict(rows[2],reward=float("nan"))]]:
+            with self.assertRaises(ValueError):
+                osworld.results(tasks, altered)

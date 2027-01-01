@@ -30,9 +30,10 @@ jobs:
           python3 -B -m unittest discover -s tests -p 'test_computer_score.py'
           python3 -B -m unittest discover -s tests -p 'test_rtc_score.py'
           python3 -B -m unittest discover -s tests -p "test_pixels_score.py"
+          python3 -B -m unittest discover -s tests -p "test_goal1.py"
       - name: Check Python and shell syntax
         run: |
-          python3 -m compileall -q FlagDive/rtc bench scripts/x11 tests
+          python3 -m compileall -q FlagDive/rtc bench benchmarks scripts/x11 tests
           bash -n scripts/x11/run.sh
           sh -n scripts/x11/relay.sh
           bash -n FlagDive/build.sh
