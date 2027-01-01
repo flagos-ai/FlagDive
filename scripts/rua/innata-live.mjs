@@ -1,12 +1,11 @@
 // Four independent, real-time E4 simulations per initial image. No hardware driver.
 import {readFile} from 'node:fs/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {execFile} from 'node:child_process';
-import {createHash} from 'node:crypto';
+import {digest,innata} from './innata-client.mjs';
 import {parseArgs} from 'node:util';
 import {singleView} from './innata-aim.mjs';
 import {loadE4} from './e4.mjs';
-import {openCamera,center,project} from './camera.mjs';
+import {openCamera,center} from './camera.mjs';
 import {realClock} from './clock.mjs';
 import {prepare,runPick} from './transfer.mjs';
 import {localService,locate} from './point.mjs';
@@ -20,20 +19,6 @@ const {values:{root,python,port,adapter,recover}}=parseArgs({options:{
 if((!adapter&&!recover)||!/^\d{1,5}$/.test(port)||+port<1||+port>65535)throw Error('Expected --adapter executable and valid port');
 const create=await loadE4(root);
 const transport=localService(+port);
-const digest=jpeg=>createHash('sha256').update(jpeg,'base64').digest('hex');
-async function innata({jpeg,color}){
-  const output=await new Promise((resolve,reject)=>{
-    const child=execFile(adapter,[],{timeout:15000,maxBuffer:8192},(error,text)=>error?reject(error):resolve(text));
-    child.stdin.on('error',reject);
-    child.stdin.end(JSON.stringify({jpeg,color}));
-  });
-  const reply=JSON.parse(output);
-  if(reply.sha!==digest(jpeg)||reply.color!==color)throw Error('Mismatched prediction');
-  if(!reply.point)throw Error('No camera point');
-  project(reply.point);
-  return {point:reply.point,frames:1,request_ms:reply.request_ms};
-}
-
 async function batch(seed,ticks,color,speed){
   const rate=speed/1000;
   const worlds=[];
@@ -59,7 +44,7 @@ async function batch(seed,ticks,color,speed){
           const jpeg=await first;
           row.image=digest(jpeg);
           const input={jpeg,color};
-          const prediction=await (arm==='A'?locate(input,transport,200):(shared??=innata(input)));
+          const prediction=await (arm==='A'?locate(input,transport,200):(shared??=innata(adapter,input)));
           return {jpeg,prediction};
         });
         row.raw=prediction.point;

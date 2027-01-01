@@ -53,3 +53,5 @@ py=experiments/rua/vision/env/bin/python
 node scripts/rua/innata-live.mjs --python "$py" --adapter scripts/rua/innata-adapter.py > live.jsonl
 node scripts/rua/innata-live.mjs --python "$py" --recover live.jsonl > recovery.jsonl
 ```
+
+See the [hidden-speed experiments](rua-adaptive.md) for speed changes, stop and restart, and delayed responses.
