@@ -165,3 +165,31 @@ when and where to act. This policy has no task IDs, score inputs or solutions.
 The patched service also gets a shorter generic cue and action policy. The
 standard service uses its original task transport. Record these conditions
 separately. The controls event lists exposed tools before the actor starts.
+
+### Bounded input (experimental)
+
+Use `FD_ARENA_POLICY=bounded` with protocol 2 of the isolated browser host.
+This builds on grounded controls and uses the same official prompt. It narrows
+standalone move and drag to matching input terms, provides a passive watch
+call, and suppresses movement to the previous mouse endpoint. Consent to
+keyboard input still comes from the brief. A watch receipt does not post an
+input. A refused action followed by four idle units can trigger one additional
+fixed recheck after receipts drain on a supporting service.
+
+When applicable, the actor can type up to 24 letters, digits, spaces or
+arithmetic symbols via keyboard events. One mouse button or one alphanumeric
+key can be held for three seconds at a time. Movement does not renew it.
+Another press requires a release. Expiry, end, an input fence or loss of the
+controller releases the input. As with any synchronous browser driver, a
+blocked browser call can delay release. No clipboard, page scripting or
+additional model is involved.
+
+For assisted clicks the browser compares the JPEG used by the coordinate
+locator with the most recent captured JPEG before input. Require a source
+at most 1.2 s old and latest image at most 380 ms old. If the full digest
+changed, require exact RGB equality in the 160 × 160 region around the
+point and a mean absolute difference at most 1 per channel across the scene.
+This can tolerate a small unrelated animation. It cannot prove that the
+semantic target is correct. The check returns a status only and never chooses
+a new point. Candidate and posted input counts can differ. Other actions
+retain their existing freshness and queue checks.

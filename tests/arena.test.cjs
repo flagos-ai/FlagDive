@@ -27,6 +27,26 @@ test('Explicit keyboard intent keeps controls available without advertising unre
   assert.throws(()=>new Realtime({scope:'desktop',arenaPolicy:'grounded',tools:[]}),/invalid live policy/);
 });
 
+test('Bounded input has no browser action for watch and gates extended primitives by intent',()=>{
+  const {controls}=require('../benchmarks/actions.cjs');
+  const p=controls('Select an icon.',true,true);
+  assert.deepEqual(p.declarations.map(t=>t.name),['click','finish','watch']);
+  assert.throws(()=>action('watch',{}),/invalid input/);
+  for(const text of ['a'.repeat(25),'\n','<script>','evil\0',';'])assert.throws(()=>action('type',{text}));
+  assert.deepEqual(action('type',{text:'=1+2'}),{action:'type',text:'=1+2'});
+  const q=controls('Hold the pointer, drag and type a value.',false,true);
+  assert.ok(q.declarations.some(t=>t.name==='release'));
+  assert.ok(q.declarations.some(t=>t.name==='type'));
+  assert.throws(()=>action('hold',{control:'ctrl+w'}));
+  assert.deepEqual(action('hold',{control:'z'}),{action:'hold',key:'z'});
+  q.posted(action('hold',{control:'120,700'}));
+  assert.throws(()=>q.check(action('move',{point:'120,700'})),/pointer_already_there/);
+  q.check(action('move',{point:'121,700'}));
+  q.posted(action('drag',{start:'0,0',end:'302,401'}));
+  assert.throws(()=>q.check(action('move',{point:'302,401'})),/pointer_already_there/);
+  q.check(action('click',{point:'302,401'}));
+});
+
 test('Arena maps both edges, refuses off-image guesses and shortcuts',()=>{
   assert.deepEqual(action('click',{point:'500, 500'}),{action:'click',at:[640,400]});
   assert.deepEqual(action('drag',{start:'0,0',end:'1000,1000'}),{action:'drag',at:[0,0],end:[1279,799]});

@@ -100,9 +100,12 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         messages=[]
 
         async def arrive():
+            from PIL import Image
             await asyncio.sleep(0.02)
             stream.last=time.monotonic()
-            stream.frame=av.VideoFrame(1280,800,"rgb24")
+            # A newly allocated PyAV frame can contain uninitialised noise.
+            # This test isolates gap recovery from the independent size test.
+            stream.frame=av.VideoFrame.from_image(Image.new("RGB", (1280,800), "navy"))
             stream.id=2
             stream.ready.set()
 

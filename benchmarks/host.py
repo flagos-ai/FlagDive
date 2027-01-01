@@ -7,13 +7,18 @@ import json
 import os
 import io
 from pathlib import Path
+import re
+import select
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 
-from arena import VIEW, TASKS, lobby, require
+if __package__:
+    from .arena import VIEW, TASKS, lobby, require
+else:
+    from arena import VIEW, TASKS, lobby, require
 
 
 def tree_hash(root):
@@ -93,7 +98,86 @@ def capture(page, enc, decoder, number):
     packet, = enc.encode(frame)
     digest = hashlib.sha256(raw).hexdigest()
     send("frame", serial=number, digest=digest, data=base64.b64encode(bytes(packet)).decode())
-    return digest, raw
+    return digest, raw, time.monotonic()
+
+
+def check_target(cache, reference, at, now):
+    """Compare the existing actor frames only. Never move or infer the target."""
+    from PIL import Image, ImageChops, ImageStat
+    x, y = at
+    require(type(x) is type(y) is int and 0 <= x < 1280 and 0 <= y < 800, "Off screen")
+    prior = next((frame for frame in reversed(cache) if frame[0] == reference), None)
+    if prior is None or now - prior[2] > 1.2 or now - cache[-1][2] > 0.38:
+        return "expired_target"
+    if reference == cache[-1][0]:
+        return "exact"
+    old, current = (Image.open(io.BytesIO(frame[1])).convert("RGB") for frame in (prior, cache[-1]))
+    delta = ImageChops.difference(old, current)
+    if delta.crop((x-80, y-80, x+80, y+80)).getbbox():
+        return "target_changed"
+    if max(ImageStat.Stat(delta).mean) > 1:
+        return "scene_changed"
+    return "stable_target"
+
+
+class HeldInput:
+    """One short input lease. Only the browser thread touches Playwright."""
+    def __init__(self, page):
+        self.page = page
+        self.deadline = None
+        self.key = None
+
+    def release(self):
+        if self.deadline is None:
+            return False
+        if self.key:
+            self.page.keyboard.up(self.key)
+        else:
+            self.page.mouse.up()
+        self.key = self.deadline = None
+        return True
+
+    def dispatch(self, cmd):
+        kind = cmd["action"]
+        if kind == "release":
+            return None if self.release() else "nothing_held"
+        if self.deadline is not None and kind != "move":
+            return "release_required"
+        if kind != "hold":
+            act(self.page, cmd)
+            return None
+        if "key" in cmd:
+            require(re.fullmatch("[a-zA-Z0-9]", cmd["key"]), "Disallowed hold")
+            self.page.keyboard.down(cmd["key"])
+            self.key = cmd["key"]
+        else:
+            act(self.page, dict(action="move", at=cmd["at"]))
+            self.page.mouse.down()
+        self.deadline = time.monotonic() + 3
+
+    def commands(self, fd):
+        # Wake to release even when the controller is idle or disconnected.
+        data = b""
+        try:
+            while True:
+                left = None if self.deadline is None else self.deadline - time.monotonic()
+                if left is not None and left <= 0:
+                    self.release()
+                    send("released", reason="lease")
+                    continue
+                if b"\n" not in data:
+                    if not select.select([fd], [], [], left)[0]:
+                        continue
+                    chunk = os.read(fd, 4096)
+                    if not chunk:
+                        return
+                    data += chunk
+                    require(len(data) < 16384, "Oversize controller input")
+                    continue
+                line, data = data.split(b"\n", 1)
+                yield json.loads(line)
+        finally:
+            self.release()
 
 
 def act(page, cmd):
@@ -115,6 +199,9 @@ def act(page, cmd):
             page.mouse.move(*point("end"), steps=12)
         finally:
             page.mouse.up()
+    elif kind == "type":
+        require(re.fullmatch(r"[a-zA-Z0-9 .,()+*/=:-]{1,24}", cmd["text"]), "Disallowed text")
+        page.keyboard.type(cmd["text"])
     elif kind == "key":
         key = cmd["key"]
         require(key in ("Space","ArrowRight","ArrowLeft","ArrowUp","ArrowDown","Shift",
@@ -132,7 +219,7 @@ def host(code, path, browser, audio):
     import av
     enc = encoder()
     decoder = av.CodecContext.create("mjpeg","r")
-    send("lobby", prompt=prompt, browser=browser.version)
+    send("lobby", prompt=prompt, browser=browser.version, protocol=2)
     n = 0
     cache = []
     # A one-way cutoff in the operator. No score, selector, visibility or
@@ -140,9 +227,14 @@ def host(code, path, browser, audio):
     terminal = False
     revoked = False
     download = page.locator("#rDownload" if code == "A1" else "#download")
-    for line in sys.stdin:
-        msg = json.loads(line)
+    held = HeldInput(page)
+    for msg in held.commands(sys.stdin.fileno()):
         kind = msg["type"]
+        if kind in ("end", "settle", "release"):
+            if held.release():
+                send("released", reason=kind)
+            if kind == "release":
+                continue
         if kind == "end":
             break
         if kind == "settle":
@@ -156,15 +248,16 @@ def host(code, path, browser, audio):
         require(page.url == original and len(page.context.pages) == 1, "Left benchmark")
         if kind == "frame":
             cache.append(capture(page, enc, decoder, n))
-            cache = cache[-6:]
+            cache = cache[-13:]
             n += 1
             if not terminal and n % 3 == 0 and download.is_visible():
                 terminal = True
+                held.release()
                 send("terminal")
         elif kind == "snapshot":
             from PIL import Image
             frame = msg["frame"]
-            raw = dict(cache).get(frame)
+            raw = next((raw for digest, raw, _ in reversed(cache) if digest == frame), None)
             if raw:
                 buf = io.BytesIO()
                 Image.open(io.BytesIO(raw)).save(buf, "PNG", compress_level=1)
@@ -177,12 +270,23 @@ def host(code, path, browser, audio):
             require(audio.is_set() and n > 0, "Input not active")
             if not terminal and download.is_visible():
                 terminal = True
+                held.release()
                 send("terminal")
             if terminal:
                 send("retired", seq=msg["seq"])
                 continue
-            act(page, msg)
-            send("posted", seq=msg["seq"])
+            verified = None
+            if "reference" in msg:
+                require(msg["action"] == "click", "Only clicks can request a target check")
+                verified = check_target(cache, msg["reference"], msg["at"], time.monotonic())
+                if verified not in ("exact", "stable_target"):
+                    send("blocked", seq=msg["seq"], reason=verified)
+                    continue
+            reason = held.dispatch(msg)
+            if reason:
+                send("blocked", seq=msg["seq"], reason=reason)
+            else:
+                send("posted", seq=msg["seq"], verified=verified)
         else:
             raise ValueError("Bad command")
     else:

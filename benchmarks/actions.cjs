@@ -14,7 +14,7 @@ function tools(owl=false){
 // Input permissions only. The official user text can narrow the keyboard
 // surface, never pick a key, point, timing or target. The word "keyboard"
 // by itself describes a device, not an instruction to use a key.
-function controls(brief,owl=false){
+function controls(brief,owl=false,bounded=false){
   const named=new Set(brief.match(/\b(?:Enter|Tab|Backspace|Space|Escape|Shift|ArrowLeft|ArrowRight|ArrowUp|ArrowDown)\b/g));
   if(/\barrows?\b/i.test(brief))for(const d of ['Left','Right','Up','Down'])named.add('Arrow'+d);
   const text=/\b(?:press|type|typing|keys?|keystrokes?|shortcut|hotkey)\b/i.test(brief)||/\b[A-Z]\b/.test(brief);
@@ -24,7 +24,28 @@ function controls(brief,owl=false){
     key.description='Press one task-authorized key only at its cue.';
     key.parameters.properties.key.description='One letter, digit, or exact named key from the user instructions.';
   }
-  return {declarations,check(cmd){
+  if(bounded){
+    const hold=/\bhold\b/i.test(brief)&&!/\b(?:never|not) hold\b/i.test(brief);
+    const pointer=declarations.find(t=>t.name==='move').parameters.properties.point.description;
+    if(!hold&&!/\b(?:hover|pointer|cursor|mousemove|move the mouse)\b/i.test(brief))
+      declarations.splice(declarations.findIndex(t=>t.name==='move'),1);
+    if(!/\b(?:drag|draw|stroke|swipe)\b/i.test(brief))
+      declarations.splice(declarations.findIndex(t=>t.name==='drag'),1);
+    if(/\b(?:type|typing)\b/i.test(brief))
+      declarations.push(tool('type','Type a short value in the focused field with the keyboard.',{text:'Up to 24 letters, numbers, spaces or arithmetic symbols.'}));
+    if(hold){
+      declarations.push(tool('hold','Hold the mouse at a point or a single key until release (max 3 seconds).',
+        {control:key?'One letter or digit, or '+pointer:pointer}),tool('release','Release the held input now.'));
+    }
+    declarations.push(tool('watch','Observe the next sound and picture without any mouse or keyboard input.'));
+  }
+  let lastPoint;
+  return {declarations,posted(cmd){
+    if(cmd.at)lastPoint=cmd.end??cmd.at;
+  },check(cmd){
+    if(bounded&&cmd.action==='move'&&lastPoint&&lastPoint.every((v,i)=>cmd.at[i]===v))
+      throw Error('pointer_already_there');
+    if(cmd.action==='hold'&&cmd.key&&!text)throw Error('key_not_authorized');
     if(cmd.action==='key'&&!named.has(cmd.key)&&!(text&&/^[a-zA-Z0-9]$/.test(cmd.key)))
       throw Error('key_not_authorized');
   }};
@@ -39,6 +60,11 @@ function point(value,width=1280,height=800){
 function action(name,args){
   if(name==='click'||name==='move')return {action:name,at:point(args.point)};
   if(name==='drag')return {action:name,at:point(args.start),end:point(args.end)};
+  if(name==='type'&&typeof args.text==='string'&&/^[a-zA-Z0-9 .,()+*/=:-]{1,24}$/.test(args.text))
+    return {action:name,text:args.text};
+  if(name==='hold'&&typeof args.control==='string')
+    return /^[a-zA-Z0-9]$/.test(args.control)?{action:name,key:args.control}:{action:name,at:point(args.control)};
+  if(name==='release')return {action:name};
   if(name==='key'&&typeof args.key==='string'&&/^(?:[a-zA-Z0-9]|Space|Arrow(?:Left|Right|Up|Down)|Shift|Enter|Backspace|Tab|Escape)$/.test(args.key))
     return {action:name,key:args.key};
   throw Error('invalid input');

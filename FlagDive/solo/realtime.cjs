@@ -29,7 +29,8 @@ function ensure(ok,message){if(!ok)throw Error(message)}
 class Realtime {
  constructor({tools,emit,onCall,onClose,onCancel,onAudio,onSpeech,hz=1,transport,unitMs=1000,omni=false,scope='desktop',quiet=false,taskPrompt,screenshotSlices,screenshotPolicy='baseline',arenaPolicy='baseline'}){
    const overlap=scope==='overlap',arena=scope==='arena',verified=scope==='verified';
-   ensure(arenaPolicy==='baseline'||(arena&&arenaPolicy==='grounded'),'invalid live policy');
+   ensure(arenaPolicy==='baseline'||(arena&&['grounded','bounded'].includes(arenaPolicy)),'invalid live policy');
+   this.bounded=arenaPolicy==='bounded';
    this.grounded=arenaPolicy==='grounded';
    ensure(screenshotPolicy==='baseline'||(verified&&['slots','focus','bound','inspect'].includes(screenshotPolicy)),'invalid screenshot policy');
    this.screenshotPolicy=screenshotPolicy;
@@ -48,7 +49,7 @@ class Realtime {
      scope==='scoped-presentation'?['focus','open_text','type',...presentation]:
      scope==='scoped'?['focus','open_text','type']:
      verified&&screenshotPolicy==='inspect'?['field']:verified?['pointer','click','double_click','right_click','move','drag_to','key','type','scroll','wait','finish','fail']:
-     arena?['click','move','drag','key','finish']:
+     arena?['click','move','drag','key','finish',...(this.bounded?['watch','hold','release','type']:[])]:
      scope==='pixels'?['switch_app','next_window','click','double_click','type','key','scroll','finish','observe']:
      scope==='computer'?['observe','focus','readback','click','type','replace','open_text','request_plan']:
      scope==='live-presentation'?[...presentation,'edit_keynote','add_slide','replace_text']:null;
@@ -142,10 +143,11 @@ class Realtime {
        'After a tool result, check the current screen and sound. If an action had no effect, reassess the target instead of repeating the action.',
        'Stop only at the final result.'
      ].join(' ');
-     if(this.grounded&&this.omni)session.instructions=[
+     if((this.grounded||this.bounded)&&this.omni)session.instructions=[
        'You are operating in duplex Agent mode. Use only one non-spoken tool per decision. Do not narrate.',
        'Identify the current phase, the latest cue and a visible or requested control before acting.',
-       'Time advances on its own. Observe silently without tools when the cue or target is absent.',
+       this.bounded?'While waiting, observe silently or call watch. Never send dummy input.':
+         'Time advances on its own. Observe silently without tools when the cue or target is absent.',
        'A receipt confirms delivery only. Recheck the screen and sound before the next input.',
        'If rejected or ineffective, reconsider the control. Never repeat an input as a way of waiting.',
        'Finish only when you see the final results.'

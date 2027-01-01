@@ -17,7 +17,8 @@ async function run(){
   const guest=process.env.FD_GUEST,seconds=Number(limit);
   const owl=track==='owl4b';
   const policy=process.env.FD_ARENA_POLICY??'baseline';
-  if(!['baseline','grounded'].includes(policy))throw Error('invalid arena policy');
+  if(!['baseline','grounded','bounded'].includes(policy))throw Error('invalid arena policy');
+  const bounded=policy==='bounded';
   if(!['solo','owl4b'].includes(track)||!dir||!/^(?:A[12]|B[123]|C[12]|D[12]|E[1234])$/.test(code)||!path.isAbsolute(guest||'')||
     !['upstream','patched'].includes(service)||rest.length||!Number.isInteger(seconds)||seconds<5||seconds>600)
     throw Error('Set FD_GUEST and pass task, fresh directory, upstream|patched, seconds (5–600), optional solo|owl4b');
@@ -39,6 +40,9 @@ async function run(){
     {stdio:['pipe','pipe','inherit']});
   const closed=once(host,'close');
   const post=obj=>host.stdin.write(JSON.stringify(obj)+'\n');
+  function release(){
+    if(bounded&&!ended&&host.stdin.writable)post({type:'release'});
+  }
   let snapshot;
   function capture(_,frame,active){
     return new Promise((resolve,reject)=>{
@@ -56,7 +60,7 @@ async function run(){
   const locate=owl?require('../scripts/x11/owl/locate.cjs').createLocator('4b-sglang',null,note,capture):null;
   let terminal=false,cutoff;
   const issued=new Set();
-  let settle,guard,lastCall=0,lastAck=0,reminded=false;
+  let settle,guard,lastCall=0,lastAck=0,reminded=false,refused=false,retried=false;
   function closeHost(){
     clearInterval(settle);
     if(host.stdin.writableEnded)return;
@@ -100,7 +104,9 @@ async function run(){
   const inputGuard=new InputGuard();
   function refuse(id,name,reason){
     note('input.rejected',{id,name,reason});
-    if(!ended&&!terminal)voice.respond(id,{posted:false,status:['repeated_without_change','key_not_authorized'].includes(reason)?reason:'rejected'});
+    if(!ended&&!terminal)refused=voice.respond(id,{posted:false,status:['repeated_without_change','key_not_authorized',
+      'pointer_already_there','release_required','nothing_held','target_changed','expired_target',
+      'scene_changed'].includes(reason)?reason:'rejected'});
   }
   const serial=new SerialActions({signal,live:true,note,refuse,execute:dispatch,
     snapshot:()=>fresh()?shown:null});
@@ -113,14 +119,23 @@ async function run(){
       const result=await runtime.dispatch({id,name,args,model,signal,execute:async data=>{
         if(!fresh()||finish||pending)throw Error('inactive or stale');
         if(name==='finish'){
+          release();
           finish=id;
           return {posted:true,action:name};
         }
-        let proposed=data;
+        if(name==='watch'){
+          note('observe.chosen',{id,frame:shown.id});
+          return {posted:false,status:'observing'};
+        }
+        let proposed=data,reference;
         if(name==='click'&&locate){
           const ref=shown;
           const found=await locate({target:data.target,stamp:ref.stamp,id,signal});
-          if(!found||!fresh()||shown.stamp!==ref.stamp)throw Error('unconfirmed target');
+          if(!found||!fresh()||(!bounded&&shown.stamp!==ref.stamp))throw Error('unconfirmed target');
+          if(bounded){
+            if(performance.now()-ref.captured>1200)throw Error('expired_target');
+            reference=ref.stamp;
+          }
           proposed=found;
         }
         const cmd=action(name,proposed),before=shown;
@@ -132,9 +147,10 @@ async function run(){
         await new Promise((resolve,reject)=>{
           const alarm=setTimeout(()=>stop('input result unknown'),1500);
           pending={seq:n,id,resolve,reject,alarm};
-          post({type:'input',seq:n,...cmd});
+          post({type:'input',seq:n,...cmd,reference});
         });
         issued.add(id);
+        permissions?.posted(cmd);
         note('input.posted',{id,seq:n});
         const until=performance.now()+550,first=shown.id;
         while(!signal.aborted&&shown.id<first+3&&performance.now()<until)
@@ -146,7 +162,10 @@ async function run(){
         return {posted:true,action:name,point:name==='click'?proposed.point:undefined,status:changed===false?'screen_unchanged':
           changed?'screen_changed':'effect_unknown'};
       }});
-      if(!ended&&!terminal)voice.respond(id,result);
+      if(!ended&&!terminal){
+        refused=false;
+        voice.respond(id,result);
+      }
     }catch(e){
       if(issued.has(id))note('review.retired',{id,name});
       else refuse(id,name,e.message);
@@ -154,7 +173,8 @@ async function run(){
   }
   function connect(msg){
     if(voice)throw Error('duplicate lobby');
-    if(policy==='grounded')permissions=controls(msg.prompt,owl);
+    if(bounded&&msg.protocol!==2)throw Error('bounded input operator required');
+    if(policy!=='baseline')permissions=controls(msg.prompt,owl,bounded);
     runtime=createRuntime({plugins:[{id:'computer',tools:()=>permissions?.declarations??tools(owl)}],note});
     note('controls',{tools:runtime.declarations.map(t=>t.name)});
     note('lobby',{browser:msg.browser,prompt_sha256:createHash('sha256').update(msg.prompt).digest('hex')});
@@ -163,18 +183,21 @@ async function run(){
       transport:()=>rtc=new RTCTransport({arena:true,binary:path.join(__dirname,'relay.cjs'),
         doc:sock,image:'arena',omni,shown:f=>{shown=f},note:(type,data)=>{
           if(type==='frame'&&String(data.model_size)!==String(config.model_size))throw Error('unexpected model input size');
-          if(type==='rtc.gap'||type==='rtc.backpressure')serial.invalidate();
+          if(type==='rtc.gap'||type==='rtc.backpressure'){serial.invalidate();release()}
           note(type,data);
         }}),
       emit(type,data){
         note(type,data);
-        if(type==='wire'&&data.kind==='response.done'&&data.status==='cancelled')serial.invalidate();
+        if(type==='wire'&&data.kind==='response.done'&&data.status==='cancelled'){serial.invalidate();release()}
         if(type==='tool.applied')lastAck=voice.units;
-        if(type==='unit.done'&&voice.canRemind&&voice.state==='ready'&&!reminded&&!serial.running&&!pending&&!finish&&fresh()&&
+        const retry=bounded&&refused&&!retried;
+        if(type==='unit.done'&&voice.canRemind&&voice.state==='ready'&&(!reminded||retry)&&!serial.running&&!pending&&!finish&&fresh()&&
             voice.units-Math.max(lastCall,lastAck)>=4&&[...voice.calls.values()].every(v=>v==='applied')){
-          reminded=true;
-          voice.post({type:'rtc.remind'});
-          note('decision.request',{unit:voice.units});
+          if(retry)retried=true;
+          else reminded=true;
+          lastCall=voice.units;
+          voice.post({type:retry?'rtc.retry':'rtc.remind'});
+          note('decision.request',{unit:voice.units,retry});
         }
         if(type==='ready')post({type:'listen'});
         if(type==='tool.applied'&&data.id===finish)voice.sealFinish(finish);
@@ -188,6 +211,7 @@ async function run(){
   }
   function revoke(){
     if(cutoff!==undefined)return;
+    release();
     cutoff=voice.samples;
     voice.sealInputs();
     abort.abort();
@@ -233,6 +257,12 @@ async function run(){
       note('operator.cutoff');
       terminal=true;
       if(voice.state==='ready')revoke();
+    }else if(msg.type==='released'){
+      note('input.released',{reason:msg.reason});
+    }else if(msg.type==='blocked'&&pending?.seq===msg.seq){
+      clearTimeout(pending.alarm);
+      pending.reject(Error(msg.reason));
+      pending=null;
     }else if(msg.type==='retired'&&pending?.seq===msg.seq){
       clearTimeout(pending.alarm);
       pending.reject(Error('retired'));
@@ -244,6 +274,7 @@ async function run(){
       surface.write(Buffer.concat([Buffer.from(JSON.stringify(header)+'\n'),packet]));
     }else if(msg.type==='pcm')pcm(msg);
     else if(msg.type==='posted'&&pending?.seq===msg.seq){
+      if(msg.verified)note('target.review',{seq:msg.seq,status:msg.verified});
       clearTimeout(pending.alarm);
       pending.resolve();
       pending=null;

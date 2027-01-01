@@ -21,6 +21,7 @@ jobs:
           python="$RUNNER_TEMP/x11-tests/bin/python"
           "$python" -m pip install --only-binary=:all: -c FlagDive/rtc/requirements.txt Pillow
           "$python" -B -m unittest discover -s tests -p 'test_x11.py'
+          "$python" -B -m unittest discover -s tests -p 'test_arena_input.py'
       - name: Check PowerPoint XML and trial scoring
         run: |
           python3 -B -m unittest discover -s tests -p 'test_verify_pptx.py'
