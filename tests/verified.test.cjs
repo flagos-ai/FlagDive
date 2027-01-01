@@ -129,10 +129,18 @@ function browserLedger(name){
 
 test('delayed option trials conserve actions, receipts and the independently checked selections',()=>{
   const {form}=require('./browser-options.cjs');
-  const rows=browserLedger('loading'),pairs=new Map();
+  const solo=browserLedger('loading'),owl=browserLedger('loading-owl4b'),pairs=new Map();
   const words=value=>value?value.split(' '):[];
-  assert.equal(rows.length,60);
-  for(const r of rows){
+  assert.equal(solo.length,60);
+  assert.equal(owl.length,20);
+  for(const r of owl){
+    assert.equal(r.track,'owl4b');
+    assert.equal(r.mode,'observeWait');
+    assert.equal(words(r.lookup_ms).length,+r.lookups);
+    assert.ok(+r.points<=+r.lookups);
+    assert.ok(words(r.hits).length<=+r.points);
+  }
+  for(const r of [...solo,...owl]){
     const {targets}=form(r.seed,'loading');
     const goal=require('node:crypto').createHash('sha256').update(JSON.stringify(targets.sort())).digest('hex');
     assert.equal(Number(r.exact),Number(goal===r.final_selection_sha256));
@@ -162,7 +170,7 @@ test('delayed option trials conserve actions, receipts and the independently che
   }
   assert.equal(pairs.size,20);
   for(const group of pairs.values()){
-    assert.deepEqual(group.map(v=>v.mode).sort(),['observeWait','off','waitFeedback']);
+    assert.deepEqual(group.map(v=>v.track||v.mode).sort(),['observeWait','off','owl4b','waitFeedback']);
     assert.equal(new Set(group.map(v=>v.initial_sha256)).size,1);
     assert.equal(new Set(group.map(v=>v.pair)).size,1);
   }

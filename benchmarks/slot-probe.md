@@ -704,3 +704,50 @@ attempt changed unrequested options. Only seven finished with the right
 selection. Neither adjustment improved the number of correct final states
 on these layouts. Keep both experimental. This does not demonstrate a
 general task completion or real-time voice gain.
+
+### Coordinate assistance on the delayed forms
+
+[Separate assisted attempts](browser-loading-owl4b.csv) use the same
+20 forms, seed order, passive observation and frozen `ef5a7d3` driver.
+Run `node tests/browser-options.cjs "$PW" "$SEED" grouped 4 observeWait owl4b loading 6 none`
+with the SGLang GUI-Owl 4B locator forwarded to port 51282. The actor
+supplies a description in place of a numerical point. The locator
+receives that description and a PNG converted from the actor's JPEG.
+It cannot schedule inputs or determine completion. The driver compares
+a fresh capture with the source JPEG before allowing a pointer input.
+
+This condition ran after the solo attempts. The input schema, model
+outputs, grounding time and elapsed screen time can all change. The
+comparison tests the complete interface on previously seen layouts.
+It cannot isolate the locator's standalone contribution or predict
+results in unseen software.
+
+| Track | Correct final set | Correct / wrong DONE | First pointer hit | All pointer hits | First input P50 / P95 ms | Session P50 / P95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Solo | 7/20 | 4 / 0 | 12/19 | 23/43 | 2735 / 3181 | 4445 / 5711 |
+| GUI-Owl 4B | 19/20 | 9 / 0 | 19/19 | 38/38 | 3125.5 / 3885 | 6674 / 7140 |
+
+All seven solo successes remained correct. Twelve additional layouts
+succeeded and one failed in both conditions. First input excludes wait
+and termination. Solo issued input in 19/20 sessions. The assisted
+actor issued input in all 20, including one scroll with no click.
+Only attempts with an actual pointer-down enter the hit denominator.
+Counting every trial, the first hit rates were 12/20 and 19/20.
+
+All 39 lookups returned a point. The median / nearest-rank P95 lookup
+was 340 / 418 ms. On zero-based pair 13 a recheck after scrolling
+found different pixels and withheld the click. This ended the trial
+with no selection. No stale proposal was replayed. The remaining 38
+pointer-downs landed on requested controls. Each of the 19 correct
+assisted attempts changed exactly two controls. All 139 calls had
+applied receipts.
+
+A correct state did not reliably end the session. Among those 19, the
+last post was DONE in nine, WAIT in seven and a click in three. Their
+second click started at a median 4060 ms from actor startup. This
+conditional timing is neither completion latency nor independent proof
+that a write succeeded. Across all 20 pairs, median added session time
+was 1767 ms. The assisted actor waited 29 times versus 20 solo waits.
+Nine additional waits followed correct selections. The controller
+has no access to those labels and cannot terminate on them. Shorter
+tail latency and reliable termination still need separate validation.
