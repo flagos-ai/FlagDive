@@ -779,6 +779,134 @@ test('mixed waits never grant a second input or reuse one from a previous screen
   }
 });
 
+test('key progress requires adjacent observed named presses and freezes ACKs at the first proposal',()=>{
+  const {KeyProgress}=require('../FlagDive/plugins/computer/key-progress.cjs');
+  for(const mode of ['same','firstLate','late','noView','refused','hotkey','wait','changed','otherScreen','different','silent','unknown']){
+    const memory=new KeyProgress(),ledger=new Map([['x','applied'],['y','applied']]);
+    const press={action:'PRESS',key:'down'};
+    const record=(input=press,scene='image',status='screen_unchanged')=>memory.record(input,scene,status);
+    memory.offer('first',ledger);
+    assert.equal(record().review,false);
+    if(mode==='silent')memory.clear();
+    if(mode==='wait')record({action:'WAIT'});
+    if(mode==='refused')record(null);
+    if(mode==='hotkey')record({action:'HOTKEY',keys:['ctrl','x']});
+    if(mode==='unknown')record(press,'image','stepped');
+    if(mode==='late'||mode==='firstLate')ledger.set(mode==='late'?'y':'x','sent');
+    memory.offer('second',ledger);
+    ledger.set('x','applied');
+    ledger.set('y','applied');
+    const event=record(mode==='different'?{action:'PRESS',key:'up'}:press,
+      mode==='noView'?null:mode==='otherScreen'?'other':'image',mode==='changed'?'screen_changed':'screen_unchanged');
+    assert.equal(!!event?.review,mode==='same',mode);
+    if(mode==='same'||mode==='late'){
+      for(let i=0;i<16;i++){
+        if(i===0)ledger.set('x','sent');
+        memory.offer('next',ledger);
+        ledger.set('x','applied');
+        assert.equal(record().review,false);
+      }
+    }
+  }
+});
+
+test('key progress is optional feedback only, never replays, coalesces or discloses a key',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const reviewKeys of [false,true]){
+    const script=['ArrowDown','down','Down','a','a','space','space','up','up','up','up'].map(key=>['key',{key}]);
+    script[1]=[script[1],['key',{key:'delete'}]];
+    const streams=[],posts=[],effects=[],cancel=new AbortController();
+    const {transport}=serialTransport(streams,script);
+    const actor=reviewedSession('fixture',(type,e)=>{if(type==='key.effect')effects.push(e)},
+      cancel,transport,4,{reviewKeys});
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+    await actor.connect();
+    let observation={step:0,jpeg:'/9j/AA=='};
+    for(let i=0;i<script.length;i++){
+      observation=await decide({actor,runtime,signal:cancel.signal,observation,bound:true,note(){},
+        step(input){
+          posts.push(input.key);
+          return {type:'observation',step:i+1,jpeg:i===8?'/9j/AQ==':observation.jpeg};
+        }});
+    }
+    const stats=await actor.finish(observation.jpeg);
+    assert.equal(stats.errors,0);
+    assert.deepEqual(posts,['down','down','down','a','a','space','space','up','up','up','up']);
+    const answers=streams[0].filter(e=>e.item?.call_id).map(e=>[e.item.call_id,JSON.parse(e.item.output)]);
+    assert.equal(answers.length,script.length+1);
+    assert.deepEqual(answers.filter(([,r])=>r.review).map(([id])=>id),reviewKeys?['unit-1','unit-10']:[]);
+    assert.deepEqual(answers.filter(([,r])=>!r.posted).map(([id])=>id),['unit-1-1']);
+    assert.equal(effects.length,script.length);
+    assert.deepEqual(effects.filter(e=>e.review).map(e=>e.unit),[2,11]);
+    assert.equal(effects.filter(e=>e.prompt).length,reviewKeys?2:0);
+    assert.equal(effects.filter(e=>e.relation==='printable').length,4);
+    assert.ok(!/down|delete|space|"a"|"up"|\/9j\//i.test(JSON.stringify([effects,answers])));
+    for(const [,r] of answers)if(r.review)assert.deepEqual(r,{action:'key',posted:true,
+      status:'screen_unchanged',review:'same_key_twice_no_visible_change_reassess'});
+  }
+});
+
+test('key review never crosses a receipt kind or policy boundary',()=>{
+  const {receipt}=require('../FlagDive/solo/omni.cjs');
+  const prompt={posted:true,status:'screen_unchanged',action:'key',review:'same_key_twice_no_visible_change_reassess'};
+  for(const change of [{action:'type'},{posted:false},{status:'screen_changed'},{review:'other'}])
+    assert.equal(receipt({...prompt,...change}).review,undefined);
+  const probe=(flag,policy='bound')=>require('node:child_process').spawnSync(process.execPath,
+    [require.resolve('../benchmarks/verified.cjs'),'--profile'],{env:{...process.env,
+      FD_OSWORLD_TRACK:'solo',FD_OSWORLD_POLICY:policy,FD_OSWORLD_REVIEW_KEYS:flag}});
+  const standard=JSON.parse(probe('0').stdout),review=JSON.parse(probe('1').stdout);
+  assert.equal(standard.reviewKeys,false);
+  assert.equal(review.reviewKeys,true);
+  assert.notEqual(standard.actorHash,review.actorHash);
+  assert.notEqual(probe('true').status,0);
+  assert.notEqual(probe('1','focus').status,0);
+});
+
+if(process.env.FD_KEY_PLAYWRIGHT)test('unchanged pixels can hide real input or cursor movement in Chromium',async()=>{
+  const {chromium}=require(process.env.FD_KEY_PLAYWRIGHT);
+  const {image,post}=require('./browser-options.cjs');
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const browser=await chromium.launch();
+  try{
+    for(const mode of ['edge','moving','visible','printable']){
+      const page=await browser.newPage({viewport:{width:1920,height:1080},offline:true});
+      try{
+        const visible=mode==='visible',typing=mode==='printable';
+        await page.setContent(visible?'<select size="4" style="font-size:32px"><option>A<option>B<option>C<option>D</select>':
+          '<input style="caret-color:transparent;font-size:24px" value="abcdef">');
+        await page.evaluate(start=>{
+          const el=document.querySelector('input,select');
+          el.focus();
+          if(el.tagName==='INPUT')el.setSelectionRange(start,start);
+          else el.selectedIndex=0;
+        },mode==='edge'?0:6);
+        const streams=[],effects=[],cancel=new AbortController();
+        const script=Array.from({length:3},()=>['key',{key:visible?'down':typing?'a':'left'}]);
+        const {transport}=serialTransport(streams,script);
+        const actor=reviewedSession('local fixture',(t,d)=>{if(t==='key.effect')effects.push(d)},
+          cancel,transport,4,{reviewKeys:true});
+        const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+        await actor.connect();
+        let observation=await image(page,0);
+        for(let step=1;step<=3;step++)observation=await decide({
+          actor,runtime,signal:cancel.signal,observation,bound:true,note(){},
+          async step(input){await post(page,input);return image(page,step)}
+        });
+        await actor.finish(observation.jpeg);
+        // Only the independent check reads application state after dispatch ends.
+        const final=await page.evaluate(()=>document.querySelector('input')?.selectionStart??
+          document.querySelector('select').selectedIndex);
+        assert.equal(final,{edge:0,moving:3,visible:3,printable:9}[mode]);
+        assert.equal(effects.length,3);
+        assert.equal(effects.filter(e=>e.prompt).length,visible||typing?0:1);
+        assert.equal(effects.filter(e=>e.unchanged).length,visible||typing?0:3);
+      }finally{await page.close()}
+    }
+  }finally{await browser.close()}
+});
+
 test('wait conflicts report only a known completed wait, without reusing an old input',async()=>{
   const {reviewedSession}=require('../benchmarks/verified.cjs');
   const wait=['wait'],key=['key',{key:'down'}];

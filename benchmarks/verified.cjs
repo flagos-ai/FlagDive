@@ -9,6 +9,7 @@ const {WebSocket}=require('ws');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {ScreenReview,OutcomeReview}=require('../FlagDive/plugins/computer/guards.cjs');
 const {linuxChord}=require('../FlagDive/plugins/computer/key-name.cjs');
+const {KeyProgress}=require('../FlagDive/plugins/computer/key-progress.cjs');
 const {tool,point,InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
 const target={point:'x,y normalized from 0,0 (top left) to 1000,1000 (bottom right).'};
 const roles=['file','content','search','address','value'];
@@ -170,6 +171,8 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
   let next=Promise.withResolvers(),candidate,summary,idle=0,reminders=0;
   let reminderAt=-Infinity,repair,conflictId,reviewAt,closing=false;
   let waitConflict;
+  const keys=screenshotPolicy==='bound'?new KeyProgress():null;
+  let pressed,scene;
   const closed=Promise.withResolvers();
   const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:toolsFor(screenshotPolicy,options),transport,
     hz:1,quiet:true,omni:true,screenshotSlices,
@@ -183,6 +186,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       if(type==='ready'||type==='unit.done')next.resolve();
     },
     onCall(id,name,args){
+      if(!candidate&&name==='key')keys?.offer(id,voice.calls);
       if(!candidate){candidate={id,name,args};return}
       if(options?.auditKeys&&candidate.name==='key'&&name==='key'){
         const a=linuxChord(candidate.args.key),b=linuxChord(args.key);
@@ -223,12 +227,17 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     if(held)return held;
     next=Promise.withResolvers();
     candidate=null;
+    pressed=scene=undefined;
     waitConflict=undefined;
     if(!closing)navigation?.begin(voice.calls);
     voice.screenshot(jpeg);
     await next.promise;
     cancel.signal.throwIfAborted();
     if(!closing&&navigation&&!navigation.ready())declineTail();
+    if(keys&&!closing){
+      if(candidate?.name==='key')scene=screenHash(jpeg);
+      else keys.clear();
+    }
     if(!closing&&screenshotPolicy==='bound'&&!voice.inputSeal){
       idle=candidate?0:idle+1;
       if(candidate)reminderAt=-Infinity;
@@ -297,6 +306,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       return ()=>ids.every(id=>voice.calls.get(id)==='applied');
     },
     check(input){
+      if(keys&&input.action==='PRESS')pressed=input;
       if(input.action==='DONE'&&review?.reviewFinish()){
         note('finish.review',{unit:voice.units});
         throw Error('verify_unchanged_pointer_effect');
@@ -307,8 +317,13 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       const waited=id===waitConflict&&facts.posted===true&&facts.action==='wait'&&
         ['screen_changed','screen_unchanged'].includes(facts.status);
       const reminder=review?.sent(id,facts);
-      const hint=waited?'wait_only_no_input_sent_choose_one_on_current_screen':reminder;
+      const effect=keys?.record(facts.posted===true&&id===candidate?.id?pressed:null,scene,facts.status);
+      pressed=scene=undefined;
+      const prompt=effect?.review&&options?.reviewKeys===true;
+      const hint=prompt?'same_key_twice_no_visible_change_reassess':
+        waited?'wait_only_no_input_sent_choose_one_on_current_screen':reminder;
       const sent=voice.respond(id,hint?{...facts,review:hint}:facts);
+      if(sent&&effect)note('key.effect',{...effect,unit:voice.units,prompt});
       if(navigation&&(!sent||!facts.posted||facts.status!=='screen_changed'))declineTail();
       if(sent&&id===conflictId&&facts.posted===true&&facts.action!=='wait'&&
           ['screen_changed','screen_unchanged'].includes(facts.status))reviewAt=voice.units+1;
@@ -316,7 +331,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
           'pointer_requires_kind_and_target','describe_one_visible_target',
           'use_one_normalized_x_y_point','modifier_only_send_complete_shortcut_in_one_key_call',
           'unsupported_key_choose_another_control'].includes(facts.status))repair=facts.status;
-      if(sent&&hint)note(waited?'wait.conflict':'wait.review',{unit:voice.units});
+      if(sent&&hint&&!prompt)note(waited?'wait.conflict':'wait.review',{unit:voice.units});
       if(sent&&screenshotPolicy==='bound'&&facts.posted&&facts.action==='type'&&
           facts.status==='field_pending'){
         voice.post({type:'conversation.item.create',item:{type:'message',role:'system',
@@ -626,6 +641,7 @@ function fingerprint(policy,track='solo',checkPointer=false,layout='grouped',fol
     tools:toolsFor(policy,interfaceFor(layout,track==='owl4b')),track,checkPointer,layout,followup}));
   if(track==='owl4b')digest.update(fs.readFileSync(require.resolve('../scripts/x11/owl/locate.cjs')));
   for(const source of [__filename,require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
+      require.resolve('../FlagDive/plugins/computer/key-progress.cjs'),
       require.resolve('../FlagDive/plugins/computer/guards.cjs'),
       require.resolve('../third_party/desktop-feedback/history.cjs'),
       require.resolve('../third_party/desktop-feedback/guard.cjs'),
@@ -636,6 +652,15 @@ function fingerprint(policy,track='solo',checkPointer=false,layout='grouped',fol
 }
 
 function profileFor(slices='1'){
+  const base=screenshotProfile(slices);
+  const reviewKeys=process.env.FD_OSWORLD_REVIEW_KEYS==='1';
+  if(!['0','1'].includes(process.env.FD_OSWORLD_REVIEW_KEYS??'0')||
+      reviewKeys&&(base.screenshotPolicy!=='bound'||base.followup))throw Error('Invalid key review policy');
+  const actorHash=reviewKeys?screenHash(base.actorHash+'|reviewKeys'):base.actorHash;
+  return {...base,reviewKeys,actorHash};
+}
+
+function screenshotProfile(slices){
   if(!['1','4','9'].includes(slices))throw Error('Invalid screenshot slice count');
   const screenshotSlices=Number(slices);
   const screenshotPolicy=process.env.FD_OSWORLD_POLICY??'baseline';
@@ -726,6 +751,7 @@ async function main(){
       'ws://127.0.0.1:51284/v1/realtime?model='+model,
       {perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152});
     const options=interfaceFor(profile.layout);
+    options.reviewKeys=profile.reviewKeys;
     let viewReads=0;
     if(profile.checkPointer){
       async function view(kind){
