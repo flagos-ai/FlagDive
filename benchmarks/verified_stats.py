@@ -115,7 +115,7 @@ def stop_evidence(events):
             else:
                 tail.append("other_refusal")
         elif kind in ("idle.review", "no_call", "focus.read", "decision.unsettled",
-                      "outcome.read", "followup.exhausted"):
+                      "outcome.read", "followup.exhausted", "decision.limit"):
             tail.append(kind)
     ending = tail[-1] if tail else "no_marker"
     if tail[-2:] == ["idle.review", "no_call"]:

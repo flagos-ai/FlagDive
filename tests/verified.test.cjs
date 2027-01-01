@@ -653,6 +653,42 @@ test('late feedback grants at most one fresh, live-checked decision in the same 
   }
 });
 
+test('late typing consumes its own ticket and requires a fresh proposal after focus review',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const mode of ['fresh','silent','changed']){
+    const streams=[],posts=[],notes=[],fences=[],cancel=new AbortController();
+    const jpeg='/9j/AA==';
+    const type=text=>['type',{field:'search',purpose:'search',text}];
+    const {transport,isActive}=serialTransport(streams,(index,unit)=>{
+      if(index===0&&unit===3)return type('private-first-payload');
+      if(index===1&&unit===0)return ['field',{role:'search for a query'}];
+      if(index===2&&unit===0&&mode!=='silent')return type('fresh');
+    });
+    const note=t=>notes.push(t);
+    let reads=0;
+    const actor=reviewedSession('private task',note,cancel,transport,4,{
+      followup:true,matchView:()=>++reads===1||mode!=='changed'
+    });
+    const bind=actor.receiptFence;
+    actor.receiptFence=()=>{const check=bind();fences.push(check);return check};
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+    await actor.connect();
+    await decide({actor,runtime,note,signal:cancel.signal,bound:true,observation:{step:0,jpeg},
+      step(input){posts.push(input.text);return {type:'observation',step:1,jpeg}}});
+    assert.deepEqual(posts,mode==='fresh'?['fresh']:[]);
+    assert.equal(fences.length,2);
+    assert.equal(fences[0](),null);
+    assert.equal(fences[1](),true);
+    assert.equal(notes.filter(t=>t==='decision.followup').length,1);
+    assert.equal(reads,mode==='silent'?1:2);
+    assert.doesNotMatch(JSON.stringify(streams.slice(1)),/private-first-payload/);
+    await actor.finish(jpeg);
+    assert.equal(isActive(),false);
+    assert.equal(streams.length,3);
+  }
+});
+
 test('the last unit can drain a refusal but cannot be borrowed for another decision',async()=>{
   const {session}=require('../benchmarks/verified.cjs');
   const streams=[],cancel=new AbortController(),jpeg='/9j/AA==';
@@ -664,6 +700,10 @@ test('the last unit can drain a refusal but cannot be borrowed for another decis
   const proposal=await actor.snapshot(jpeg);
   actor.reply(proposal.id,{posted:false,status:'pointer_requires_kind_and_point'});
   assert.equal(actor.opportunity(),undefined);
+  const notes=[];
+  assert.equal(await decide({actor,signal:cancel.signal,bound:true,observation:{step:7,jpeg},
+    note:(type,data)=>notes.push({type,...data}),step:assert.fail}),null);
+  assert.deepEqual(notes,[{type:'decision.limit',step:7,attempt:1}]);
   assert.equal(await actor.snapshot(jpeg),null);
   const stats=await actor.finish(jpeg);
   assert.equal(isActive(),false);
@@ -676,12 +716,33 @@ test('an unsettled result cannot authorize a fourth proposal',async()=>{
   let attempts=0;
   const receipts=[];
   const actor={snapshot:()=>++attempts===4?{id:'new',name:'key',args:{key:'tab'}}:null,
-    matchView:()=>true,opportunity:()=>({reason:'idle.review',settled:()=>false}),
+    matchView:()=>true,opportunity:()=>({reason:'idle.review'}),receiptFence:()=>()=>false,
     reply:(id,facts)=>receipts.push([id,facts])};
   const next=await decide({actor,observation:{step:0,jpeg:'old'},runtime:{dispatch:assert.fail},
     bound:true,note(){},signal:new AbortController().signal,step:assert.fail});
   assert.equal(next,null);
   assert.deepEqual(receipts,[['new',{posted:false,status:'receipt_pending'}]]);
+  attempts=0;
+  actor.receiptFence=()=>()=>null;
+  actor.reply=assert.fail;
+  assert.equal(await decide({actor,observation:{step:0,jpeg:'old'},runtime:{dispatch:assert.fail},
+    bound:true,note(){},signal:new AbortController().signal,step:assert.fail}),null);
+});
+
+test('a changed session during the last live check cannot receive the old call or execute it',async()=>{
+  const {toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+  let attempts=0,reads=0;
+  const notes=[];
+  const actor={snapshot:()=>++attempts===4?{id:'old',name:'key',args:{key:'tab'}}:null,
+    matchView:()=>++reads>0,opportunity:()=>({reason:'idle.review'}),
+    receiptFence:()=>()=>reads===1,reply:assert.fail};
+  const result=await decide({actor,runtime,observation:{step:0,jpeg:'old'},bound:true,
+    note:t=>notes.push(t),signal:new AbortController().signal,step:assert.fail});
+  assert.equal(result,null);
+  assert.equal(notes.at(-1),'decision.unsettled');
+  assert.equal(reads,2);
 });
 
 test('outcome inspection gets no action history and makes no desktop proposal',async()=>{

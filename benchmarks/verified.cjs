@@ -186,11 +186,12 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
   });
   function onAbort(){voice.close('cancelled')}
   cancel.signal.addEventListener('abort',onAbort,{once:true});
+  const atLimit=()=>!voice.inputSeal&&voice.units>=90;
   async function snapshot(jpeg){
     cancel.signal.throwIfAborted();
     repair=undefined;
     // Keep one unit available to drain the final receipt.
-    if(!voice.inputSeal&&voice.units>=90)return null;
+    if(atLimit())return null;
     next=Promise.withResolvers();
     candidate=null;
     voice.screenshot(jpeg);
@@ -219,15 +220,16 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       if(context&&screenshotPolicy==='bound')voice.post({type:'conversation.item.create',
         item:{type:'message',role:'system',content:[{type:'input_text',text:context}]}});
     },
-    snapshot,
+    snapshot,atLimit,
     opportunity(){
-      if(summary||voice.state!=='ready'||voice.inputSeal||voice.units>=90)return;
+      if(summary||voice.state!=='ready'||voice.inputSeal||atLimit())return;
       const reason=repair??(voice.units-reminderAt<=1?'idle.review':undefined);
-      if(!reason)return;
-      // A new proposal cannot retire an old receipt. Capture its IDs
-      // before the next unit so the new call itself does not block it.
+      if(reason)return {reason};
+    },
+    receiptFence(){
+      // Only earlier calls can block a proposal on this connection.
       const ids=[...voice.calls.keys()];
-      return {reason,settled:()=>ids.every(id=>voice.calls.get(id)==='applied')};
+      return ()=>ids.every(id=>voice.calls.get(id)==='applied');
     },
     check(input){
       if(input.action==='DONE'&&review?.reviewFinish()){
@@ -319,6 +321,12 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     checkPointer:options?.checkPointer,
     outcome,
     matchView:options?.matchView,
+    atLimit:()=>current.atLimit(),
+    receiptFence(){
+      const owner=current,settled=owner.receiptFence();
+      // null means the proposal no longer has a live return address.
+      return ()=>current===owner?settled():null;
+    },
     opportunity(){
       if(!followup||outcome?.needsView)return;
       const ticket=current.opportunity();
@@ -400,6 +408,10 @@ async function resolveInput(actor,proposal,args,jpeg,signal,authorize){
 async function decide({actor,runtime,signal,observation,step,note,guard,writes,shortcuts,bound=false}){
   let focus,reviewed=false,extra;
   for(let attempt=1;;attempt++){
+    if(actor.atLimit?.()){
+      note('decision.limit',{step:observation.step,attempt});
+      return null;
+    }
     if(attempt>3+Number(!!focus)+Number(reviewed)+Number(!!extra)){
       if(extra||!bound)return null;
       extra=actor.opportunity?.();
@@ -410,9 +422,13 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
       note('decision.followup',{step:observation.step,attempt,reason:extra.reason,same});
       if(same!==true)return null;
     }
+    // A focus or outcome review drains the old session and opens a new
+    // one. Capture the live connection on each attempt, even after review.
+    const settled=extra&&actor.receiptFence();
     const proposal=await actor.snapshot(observation.jpeg);
-    if(extra&&!extra.settled()){
-      if(proposal)actor.reply(proposal.id,{posted:false,status:'receipt_pending'});
+    const ready=!extra||settled();
+    if(!ready){
+      if(ready===false&&proposal)actor.reply(proposal.id,{posted:false,status:'receipt_pending'});
       note('decision.unsettled',{step:observation.step,attempt});
       return null;
     }
@@ -444,6 +460,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         if(extra||actor.outcome?.needsView){
           if((await actor.matchView(observation.jpeg))!==true)throw Error('scene_changed');
           authorize();
+          if(extra&&!settled())throw Error('receipt_pending');
         }
         signal.throwIfAborted();
         posted=true;
@@ -466,6 +483,11 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
       return next;
     }catch(err){
       if(posted||signal.aborted)throw err; // unknown side effects must never be replayed
+      if(err.message==='receipt_pending'){
+        // Never address a previous connection's call ID on its replacement.
+        note('decision.unsettled',{step:observation.step,attempt});
+        return null;
+      }
       if(err.message==='review_before_finish'&&actor.outcome?.needsCheck&&!reviewed){
         if(!actor.reply(proposal.id,{posted:false,status:'review_before_finish'}))throw Error('review receipt missing');
         const start=performance.now();

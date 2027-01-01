@@ -166,6 +166,7 @@ class Diagnostics(unittest.TestCase):
         tail = [idle, dict(type="idle.review"), idle]
         self.assertEqual(stop_evidence(tail)["stop_marker"], "reminder_at_close")
         self.assertEqual(stop_evidence(tail+[idle])["stop_marker"], "idle_only")
+        self.assertEqual(stop_evidence(tail+[dict(type="decision.limit")])["stop_marker"], "decision.limit")
         tail.extend([dict(type="refused", status="pointer_requires_kind_and_point"),
                      dict(type="tool.applied"), dict(type="tool.retired"), dict(type="closed")])
         self.assertEqual(stop_evidence(tail)["stop_marker"], "pointer_format")

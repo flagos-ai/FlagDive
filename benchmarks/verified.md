@@ -234,6 +234,21 @@ See the [paired browser control](slot-probe.md#one-extra-decision-after-feedback
 for the separate screenshot experiment and the cases where a matching
 view still produced no action.
 
+The feedback opportunity belongs to the episode. Receipt IDs belong to
+one connection. If typing requires a separate focus check, the first
+proposal is withheld and its session is drained. Only a fresh proposal
+from the resumed session can be dispatched, with its own receipt check
+and a live view match. A replaced session cannot authorize input or
+route an old call ID to a new peer. When a connection reaches the unit
+limit, `decision.limit` records the local stop without counting an
+unsent request as model silence.
+
+The separation of advice and execution checks follows the
+[FlagScale-Agent guard design](https://github.com/flagos-ai/FlagScale-Agent/blob/463063ae3ff76fc3db29a066865ac784991e0909/flagscale_agent/react/guard/__init__.py).
+The [time budget guard](https://github.com/flagos-ai/FlagScale-Agent/blob/463063ae3ff76fc3db29a066865ac784991e0909/flagscale_agent/react/guard/time_budget.py)
+also separates warnings from blocking. These are design references.
+FlagDive uses the existing Pi dispatch path and adds no guard framework.
+
 On a named pointer proposal the operator converts only the current JPEG
 to a 1600×900 PNG. The point service receives this and the short target
 description. The model retains the decision to click, move or drag.
