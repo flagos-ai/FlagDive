@@ -310,6 +310,37 @@ reference sessions, the six decision units proposed 2, 2, 3, 2, 2 and
 identical or that executing them together would have worked. This
 diagnostic cannot measure recovery after waiting.
 
+### Feedback after an input and a finish in the same unit
+
+[All 32 sessions](browser-mixed-finish.csv) used `1d67220` on 16 new
+layouts. Use the grouped command above with `off` and `mixed`. This is
+a fresh control. Neither arm used the stand-alone wait change.
+Both started on the same screenshot within each pair. Only the operator
+received the results of the independent DOM check after shutdown.
+
+The existing finish guard rejects a claim made alongside another action.
+If the input was posted, its effect was observed, the next unit consumed
+all outstanding receipts and produced no candidate, the experiment
+advanced a reminder by one unit. It told the actor the input had been
+sent and the finish had been declined. The actor still had to inspect
+the new screen and choose a fresh action. It received no extra reminder,
+step, target or permission. The test changed timing and wording together.
+
+| Policy | Exact lists | Exact checkboxes | Correct / wrong DONE | Calls applied | First input P50 / P95 (ms) | Session P50 / P95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 1/8 | 4/8 | 2 / 1 | 92/92 | 858 / 997 | 2716 / 5697 |
+| Earlier reminder | 1/8 | 4/8 | 5 / 3 | 89/89 | 844.5 / 944 | 3293.5 / 6241 |
+
+Four pairs were correct in both arms. Each arm had one unique success.
+The first click hit a requested option in 3/16 attempts per arm.
+Nine of ten mixed finishes in the control and one of nine with earlier
+feedback were followed by three consecutive units with no admitted call.
+These are conditional counts on different subsets. Of the nine sessions
+with the new reminder, four had a correct DONE, two had a wrong DONE
+and three had none. Both wrong DONEs after a reminder had zero changes.
+This reduced observed silence without improving final state. Keep the
+experiment disabled in the default operator.
+
 ### Pointer hit audit
 
 [Matched trials](browser-hits.csv) on eight **new** layouts used the same
