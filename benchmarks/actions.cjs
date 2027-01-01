@@ -43,6 +43,27 @@ class InputGuard {
     Object.assign(this,{stamp:after.stamp,epoch:after.epoch});
   }
 }
+// A passive wait may toggle a caret or a notification between two
+// otherwise identical, ineffective shortcuts. Only refuse on a screen
+// previously observed with this same combination and no visible effect.
+class ShortcutGuard {
+  scenes=[];
+  fingerprint(jpeg){return require('node:crypto').createHash('sha256').update(jpeg).digest('hex')}
+  check(cmd,jpeg){
+    if(cmd.action!=='HOTKEY'||cmd.keys.join('+')!==this.key||this.scenes.length<2)return;
+    if(this.scenes.includes(this.fingerprint(jpeg)))throw Error('repeated_without_change');
+  }
+  record(cmd,jpeg,changed){
+    if(cmd.action==='WAIT')return;
+    const key=cmd.action==='HOTKEY'?cmd.keys.join('+'):null;
+    if(!key||changed||key!==this.key)this.scenes=[];
+    this.key=key;
+    if(key&&!changed){
+      this.scenes.push(this.fingerprint(jpeg));
+      if(this.scenes.length>4)this.scenes.shift();
+    }
+  }
+}
 function retirePending(voice,issued,pendingId){
     // Never tell the model a posted input was refused just because its
     // pixel review was interrupted. An in-flight post is uncertain.
@@ -56,4 +77,4 @@ function retirePending(voice,issued,pendingId){
 const tool=(name,description,fields={})=>({name,description,parameters:{type:'object',additionalProperties:false,
     properties:Object.fromEntries(Object.entries(fields).map(([key,description])=>[key,{type:'string',description}])),
     required:Object.keys(fields)}});
-module.exports={tools,action,InputGuard,retirePending,point,tool};
+module.exports={tools,action,InputGuard,ShortcutGuard,retirePending,point,tool};

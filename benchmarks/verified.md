@@ -274,3 +274,14 @@ One positive example is a workspace file picker, which need not be the
 correct picker for the user's goal. This measures broad visible roles,
 without an OS focus query. The same images informed label normalization.
 The read latency excludes closing and restoring the actor.
+
+The follow-up guard remembers up to four screenshot digests per repeated
+shortcut. A wait can produce a different image (for instance a blinking
+caret) without making the previous key effective. After two unchanged
+results, an identical shortcut on a previously seen ineffective scene is
+refused. A new screen stays eligible. Another active input or a visible
+shortcut effect clears that history. On the first decision after field
+review, the controller refuses repeating the previous shortcut until the
+next accepted guest step. A file-role observation asks the actor to include
+any requested directory. The actor still supplies the entire input string.
+The controller never assembles a path from task text.

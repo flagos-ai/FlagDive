@@ -7,7 +7,7 @@ const {spawn}=require('node:child_process');
 const {createInterface}=require('node:readline');
 const {WebSocket}=require('ws');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
-const {tool,point,InputGuard}=require('./actions.cjs');
+const {tool,point,InputGuard,ShortcutGuard}=require('./actions.cjs');
 const target={point:'x,y normalized from 0,0 (top left) to 1000,1000 (bottom right).'};
 const roles=['file','content','search','address','value'];
 const fieldLabels=['file for a file dialog','search for a query','content for a document',
@@ -195,6 +195,7 @@ function reviewedSession(instruction,note,cancel,transport,slices){
   const open=()=>session(instruction,note,cancel,transport,slices,'bound');
   let current=open();
   const recent=[];
+  let reviewed;
   return {
     connect:()=>current.connect(),
     snapshot:jpeg=>current.snapshot(jpeg),
@@ -204,21 +205,28 @@ function reviewedSession(instruction,note,cancel,transport,slices){
       // Retain only trusted action names and validated shortcut identifiers.
       recent.push(input.keys?.join('+')??input.action);
       if(recent.length>5)recent.shift();
+      reviewed=undefined;
+    },
+    check(input){
+      if(reviewed&&input.keys?.join('+')===reviewed)throw Error('previous_shortcut_already_sent');
     },
     async inspect(jpeg){
       const stats=await current.finish(jpeg);
       if(stats.errors)throw Error('failed to close before review');
       const role=await inspectField(jpeg,transport,slices,cancel.signal,note);
       current=open();
-      await current.connect('Recent inputs: '+(recent.join(', ')||'none')+
-        '. Last typing request was NOT sent. Current focus estimate: '+role+
-        '. Inspect the screen and decide again. Change focus if it does not match the intended destination.');
+      reviewed=recent.at(-1);
+      await current.connect('Continue the task. Already sent: '+(recent.join(', ')||'none')+
+        '. Do not repeat the last shortcut. Typing was withheld. Current focus estimate: '+role+
+        '. Decide again from the image.'+(role==='file'?
+          ' When a directory is specified, enter the full absolute path including the filename.':
+          ' Change focus first if the field does not match the intended destination.'));
       return role;
     }
   };
 }
 
-async function decide({actor,runtime,signal,observation,step,note,guard,writes,bound=false}){
+async function decide({actor,runtime,signal,observation,step,note,guard,writes,shortcuts,bound=false}){
   let focus;
   for(let attempt=1;attempt<=(focus?4:3);attempt++){
     const proposal=await actor.snapshot(observation.jpeg);
@@ -227,6 +235,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,b
     try{
       const facts=await runtime.dispatch({...proposal,signal,model,execute:async args=>{
         const input=command(proposal.name,args);
+        actor.check?.(input);
         writes?.check(input);
         if(bound&&input.action==='TYPING'){
           if(!focus)throw Error('review_before_typing');
@@ -234,8 +243,9 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,b
         }
         // Reopening the same menu against identical pixels can otherwise
         // exhaust the episode. Keep plain keys, waits and scrolls repeatable.
-        const guarded=input.action.endsWith('CLICK')||(bound&&input.action==='HOTKEY');
+        const guarded=input.action.endsWith('CLICK');
         const before={stamp:observation.jpeg};
+        shortcuts?.check(input,before.stamp);
         if(guarded)guard?.check(input,before);
         signal.throwIfAborted();
         posted=true;
@@ -244,6 +254,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,b
         const seen=next.type==='observation';
         const changed=seen&&next.jpeg!==before.stamp;
         writes?.record(input,changed);
+        shortcuts?.record(input,before.stamp,changed);
         // Invalidate the previous scene on every visible transition, even
         // one caused by another kind of input.
         if(guard&&(guarded||changed))guard.record(input,before,seen?{stamp:next.jpeg}:null);
@@ -263,7 +274,8 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,b
         note('focus.read',{step:observation.step,role:focus,ms_read:Math.round(performance.now()-start)});
         continue;
       }
-      const status=['repeated_without_change','duplicate_input_check_focus','field_mismatch_refocus'].includes(err.message)?err.message:'invalid_input';
+      const status=['repeated_without_change','duplicate_input_check_focus','field_mismatch_refocus',
+        'previous_shortcut_already_sent'].includes(err.message)?err.message:'invalid_input';
       note('refused',{step:observation.step,status,attempt});
       actor.reply(proposal.id,{posted:false,status});
     }
@@ -329,9 +341,10 @@ async function main(){
     actor=screenshotPolicy==='bound'?reviewedSession(obs.instruction,note,cancel,transport,screenshotSlices):
       session(obs.instruction,note,cancel,transport,screenshotSlices,screenshotPolicy);
     await actor.connect();
-    const guard=new InputGuard(),writes=new WriteFence();
+    const guard=new InputGuard(),writes=new WriteFence(),bound=screenshotPolicy==='bound';
+    const shortcuts=bound?new ShortcutGuard():null;
     while(true){
-      const next=await decide({actor,runtime,signal,observation:obs,note,guard,writes,bound:screenshotPolicy==='bound',
+      const next=await decide({actor,runtime,signal,observation:obs,note,guard,writes,bound,shortcuts,
         step:async input=>{
         note('post',{step:steps,action:input.action,x:input.x,y:input.y,
           shortcut:process.env.FD_OSWORLD_AUDIT==='1'?input.keys?.join('+'):undefined});

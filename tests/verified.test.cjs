@@ -225,10 +225,10 @@ test('a shortcut loop on unchanged pixels is interrupted without blocking a new 
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
   const inputs=[],replies=[],keys=['alt+h','alt+h','alt+h','esc','alt+h'];
   let seq=0,observation={step:0,jpeg:'menu'};
-  const guard=new InputGuard(),actor={snapshot:()=>({id:String(++seq),name:'key',args:{key:keys.shift()}}),
+  const guard=new InputGuard(),shortcuts=new (require('../benchmarks/actions.cjs').ShortcutGuard)(),actor={snapshot:()=>({id:String(++seq),name:'key',args:{key:keys.shift()}}),
     reply:(_,r)=>replies.push(r.status)};
   for(let i=0;i<4;i++){
-    observation=await decide({actor,runtime,signal:new AbortController().signal,observation,note(){},guard,bound:true,
+    observation=await decide({actor,runtime,signal:new AbortController().signal,observation,note(){},guard,shortcuts,bound:true,
       step:input=>{
         inputs.push(input.action);
         return {type:'observation',step:i+1,jpeg:i<2?'menu':'closed'};
@@ -329,9 +329,14 @@ test('serial review drains the first call, hides task and payload and requires a
   const image='/9j/AA==';
   await actor.connect();
   actor.record({action:'TYPING',text:'private marker'});
+  actor.record({action:'HOTKEY',keys:['ctrl','g']});
   const first=await actor.snapshot(image);
   actor.reply(first.id,{posted:false,status:'review_before_typing'});
   assert.equal(await actor.inspect(image),'search');
+  assert.throws(()=>actor.check({action:'HOTKEY',keys:['ctrl','g']}),/already_sent/);
+  actor.check({action:'HOTKEY',keys:['ctrl','f']});
+  actor.record({action:'CLICK'});
+  actor.check({action:'HOTKEY',keys:['ctrl','g']});
   assert.equal(await actor.snapshot(image),null);
   assert.equal(await actor.snapshot(image),null);
   await actor.finish(image);
@@ -343,4 +348,26 @@ test('serial review drains the first call, hides task and payload and requires a
   assert.doesNotMatch(JSON.stringify(streams[1]),/private goal|private marker/);
   assert.doesNotMatch(JSON.stringify(streams[2]),/private marker/);
   assert.match(JSON.stringify(streams[2]),/focus estimate: search/);
+});
+
+test('unproductive shortcuts on recurring scenes survive waits but leave new targets and edits available',()=>{
+  const {ShortcutGuard}=require('../benchmarks/actions.cjs');
+  const guard=new ShortcutGuard();
+  const key={action:'HOTKEY',keys:['alt','w']};
+  guard.record(key,'first',false);
+  guard.record({action:'WAIT'},'first',true);
+  guard.check(key,'second');
+  guard.record(key,'second',false);
+  guard.record({action:'WAIT'},'second',true);
+  assert.throws(()=>guard.check(key,'first'),/repeated_without_change/);
+  assert.throws(()=>guard.check(key,'second'),/repeated_without_change/);
+  guard.check(key,'third');
+  guard.check({action:'HOTKEY',keys:['alt','r']},'first');
+  guard.record(key,'third',true);
+  guard.check(key,'first');
+  guard.record(key,'first',false);
+  guard.record(key,'first',false);
+  guard.record({action:'TYPING',text:'private'},'first',false);
+  guard.check(key,'first');
+  assert.equal(JSON.stringify(guard).includes('private'),false);
 });
