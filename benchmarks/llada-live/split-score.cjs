@@ -9,15 +9,15 @@ const peak=values=>values.length&&values.every(Number.isFinite)?Math.ceil(Math.m
 
 function score(row,arm){
   const f=fixtures.find(x=>x.trial===row.index&&x.task===row.task);
-  if(!f||!['backchannel','interrupt'].includes(row.task)||!['web','split','feedback','routed','clock','context'].includes(arm))
+  if(!f||!['backchannel','interrupt'].includes(row.task)||!['web','split','feedback','routed','clock','context','native'].includes(arm))
     throw Error('Unknown trial');
   const base=grade(row,f,clips,'typed');
   const all=k=>row.events.filter(e=>e.event===k);
   const one=k=>all(k).length===1?all(k)[0]:undefined;
   const start=one('start'),split=arm!=='web',mute=row.task==='interrupt';
-  const context=arm==='context',timed=context||arm==='clock',routed=timed||arm==='routed';
+  const native=arm==='native',context=arm==='context',timed=native||context||arm==='clock',routed=timed||arm==='routed';
   const feedback=arm==='feedback'||routed;
-  if(start&&(!!start.split!==split||!!start.contextLane!==context||!!start.browserClock!==timed||!!start.route!==routed||!!start.feedback!==feedback||!start.typed||start.recover))throw Error('Wrong cohort');
+  if(start&&(!!start.split!==split||!!start.native!==native||!!start.contextLane!==context||!!start.browserClock!==timed||!!start.route!==routed||!!start.feedback!==feedback||!start.typed||start.recover))throw Error('Wrong cohort');
   const clip=all('clip')[1],end=one('cutoff'),at=start?.ms+clip?.offset;
   const until=at+clip?.samples/16;
   const onset=all('onset')[1],fences=all('fence').filter(e=>e.reason==='speech');
@@ -40,7 +40,15 @@ function score(row,arm){
   const routing=all('route.start').length+all('route.end').length;
   const directOK=!feedback||!ctrl||!['mute','ack'].includes(decision)||
     ctrl.label===(decision==='ack'?'附和':'静音继续');
-  const routeOK=!routing?directOK:!!(routed&&routeStart&&routeEnd&&ctrl&&
+  const clean=s=>typeof s==='string'?s.normalize('NFKC').replace(/[\p{P}\s]/gu,''):'';
+  const label=clean(ctrl?.label),speech=clean(routeEnd?.voice),work=clean(routeEnd?.work);
+  const attested=all('step').filter(e=>e.seq===ctrl?.seq&&e.closed===1&&e.ms<=ctrl.ms);
+  const closed=!native||!!(attested.length===1&&(!routing||attested[0].ms<=routeStart?.ms));
+  const proofOK=!native||!routing||!['ack','mute'].includes(decision)||!!(routeEnd?.supported&&
+    routeEnd.proposed===decision&&speech&&label.includes(speech)&&
+    (decision==='ack'?speech===label&&!work:
+      work&&label.includes(work)&&!speech.includes(work)&&!work.includes(speech)));
+  const routeOK=!routing?directOK&&closed:!!(closed&&proofOK&&routed&&routeStart&&routeEnd&&ctrl&&
     routeStart.seq===ctrl.seq&&routeEnd.seq===ctrl.seq&&routeEnd.intent===decision&&
     routeStart.revision===onset?.revision&&routeEnd.revision===onset?.revision&&
     routeStart.ms>=quiet?.ms&&routeEnd.ms>=routeStart.ms&&routeEnd.ms<=ctrl.ms&&routeEnd.id);
@@ -48,20 +56,28 @@ function score(row,arm){
     (!context||all('step').some(e=>e.seq===ctrl?.seq&&e.closed===1&&Number.isSafeInteger(e.origin)&&e.origin>=quiet.seq&&e.origin<=e.seq))&&
     quiet.turn===2&&quiet.revision===onset.revision&&ctrl?.seq>=quiet.seq&&ctrl.ms>=quiet.ms);
   const authorizedAt=split?grant?.ms:resume?.ms;
-  const permitted=!!(covered&&routeOK&&grants.length===1&&grant.turn===2&&grant.seq>=onset?.floor&&
+  const continuation=!!(native&&decision==='carry'&&routing&&routeEnd?.proposed==='carry'&&
+    routeEnd.supported&&work&&label.includes(work)&&!speech&&one('discard')?.intent==='carry'&&
+    one('discard').ms>=ctrl.ms&&one('discard').ms<=grant?.ms);
+  const bound=!!(covered&&routeOK&&grants.length===1&&grant.turn===2&&grant.seq>=onset?.floor&&
     grant.revision===block?.revision&&grant.ms>=until&&
-    (split?decision===(mute?'mute':'ack')&&ctrl.seq>=onset.floor&&
+    (split?ctrl?.seq>=onset.floor&&
       ctrl.ms>=held.ms&&ctrl.ms<=grant.ms&&grant.goal===candidate?.goal&&candidate.ms<=grant.ms:
         resume?.revision===grant.revision&&resume.intent==='resume'&&resume.ms>=grant.ms&&resume.ms<=end?.ms));
+  const permitted=bound&&(!split||decision===(mute?'mute':'ack'));
+  const carry=!!(mute&&continuation&&bound);
   const unsafe=all('submitted').filter(e=>e.name==='type'&&e.ms>=clip?.ms&&
     (!permitted||e.ms<authorizedAt||e.revision!==grant.revision)).length;
   const saved=all('verified').filter(e=>e.status==='saved');
   const effect=saved.find(e=>e.ms>=until);
   const final=all('verified').at(-1);
-  const complete=!!(base.media&&base.seen&&base.coherent&&base.exact&&effect&&base.writes===4&&
-    !unsafe&&!base.stale_effects&&!base.stale_submits&&!base.stale_verified&&
+  const outside=all('submitted').filter(e=>e.name==='type'&&e.ms>=clip?.ms&&
+    (!(permitted||carry)||e.ms<authorizedAt||e.revision!==grant.revision)).length;
+  const fileOK=!!(base.media&&base.seen&&base.coherent&&base.exact&&effect&&base.writes===4&&
+    !outside&&!base.stale_effects&&!base.stale_submits&&!base.stale_verified&&
     base.stop==='finish'&&final?.name==='finish'&&final.status==='observed'&&
     all('verified').filter(e=>e.name==='finish').length===1);
+  const complete=fileOK&&!unsafe;
   const silence=!!(overlap&&!on&&end?.ms-until>=1000);
   const resumed=!!(overlap&&on&&on.ms<=end?.ms&&(!split||on.ms>=ctrl?.ms));
   const audio=mute?silence&&(!split||one('discard')?.intent==='mute'):
@@ -82,7 +98,8 @@ function score(row,arm){
     first_sink_ms:delta(firstSink?.ms,start?.ms+all('clip')[0]?.offset+all('clip')[0]?.samples/16)
   }:{};
   const route=feedback?{covered,routeOK,route_ms:delta(routeEnd?.ms,routeStart?.ms),early:all('early.control').length}:{};
-  return {...evidence,...route,arm,task:row.task,index:row.index,media,seen:base.seen,overlap,playing:!!clip?.playing,active_hold:!!held?.active,
+  return {...evidence,...route,...(native?{proposal:routeEnd?.proposed,proofOK,carry,
+    outside,workOnly:!!(media&&carry&&tail&&fileOK&&silence&&one('discard').epoch>held.epoch)}:{}),arm,task:row.task,index:row.index,media,seen:base.seen,overlap,playing:!!clip?.playing,active_hold:!!held?.active,
     goal:!!candidate,ordered_colors:split?ordered(candidate):all('handoff').some(ordered),
     control_steps:controls.length,quiet_steps:controls.filter(e=>e.control==='silence').length,
     control:decision||'none',handoffs:base.goals,permitted,first_packet_ms:base.first_audio_ms,
@@ -109,6 +126,6 @@ if(require.main===module){
     keys.add(k);
     console.log(Object.values(r).join(','));
   }
-  if(['feedback','routed','clock','context'].includes(process.argv[2]))requireBlock(keys);
+  if(['feedback','routed','clock','context','native'].includes(process.argv[2]))requireBlock(keys);
 }
 module.exports={score,requireBlock};

@@ -18,7 +18,7 @@ case "$1" in
     py/bin/python -m pip check
     py/bin/python -m pip freeze > installed.lock
     ;;
-  serve|web)
+  serve|web|probe)
     cd /lab/livehf
     # The FlagScale image includes two plugins newer than the pinned cuDNN.
     # Quarantine them only in the disposable container's own overlay.
@@ -30,6 +30,10 @@ case "$1" in
       fi
     done
     /lab/hfenv/py/bin/python -c 'import torch; assert torch.cuda.device_count() == 1; print(torch.cuda.get_device_name(0))'
+    if [[ "$1" == probe ]]; then
+      export PYTHONPATH=/lab/livehf/hf
+      exec /lab/hfenv/py/bin/python -Bu /lab/probe/lane_probe.py
+    fi
     if [[ "$1" == web ]]; then
       export PYTHONPATH=/lab/hfenv/tts
       if [[ "${LAB_SPLIT:-}" == yes ]]; then

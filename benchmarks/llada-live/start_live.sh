@@ -16,7 +16,7 @@ case "$mode" in
     opts=(-v "$root/rtv/py:/lab/rtv/py:ro" -v "$root/rtv/rtv_probe.py:/lab/rtv/rtv_probe.py:ro"
           -v "$root/rtv/targets.py:/lab/rtv/targets.py:ro")
     ;;
-  serve|web)
+  serve|web|probe)
     role=live
     repo=LLaDA3.0-Live
     count=1
@@ -36,7 +36,11 @@ esac
 entry=$root/$role.sh
 # The optional joined arm uses one vLLM Unix socket. Neither service
 # can reach a network or any other desktop. Refuse stale run folders.
-if [[ -n "${LAB_JOIN:-}" ]]; then
+if [[ "$mode" = probe ]]; then
+    [[ "${LAB_JOIN:-}" =~ ^join-[a-z0-9]+$ && -s "$root/$LAB_JOIN/lane_probe.py" && -s "$root/$LAB_JOIN/lane.json" ]]
+    entry=$root/$LAB_JOIN/live.sh
+    opts+=(-v "$root/$LAB_JOIN:/lab/probe:ro")
+elif [[ -n "${LAB_JOIN:-}" ]]; then
     [[ "$LAB_JOIN" =~ ^join-[a-z0-9]+$ && -d "$root/$LAB_JOIN/link" ]]
     case "$role" in
       venus)
@@ -74,7 +78,12 @@ for name, (size, digest, _, _) in files.items():
         raise SystemExit(f"Checkpoint not ready: {name}")
 print('Verified', repo, len(files))
 PY_CHECK
-device=$(python3 -B gpu_guard.py "$count")
+# A worker can take a minute to initialize CUDA. Hold per-slot locks in
+# the launching shell from admission through container cleanup.
+helpers=$(dirname "$0")
+source "$helpers/lease.sh"
+available=$(python3 -B "$helpers/gpu_guard.py" --candidates)
+claim_slots "$root" "$count" "$available"
 if [[ "$count" = 1 ]]; then
     [[ "$device" =~ ^[0-9]+$ ]]
     devices="device=$device"

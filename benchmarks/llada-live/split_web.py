@@ -10,6 +10,7 @@ from types import SimpleNamespace
 PROFILE = 'flagdive-split/1'
 FEEDBACK = 'flagdive-split/2'
 CONTEXT = 'flagdive-split/3'
+NATIVE = 'flagdive-split/native'
 QUERY = ('桌面状态：用户刚才在任务进行中插话，执行已冻结。请根据本轮语音向后台委派且只委派一个控制词。'
          '仅表示在听或赞同用“附和”，要求停止播报但继续工作用“静音继续”，其余用“暂停”、“取消”、“修改”或“待确认”。'
          '没有听清或不确定用“待确认”。')
@@ -29,7 +30,7 @@ def project(event):
 
 class Split(ExitStack):
     """Shared weights, independent ordered KV state, same inference worker."""
-    def __init__(self, model, tokenizer, options, gui, feedback=False, context=False):
+    def __init__(self, model, tokenizer, options, gui, feedback=False, context=False, native=False):
         super().__init__()
         self.start = lambda prompt: self.enter_context(model.new_duplex_session(
             tokenizer, system_prompt=prompt, **options))
@@ -37,6 +38,7 @@ class Split(ExitStack):
             self.pending = deque() if context else None
             self.control_prompt = gui if feedback else CONTROL
             self.feedback = feedback
+            self.native = native
             self.endpoint = None
             self.voice = self.start(None)
             self.goal = self.start(gui)
@@ -85,7 +87,7 @@ class Split(ExitStack):
             lane = getattr(self, name)
             if lane is None or buf is None:
                 continue
-            hint = QUERY if name == 'control' and seq == self.endpoint else ''
+            hint = QUERY if not self.native and name == 'control' and seq == self.endpoint else ''
             event = project(lane.step(buf, prefix=hint))
             parts[name] = event
             if event['delegations'] or event['protocol_errors']:
@@ -143,10 +145,10 @@ def install(web, gui):
 
         async def run(self, model, options):
             def create(tokenizer, *, system_prompt, **kwargs):
-                if system_prompt not in (PROFILE, FEEDBACK, CONTEXT):
+                if system_prompt not in (PROFILE, FEEDBACK, CONTEXT, NATIVE):
                     return model.new_duplex_session(tokenizer, system_prompt=system_prompt, **kwargs)
                 self.split = Split(model, tokenizer, kwargs, gui, system_prompt != PROFILE,
-                                   context=system_prompt == CONTEXT)
+                                   context=system_prompt == CONTEXT, native=system_prompt == NATIVE)
                 return self.split
             await super().run(SimpleNamespace(new_duplex_session=create), options)
 

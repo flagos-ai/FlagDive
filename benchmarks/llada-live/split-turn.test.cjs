@@ -88,3 +88,13 @@ test('a delayed pre-quiet control or a wait mislabeled as ack cannot resume the 
     assert(!t.take(false));
   }
 });
+test('a verified work-only continuation never reopens speech or releases more than one ticket',()=>{
+  const t=new SplitTurn(()=>{},true,true);
+  t.boundary(0,0);
+  t.quiet(0);
+  const token=t.consume({seq:0,lanes:{goal:lane('original'),control:lane('continue')}});
+  assert.equal(t.resolve(token,'carry'),'carry');
+  assert(t.muted);
+  assert.deepEqual(t.take(false).goals,['original']);
+  assert(t.muted&&!t.take(false));
+});

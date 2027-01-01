@@ -29,7 +29,7 @@ class SplitTurn {
     for(const w of [this.#goal,this.#ctrl])w.receive({type:'ready',chunk_ms:400,sample_rate:16000});
   }
   get held(){return this.#boundary!==undefined&&!this.#intent}
-  get muted(){return this.#retired||this.held||this.#intent==='mute'}
+  get muted(){return this.#retired||this.held||this.#intent==='mute'||this.#intent==='carry'}
   current(ticket){return !this.#retired&&!this.held&&ticket===this.#permission}
   boundary(seq,offset){
     if(this.#boundary!==undefined||!Number.isSafeInteger(seq)||seq<=this.#last||
@@ -91,7 +91,7 @@ class SplitTurn {
   #apply({seq,label},intent){
     this.#intent=intent;
     this.emit('classification',{seq,label,intent});
-    if(intent!=='mute'&&intent!=='ack')this.#retired=true;
+    if(intent!=='mute'&&intent!=='ack'&&intent!=='carry')this.#retired=true;
     return intent;
   }
   take(listening){

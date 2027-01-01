@@ -87,3 +87,36 @@ test('natural starvation or a different epoch cannot demonstrate a causal audio 
   assert(!score(row,'clock').tail);
   assert.throws(()=>score(row,'routed'),/Wrong cohort/);
 });
+test('a routed mute needs both quotes from the closed Live control',()=>{
+  const row=trace('interrupt',true);
+  Object.assign(row.events[0],{route:true,feedback:true,browserClock:true,native:true});
+  const i=row.events.findIndex(e=>e.event==='classification');
+  row.events[i].label='不要播报，继续执行';
+  const b={seq:5,revision:1};
+  const reply={...b,event:'route.end',id:'test',ms:2060,intent:'mute',proposed:'mute',supported:true,voice:'不要播报',work:'继续执行'};
+  row.events.splice(i,0,{...b,event:'quiet',turn:2,ms:1500},{...b,event:'step',closed:1,ms:1690},{...b,event:'route.start',ms:1800},reply);
+  assert(score(row,'native').permitted);
+  for(const patch of [{work:'等待'},{voice:''},{supported:false},{proposed:'ack'},{voice:'继续执行'}]){
+    row.events[i+3]={...reply,...patch};
+    assert(!score(row,'native').permitted);
+  }
+});
+test('work-only never counts as an acknowledged mute, even with matched evidence',()=>{
+  const row=trace('interrupt',true);
+  Object.assign(row.events[0],{route:true,feedback:true,browserClock:true,native:true});
+  const i=row.events.findIndex(e=>e.event==='classification');
+  Object.assign(row.events[i],{intent:'carry',label:'请继续工作'});
+  Object.assign(row.events.find(e=>e.event==='discard'),{intent:'carry',epoch:1});
+  const binding={seq:5,revision:1};
+  const reply={...binding,event:'route.end',id:'reply',ms:2060,intent:'carry',proposed:'carry',supported:true,voice:'',work:'继续工作'};
+  row.events.splice(i,0,{...binding,event:'quiet',turn:2,ms:1500},{...binding,event:'step',closed:1,ms:1690},{...binding,event:'route.start',ms:1800},reply);
+  const s=score(row,'native');
+  assert(s.carry&&!s.permitted&&!s.strict);
+  for(const [event,extra] of [['step',{closed:0}],['step',{seq:3}],['discard',{ms:2300}],['route.end',{revision:0}]]){
+    const tamper=structuredClone(row);
+    Object.assign(tamper.events.find(e=>e.event===event),extra);
+    assert(!score(tamper,'native').carry);
+  }
+  reply.work='改成新任务';
+  assert(!score(row,'native').carry);
+});

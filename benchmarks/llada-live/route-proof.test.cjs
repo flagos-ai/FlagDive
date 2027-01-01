@@ -1,0 +1,39 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {verify}=require('./route-proof.cjs');
+const {interpret}=require('./turn-policy.cjs');
+const {model}=require('./venus-channel.cjs');
+
+test('quotes must bind to separate, supported intents',()=>{
+  const ok={intent:'mute',voice:'别讲解',work:'接着操作'};
+  assert.equal(verify('别讲解，接着操作',ok),'mute');
+  for(const text of ['接着操作','别讲解','别讲解，等我同意再接着操作','“别讲解，接着操作”','别讲解，取消接着操作']){
+    assert.equal(verify(text,ok),'hold');
+  }
+  assert.equal(verify('不要停下播报，继续写',{intent:'mute',voice:'停下播报',work:'继续写'}),'hold');
+  assert.equal(verify('继续写',{intent:'mute',voice:'静音',work:'继续写'}),'hold');
+  assert.throws(()=>verify('a',{intent:'mute'}),/evidence/);
+});
+test('the model route must not turn a work instruction into assent',async()=>{
+  for(const [goal,expected] of [['知道了','ack'],['好的，等待我回复','hold'],['继续处理','hold'],['不要执行','hold']]){
+    const ask=async p=>{
+      assert.deepEqual(p.tools.map(t=>t.function.name),['route']);
+      assert.deepEqual(p.tools[0].function.parameters.required,['intent','voice','work']);
+      return {model,choices:[{finish_reason:'tool_calls',message:{tool_calls:[{id:'id',type:'function',
+        function:{name:'route',arguments:JSON.stringify({intent:'ack',voice:goal,work:''})}}]}}]};
+    };
+    const r=await interpret({goal,overlap:true,signal:new AbortController().signal,proof:true,ask});
+    assert.equal(r.intent,expected);
+  }
+});
+test('a work-only order stays silent and cannot override a cancellation, condition or change',()=>{
+  const work='继续执行任务';
+  const proof={intent:'carry',voice:'',work};
+  assert.equal(verify(work,proof,true),'carry');
+  assert.throws(()=>verify(work,proof));
+  for(const prefix of ['别','是否','如果没问题再','暂缓，之后再','改一下标题再','取消，不要','先关闭应用再','发送文档再']){
+    assert.equal(verify(prefix+work,proof,true),'hold');
+  }
+  assert.equal(verify(work,{...proof,voice:'继续'},true),'hold');
+});

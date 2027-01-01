@@ -41,6 +41,16 @@ class Model:
 
 
 class Tests(unittest.IsolatedAsyncioTestCase):
+    def test_native_endpoint_is_metadata_only(self):
+        x = Samples([1]*6400)
+        with Split(Model(), None, {}, 'gui', feedback=True, native=True) as s:
+            s.mark(0, 12)
+            s.quiet(0)
+            s.step(x)
+            self.assertEqual(s.control.prompt,'gui')
+            self.assertEqual(s.control.blocks,[([0]*12+[1]*6388,'')])
+            self.assertEqual(s.voice.blocks,[(x,'')])
+
     def test_feedback(self):
         from split_web import QUERY
         x = Samples([1]*6400)

@@ -39,7 +39,8 @@ def available():
 
 
 if __name__ == '__main__':
-    count = int(sys.argv[1]) if len(sys.argv) == 2 else 2
+    candidates = len(sys.argv) == 2 and sys.argv[1] == '--candidates'
+    count = 1 if candidates else int(sys.argv[1]) if len(sys.argv) == 2 else 2
     if count not in (1, 2):
         raise SystemExit('Expected one or two devices')
     before = available()
@@ -48,4 +49,4 @@ if __name__ == '__main__':
     free = sorted(i for i in before if before[i] == after.get(i))
     if len(free) < count:
         raise SystemExit('Too few idle devices')
-    print(','.join(str(i) for i in free[:count]))
+    print(','.join(str(i) for i in (free if candidates else free[:count])))

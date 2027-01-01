@@ -31,12 +31,14 @@ function control(goal){
 const {tape}=require('./turn-tape.cjs');
 
 async function drive({source,desk,emit,runtime}){
+  const native=process.env.LIVE_NATIVE==='yes';
   const contextLane=process.env.LIVE_CONTEXT==='yes';
   const browserClock=process.env.LIVE_CLOCK==='browser';
   const route=process.env.LIVE_ROUTE==='yes';
   const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit,process.env.LIVE_FEEDBACK==='yes',route,contextLane):null;
   const feedback=split&&process.env.LIVE_FEEDBACK==='yes';
-  const task_id=randomUUID(),wire=new LiveWire({browserClock}),prompt=contextLane?'flagdive-split/3':split?(feedback?'flagdive-split/2':PROFILE):source.overlap?undefined:await preset();
+  if(native&&(!feedback||!route||contextLane))throw Error('Invalid control profile');
+  const task_id=randomUUID(),wire=new LiveWire({browserClock}),prompt=native?'flagdive-split/native':contextLane?'flagdive-split/3':split?(feedback?'flagdive-split/2':PROFILE):source.overlap?undefined:await preset();
   const ws=new WebSocket('ws://127.0.0.1:18884/api/conversation',{
     origin:'http://127.0.0.1:18884',perMessageDeflate:false,handshakeTimeout:6000,maxPayload:4194304});
   const send=msg=>ws.send(JSON.stringify(msg));
@@ -141,7 +143,7 @@ async function drive({source,desk,emit,runtime}){
     send(wire.stopAudio());
     emit('discard',{turn,epoch:wire.epoch,intent});
     if(intent==='cancel')stop('cancel');
-    else if(intent!=='mute')fence(intent);
+    else if(intent!=='mute'&&intent!=='carry')fence(intent);
   }
   async function routeControl(ticket){
     const {interpret}=require('./turn-policy.cjs');
@@ -150,7 +152,7 @@ async function drive({source,desk,emit,runtime}){
     const {signal}=routing;
     emit('route.start',{revision,seq:ticket.seq});
     try{
-      const result=await interpret({goal:ticket.label,paused,signal,overlap:true,contextLane});
+      const result=await interpret({goal:ticket.label,paused,signal,overlap:true,contextLane,proof:native,axes:native});
       if(done||rev!==revision||signal.aborted)return;
       emit('route.end',{revision,seq:ticket.seq,...result});
       applyIntent(split.resolve(ticket,result.intent));
@@ -190,7 +192,7 @@ async function drive({source,desk,emit,runtime}){
       if(e.type==='ready'){
         if(e.system_prompt?.source!==(source.overlap&&!split?'default':'custom'))throw Error('Missing GUI prompt');
         started=performance.now();
-        emit('start',{task_id,browserClock,contextLane,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,browserClock,contextLane,native,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});
