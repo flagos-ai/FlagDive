@@ -28,6 +28,7 @@ jobs:
           python3 -B -m unittest discover -s tests -p 'test_live_score.py'
           python3 -B -m unittest discover -s tests -p 'test_resume_score.py'
           python3 -B -m unittest discover -s tests -p 'test_computer_score.py'
+          python3 -B -m unittest discover -s tests -p 'test_rtc_score.py'
           python3 -B -m unittest discover -s tests -p "test_pixels_score.py"
       - name: Check Python and shell syntax
         run: |

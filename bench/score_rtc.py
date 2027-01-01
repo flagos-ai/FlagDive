@@ -16,6 +16,41 @@ def rate(n, span_ms):
     return round(n*1000 / span_ms, 3) if span_ms > 0 else None
 
 
+def continuation_metrics(log):
+    """Separate client submission, server consumption and a subsequent proposal.
+
+    Use the last receipt in a burst. Exclude post-save and post-failure traffic
+    from decision latency. New proposals can arrive in the same model unit and
+    are not necessarily caused by the receipt.
+    """
+    pending = set()
+    ack = None
+    units = after = nudges = 0
+    gaps = []
+    terminal = False
+    for e in log:
+        kind = e["event"]
+        if kind == "unit.done":
+            units = e["index"] + 1
+        elif kind == "save_verified" or (kind == "task_state" and e["phase"] == "failed"):
+            terminal = True
+        elif kind in ("tool_call", "argument.rejected"):
+            if ack is not None and not terminal and kind == "tool_call":
+                gaps.append(e["ms"] - ack)
+            pending.add(e["id"])
+            ack = None
+        elif kind == "tool.applied":
+            pending.remove(e["id"])
+            after = max(after, int(e["unit_id"].removeprefix("unit_")) + 1)
+            if not pending:
+                ack = e["ms"]
+        elif kind == "flow.continue" and "units" in e:
+            assert not pending and not terminal
+            assert e["units"] == units >= after == e["after"]
+            nudges += 1
+    return dict(receipt_to_proposal_ms=gaps, checked_markers=nudges)
+
+
 def measure(path):
     log = events(path / "voice.jsonl")
     obs = events(path / "observe.jsonl")
@@ -48,6 +83,8 @@ def measure(path):
                 source_s=front/1000 if front is not None else None, m4=end["m4_requests"],
                 write_after_end_s=round((written-clip["duration_ms"])/1000, 4) if verified else None,
                 tools=[x["name"] for x in all_of("tool_call")], reminded=bool(all_of("reminder_start")))
+    if config.get("overlap"):
+        info.update(continuation_metrics(log))
     if end["errors"] or info["error"]:
         info["complete"] = False
         return info
