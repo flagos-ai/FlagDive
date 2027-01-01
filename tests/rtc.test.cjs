@@ -481,7 +481,7 @@ test('Arena retires a capture gap and resumes only after a newer timely image',t
   t.mock.method(performance,'now',()=>now);
   const shown=[],log=[];
   const r=Object.assign(Object.create(RTCTransport.prototype),{frames:new Map(),sent:new Map(),omni:true,arena:true,
-    start:0,note:(type,d)=>log.push({type,...d}),shown:f=>shown.push(f.id),child:{stdin:{write(){}}}});
+    start:0,note:(type,d)=>log.push({type,...d}),shown:(f,index)=>shown.push([f.id,index]),child:{stdin:{write(){}}}});
   const capture=(id,capture_ms)=>r.handle({type:'rtc.capture',id,capture_ms,app:'Chromium'});
   const queue=i=>r.send(JSON.stringify({type:'rtc.sample',t_ms:i*100,index:i}));
   const ack=(i,id)=>r.handle({type:'rtc.slot',index:i,capture_id:id,t_ms:i*100,rx_age_ms:12});
@@ -497,12 +497,12 @@ test('Arena retires a capture gap and resumes only after a newer timely image',t
   queue(4);
   capture(2,350);
   ack(4,2);
-  assert.deepEqual(shown,[1]);
+  assert.deepEqual(shown,[[1,0]]);
   now=500;
   queue(5);
   capture(3,50);
   ack(5,3);
-  assert.deepEqual(shown,[1,3]);
+  assert.deepEqual(shown,[[1,0],[3,5]]);
   assert.equal(log.filter(e=>e.type==='rtc.caught_up').length,1);
   assert.throws(()=>r.handle({type:'rtc.gap',last:2,index:5}),/invalid RTC gap/);
 });

@@ -78,7 +78,7 @@ class RTCTransport extends EventEmitter {
       this.note('frame',{...d,app:f.app,...this.size,skew_ms:sent.skew,
           ...(this.lagging?{retired:true}:{}),
           age_ms:Math.round(now-f.captured),slot_rtt_ms:Math.round(now-sent.at)});
-      if(!this.lagging&&f.app!=='Mask')this.shown(f);
+      if(!this.lagging&&f.app!=='Mask')this.shown(f,d.index);
     }else if(type==='rtc.negotiated'||type==='rtc.rtp'){
       this.note(type,d);
     }else{

@@ -1,7 +1,35 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {Realtime}=require('../FlagDive/solo/realtime.cjs');
-const {tools}=require('../FlagDive/plugins/computer/live-input.cjs');
+const {tools,EffectReview}=require('../FlagDive/plugins/computer/live-input.cjs');
+
+test('late delivery, held slots and a different epoch cannot manufacture post-action evidence',()=>{
+  const before={stamp:'a',serial:4,epoch:8};
+  const r=new EffectReview(before,7);
+  assert.throws(()=>new EffectReview(before,3));
+  for(let i=4;i<=7;i++)r.observe({...before,serial:i,stamp:'b'},i+1);
+  r.observe({...before,serial:9,epoch:9,stamp:'c'},9);
+  assert.equal(r.first,undefined);
+  assert.equal(r.covered(5,10,60),false);
+  r.observe({...before,serial:8},10);
+  r.observe({...before,serial:8},11);
+  r.observe({...before,serial:7},12);
+  assert.equal(r.changed,undefined);
+  assert.equal(r.first,10);
+  assert.equal(r.covered(0,10,20),false);
+  assert.equal(r.covered(1,10,10),false);
+  assert.equal(r.covered(1,10,11),true);
+  r.observe({...before,serial:9},13);
+  assert.equal(r.changed,false);
+});
+
+test('a changed post-action capture can be reported immediately without inferring success',()=>{
+  const r=new EffectReview({stamp:'a',epoch:8,serial:40},42);
+  r.observe({stamp:'changed',epoch:8,serial:43},37);
+  assert.equal(r.changed,true);
+  assert.equal(r.covered(2,10,39),false);
+  assert.equal(r.covered(3,10,39),true);
+});
 
 function session(t,scope='live-input',omni=true){
   const sent=[],actions=[],events=[];

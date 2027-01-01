@@ -7,7 +7,7 @@ const {once}=require('node:events');
 const {createInterface}=require('node:readline');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {RTCTransport}=require('../FlagDive/rtc/transport.cjs');
-const {tools,action,InputGuard,retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
+const {tools,action,EffectReview,InputGuard,retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
 const {SerialActions}=require('../FlagDive/plugins/computer/serial.cjs');
 const revision='55382bfa4b0734debf00c2dde039a44ac342f878';
 const content='93a2986d845071e4d61031bb8e1a06905b27562c019f58ae7f82bffb7b06ff24';
@@ -31,6 +31,8 @@ async function run(){
   const operatorHash=createHash('sha256').update(fs.readFileSync(path.join(__dirname,'host.py'))).digest('hex');
   const policyHash=createHash('sha256').update(JSON.stringify(controls));
   for(const src of [__filename,require.resolve('../FlagDive/solo/realtime.cjs'),
+      require.resolve('../FlagDive/rtc/transport.cjs'),require.resolve('../FlagDive/rtc/peer.py'),
+      require.resolve('./relay.cjs'),
       require.resolve('../third_party/desktop-feedback/history.cjs'),
       require.resolve('../FlagDive/solo/omni.cjs'),require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
       require.resolve('../FlagDive/plugins/computer/key-name.cjs'),
@@ -114,16 +116,20 @@ async function run(){
     return !signal.aborted&&!rtc.lagging&&shown&&performance.now()-shown.captured<600;
   }
   const inputGuard=new InputGuard();
+  let captureSerial=-1,review;
   function refuse(id,name,reason){
     note('input.rejected',{id,name,reason});
     if(!ended&&!terminal)refused=voice.respond(id,{posted:false,status:['repeated_without_change',
       'pointer_already_there','release_required','nothing_held','target_changed','expired_target',
-      'scene_changed'].includes(reason)?reason:'rejected'});
+      'scene_changed','await_fresh_view'].includes(reason)?reason:'rejected'});
   }
   const serial=new SerialActions({signal,live:true,note,refuse,execute:dispatch,
     snapshot:()=>fresh()?shown:null});
   function onCall(id,name,args){
     lastCall=voice.units;
+    // Freeze the model's horizon before Pi yields to a later media unit.
+    if(name==='finish'&&review&&!review.covered(voice.units,voice.stack,voice.accepted))
+      return refuse(id,name,'await_fresh_view');
     serial.enqueue(id,name,args)?.catch(()=>stop('scheduler failed'));
   }
   async function dispatch(id,name,args,generation){
@@ -149,21 +155,22 @@ async function run(){
         inputGuard.check(cmd,before);
         const n=++seq;
         note('input.request',{id,seq:n,frame:shown.id,...cmd});
-        await new Promise((resolve,reject)=>{
+        const through=await new Promise((resolve,reject)=>{
           const alarm=setTimeout(()=>stop('input result unknown'),1500);
           pending={seq:n,id,resolve,reject,alarm};
           post({type:'input',seq:n,...cmd,reference});
         });
         issued.add(id);
         inputGuard.posted(cmd);
-        note('input.posted',{id,seq:n});
-        const until=performance.now()+550,first=shown.id;
-        while(!signal.aborted&&shown.id<first+3&&performance.now()<until)
+        note('input.posted',{id,seq:n,through});
+        review=new EffectReview(before,through);
+        const until=performance.now()+550;
+        while(!signal.aborted&&generation===serial.generation&&review.changed===undefined&&performance.now()<until)
           await new Promise(resolve=>setTimeout(resolve,15));
         signal.throwIfAborted();
-        const changed=fresh()&&shown.id>=first+3?shown.stamp!==before.stamp:undefined;
+        const changed=fresh()&&generation===serial.generation?review.changed:undefined;
         inputGuard.record(cmd,before,changed===undefined?null:shown);
-        note('input.review',{id,from:before.id,to:shown.id,changed});
+        note('input.review',{id,from:before.id,to:shown.id,changed,first_slot:review.first});
         return {posted:true,action:name,point:name==='click'?proposed.point:undefined,status:changed===false?'screen_unchanged':
           changed?'screen_changed':'effect_unknown'};
       }});
@@ -183,7 +190,7 @@ async function run(){
     voice=new Realtime({scope:'live-input',taskPrompt:msg.prompt,hz:10,omni,quiet:omni,
       tools:runtime.declarations,onCall,
       transport:()=>rtc=new RTCTransport({arena:true,binary:path.join(__dirname,'relay.cjs'),
-        doc:sock,image:'arena',omni,shown:f=>{shown=f},note:(type,data)=>{
+        doc:sock,image:'arena',omni,shown:(f,slot)=>{shown=f;review?.observe(f,slot)},note:(type,data)=>{
           if(type==='frame'&&String(data.model_size)!==String(config.model_size))throw Error('unexpected model input size');
           if(type==='rtc.gap'||type==='rtc.backpressure'){voice.finishReview?.invalidate();serial.invalidate();release()}
           note(type,data);
@@ -272,6 +279,8 @@ async function run(){
       pending=null;
     }else if(msg.type==='snapshot')snapshot?.(msg);
     else if(msg.type==='frame'){
+      if(msg.serial!==captureSerial+1)throw Error('capture sequence mismatch');
+      captureSerial=msg.serial;
       const packet=Buffer.from(msg.data,'base64');
       const header={app:'Chromium',serial:msg.serial,stamp:msg.digest,bytes:packet.length};
       surface.write(Buffer.concat([Buffer.from(JSON.stringify(header)+'\n'),packet]));
@@ -279,7 +288,8 @@ async function run(){
     else if(msg.type==='posted'&&pending?.seq===msg.seq){
       if(msg.verified)note('target.review',{seq:msg.seq,status:msg.verified});
       clearTimeout(pending.alarm);
-      pending.resolve();
+      // The operator takes screenshots and posts input on the same thread.
+      pending.resolve(captureSerial);
       pending=null;
     }else throw Error('invalid host event');
   }

@@ -67,8 +67,13 @@ with a full ladder. Keep raw events and exports private.
   returns a plan. The action is refused on a changed view.
 - Pi serializes inputs. One dependent proposal may wait at most 500 ms for
   another frame of the same scene. An explicit release may end the driver's
-  current input lease across frame changes within that epoch. Each posted action is reviewed against
-  subsequent frames. A screen change does not prove success. An unchanged
+  current input lease across frame changes within that epoch. Inspired by
+  [MiniSkydive's fresh post-action capture](https://github.com/MiG-NJU/MiniSkydive/blob/55382bfa4b0734debf00c2dde039a44ac342f878/src/skydive_agent/agent/runtime.py#L494-L527),
+  the controller takes the last source serial at the driver's posted event.
+  Only later captures count toward the review. A changed view can be reported
+  on the first such frame. An unchanged view requires two distinct captures.
+  A timeout leaves the effect unknown. Finish after a write requires a fresh
+  slot within the model's input horizon. A screen change does not prove success. An unchanged
   screen limits repeated identical inputs. One capability-gated reminder can
   request a new decision. No replay of the prior action or input audio.
 - The operator watches only for the final log download control. Its appearance
