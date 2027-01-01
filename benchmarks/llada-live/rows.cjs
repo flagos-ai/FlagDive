@@ -75,6 +75,8 @@ async function drive({source,desk,emit,runtime}){
   if(reread&&(!drain||afterSave==='off'))throw Error('Reread requires bounded control');
   const branch=process.env.LIVE_BRANCH==='yes';
   const guard=process.env.LIVE_GUARD==='yes';
+  const distinguish=process.env.LIVE_DISTINGUISH==='yes';
+  if(distinguish&&!guard)throw Error('Missing bounded control');
   if(guard&&!clarify)throw Error('Guard requires paused follow-up');
   if(clarify&&!branch)throw Error('Clarification requires the bounded branch');
   if(branch&&!reread)throw Error('Branch requires bounded reread');
@@ -227,7 +229,7 @@ async function drive({source,desk,emit,runtime}){
     try{
       // Read-only speculation. Never send a tool or resume a job until
       // the speaker's intent, live document and current pixels all match.
-      const classify=()=>interpret({goal:ticket.label,paused:paused||split.paused,signal,overlap:true,amend,repair,contextLane,proof:native||aligned,axes:native||aligned});
+      const classify=()=>interpret({distinguish,goal:ticket.label,paused:paused||split.paused,signal,overlap:true,amend,repair,contextLane,proof:native||aligned,axes:native||aligned});
       const preview=!secondRead&&(afterSave==='parallel'||afterSave==='lead')&&split.paused&&split.original&&
         require('./route-proof.cjs').verify(ticket.label,{intent:'carry',voice:'',work:ticket.label},true)==='carry';
       // Classification uses only the delegation. When given priority it can
@@ -320,7 +322,7 @@ async function drive({source,desk,emit,runtime}){
         if(opening&&(e.opening!==opening||!/^[a-f0-9]{64}$/.test(e.goal_sha)))throw Error('Missing profile proof');
         if(!!e.guard!==guard||!!e.branch!==branch||!!e.reread!==reread||!!e.drain!==drain)throw Error('Wrong endpoint schedule');
         started=performance.now();
-        emit('start',{task_id,...(guard?{guard}:{}),...(clarify?{clarify}:{}),...(branch?{branch}:{}),...(reread?{reread}:{}),browserClock,drain,repair,allowResume,afterSave,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,...(distinguish?{distinguish}:{}),...(guard?{guard}:{}),...(clarify?{clarify}:{}),...(branch?{branch}:{}),...(reread?{reread}:{}),browserClock,drain,repair,allowResume,afterSave,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});

@@ -10,9 +10,9 @@ const {fixtures}=require('./fixtures.cjs');
 const {clips}=require('./replay.cjs').audio();
 const dt=(a,b)=>Number.isFinite(a-b)?Math.round(a-b):null;
 function score(row,arm){
-  if(!/^saved-(serial|parallel|lead|late|stop|variant|aside|clarify|guard|speaker)$/.test(arm))throw Error('Bad arm');
+  if(!/^saved-(serial|parallel|lead|late|stop|variant|aside|clarify|guard|state|speaker)$/.test(arm))throw Error('Bad arm');
   const speaker=arm==='saved-speaker',variant=speaker||arm==='saved-variant';
-  const guard=arm==='saved-guard',clarify=guard||arm==='saved-clarify',aside=clarify||arm==='saved-aside';
+  const distinguish=arm==='saved-state',guard=distinguish||arm==='saved-guard',clarify=guard||arm==='saved-clarify',aside=clarify||arm==='saved-aside';
   const lastTurn=aside?3:2,idx=lastTurn-1,revision=aside?5:3;
   const cancel=arm==='saved-stop',late=arm==='saved-late',serial=arm==='saved-serial'||variant||aside;
   const prefix=late?3:1;
@@ -26,7 +26,7 @@ function score(row,arm){
   const audio=variant?new Map([...clips,...require('./replay.cjs').audio(speaker?'speaker':true).clips]):clips;
   const base=grade(row,{...f,turns:[f.turns[0],...follow]},audio,'typed');
   const start=one('start'),end=one('cutoff'),done=one('done');
-  if(!start||!!start.guard!==guard||!!start.clarify!==clarify||clarify&&!start.branch||start.afterSave!==(serial?'serial':arm==='saved-lead'?'lead':'parallel')||start.opening!=='literal'||
+  if(!start||!!start.distinguish!==distinguish||!!start.guard!==guard||!!start.clarify!==clarify||clarify&&!start.branch||start.afterSave!==(serial?'serial':arm==='saved-lead'?'lead':'parallel')||start.opening!=='literal'||
       !['allowResume','repair','amend','serial','checkpoint','initialOnly','parallel','aligned','drain',
         'indexed','positions','recover','feedback','route','browserClock','typed','split'].every(k=>start[k])||
       start.goal_sha!=='dbe436926ba8a50a08a9579abbc98315138c43b2fbf095b6826389845a558a43')

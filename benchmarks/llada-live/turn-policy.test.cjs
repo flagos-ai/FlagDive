@@ -40,3 +40,22 @@ test('only closed route results from the corresponding vocabulary are admissible
   }
   await assert.rejects(interpret({...input,ask:async()=>answer({intent:'resume'})}));
 });
+
+test('state clarification changes only the paused classifier, never quote requirements', async()=>{
+  const cases=[];
+  for(const paused of [false,true])for(const distinguish of [false,true]){
+    const result=await interpret({paused,distinguish,goal:'收到',signal:new AbortController().signal,
+      overlap:true,amend:true,axes:true,proof:true,ask:async payload=>{
+        cases.push(payload);
+        return answer({intent:'carry',voice:'',work:'继续原任务'});
+      }});
+    assert.equal(result.intent,'hold');
+    assert.equal(result.supported,false);
+  }
+  assert.deepEqual(cases[0],cases[1]);
+  const [a,b]=cases.slice(2);
+  assert.deepEqual(a.messages[1],b.messages[1]);
+  assert.notEqual(a.messages[0].content,b.messages[0].content);
+  assert.deepEqual(a.tools,b.tools);
+  assert.deepEqual(b.tools.map(x=>x.function.name),['route']);
+});

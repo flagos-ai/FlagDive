@@ -11,7 +11,7 @@ const route={
 const playback=['ack','mute','pause','cancel','revise','hold'];
 const audioRoute={...route,parameters:{...route.parameters,
   properties:{intent:{type:'string',enum:playback}}}};
-async function interpret({goal,paused,signal,ask=query,overlap=false,scope=false,contextLane=false,proof=false,axes=false,amend=false,repair=false}){
+async function interpret({goal,paused,signal,ask=query,overlap=false,scope=false,contextLane=false,proof=false,axes=false,amend=false,repair=false,distinguish=false}){
   const evidence=overlap&&proof?require('./route-proof.cjs'):null;
   const tool=(axes?evidence?.axesTool:evidence?.tool)??(overlap?audioRoute:route);
   const instruction=overlap?[
@@ -34,6 +34,9 @@ async function interpret({goal,paused,signal,ask=query,overlap=false,scope=false
     ],tools:[{type:'function',function:tool}],max_tokens:256,temperature:0,
     stream:false,chat_template_kwargs:{enable_thinking:false}
   };
+  if(distinguish&&paused&&amend&&axes&&evidence){
+    prompt.messages[0].content+='paused 仅描述先前状态，不能据此推断本次意图。只对 delegation 的新内容分类。表示关注而未要求改变工作状态也属于纯附和。只有明确要求等待或暂缓工作才选 pause。';
+  }
   signal.throwIfAborted();
   const reply=await ask(prompt,signal);
   signal.throwIfAborted();
