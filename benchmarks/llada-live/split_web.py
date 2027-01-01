@@ -12,6 +12,7 @@ FEEDBACK = 'flagdive-split/2'
 CONTEXT = 'flagdive-split/3'
 NATIVE = 'flagdive-split/native'
 ALIGNED = 'flagdive-split/aligned'
+AMEND = 'flagdive-split/amend'
 QUERY = ('桌面状态：用户刚才在任务进行中插话，执行已冻结。请根据本轮语音向后台委派且只委派一个控制词。'
          '仅表示在听或赞同用“附和”，要求停止播报但继续工作用“静音继续”，其余用“暂停”、“取消”、“修改”或“待确认”。'
          '没有听清或不确定用“待确认”。')
@@ -31,7 +32,7 @@ def project(event):
 
 class Split(ExitStack):
     """Shared weights, independent ordered KV state, same inference worker."""
-    def __init__(self, model, tokenizer, options, gui, feedback=False, context=False, native=False, aligned=False):
+    def __init__(self, model, tokenizer, options, gui, feedback=False, context=False, native=False, aligned=False, amend=False):
         super().__init__()
         self.start = lambda prompt: self.enter_context(model.new_duplex_session(
             tokenizer, system_prompt=prompt, **options))
@@ -41,6 +42,8 @@ class Split(ExitStack):
             self.feedback = feedback
             self.native = native
             self.aligned = aligned
+            self.amend = amend
+            self.turns = 0
             self.previous = None
             self.delay = 0
             self.endpoint = None
@@ -58,9 +61,18 @@ class Split(ExitStack):
 
     def mark(self, seq, offset):
         low = -320 if self.aligned and seq else 0
-        if (self.boundary or type(seq) is not int or seq < self.seq or type(offset) is not int
+        if (type(seq) is not int or seq < self.seq or type(offset) is not int
                 or not low <= offset < 6400 or self.aligned and offset % 320):
             raise ValueError('Unexpected audio boundary')
+        if self.boundary:
+            # Re-arm only after the preceding GUI lanes have both closed.
+            if (not self.amend or not self.aligned or not self.control_started
+                    or self.turns >= 4 or self.control or self.goal
+                    or self.endpoint is None or self.seq <= self.endpoint):
+                raise ValueError('Unsettled or expired control')
+            self.endpoint = None
+            self.control_started = False
+        self.turns += 1
         self.boundary = (seq, offset)
         if self.aligned:
             self.delay = (-offset) % 6400
@@ -167,11 +179,11 @@ def install(web, gui):
 
         async def run(self, model, options):
             def create(tokenizer, *, system_prompt, **kwargs):
-                if system_prompt not in (PROFILE, FEEDBACK, CONTEXT, NATIVE, ALIGNED):
+                if system_prompt not in (PROFILE, FEEDBACK, CONTEXT, NATIVE, ALIGNED, AMEND):
                     return model.new_duplex_session(tokenizer, system_prompt=system_prompt, **kwargs)
                 self.split = Split(model, tokenizer, kwargs, gui, system_prompt != PROFILE,
                                    context=system_prompt == CONTEXT, native=system_prompt == NATIVE,
-                                   aligned=system_prompt == ALIGNED)
+                                   aligned=system_prompt in (ALIGNED, AMEND), amend=system_prompt == AMEND)
                 return self.split
             await super().run(SimpleNamespace(new_duplex_session=create), options)
 

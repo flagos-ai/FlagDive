@@ -41,6 +41,27 @@ class Model:
 
 
 class Tests(unittest.IsolatedAsyncioTestCase):
+    def test_no_control_cache_reuse_or_premature_second_boundary(self):
+        model = Model()
+        with Split(model, None, {}, 'gui', feedback=True, aligned=True, amend=True) as s:
+            model.sessions[1].requests = [dict(content="goal")]
+            s.mark(0, 0)
+            s.quiet(0, 0)
+            s.step(Samples([0]*6400))
+            with self.assertRaises(ValueError):
+                s.mark(1, 0)
+            model.sessions[2].requests = [dict(content="change")]
+            s.step(Samples([1]*6400))
+            s.mark(2, 0)
+            self.assertIsNone(s.endpoint)
+            s.quiet(2, 0)
+            s.step(Samples([2]*6400))
+            self.assertEqual(len(model.sessions), 4)
+            self.assertEqual(len(model.sessions[2].blocks), 2)
+            self.assertEqual(len(model.sessions[3].blocks), 1)
+            self.assertFalse(s.events[2]['control']['delegations'])
+        self.assertTrue(all(x.closed for x in model.sessions))
+
     def test_rechunk_only_interruption_pcm_at_every_gate_position(self):
         import array
         class PCM(array.array):

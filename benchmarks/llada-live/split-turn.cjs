@@ -4,7 +4,7 @@ const PROFILE='flagdive-split/1';
 const names=new Map([['附和','ack'],['静音继续','mute'],['取消','cancel'],
   ['暂停','pause'],['修改','revise'],['待确认','hold']]);
 
-// One initial utterance and one overlapping follow-up. Only an independently
+// An initial utterance and bounded follow-ups. Only an independently
 // closed control delegation can re-authorize a pending desktop goal.
 class SplitTurn {
   #goal=new LiveWire({web:false});
@@ -23,7 +23,12 @@ class SplitTurn {
   #feedback;
   #resolve;
   #pending;
-  constructor(emit,feedback=false,route=false,context=false,aligned=false){
+  #amend;
+  #patch;
+  #turns=0;
+  constructor(emit,feedback=false,route=false,context=false,aligned=false,amend=false){
+    if(amend&&!(feedback&&route&&aligned&&!context))throw Error('Missing amendment proof');
+    this.#amend=amend;
     this.#aligned=aligned;
     this.#context=context;
     this.#resolve=route&&feedback;
@@ -32,12 +37,16 @@ class SplitTurn {
     for(const w of [this.#goal,this.#ctrl])w.receive({type:'ready',chunk_ms:400,sample_rate:16000});
   }
   get held(){return this.#boundary!==undefined&&!this.#intent}
-  get muted(){return this.#retired||this.held||this.#intent==='mute'||this.#intent==='carry'}
+  get muted(){return this.#retired||this.held||!!this.#patch||this.#intent==='mute'||this.#intent==='carry'}
   current(ticket){return !this.#retired&&!this.held&&ticket===this.#permission}
   boundary(seq,offset){
-    if(this.#boundary!==undefined||!Number.isSafeInteger(seq)||seq<=this.#last||
+    if(this.#retired||this.#turns>=4||this.#boundary!==undefined&&
+        !(this.#amend&&this.#issued&&this.#intent&&!this.#pending)||!Number.isSafeInteger(seq)||seq<=this.#last||
         !Number.isInteger(offset)||offset<(this.#aligned&&seq?-320:0)||offset>=6400||this.#aligned&&offset%320)throw Error('Unbound boundary');
     if(this.#aligned)this.#shift=(6400-offset)%6400;
+    this.#turns++;
+    this.#endpoint=undefined;
+    this.#intent=undefined;
     this.#boundary=seq;
     this.#permission=null;
     this.#issued=false;
@@ -104,18 +113,23 @@ class SplitTurn {
       this.emit('veto',{seq:ticket.seq,intent});
       intent='hold';
     }
+    // A continuation after a patch needs a separate re-grant. Do not
+    // replay the patch or revive the initial plan on a generic ack.
+    if(this.#amend&&this.#patch&&['ack','mute','carry'].includes(intent))intent='hold';
     return this.#apply(ticket,intent);
   }
   #apply({seq,label},intent){
+    if(this.#amend&&intent==='revise')this.#patch=label;
     this.#intent=intent;
     this.emit('classification',{seq,label,intent});
-    if(intent!=='mute'&&intent!=='ack'&&intent!=='carry')this.#retired=true;
+    if(!(this.#amend&&intent==='revise')&&intent!=='mute'&&intent!=='ack'&&intent!=='carry')this.#retired=true;
     return intent;
   }
   take(listening){
     if(listening||this.#retired||this.held||this.#issued||!this.#action)return;
     this.#issued=true;
-    this.#permission=Object.freeze({goals:this.#action.goals,seq:this.#last,
+    this.#permission=Object.freeze({goals:this.#patch?Object.freeze([this.#patch]):this.#action.goals,
+      original:this.#action.goals[0],seq:this.#last,
       original_seq:this.#action.seq,intent:this.#intent});
     return this.#permission;
   }

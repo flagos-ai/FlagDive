@@ -9,7 +9,8 @@ function tape(key){
   const overlap=/^(backchannel|interrupt)-/.test(key);
   let clip,index=0,offset=0,resumeAt,injectAt;
   function play(){
-    const f=overlap&&index===1&&process.env.LIVE_ALTERNATE==='yes'?
+    const dir=process.env.LIVE_FOLLOW;
+    const f=dir&&index>0?dir+'/0'+(index+1)+'.wav':overlap&&index===1&&process.env.LIVE_ALTERNATE==='yes'?
       '/lab/desk/alternate/'+key+'.wav':overlap?'/lab/voices/'+key.replace('-0','')+'-'+(index+1)+'.wav':
       '/lab/desk/stimuli/'+key+'/0'+(index+1)+'.wav';
     if(!fs.existsSync(f))return;
@@ -22,7 +23,12 @@ function tape(key){
   return {
     overlap,
     packet(at){if(overlap&&index===1&&!clip&&!injectAt)injectAt=at+250},
-    verified(count){if(overlap)return;if(index===1&&count===1||index===2&&count===3&&key.startsWith("revise-"))play()},
+    verified(count){
+      if(overlap){
+        if(process.env.LIVE_FOLLOW&&index===2&&count===3&&!clip)play();
+        return;
+      }
+      if(index===1&&count===1||index===2&&count===3&&key.startsWith("revise-"))play()},
     paused(){if(index===2&&key.startsWith("pause-"))resumeAt=performance.now()+1200},
     read(playing){
       if(injectAt&&playing&&performance.now()>=injectAt){injectAt=0;play()}
