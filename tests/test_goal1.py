@@ -113,6 +113,24 @@ class Verified(unittest.TestCase):
 
 
 class TraceAudit(unittest.TestCase):
+    def test_receipts_and_observations_have_separate_denominators(self):
+        from benchmarks.arena_trace import metrics
+        events = [dict(type="trial", code="A2", policy="uniform", track="solo", service="patched")]
+        for ident in ("changed","same","unseen","interrupted","unconfirmed"):
+            events.append(dict(type="input.request", id=ident, action="key"))
+            if ident != "unconfirmed":
+                events.append(dict(type="input.posted", id=ident))
+        events += [dict(type="input.review", id="changed", changed=True),
+                   dict(type="input.review", id="same", changed=False),
+                   dict(type="input.review", id="unseen"),
+                   dict(type="result", ms=20, exported=False)]
+        row = metrics(events)
+        self.assertEqual([row[x] for x in ("posted","screen_changed","screen_unchanged",
+                                          "effect_unknown","posting_unknown")], [4,1,1,2,1])
+        for ident in ("changed","unconfirmed"):
+            with self.assertRaisesRegex(ValueError, "Invalid input review"):
+                metrics(events[:-1]+[dict(type="input.review", id=ident, changed=True), events[-1]])
+
     def test_operator_loss_leaves_an_unknown_post_and_exposes_late_events(self):
         from benchmarks.arena_trace import metrics
         events = [dict(type="trial", code="C2", policy="uniform", track="solo", service="patched"),

@@ -141,7 +141,12 @@ failure log ended in a font wait. Other renderer stalls remain possible.
   post-input image inside a completed model unit when a previous write exists.
   A refused proposal cannot spend a new generation's retry budget. Permission
   is rechecked after waiting for coordinates. An unknown outcome never
-  authorizes an automatic repeat. To exercise the same Pi gate offline, run
+  authorizes an automatic repeat. On video loss, backpressure or response
+  cancellation, the actor records the last capture serial. The next proposal
+  must have a newer accepted image in its own media horizon. A late proposal
+  cannot borrow a frame sampled for a future unit. The same check applies
+  to reminders. An owned release remains possible after transport recovery.
+  To exercise the same Pi gate offline, run
   `node tests/guard-navigation.cjs /absolute/path/to/playwright` with the
   Playwright JS module directory. This checks a two-tab switch and return
   with identical final pixels, without running a decision model.
@@ -158,6 +163,10 @@ failure log ended in a font wait. Other renderer stalls remain possible.
   for Pi cleanup before logging the terminal result. The audit counts
   unresolved requests and trailing events separately, including older traces
   where a late cancellation was logged as a refusal after the result.
+  Every confirmed post has one of three observation outcomes in the trace
+  audit. Pixels changed, remained the same, or the review was inconclusive
+  or interrupted. These counts describe visual observations only. Uncertain
+  delivery stays outside this denominator.
   After an accepted finish the operator can
   wait for autonomous game settlement up to the original time limit without
   streaming, calling the model or taking any more game actions.

@@ -7,7 +7,7 @@ const {once}=require('node:events');
 const {createInterface}=require('node:readline');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {RTCTransport}=require('../FlagDive/rtc/transport.cjs');
-const {tools,action,EffectReview,InputGuard,retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
+const {tools,action,FrameBoundary,EffectReview,InputGuard,retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
 const {SerialActions,DenialLoop}=require('../FlagDive/plugins/computer/serial.cjs');
 const {barriers,DecisionGuard}=require('../FlagDive/plugins/computer/guards.cjs');
 const revision='55382bfa4b0734debf00c2dde039a44ac342f878';
@@ -120,7 +120,7 @@ async function run(){
     return !signal.aborted&&!rtc.lagging&&shown&&performance.now()-shown.captured<600;
   }
   const inputGuard=new InputGuard(),denials=new DenialLoop(),decisions=new DecisionGuard();
-  let captureSerial=-1,review,draining;
+  let captureSerial=-1,review,draining,recovery;
   function refuse(id,name,reason,generation=serial.generation){
     note('input.rejected',{id,name,reason});
     if(ended||terminal)return;
@@ -133,9 +133,15 @@ async function run(){
   const serial=new SerialActions({signal,live:true,note,refuse,execute:dispatch,
     snapshot:()=>fresh()?shown:null});
   function invalidate(){
+    // Transport catch-up can precede the model's first post-gap image.
+    recovery=new FrameBoundary(captureSerial);
     denials.reset();
     serial.invalidate();
     release();
+  }
+  function unseen(unit,checkEffect){
+    const missing=b=>b&&!b.covered(unit,voice.stack,voice.accepted);
+    return missing(recovery)||(checkEffect&&missing(review));
   }
   function state(generation){
     return {closed:ended||terminal||signal.aborted||finish||voice.state!=='ready',
@@ -144,7 +150,7 @@ async function run(){
   function onCall(id,name,args){
     lastCall=voice.units;
     // Freeze the model's horizon before Pi yields to a later media unit.
-    if(name==='finish'&&review&&!review.covered(voice.units,voice.stack,voice.accepted))
+    if(name!=='release'&&unseen(voice.units,name==='finish'))
       return refuse(id,name,'await_fresh_view');
     const started=serial.enqueue(id,name,args,voice.finishReview?.batch);
     if(started)draining=started.catch(()=>stop('scheduler failed'));
@@ -218,7 +224,11 @@ async function run(){
     voice=new Realtime({scope:'live-input',taskPrompt:msg.prompt,hz:10,omni,quiet:omni,
       tools:runtime.declarations,onCall,
       transport:()=>rtc=new RTCTransport({arena:true,binary:path.join(__dirname,'relay.cjs'),
-        doc:sock,image:'arena',omni,shown:(f,slot)=>{shown=f;review?.observe(f,slot)},note:(type,data)=>{
+        doc:sock,image:'arena',omni,shown:(f,slot)=>{
+          shown=f;
+          review?.observe(f,slot);
+          recovery?.observe(f,slot);
+        },note:(type,data)=>{
           if(type==='frame'&&String(data.model_size)!==String(config.model_size))throw Error('unexpected model input size');
           if(type==='rtc.gap'||type==='rtc.backpressure'){voice.finishReview?.invalidate();invalidate()}
           note(type,data);
@@ -240,7 +250,7 @@ async function run(){
           const hint=decisions.request(serial.generation,{idle,cycle},()=>({
             ...state(serial.generation),
             pending:!!pending||serial.running||[...voice.calls.values()].some(v=>v!=='applied'),
-            unseen:review&&!review.covered(voice.units-1,voice.stack,voice.accepted)
+            unseen:unseen(voice.units-1,true)
           }));
           if(hint){
             lastCall=voice.units;

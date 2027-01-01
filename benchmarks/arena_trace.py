@@ -97,6 +97,11 @@ def metrics(events, entry=None):
             "Contradictory input disposition")
     kinds = collections.Counter(e["action"] for e in grouped["input.request"] if e["id"] in posts)
     require(len(posts) == len(grouped["input.posted"]) == sum(kinds.values()), "Unmatched browser post")
+    reviews = {x["id"]: x.get("changed") for x in grouped["input.review"]}
+    require(reviews.keys() <= posts and len(reviews) == len(grouped["input.review"])
+            and all(v is None or type(v) is bool for v in reviews.values()), "Invalid input review")
+    changed = sum(v is True for v in reviews.values())
+    unchanged = sum(v is False for v in reviews.values())
     # Treat simultaneous events using stream order rather than a rounded clock.
     late = 0
     sealed = False
@@ -139,6 +144,7 @@ def metrics(events, entry=None):
                 export_status=status, rounds=rounds, conflicting_requests=len(submitted),
                 conflicting_posts=len(submitted & posts),
                 posting_unknown=len(unknown), events_after_result=len(events)-result_at-1,
+                screen_changed=changed, screen_unchanged=unchanged, effect_unknown=len(posts)-changed-unchanged,
                 ending=ending, media_drained=int(clean), units=len(grouped["unit.done"]),
                 sent=summary.get("frames"), frames=n, accepted=accepted, held=held, gap_events=len(grouped["rtc.gap"]),
                 recovered=len(grouped["rtc.caught_up"]), age_p50_ms=p50, age_p95_ms=p95,

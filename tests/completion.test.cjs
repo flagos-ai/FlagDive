@@ -1,7 +1,24 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {Realtime}=require('../FlagDive/solo/realtime.cjs');
-const {tools,EffectReview}=require('../FlagDive/plugins/computer/live-input.cjs');
+const {tools,EffectReview,FrameBoundary}=require('../FlagDive/plugins/computer/live-input.cjs');
+
+test('media recovery requires a new, accepted frame in the proposing unit or earlier',()=>{
+  assert.throws(()=>new FrameBoundary(-2));
+  const boundary=new FrameBoundary(7);
+  boundary.observe({serial:7,stamp:'delayed'},18);
+  boundary.observe({serial:8},19);
+  assert.equal(boundary.covered(2,10,30),false);
+  boundary.observe({serial:9,stamp:'same scene'},20);
+  assert.equal(boundary.covered(1,10,24),false);
+  assert.equal(boundary.covered(2,10,20),false);
+  assert.equal(boundary.covered(2,10,21),true);
+  boundary.observe({serial:10,stamp:'new scene'},35);
+  assert.equal(boundary.covered(2,10,21),true);
+  const second=new FrameBoundary(10);
+  second.observe({serial:10,stamp:'new scene'},36);
+  assert.equal(second.covered(4,10,40),false);
+});
 
 test('late delivery, held slots and a different epoch cannot manufacture post-action evidence',()=>{
   const before={stamp:'a',serial:4,epoch:8};

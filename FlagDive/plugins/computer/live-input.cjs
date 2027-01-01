@@ -49,24 +49,34 @@ function action(name,args){
 // The input driver and capture source share one ordered event stream.
 // A newly delivered frame can still predate a write. Use its source
 // sequence, then link the first fresh observation to a model input slot.
-class EffectReview {
-  constructor(before,through){
-    if(!Number.isSafeInteger(through)||through<0||before.serial>through)throw Error('Missing capture boundary');
+class FrameBoundary {
+  constructor(through){
+    if(!Number.isSafeInteger(through)||through < -1)throw Error('Missing capture boundary');
     this.through=through;
+  }
+  observe(frame,slot){
+    if(!frame.stamp||!Number.isSafeInteger(frame.serial)||frame.serial<=this.through||
+        !Number.isSafeInteger(slot)||slot<0||slot<=(this.first??-1))return;
+    this.through=frame.serial;
+    this.first??=slot;
+    return true;
+  }
+  covered(unit,stack,accepted){
+    return this.first!==undefined&&this.first<accepted&&this.first<(unit+1)*stack;
+  }
+}
+class EffectReview extends FrameBoundary {
+  constructor(before,through){
+    super(through);
+    if(through<0||before.serial>through)throw Error('Missing capture boundary');
     this.epoch=before.epoch;
     this.stamp=before.stamp;
   }
   observe(frame,slot){
-    if(this.changed!==undefined||frame.epoch!==this.epoch||!frame.stamp||
-        !Number.isSafeInteger(frame.serial)||frame.serial<=this.through||
-        !Number.isSafeInteger(slot)||slot<0||slot<=(this.first??-1))return;
-    this.through=frame.serial;
+    const prior=this.first;
+    if(this.changed!==undefined||frame.epoch!==this.epoch||!super.observe(frame,slot))return;
     if(frame.stamp!==this.stamp)this.changed=true;
-    else if(this.first!==undefined)this.changed=false;
-    this.first??=slot;
-  }
-  covered(unit,stack,accepted){
-    return this.first!==undefined&&this.first<accepted&&this.first<(unit+1)*stack;
+    else if(prior!==undefined)this.changed=false;
   }
 }
 // Repeated non-progress on identical pixels is a reason to reconsider, not
@@ -130,4 +140,4 @@ function retirePending(voice,issued,pendingId){
 const tool=(name,description,fields={})=>({name,description,parameters:{type:'object',additionalProperties:false,
     properties:Object.fromEntries(Object.entries(fields).map(([key,description])=>[key,{type:'string',description}])),
     required:Object.keys(fields)}});
-module.exports={tools,instructions,action,EffectReview,InputGuard,ShortcutGuard,retirePending,point,tool};
+module.exports={tools,instructions,action,FrameBoundary,EffectReview,InputGuard,ShortcutGuard,retirePending,point,tool};
