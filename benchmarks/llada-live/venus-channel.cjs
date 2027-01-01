@@ -56,7 +56,8 @@ function query(payload,signal){
 
 // A later speech decision invalidates the request even when the words match.
 // Never let the planner or a cached response touch a device directly.
-async function plan({goal,tools,current,signal,frame,dispatch,emit,ask=query,recover=false}){
+async function plan({goal,tools,current,signal,frame,dispatch,emit,ask=query,recover=false,serial=false}){
+  let repaired=false;
   const history=[],seen=new Set();
   function check(){
     signal.throwIfAborted();
@@ -77,6 +78,7 @@ async function plan({goal,tools,current,signal,frame,dispatch,emit,ask=query,rec
       // and only once. No accepted tool or device error is ever retried.
       if(!recover||error.status!==500)throw error;
       check();
+      repaired=true;
       image=await frame();
       check();
       emit('retry',{step,frame:image.frame,status:error.status});
@@ -86,6 +88,24 @@ async function plan({goal,tools,current,signal,frame,dispatch,emit,ask=query,rec
     check();
     emit('decision',{step,reason:reply.choices?.[0]?.finish_reason,
       count:reply.choices?.[0]?.message?.tool_calls?.length??0,usage:reply.usage});
+    const batch=reply?.choices?.[0]?.message?.tool_calls;
+    if(serial&&!repaired&&reply?.model===model&&reply.choices?.length===1&&
+       reply.choices[0].finish_reason==='tool_calls'&&Array.isArray(batch)&&batch.length>1){
+      // Do not truncate a batch. Reject all its IDs and ask once from a newer frame.
+      repaired=true;
+      for(const item of batch)seen.add(item?.id);
+      const previous=image.frame;
+      image=await frame();
+      check();
+      if(!(image.frame>previous))throw Error('Missing fresh view after batch');
+      emit('retry',{step,frame:image.frame,status:'batch',rejected:batch.length});
+      prompt=body(goal,image.png,tools,history);
+      prompt.messages[0].content+=' 上一回复包含多个调用，均未执行。只调用一个工具，等待核验后再继续。';
+      reply=await ask(prompt,signal);
+      check();
+      emit('decision',{step,reason:reply.choices?.[0]?.finish_reason,
+        count:reply.choices?.[0]?.message?.tool_calls?.length??0,usage:reply.usage});
+    }
     const call=next(reply,tools,seen);
     emit('tool_call',call);
     check();

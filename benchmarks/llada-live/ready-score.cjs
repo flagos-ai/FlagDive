@@ -14,11 +14,11 @@ function sequence(edges,ready){
     !Object.keys(edges).some(k=>!markers.includes(k));
 }
 
-function audit(row,ready,checkpoint=false){
+function audit(row,ready,checkpoint=false,serial=false){
   const {task,index}=row;
   if(!['pause','revise'].includes(task))throw Error('Wrong task');
   const f=fixtures.find(x=>x.task===task&&x.trial===index);
-  const base=grade(row,f,clips,checkpoint?'checkpoint':task==='pause'?'recover':'original');
+  const base=grade(row,f,clips,serial?'serial':checkpoint?'checkpoint':task==='pause'?'recover':'original');
   const events=row.events,one=(kind,id)=>events.find(x=>x.event===kind&&x.id===id);
   const all=kind=>events.filter(x=>x.event===kind);
   const start=all('start')[0];
@@ -44,12 +44,12 @@ function audit(row,ready,checkpoint=false){
 }
 if(require.main===module){
   const [mode,file]=process.argv.slice(2);
-  if(!['fixed','ready','checkpoint'].includes(mode))throw Error('Choose fixed or ready');
+  if(!['fixed','ready','checkpoint','serial'].includes(mode))throw Error('Choose fixed or ready');
   const rows=fs.readFileSync(file,'utf8').trim().split('\n').map(JSON.parse);
   if(rows.length!==5||rows.some((x,i)=>x.index!==i+1||x.task!==rows[0].task))throw Error('Incomplete set');
   let header=false;
   for(const row of rows){
-    const {base,valid,strict,action}=audit(row,mode!=='fixed',mode==='checkpoint');
+    const {base,valid,strict,action}=audit(row,mode!=='fixed',mode==='checkpoint',mode==='serial');
     for(const item of action.length?action:[{}]){
       const result={mode,task:row.task,index:row.index,base:base.strict,valid,strict,
         step:null,turn:null,verified_ms:null,grant_ms:null,model_ms:null,execution_ms:null,

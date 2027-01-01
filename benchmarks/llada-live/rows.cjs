@@ -42,7 +42,8 @@ function resumeTask(history,goal,verified){
   ].join('\n');
 }
 async function drive({source,desk,emit,runtime}){
-  const checkpoint=process.env.LIVE_CHECKPOINT==='yes';
+  const serial=process.env.LIVE_CHECKPOINT==='serial';
+  const checkpoint=serial||process.env.LIVE_CHECKPOINT==='yes';
   const native=process.env.LIVE_NATIVE==='yes';
   const contextLane=process.env.LIVE_CONTEXT==='yes';
   const browserClock=process.env.LIVE_CLOCK==='browser';
@@ -143,7 +144,7 @@ async function drive({source,desk,emit,runtime}){
         // Read progress only after the preceding Pi dispatch has settled.
         const request=checkpoint?resumeTask(history,goal,device.snapshot()):context;
         goals.push(goal);
-        await plan({goal:request,tools,current,signal,recover,dispatch,frame:device.frame,
+        await plan({goal:request,tools,current,signal,recover,serial,dispatch,frame:device.frame,
           emit:(e,data)=>emit(e,{...data,revision})});
         if(current())stop('finish');
       }catch(e){
@@ -206,7 +207,7 @@ async function drive({source,desk,emit,runtime}){
       if(e.type==='ready'){
         if(e.system_prompt?.source!==(source.overlap&&!split?'default':'custom'))throw Error('Missing GUI prompt');
         started=performance.now();
-        emit('start',{task_id,browserClock,contextLane,native,checkpoint,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,browserClock,contextLane,native,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});

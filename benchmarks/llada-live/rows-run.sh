@@ -17,6 +17,7 @@ native=no
 ready=no
 checkpoint=no
 case "${1:-original}" in
+  serial) tasks=(revise); recover=once; ready=yes; checkpoint=serial; prefix=serial- ;;
   checkpoint) tasks=(revise); recover=once; ready=yes; checkpoint=yes; prefix=checkpoint- ;;
   ready-pause) tasks=(pause); mode=typed; recover=once; ready=yes; prefix=ready- ;;
   ready-revise) tasks=(revise); ready=yes; prefix=ready- ;;

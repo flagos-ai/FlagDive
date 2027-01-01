@@ -130,3 +130,29 @@ test('D sends only a current validated handoff through negotiated text input',()
   assert.throws(()=>inject(rt,transfer));
   assert.equal(posts.length,1);
 });
+
+test('reject a batch in full, reobserve once, and never dispatch rejected IDs',async()=>{
+  for(const kind of ['repair','stale','same-view','duplicate','repeat','disabled']){
+    let asked=0,views=0,live=true;
+    const writes=[];
+    const run=plan({goal:'goal',tools,current:()=>live,serial:kind!=='disabled',
+      signal:new AbortController().signal,emit(){},
+      frame:async()=>({frame:kind==='same-view'?1:++views,png:'AA=='}),
+      ask:async p=>{
+        asked++;
+        if(asked===2){
+          assert.match(p.messages[0].content,/均未执行/);
+          if(kind!=='repeat')return answer('finish',kind==='duplicate'?'a':'fresh');
+        }
+        if(kind==='stale')live=false;
+        const a=answer('type','a');
+        a.choices[0].message.tool_calls.push(answer('type','b').choices[0].message.tool_calls[0]);
+        return a;
+      },
+      dispatch:async c=>{writes.push(c.id);return {status:'observed'}}});
+    if(kind==='repair')await run;
+    else await assert.rejects(run);
+    assert.deepEqual(writes,kind==='repair'?['fresh']:[]);
+    assert.equal(asked,['repair','duplicate','repeat'].includes(kind)?2:1);
+  }
+});
