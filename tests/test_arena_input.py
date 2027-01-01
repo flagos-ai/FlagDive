@@ -74,7 +74,7 @@ class BrowserControls(TestCase):
              mock.patch("benchmarks.host.time.monotonic", return_value=1.1), \
              mock.patch("benchmarks.host.encode", side_effect=ValueError("wrong size")):
             with self.assertRaisesRegex(ValueError, "wrong size"):
-                frames.dispatch(held, dict(action="drag", at=[0, 1], end=[100, 101], observed=0))
+                frames.dispatch(held, dict(action="drag", at=[0, 1], end=[100, 101], observed=0, basis=0))
         frames.page.mouse.up.assert_called_once()
         frames.page.mouse.move.assert_called_once_with(0, 1)
         self.assertIsNone(frames.start)
@@ -127,6 +127,35 @@ class BrowserControls(TestCase):
             cmd = dict(action="key", key="x", observed=1)
             self.assertIsNone(dispatch_current(writer, cmd, cache, 7))
             writer.dispatch.assert_called_once_with(cmd)
+
+    def test_live_admission_cannot_replace_the_original_contact_or_either_drag_endpoint(self):
+        first = sample("before", created=4.9)
+        held = mock.Mock(deadline=None, key=None)
+        held.dispatch.return_value = None
+        click = dict(action="click", at=[200, 200], observed=8, basis=0)
+        drag = dict(click, action="drag", end=[650, 400])
+        changed = sample("near", (200, 200, 214, 230), 5.7)
+        destination = sample("end", (650, 400, 662, 420), 5.7)
+        far = sample("other", (1020, 490, 1030, 500), 5.7)
+        def send(cmd, last):
+            return dispatch_current(held, cmd, [first]*8 + [last], 9)
+        with mock.patch("benchmarks.host.time.monotonic", return_value=5.8):
+            for wrong in (None, True, 0.0, -1, 9):
+                self.assertEqual(send(dict(click, basis=wrong), far), "expired_input")
+            for cmd in (click, drag, dict(click, action="hold")):
+                self.assertEqual(send(cmd, changed), "target_changed")
+            self.assertEqual(send(drag, destination), "target_changed")
+            held.deadline = 6
+            self.assertEqual(send(dict(click, action="move"), changed), "target_changed")
+            held.dispatch.assert_not_called()
+            held.deadline = None
+            self.assertIsNone(send(drag, far))
+            held.dispatch.assert_called_once_with(drag)
+        # The original basis must still be inside the lease, even after
+        # comparison and even if an identical capture just arrived.
+        with mock.patch("benchmarks.host.time.monotonic", return_value=6.2):
+            self.assertEqual(send(click, sample("before", created=6.15)), "expired_input")
+            held.dispatch.assert_called_once_with(drag)
 
     def test_only_verified_clicks_have_the_original_locator_budget(self):
         writer = mock.Mock()

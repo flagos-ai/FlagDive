@@ -46,6 +46,27 @@ function action(name,args){
   }
   throw Error('invalid input');
 }
+// While a unit is decoding the RTC sender is already sampling its successor.
+// Keep a short index of eligible source IDs, never image bodies. An ACK for a
+// later unit cannot renew the evidence for the current proposal.
+class DecisionFrames {
+  #slots=new Map();
+  reset(){this.#slots.clear()}
+  observe({serial,epoch},slot){
+    if(![serial,slot].every(x=>Number.isSafeInteger(x)&&x>=0))throw Error('Invalid source slot');
+    this.#slots.set(slot,{serial,epoch});
+    if(this.#slots.size>32)this.#slots.delete(this.#slots.keys().next().value);
+  }
+  bind({units,stack,accepted},live){
+    if(!live||![units,stack,accepted].every(Number.isSafeInteger)||units<0||stack<1)return;
+    const slot=Math.min((units+1)*stack,accepted)-1;
+    if(slot<units*stack)return;
+    const frame=this.#slots.get(slot);
+    if(!frame||frame.epoch!==live.epoch||!(frame.serial<=live.serial))return;
+    return {unit:units,slot,serial:frame.serial};
+  }
+}
+
 // The input driver and capture source share one ordered event stream.
 // A newly delivered frame can still predate a write. Use its source
 // sequence, then link the first fresh observation to a model input slot.
@@ -149,4 +170,4 @@ function retirePending(voice,issued,pendingId){
 const tool=(name,description,fields={})=>({name,description,parameters:{type:'object',additionalProperties:false,
     properties:Object.fromEntries(Object.entries(fields).map(([key,description])=>[key,{type:'string',description}])),
     required:Object.keys(fields)}});
-module.exports={tools,instructions,action,FrameBoundary,EffectReview,InputGuard,ShortcutGuard,retirePending,point,tool};
+module.exports={tools,instructions,action,DecisionFrames,FrameBoundary,EffectReview,InputGuard,ShortcutGuard,retirePending,point,tool};

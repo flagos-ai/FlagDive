@@ -287,6 +287,23 @@ def dispatch_current(held, cmd, cache, count, verified=None):
             if cmd["action"] != "click" or verified not in ("exact", "stable_target") or cmd["reference"] != stamp:
                 return "expired_target"
             budget = 1.2
+        # Direct coordinates come from the media unit, often hundreds of
+        # milliseconds before admission. Keep both clocks. A locator click
+        # already uses a separately checked point on the admission image.
+        kind = cmd["action"]
+        contact = (kind in ("click", "drag") or (kind == "hold" and "key" not in cmd)
+                   or (kind == "move" and held.deadline is not None and not held.key))
+        if contact and "reference" not in cmd:
+            basis = cmd.get("basis")
+            if type(basis) is not int or not count - len(cache) <= basis <= serial:
+                return "expired_input"
+            source = cache[basis-count]
+            points = [cmd["at"], cmd["end"]] if kind == "drag" else [cmd["at"]]
+            verdict = compare_targets(source, cache[-1], points)
+            if verdict not in ("exact", "stable_target"):
+                return verdict
+            if time.monotonic() >= source[2] + 1.2:
+                return "expired_input"
         now = time.monotonic()
         if not (now < started + budget and now < cache[-1][2] + .30):
             return "expired_input"
@@ -295,17 +312,21 @@ def dispatch_current(held, cmd, cache, count, verified=None):
 
 def check_target(cache, reference, at, now):
     """Compare the existing actor frames only. Never move or infer the target."""
-    from PIL import Image, ImageChops, ImageStat
-    x, y = at
-    require(type(x) is type(y) is int and 0 <= x < 1280 and 0 <= y < 800, "Off screen")
     prior = next((frame for frame in reversed(cache) if frame[0] == reference), None)
     if prior is None or now - prior[2] > 1.2 or now - cache[-1][2] > 0.38:
         return "expired_target"
-    if reference == cache[-1][0]:
+    return compare_targets(prior, cache[-1], [at])
+
+
+def compare_targets(prior, current, points):
+    from PIL import Image, ImageChops, ImageStat
+    for x, y in points:
+        require(type(x) is type(y) is int and 0 <= x < 1280 and 0 <= y < 800, "Off screen")
+    if prior[0] == current[0]:
         return "exact"
-    old, current = (Image.open(io.BytesIO(frame[1])).convert("RGB") for frame in (prior, cache[-1]))
-    delta = ImageChops.difference(old, current)
-    if delta.crop((x-80, y-80, x+80, y+80)).getbbox():
+    old, new = (Image.open(io.BytesIO(frame[1])).convert("RGB") for frame in (prior, current))
+    delta = ImageChops.difference(old, new)
+    if any(delta.crop((x-80, y-80, x+80, y+80)).getbbox() for x, y in points):
         return "target_changed"
     if max(ImageStat.Stat(delta).mean) > 1:
         return "scene_changed"

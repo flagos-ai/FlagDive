@@ -7,7 +7,7 @@ const {once}=require('node:events');
 const {createInterface}=require('node:readline');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {RTCTransport}=require('../FlagDive/rtc/transport.cjs');
-const {tools,action,FrameBoundary,EffectReview,InputGuard,retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
+const {tools,action,DecisionFrames,FrameBoundary,EffectReview,InputGuard,retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
 const {SerialActions,DenialLoop,recoverableDenial}=require('../FlagDive/plugins/computer/serial.cjs');
 const {barriers,DecisionGuard}=require('../FlagDive/plugins/computer/guards.cjs');
 const revision='55382bfa4b0734debf00c2dde039a44ac342f878';
@@ -120,6 +120,7 @@ async function run(){
     return !signal.aborted&&!rtc.lagging&&shown&&performance.now()-shown.captured<600;
   }
   const inputGuard=new InputGuard(),denials=new DenialLoop(),decisions=new DecisionGuard();
+  const views=new DecisionFrames();
   let captureSerial=-1,review,draining,recovery;
   function refuse(id,name,reason,generation=serial.generation,hint){
     note('input.rejected',{id,name,reason});
@@ -136,6 +137,7 @@ async function run(){
   function invalidate(){
     // Transport catch-up can precede the model's first post-gap image.
     recovery=new FrameBoundary(captureSerial);
+    views.reset();
     denials.reset();
     decisions.resetSeries();
     serial.invalidate();
@@ -152,12 +154,13 @@ async function run(){
   function onCall(id,name,args){
     lastCall=voice.units;
     // Freeze the model's horizon before Pi yields to a later media unit.
-    if(name!=='release'&&unseen(voice.units,name==='finish'))
+    const decision=views.bind(voice,shown);
+    if(name!=='release'&&(!decision||unseen(voice.units,name==='finish')))
       return refuse(id,name,'await_fresh_view');
-    const started=serial.enqueue(id,name,args,voice.finishReview?.batch);
+    const started=serial.enqueue(id,name,args,voice.finishReview?.batch,decision);
     if(started)draining=started.catch(()=>stop('scheduler failed'));
   }
-  async function dispatch(id,name,args,generation,batch,origin){
+  async function dispatch(id,name,args,generation,batch,origin,decision){
     try{
       const preflight=()=>barriers({...state(generation),batch,release:name==='release'});
       const result=await runtime.dispatch({id,name,args,model,signal,preflight,execute:async(data,_,authorize)=>{
@@ -186,11 +189,11 @@ async function run(){
         inputGuard.check(cmd,before);
         const n=++seq;
         const observed=origin?.serial;
-        note('input.request',{id,seq:n,frame:before.id,observed,...cmd});
+        note('input.request',{id,seq:n,frame:before.id,observed,decision,...cmd});
         const through=await new Promise((resolve,reject)=>{
           const alarm=setTimeout(()=>stop('input result unknown'),1500);
           pending={seq:n,id,resolve,reject,alarm};
-          post({type:'input',seq:n,...cmd,reference,observed});
+          post({type:'input',seq:n,...cmd,reference,observed,basis:decision?.serial});
         });
         issued.add(id);
         denials.reset();
@@ -241,11 +244,12 @@ async function run(){
     if(msg.protocol!==5||msg.operator_hash!==operatorHash)throw Error('input operator revision mismatch');
     note('lobby',{browser:msg.browser,prompt_sha256:createHash('sha256').update(msg.prompt).digest('hex')});
     voice=new Realtime({scope:'live-input',taskPrompt:msg.prompt,hz:10,omni,quiet:omni,
-      finishVisible:()=>!!fresh()&&!unseen(voice.units,true),
+      finishVisible:()=>!!fresh()&&!!views.bind(voice,shown)&&!unseen(voice.units,true),
       tools:runtime.declarations,onCall,
       transport:()=>rtc=new RTCTransport({arena:true,binary:path.join(__dirname,'relay.cjs'),
         doc:sock,image:'arena',omni,shown:(f,slot)=>{
           shown=f;
+          views.observe(f,slot);
           review?.observe(f,slot);
           recovery?.observe(f,slot);
         },note:(type,data)=>{

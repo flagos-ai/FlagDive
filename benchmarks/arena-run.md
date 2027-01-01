@@ -610,6 +610,66 @@ clock occasionally reused a frame. Receiver age is measured since the
 last decoded frame arrived. It excludes any time spent reaching the
 receiver. These controls measure video continuity and input delivery only.
 
+### Which image supplied the coordinates?
+
+The model and writer run on different clocks. While the model decodes
+unit 0, the receiver may have already accepted slots 10–15. Those slots
+cannot have informed the decision for unit 0. The live controller now
+binds the last eligible slot at proposal time, capped by the image
+acknowledgments and the end of the producing unit. This upper bound
+cannot tell which image the model attended to. A transport break clears
+the index. Neither the Pi queue nor a delayed result advances that bound.
+
+The browser now receives two source serials for direct contacts.
+`observed` still expires after 600 ms from the live admission image.
+`basis` identifies the earlier accepted sample. Both must still be in
+the contiguous cache. The writer compares the basis to its latest cached
+image using the same local region and scene checks as an assisted click.
+The basis expires at 1,200 ms even on identical pixels. Direct clicks,
+mouse presses, moves with a button held and both ends of a drag require
+this comparison. An owned release needs neither image. Ordinary keys
+and plain pointer motion have no contact check. Locator clicks retain
+their independent comparison against the image supplied to the locator.
+A changed target can only be refused, never corrected by the operator.
+Large animations can withhold otherwise valid actions. No check can
+detect a change after the last capture.
+
+Use `node tests/decision-coverage.cjs DIR/*/events.jsonl` separately for
+each cohort. The audit compares the source JPEG digests at the model
+boundary and admission. It excludes releases and counts one row per
+confirmed post. Times are local milliseconds from capture notification
+to proposal, including time before the corresponding slot was sampled.
+
+| Frozen revision | Attempts | Posts | Newer admission | Different digest | Direct contacts with different digest | Age P50 / P95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 353354d | 13 | 1228 | 1228 | 1127 | 265 / 303 | 708 / 818 |
+| 019b894 | 13 | 1107 | 1107 | 1013 | 214 / 224 | 727 / 840 |
+
+These two prior runs used GUI-Owl for click coordinates. The direct
+contact column covers coordinate presses and drags here. Digest changes
+can reflect unrelated animation. The traces cannot establish a wrong
+target, reconstruct missing pixels, or predict the new score.
+
+Run `PYTHONPATH=. python3 tests/browser_decision.py` with Chromium,
+Playwright, PyAV and Pillow. The offline driver generates 20 paired
+layouts and alternates arm order. An input uses a point from frame 0
+after eight 100 ms intervals. The control assigns frame 8 to both
+clocks. The bound arm retains frame 0. Both use the same writer. A page
+listener checks actual pointer events after dispatch. An initial fixture
+attempt caught a white pre-paint surface and stopped. The reported runs
+wait for paint and check the initial button in the fixture only.
+
+| Change | Basis | Wrong clicks | Withheld | Correct clicks | Local dispatch P50 / P95 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Controls swap | Admission | 20/20 | 0 | 0 | 1.87 / 3.51 |
+| Controls swap | Original | 0/20 | 20 | 0 | 3.20 / 3.83 |
+| Distant indicator | Admission | 0/20 | 0 | 20 | 1.88 / 2.95 |
+| Distant indicator | Original | 0/20 | 0 | 20 | 6.76 / 8.48 |
+
+This is a scripted race test. No model, benchmark content or user
+desktop enters it. Correct re-localization after refusal and live
+completion rates remain unverified.
+
 ## Independent input check
 
 This optional test never loads a benchmark, contacts a model or starts a
