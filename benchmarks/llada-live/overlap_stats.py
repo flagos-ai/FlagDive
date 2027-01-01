@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 
-def measure(events):
+def measure(events, chunks_expected=55):
     groups = defaultdict(list)
     for item in events:
         groups[item['case']].append(item)
@@ -21,7 +21,7 @@ def measure(events):
                           first_audio=packets[0]['ms'] if packets else None,
                           stale=sum(x['kind'] == 'late_audio' for x in rows))
             results.append(result)
-            if not rows or rows[-1]['kind'] != 'end' or len(chunks) != 55:
+            if not rows or rows[-1]['kind'] != 'end' or len(chunks) != chunks_expected:
                 result['status'] = 'incomplete'
                 continue
             trigger = next((x for x in rows if x['kind'] == 'scheduled'), None)

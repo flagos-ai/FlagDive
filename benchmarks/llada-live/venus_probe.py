@@ -1,37 +1,17 @@
 """One-turn localization diagnostic. Only synthetic pixels, no desktop or actions."""
-import base64
 import hashlib
-import io
 import json
 from pathlib import Path
-import random
 import time
 import urllib.error
 import urllib.request
 
-from PIL import Image, ImageDraw
+from targets import render
 from jsonschema import validate
 from contract import FILES, load_contract
 
 ROOT = Path(__file__).resolve().parent
 MODEL = 'inclusionAI/Agent-Venus-35BA3B'
-
-
-def render(seed):
-    rng = random.Random(seed)
-    canvas = Image.new('RGB', (960, 600), '#f5f5f5')
-    draw = ImageDraw.Draw(canvas)
-    selected = rng.randrange(6)
-    shapes = []
-    for i in range(6):
-        x = 25 + (i % 3) * 320 + rng.randint(0, 90)
-        y = 42 + (i // 3) * 300 + rng.randint(0, 120)
-        box = (x, y, x + 164, y + 80)
-        shapes.append(box)
-        draw.rectangle(box, fill='#137bee' if i == selected else '#979797')
-    data = io.BytesIO()
-    canvas.save(data, 'PNG')
-    return base64.b64encode(data.getvalue()).decode(), shapes[selected]
 
 
 def probe(seed, prefix, task, tools):

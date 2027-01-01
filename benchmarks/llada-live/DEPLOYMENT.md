@@ -140,7 +140,7 @@ nerdctl -n "$nsp" run --rm --pull never --net none -v "$root/v36:/lab/v36" \
     "$tag" /lab/venus.sh install
 ```
 
-The optional service command in `venus.sh` requests two-way tensor
+The offline service command in `venus.sh` requests two-way tensor
 parallelism. Record this as a departure from the one-device upstream
 launcher if used. A successful installation alone does not establish
 model compatibility. Never start it on partially downloaded weights.
@@ -189,7 +189,7 @@ Copy the upstream `examples/agent_venus/contract.py` into `v36/`. Under
 `v36/codebook/osworld-verified` place the two public contract files from
 [Agent-Venus d7ea1fa](https://github.com/inclusionAI/Agent-Venus/tree/d7ea1fa7e4b6bb62796eea1857d590e5d517fa60/codebook/osworld-verified).
 The client checks both hashes from the upstream contract. Put
-`venus_probe.py` in `v36/`. When the offline Venus server is ready, run
+`venus_probe.py` and `targets.py` in `v36/`. When the offline Venus server is ready, run
 
 ```sh
 nerdctl -n "$nsp" exec "$nsp-venus" /lab/v36/py/bin/python -Bu /lab/v36/venus_probe.py

@@ -17,11 +17,16 @@ only after independently reading the result?
 | B | Same model and build | Same model and permissions | Change only admission and async delegation |
 | C | LLaDA3.0-Live | Agent-Venus-35BA3B | Preserve original example and report paired adaptation separately |
 | D | LLaDA3.0-Live | MiniCPM-o 5.5 | Optional with independent resources |
+| E | Realtime-Venus-Omni-1.5 | Native synchronized video and optional external planner | Separate pa and omni probes, no desktop dispatch |
 
 A and B have priority. Use isolated reserved GPUs, an independent endpoint and
 a disposable desktop. Reuse existing images and weights read-only when
 possible. Keep GUI-Owl localization, AX, vision-only and different service
 patches in separate cohorts. Keep M4, Bison and GLiDE off. No cloud fallback.
+
+See [Realtime-Venus](REALTIME.md) for the isolated 500 ms path. The
+`ask_backend` request is a planning candidate. FlagDive must independently
+authorize, execute through Pi and verify effects before confirming them.
 
 ## Sources and implementation
 

@@ -11,7 +11,7 @@ from gpu_guard import rows, unreserved
 def monitor(namespace, cid, slots, duration=1800, role="omni"):
     if not (re.fullmatch(r'fd-live-[a-z0-9-]+', namespace) and re.fullmatch('[a-f0-9]{64}', cid)):
         raise ValueError('Expected a private namespace and full container ID')
-    if role not in ('omni', 'live', 'venus') or len(slots) != (1 if role == 'live' else 2):
+    if role not in ('omni', 'live', 'venus', 'rtv') or len(slots) != (1 if role in ('live', 'rtv') else 2):
         raise ValueError('Unexpected role or device count')
     ctl = ['nerdctl', '-n', namespace]
     name = subprocess.check_output(ctl + ['inspect', '--format', '{{.Id}}', namespace + '-' + role],

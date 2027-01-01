@@ -24,10 +24,16 @@ case "$1" in
     echo "Found Qwen4 MoE and both parsers"
     ;;
   serve)
+    # Keep warmup local. FlashInfer's default GDN backend may try fetching
+    # extra NVIDIA kernels even with the HF offline flags set.
+    export FLASHINFER_NO_DOWNLOAD=1 VLLM_ALLREDUCE_USE_FLASHINFER=0
+    export VLLM_USE_FLASHINFER_SAMPLER=0
     py/bin/python -c 'import torch; assert torch.cuda.device_count() == 2'
     exec py/bin/vllm serve /weights --served-model-name inclusionAI/Agent-Venus-35BA3B \
       --host 127.0.0.1 --port 8000 --tensor-parallel-size 2 \
       --max-model-len 32768 --enable-prefix-caching --enable-auto-tool-choice \
+      --enforce-eager --moe-backend triton --gdn-prefill-backend triton \
+      --attention-backend FLASH_ATTN --max-num-seqs 4 \
       --tool-call-parser qwen4 --reasoning-parser qwen4
     ;;
   *) exit 2 ;;

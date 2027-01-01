@@ -5,7 +5,17 @@ umask 077
 : "${root:?}" "${nsp:?}" "${tag:?}"
 [[ "$PWD" = "$root" && "$root" != / && "$nsp" == fd-live-* ]]
 mode=${1:-serve}
+assets=$root
 case "$mode" in
+  rtv)
+    role=rtv
+    repo=Realtime-Venus-Omni-1.5
+    count=1
+    assets=$root/rtv
+    [[ -s rtv/installed.lock && -s rtv/rtv_probe.py ]]
+    opts=(-v "$root/rtv/py:/lab/rtv/py:ro" -v "$root/rtv/rtv_probe.py:/lab/rtv/rtv_probe.py:ro"
+          -v "$root/rtv/targets.py:/lab/rtv/targets.py:ro")
+    ;;
   serve|web)
     role=live
     repo=LLaDA3.0-Live
@@ -23,18 +33,19 @@ case "$mode" in
     ;;
   *) exit 2 ;;
 esac
-python3 -B - "$repo" <<'PY_CHECK'
+python3 -B - "$repo" "$assets" <<'PY_CHECK'
 import sys
 from models import valid
 from pathlib import Path
 import json
-manifest = json.loads(Path('checkpoints.json').read_text())
+assets = Path(sys.argv[2])
+manifest = json.loads((assets / 'checkpoints.json').read_text())
 repo = sys.argv[1]
 files = {name: spec for name, spec in manifest.items() if name.startswith('inclusionAI/' + repo + '/')}
-if len(files) != {'LLaDA3.0-Live': 51, 'Agent-Venus-35BA3B': 163}[repo]:
+if len(files) != {'LLaDA3.0-Live': 51, 'Agent-Venus-35BA3B': 163, 'Realtime-Venus-Omni-1.5': 85}[repo]:
     raise SystemExit("Incomplete model manifest")
 for name, (size, digest, _, _) in files.items():
-    if not valid(Path('weights') / name.split('/', 1)[1], size, digest):
+    if not valid(assets / 'weights' / name.split('/', 1)[1], size, digest):
         raise SystemExit(f"Checkpoint not ready: {name}")
 print('Verified', repo, len(files))
 PY_CHECK
@@ -50,10 +61,10 @@ echo "Idle devices at admission $device"
 export nsp
 id=$(nerdctl -n "$nsp" run -d --pull never --net none --name "$nsp-$role" \
     --gpus "$devices" --shm-size 16g --ulimit memlock=-1:-1 "${opts[@]}" \
-    -v "$root/voices:/lab/voices:ro" -v "$root/weights/$repo:/weights:ro" \
+    -v "$root/voices:/lab/voices:ro" -v "$assets/weights/$repo:/weights:ro" \
     -v "$root/$role.sh:/lab/$role.sh:ro" -w /lab --entrypoint /bin/bash "$tag" "/lab/$role.sh" "$mode")
 [[ "$id" =~ ^[a-f0-9]{64}$ ]]
 echo "Started $id"
 trap 'nerdctl -n "$nsp" stop -t 5 "$id" >/dev/null 2>&1 || true; nerdctl -n "$nsp" rm "$id" >/dev/null 2>&1 || true' EXIT
 nerdctl -n "$nsp" logs -f "$id" &
-python3 -Bu monitor.py "$id" "$device" "$role"
+python3 -Bu "${LAB_MONITOR:-monitor.py}" "$id" "$device" "$role"

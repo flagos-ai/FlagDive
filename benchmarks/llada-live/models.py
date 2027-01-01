@@ -1,4 +1,4 @@
-"""Stage public C-group files with pinned hashes. Never execute remote code."""
+"""Stage public experiment files with pinned hashes. Never execute remote code."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -8,6 +8,7 @@ import time
 from urllib.parse import quote
 
 REVISIONS = {
+    'Realtime-Venus-Omni-1.5': 'e3ec33e5339a067bf4978b819f0452c3e25eb4d8',
     'LLaDA3.0-Live': 'b084919936022d849b9405ed1f2bdbe54efb313f',
     'Agent-Venus-35BA3B': 'f9604f120965577fa23fd3197cc1bd4ceaa011bd',
 }

@@ -41,7 +41,7 @@ class Lab(unittest.TestCase):
                 patch.object(monitor, 'unreserved', return_value={'idle'}), \
                 patch.object(monitor.subprocess, 'check_output', side_effect=[cid, 'PID 113']), \
                 patch.object(monitor.subprocess, 'run') as stop:
-            monitor.monitor('fd-live-test', cid, {'2'}, role='live')
+            monitor.monitor('fd-live-test', cid, {'2'}, role='rtv')
             stop.assert_called_once_with(['nerdctl', '-n', 'fd-live-test', 'stop', '-t', '5', cid], timeout=20)
 
     def test_overlap_requires_active_playback(self):
@@ -66,6 +66,10 @@ class Lab(unittest.TestCase):
         path = Path(__file__).with_name('checkpoints.json')
         artifacts = json.loads(path.read_text())
         self.assertEqual(len(artifacts), 214)
+        omni = json.loads(path.with_name('realtime-checkpoint.json').read_text())
+        self.assertEqual(len(omni), 85)
+        self.assertEqual(sum(x[0] for x in omni.values()), 20882605971)
+        artifacts.update(omni)
         for key, (size, digest, ms, hf) in artifacts.items():
             owner, name, sub = key.split('/', 2)
             self.assertEqual(owner, 'inclusionAI')
