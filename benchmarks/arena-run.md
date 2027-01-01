@@ -36,6 +36,38 @@ missing reports are retained. No retry filled a gap.
   fix in `a115244` would allow a single new decision request at that point.
   This replay cannot establish whether the model would recover.
 
+## Second uniform cohort
+
+[All 13 attempts](arena-uniform-02.csv) used `09b24c3` with one actor
+fingerprint and one tool fingerprint. Same patched service, locator, Pi,
+viewport, 10 slots/s and 1,000 ms units as the first cohort. No M4 or extra
+decision model. Every environment had already been attempted. The actor
+changed in several ways, including finish checks, key translation and
+input review. These runs precede the GuardRegistry adaptation. The
+measurements cannot attribute a score change to any single component.
+
+**No overall or audio-visual score.** Seven reports passed the detailed
+checks, including four zeros. B3 and D1 exported two levels each and D2
+exported one. All three set `complete=false`. C2 stopped at the browser scope
+boundary, E2 hit the screenshot font timeout and E4 lost video. Those three
+reports are missing. The operator held the next assignment between C2 and
+D1 for an independent boot and capture check (79 s between assignments).
+No active run was interrupted or replaced.
+
+The audit counted 1,452 host requests. Delivery was confirmed for 1,260,
+explicitly withheld for 187 and unknown for five. A cancelled local call
+cannot stand in for a negative host acknowledgment, regardless of log order.
+The C2 trace also includes three cleanup events after its terminal result.
+No new input request followed cutoff. The five uncertain outcomes prevent a
+claim that no in-flight input reached the browser. The broader refusal count
+includes proposals discarded locally before reaching the host.
+
+Of 1,260 confirmed posts, 956 had a visible change in the review interval,
+218 had unchanged pixels and 86 had no conclusive observation. On B1,
+120 of 138 posts had unchanged pixels. On B2, 186 of 211 had changed pixels.
+Both scored zero. The independent judge remains necessary even when a
+visible effect follows a confirmed input.
+
 ## Setup
 
 Use an isolated Linux guest with a disposable account named `fdtrial`. The

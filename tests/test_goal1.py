@@ -145,8 +145,16 @@ class TraceAudit(unittest.TestCase):
                              dict(type="input.rejected", id="a", reason="This operation was aborted")]
         row = metrics(legacy)
         self.assertEqual([row[x] for x in ("posting_unknown","posted","refused","events_after_result")], [1,0,0,3])
+        early_abort = events[:3]+[legacy[-1], events[-1]]
+        self.assertEqual(metrics(early_abort)["posting_unknown"], 1)
+        self.assertEqual(metrics(early_abort)["refused"], 0)
+        confirmed = early_abort[:2]+[dict(type="input.withheld", id="a")]+early_abort[2:]
+        row = metrics(confirmed)
+        self.assertEqual([row[x] for x in ("requested","withheld","posting_unknown","refused")], [1,1,0,1])
         with self.assertRaisesRegex(ValueError, "Contradictory"):
-            metrics(events[:-1]+[dict(type="input.rejected", id="a"), events[-1]])
+            metrics(confirmed[:-1]+[dict(type="input.posted", id="a"), events[-1]])
+        with self.assertRaisesRegex(ValueError, "Contradictory"):
+            metrics(events[:-1]+[dict(type="input.rejected", id="a", reason="target_changed"), events[-1]])
         with self.assertRaisesRegex(ValueError, "Contradictory"):
             metrics(events+[dict(type="input.posted", id="a")])
 

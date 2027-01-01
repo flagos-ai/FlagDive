@@ -89,10 +89,17 @@ def metrics(events, entry=None):
     posts = {x["id"] for x in grouped["input.posted"]}
     marked = {x["id"] for x in grouped["input.unknown"]}
     requested = {x["id"] for x in grouped["input.request"]}
-    # Older clients could log a cancelled Pi callback after the terminal
-    # result. A late abort cannot establish whether the host received input.
-    refused = [x.get("id") for i, x in enumerate(events) if i < result_at and x["type"] == "input.rejected"]
-    unknown = requested - posts - set(refused)
+    # A cancelled Pi callback cannot establish whether the host received
+    # input, even if cancellation preceded the terminal result. Older
+    # clients only recorded explicit host refusals via the Pi reason.
+    withheld = {x["id"] for x in grouped["input.withheld"]}
+    require(withheld <= requested and not withheld & posts and len(withheld) == len(grouped["input.withheld"]),
+            "Contradictory host disposition")
+    legacy = {"retired", "target_changed", "scene_changed", "expired_target", "nothing_held", "release_required"}
+    refusals = [x for i, x in enumerate(events) if i < result_at and x["type"] == "input.rejected"]
+    refused = [x.get("id") for x in refusals if x.get("id") not in requested
+               or x["id"] in withheld or x.get("reason") in legacy]
+    unknown = requested - posts - withheld - set(refused)
     require(marked <= unknown and len(marked) == len(grouped["input.unknown"]),
             "Contradictory input disposition")
     kinds = collections.Counter(e["action"] for e in grouped["input.request"] if e["id"] in posts)
@@ -143,6 +150,7 @@ def metrics(events, entry=None):
     return dict(task=task, policy=policy, track=t["track"], service=t["service"], score=score,
                 export_status=status, rounds=rounds, conflicting_requests=len(submitted),
                 conflicting_posts=len(submitted & posts),
+                requested=len(requested), withheld=len(requested-posts-unknown),
                 posting_unknown=len(unknown), events_after_result=len(events)-result_at-1,
                 screen_changed=changed, screen_unchanged=unchanged, effect_unknown=len(posts)-changed-unchanged,
                 ending=ending, media_drained=int(clean), units=len(grouped["unit.done"]),

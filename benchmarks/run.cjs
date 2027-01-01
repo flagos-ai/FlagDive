@@ -318,13 +318,11 @@ async function run(){
       if(voice.state==='ready')revoke();
     }else if(msg.type==='released'){
       note('input.released',{reason:msg.reason});
-    }else if(msg.type==='blocked'&&pending?.seq===msg.seq){
+    }else if((msg.type==='blocked'||msg.type==='retired')&&pending?.seq===msg.seq){
       clearTimeout(pending.alarm);
-      pending.reject(Error(msg.reason));
-      pending=null;
-    }else if(msg.type==='retired'&&pending?.seq===msg.seq){
-      clearTimeout(pending.alarm);
-      pending.reject(Error('retired'));
+      // Cancellation can mask this explicit disposition inside Pi.
+      note('input.withheld',{id:pending.id,seq:msg.seq});
+      pending.reject(Error(msg.type==='retired'?'retired':msg.reason));
       pending=null;
     }else if(msg.type==='snapshot')snapshot?.(msg);
     else if(msg.type==='frame'){
