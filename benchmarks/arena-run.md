@@ -555,6 +555,30 @@ The largest gap over all 120 positions was 158.372 ms in pass 1 and
 controls operate without a model, microphone or RTC link. The result
 does not establish a task score, remote frame delivery or faster decisions.
 
+### Local WebRTC video check
+
+Run `PYTHONPATH=. python3 tests/browser_rtc.py` with the RTC dependencies,
+Playwright and Chromium. An offline animated surface spends 50 ms per
+render. A controller sends six drags through the browser process pipe.
+The real Desktop track and Latest receiver exchange H.264 on two local
+peers. Each peer uses an empty ICE server list. The receiver requests
+100 image slots over ten seconds and reports timing on a data channel.
+The diagnostic checks capture serials, receipts and actual pointer-up
+positions. No guest, external gateway, audio or decision model is used.
+
+| Mac run | Slots | Distinct IDs | Held slots | Max capture ms | Max receiver age ms | Endpoints |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial check | 100 | 100 | 0 | 56 | 36 | 6/6 |
+| Repeat 1 | 100 | 98 | 2 | 51 | 106 | 6/6 |
+| Repeat 2 | 100 | 99 | 1 | 60 | 107 | 6/6 |
+| Repeat 3 | 100 | 97 | 3 | 61 | 150 | 6/6 |
+
+The initial check inferred distinct IDs from the zero held slots. Each
+repeat counted them directly. Each decoded 100 frames, yet the sampling
+clock occasionally reused a frame. Receiver age is measured since the
+last decoded frame arrived. It excludes any time spent reaching the
+receiver. These controls measure video continuity and input delivery only.
+
 ## Independent input check
 
 This optional test never loads a benchmark, contacts a model or starts a
