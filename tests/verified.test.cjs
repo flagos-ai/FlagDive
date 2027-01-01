@@ -426,7 +426,7 @@ test('a field-only inspection session cannot advertise any desktop action',()=>{
   assert.throws(()=>new Realtime({...options,screenshotPolicy:'slots',tools:toolsFor('inspect')}),/invalid policy/);
 });
 
-function serialTransport(streams,script){
+function serialTransport(streams,script,textInput=true){
   let active=false;
   function transport(){
     assert.equal(active,false);
@@ -440,7 +440,7 @@ function serialTransport(streams,script){
         wire.push(e);
         if(e.type==='session.update'){
           const granted={native_full_duplex:true,native_unit_ms:1000,tool_result_receipts:true,
-            supports_text_injection:true,sampling_parameters:['force_listen_count'],
+            supports_text_injection:textInput,sampling_parameters:['force_listen_count'],
             input_image_format:{max_bytes:524288,types:['image/jpeg'],max_frames_per_unit:1,max_stack_frames:1,max_slice_nums:9}};
           queueMicrotask(()=>fire('session.updated',{session:{...e.session,model,sglang:{...e.session.sglang,granted},
             audio:{input:{format:{rate:16000}},output:{format:{rate:24000}}}}}));
@@ -535,6 +535,25 @@ test('serial review drains the first call, hides task and payload and requires a
   assert.doesNotMatch(JSON.stringify(streams[1]),/private goal|private marker/);
   assert.doesNotMatch(JSON.stringify(streams[2]),/private marker/);
   assert.match(JSON.stringify(streams[2]),/focus estimate: search/);
+  // Prove client send order only. This cannot prove model retention.
+  const resumed=streams[2];
+  const beforeFrame=resumed.slice(0,resumed.findIndex(e=>e.type==='sglang.input_image.append'));
+  const messages=beforeFrame.filter(e=>e.item?.type==='message').map(e=>e.item);
+  assert.deepEqual(messages.map(m=>m.role),['user','system']);
+  assert.equal(messages[0].content[0].text,'private goal');
+  assert.match(messages[1].content[0].text,/focus estimate: search/);
+  assert.equal(resumed.filter(e=>e.item?.role==='user').length,1);
+});
+
+test('screenshot sessions stop before sending task or media if text input is not granted',async()=>{
+  const {reviewedSession}=require('../benchmarks/verified.cjs');
+  const streams=[],cancel=new AbortController();
+  const {transport}=serialTransport(streams,[],false);
+  const actor=reviewedSession('private goal',()=>{},cancel,transport,4);
+  await assert.rejects(actor.connect(),/model connection ended/);
+  assert.ok(cancel.signal.aborted);
+  assert.deepEqual(streams[0].map(e=>e.type),['session.update']);
+  assert.doesNotMatch(JSON.stringify(streams[0]),/private goal/);
 });
 
 test('unproductive shortcuts on recurring scenes survive waits but leave new targets and edits available',()=>{
