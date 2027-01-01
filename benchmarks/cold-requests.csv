@@ -1,0 +1,25 @@
+request,mode,passive,idle,applied,refusals,reopen_ms,action,proposal_ms,elapsed_ms
+0,base,0,3,0,,,,,1896
+0,cold,0,3,0,,,,,1880
+1,cold,0,0,2,,,CLICK,816,1414
+1,base,0,0,2,,,CLICK,760,1359
+2,base,1,3,0,,,,,1178
+2,cold,1,3,0,,,,,1168
+3,cold,0,2,1,,,CLICK,1674,2329
+3,base,0,2,1,,,CLICK,1645,2277
+4,base,0,0,5,unsupported_key_choose_another_control field_mismatch_refocus,,PRESS,1858,2500
+4,cold,0,1,4,unsupported_key_choose_another_control pointer_requires_kind_and_point,,,,4935
+5,cold,1,3,0,,,,,1176
+5,base,1,3,0,,,,,1177
+6,base,0,0,4,pointer_requires_kind_and_point,,CLICK,1305,1916
+6,cold,0,0,4,pointer_requires_kind_and_point,,CLICK,1398,2003
+7,cold,0,0,5,pointer_requires_kind_and_point,,CLICK,1342,1889
+7,base,0,0,4,pointer_requires_kind_and_point,,CLICK,1245,1597
+8,base,1,3,0,,,,,1215
+8,cold,1,3,0,,,,,1196
+9,cold,0,1,3,pointer_requires_kind_and_point,,CLICK,1748,2376
+9,base,0,1,3,pointer_requires_kind_and_point,,CLICK,1737,2369
+10,base,0,0,7,unsupported_key_choose_another_control unsupported_key_choose_another_control,,WAIT,4363,4970
+10,cold,0,0,7,unsupported_key_choose_another_control unsupported_key_choose_another_control,,WAIT,4317,4929
+11,cold,1,3,0,,,,,1249
+11,base,1,3,0,,,,,1240

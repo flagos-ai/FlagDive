@@ -215,6 +215,10 @@ These interface controls have no OSWorld completion result yet.
 
 ### Bounded opportunity after feedback
 
+For the separate, opt-in `cold` mode, see [pre-input recovery and the
+isolated X11 comparison](cold-recovery.md). It requires a negative
+receipt and no earlier post. It uses a new context once.
+
 Set `FD_OSWORLD_FOLLOWUP=1` only with the bound policy and live view
 checks. Leave it unset for the reference. The option is pinned in the
 profile and actor hash. It allows at most one additional decision unit

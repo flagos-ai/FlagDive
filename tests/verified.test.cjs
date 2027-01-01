@@ -958,6 +958,26 @@ test('a declined mixed finish can advance one reminder but cannot synthesize an 
   }
 });
 
+test('pre-input request controls keep the original language and passive cases in the denominator',()=>{
+  const {plan}=require('../benchmarks/request-probe.cjs');
+  const data=require('node:fs').readFileSync(require.resolve('../benchmarks/cold-requests.csv'),'utf8').trim();
+  const [columns,...rows]=data.split(/\r?\n/).map(line=>line.split(','));
+  const inputs=plan().filter(r=>!r.labeled);
+  assert.equal(rows.length,2*inputs.length);
+  for(const [index,values] of rows.entries()){
+    assert.equal(values.length,columns.length);
+    const r=Object.fromEntries(columns.map((k,i)=>[k,values[i]]));
+    const request=inputs[Math.floor(index/2)];
+    assert.equal(+r.request,request.i);
+    assert.equal(+r.passive,+request.passive);
+    assert.equal(r.mode,['base','cold'][(index+request.i)%2]);
+    assert.equal(Boolean(r.action),Boolean(r.proposal_ms));
+    assert.ok(+r.elapsed_ms>=+r.proposal_ms);
+    if(r.reopen_ms)assert.equal(r.mode,'cold');
+    if(request.passive)assert.equal(+r.applied,0);
+  }
+});
+
 test('one applied grant refusal can challenge a later finish once without replaying the input',async()=>{
   const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
