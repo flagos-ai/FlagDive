@@ -137,6 +137,8 @@ async function trial(page,instruction,options,createRuntime,row){
     if(type==='key.compared')counts[data.relation]=(counts[data.relation]||0)+1;
     if(type==='refused'&&data.status==='expired_input')counts.expired=(counts.expired||0)+1;
     if(type==='unit.done')ends.push(calls.length);
+    if(type==='tool_result'&&data.result.status==='conflicting_actions'&&data.result.review)
+      counts.explained=(counts.explained||0)+1;
     if(type==='tool_result'&&['one_action_per_step','wait_must_be_alone_reassess_next_screen'].includes(data.result.status))
       counts[data.result.status]=(counts[data.result.status]||0)+1;
     if(type==='decision.followup')row.extension={step:data.step,reason:data.reason,same:data.same};
@@ -254,7 +256,8 @@ function judge(targets,checked,changes,hits=[],posts=[]){
   return {exact,first_change_correct:changes.length?targets.includes(changes[0]):null,
     changes:changes.length,pointer,unverified_done:posts.at(-1)==='DONE'&&!exact};
 }
-async function main(folder,seed,rotation,slices='4',effects='off',track='solo',fixture='checks',limit='6',audit='none'){
+async function main(folder,seed,rotation,slices='4',effects='off',track='solo',fixture='checks',limit='6',audit='none',feedback='off'){
+  assert.ok(['off','explain'].includes(feedback));
   assert.ok(['none','confirm','evidence','blind','brief','boundary'].includes(audit));
   assert.match(seed,/^[a-f0-9]{16}$/);
   assert.match(rotation,/^(?:[0-3]|grouped)$/);
@@ -273,7 +276,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
     for(const arm of arms){
       const context=await browser.newContext({viewport:{width:1920,height:1080},offline:true,
         serviceWorkers:'block',acceptDownloads:false,permissions:[]});
-      const row={seed,arm,track,fixture,audit,limit:Number(limit),navigation:effects==='nav',separateWait:effects==='separate',reviewMixed:effects==='mixed',reviewWait:effects==='waitFeedback',
+      const row={seed,arm,track,fixture,audit,feedback,limit:Number(limit),navigation:effects==='nav',separateWait:effects==='separate',reviewMixed:effects==='mixed',reviewWait:effects==='waitFeedback',
         slices:Number(slices),observeWait:effects==='observeWait',reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       try{
@@ -296,6 +299,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
           for(const name of ['paste','copy','cut'])document.addEventListener(name,e=>e.preventDefault());
         });
         const readings=await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,separateWait:row.separateWait,
+          explainConflict:feedback==='explain',
           reviewMixed:row.reviewMixed,reviewWait:row.reviewWait,auditKeys:true,navigation:row.navigation?new Navigation():undefined,
           reviewEffects:row.reviewEffects,reviewOutcome:row.reviewOutcome,followup:row.followup},createRuntime,row);
         initial??=row.initial;

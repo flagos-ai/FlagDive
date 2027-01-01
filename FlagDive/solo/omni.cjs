@@ -33,6 +33,8 @@ function receipt({action,posted,window_changed,point,local_change,status,verific
   }
   if(posted!==true){
     const denial={posted:false,status:status||'rejected'};
+    if(posted===false&&status==='conflicting_actions'&&review==='finish_alone')
+      denial.review='Check the new screen. If complete, call finish alone. Otherwise choose one next action.';
     if(posted===false&&review==='check_goal'&&require('../plugins/computer/serial.cjs').recoverableDenial(status))
       denial.review=review;
     return denial;
