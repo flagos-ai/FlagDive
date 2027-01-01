@@ -187,4 +187,4 @@ class Duplex {
 function nextBinding(view){
   return {task_id:view.task_id,revision:view.revision,step_id:view.steps[view.next]?.step_id};
 }
-module.exports={Duplex,nextBinding};
+module.exports={Duplex,nextBinding,isStop};

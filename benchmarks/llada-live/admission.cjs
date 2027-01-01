@@ -4,12 +4,15 @@ const {SpeechGate}=require('../../FlagDive/solo/turns.cjs');
 // A microphone frame is evidence of speech, never authorization to edit.
 // A semantic responder must retain the opaque token for this utterance.
 // Give the old pause-on-VAD path and the held path the same classifications.
-function admission(task,{mode='held',onset=()=>{}}={}){
+function admission(task,{mode='held',onset=()=>{},playout=null}={}){
   if(!['eager','held'].includes(mode))throw Error('Unrecognized admission mode');
-  let token,clock=0,initial;
+  if(playout&&(!['holdAudio','releaseAudio','send'].every(k=>typeof playout[k]==='function')||mode!=='held'))
+    throw Error('Expected held playout with a control sender');
+  let token,clock=0,initial,audio;
   const gate=new SpeechGate({
     pause(_kind,started){
       token=task.begin();
+      audio=playout?.holdAudio();
       initial=task.view().status;
       if(mode==='eager'&&initial==='active'){
         // The existing pause transition is synchronous before its returned
@@ -38,7 +41,13 @@ function admission(task,{mode='held',onset=()=>{}}={}){
         return task.resolve(bound,{kind:'resume'});
       }
       if(eager&&decision.kind==='pause')return task.resolve(bound,{kind:'query'});
-      return task.resolve(bound,decision);
+      const ticket=audio;
+      const result=await task.resolve(bound,decision);
+      if(playout){
+        const control=playout.releaseAudio(ticket,{kind:decision.kind,discard:!['ack','query'].includes(decision.kind)});
+        if(control)playout.send(control);
+      }
+      return result;
     }
   };
 }

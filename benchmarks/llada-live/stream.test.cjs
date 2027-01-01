@@ -94,3 +94,90 @@ test('quantiles preserve missing data and nearest-rank tails',()=>{
   assert.equal(quantiles([]),null);
   assert.deepEqual(quantiles([9,3,2,4]),{n:4,p50:3.5,p95:9});
 });
+
+const audioPacket=epoch=>({type:'audio_packet',packet:{type:'audio',epoch,
+  speech_id:'voice',samples:960,audio_samples_end:960,sample_rate:24000,
+  pcm_f32_base64:Buffer.alloc(3840).toString('base64')}});
+test('local VAD holds the next playout slice, ACK resumes and silence discards',async t=>{
+  for(const kind of ['ack','silence']){
+    const {task,stream}=await setup(t);
+    stream.receive(ready);
+    stream.receive(audioPacket(0));
+    const first=stream.nextAudio();
+    assert.equal(first.pcm.length,480*4);
+    const sent=[];
+    let turn;
+    const gate=admission(task,{onset:x=>{turn=x},playout:{
+      holdAudio:stream.holdAudio,releaseAudio:stream.releaseAudio,send:x=>sent.push(x)}});
+    for(let i=0;i<2;i++)gate.input(Buffer.alloc(640,16),i*20);
+    assert.equal(turn.detected,40);
+    assert.equal(stream.played(first),null);
+    assert.equal(stream.nextAudio(),null);
+    assert.ok(task.view().held);
+    await gate.decision(turn.token,{kind});
+    assert.equal(task.view().held,false);
+    assert.equal(task.view().revision,0);
+    if(kind==='ack'){
+      assert.equal(stream.played(stream.nextAudio()).played_samples,960);
+      assert.deepEqual(sent,[]);
+    }else{
+      assert.deepEqual(sent,[{type:'interrupt'}]);
+      assert.equal(stream.nextAudio(),null);
+      assert.equal(stream.receive(audioPacket(0)),undefined);
+      assert.equal(stream.nextAudio(),null);
+      stream.receive({type:'cancel_audio',epoch:1});
+      assert.deepEqual(stream.receive(audioPacket(1)),{type:'interrupt'});
+      assert.equal(stream.receive(audioPacket(1)),undefined);
+      assert.equal(stream.nextAudio(),null);
+      assert.equal(task.view().revision,0);
+    }
+  }
+});
+test('old holds cannot discard audio in a later epoch or release newer holds',async t=>{
+  const {stream}=await setup(t);
+  stream.receive(ready);
+  const first=stream.holdAudio(),second=stream.holdAudio();
+  stream.receive({type:'cancel_audio',epoch:1});
+  stream.receive(audioPacket(1));
+  assert.equal(stream.releaseAudio(first),null);
+  assert.equal(stream.nextAudio(),null);
+  assert.equal(stream.releaseAudio(second,{discard:true}),null);
+  assert.equal(stream.nextAudio().epoch,1);
+});
+
+test('a speech-only turn cannot replace the plan with a late second delegation',async t=>{
+  const {task,stream,box,history}=await setup(t);
+  stream.receive(ready);
+  let token;
+  const gate=admission(task,{onset:event=>{token=event.token},playout:{
+    holdAudio:stream.holdAudio,releaseAudio:stream.releaseAudio,send(){} }});
+  const speak=i=>gate.input(Buffer.alloc(640,16),i*20);
+  speak(0);speak(1);
+  stream.receive(chunk(0,'replace order'));
+  assert.ok(task.view().held);
+  await gate.decision(token,{kind:'silence'});
+  stream.receive(chunk(1,'change the order again'));
+  assert.equal(history.filter(x=>x==='delegate.unbound').length,2);
+  assert.equal(task.view().revision,0);
+  await task.step(nextBinding(task.view()));
+  assert.ok(box.judge(['old']));
+  assert.equal(box.writes.length,1);
+});
+test('a confirmed revision reopens delegation and an explicit stop always wins',async t=>{
+  const {stream,task}=await setup(t,async()=>({kind:'ack'}));
+  stream.receive(ready);
+  const ticket=stream.holdAudio();
+  stream.releaseAudio(ticket,{kind:'ack'});
+  stream.receive(chunk(0,'ignore'));
+  assert.equal(stream.settled(),null);
+  const next=stream.holdAudio();
+  await task.resolve(task.begin(),{kind:'revise',from:0,remove:1,steps:[step('new')]});
+  stream.releaseAudio(next,{kind:'revise',discard:true});
+  stream.receive(chunk(1,'continue'));
+  assert.ok(stream.settled());
+  await stream.settled();
+  stream.holdAudio();
+  stream.receive(chunk(2,'【停止】'));
+  await stream.settled();
+  assert.equal(task.view().status,'cancelled');
+});

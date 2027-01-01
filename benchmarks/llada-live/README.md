@@ -103,3 +103,22 @@ original step from revision speech end. Report sample counts, median and
 nearest-rank P95. Preserve first and eventual success, false interruption,
 admission holds, stale writes, duplicate effects, service counters, peak GPU
 memory, request cost and all material configuration differences.
+
+## Optional local hold
+
+A host with an independent semantic admission path can bind the live
+stream's `holdAudio` and `releaseAudio` methods to `admission` in held mode.
+Supply the same synchronous control sender as `sendControl` on `connect`
+and `playout.send` on `admission`. Keep the default path when that classifier
+is unavailable. The server alone cannot reliably distinguish acknowledgements
+from a request to stop speaking.
+
+On local VAD the host withholds new 20 ms output slices. The in-flight
+slice can finish. On an acknowledgement the queued audio can resume, unless
+the server already cancelled it. On an explicit silence decision, the host
+drops buffered output and sends an interrupt for any later speech epoch.
+No playback acknowledgement is synthesized for dropped samples. Muting is
+task-scoped. A bound, classified revision, append or resume reopens plan
+delegation after a protected turn. The host must resolve every hold or cancel
+on timeout. A hard stop remains valid even during a hold. A controller with
+no verified semantic source must not guess the intent from a transcript.
