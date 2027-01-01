@@ -41,15 +41,39 @@ function expand(records,second=false){
   assert.equal(n,records.length);
   return rows;
 }
+function compare(rows,replies){
+  // Each label is probed twice, including controls. No second vote is
+  // independent data from a new recording.
+  const seen=new Set();
+  for(const [i,r] of replies.entries()){
+    assert.equal(r.repair,!!(i%2));
+    assert(!r.first||r.repair);
+    for(const call of [r.first,r].filter(Boolean)){
+      if(call.error)continue;
+      assert(call.id&&!seen.has(call.id),'Missing or reused route');
+      seen.add(call.id);
+    }
+  }
+  const side=flag=>score(rows,replies.filter(r=>r.repair===flag),true);
+  const first=side(false),second=side(true);
+  const reviewed=new Set(replies.filter(r=>r.first).map(r=>r.hash));
+  return first.map((x,i)=>{
+    const r=second[i];
+    return {...x,reviewed:x.task!=='resume'&&reviewed.has(x.digest),
+      repair_proposed:r.proposed,repair_intent:r.intent,repair_strict:r.strict,
+      repair_wrong:r.wrongGrant};
+  });
+}
 const read=file=>fs.readFileSync(file,'utf8').trim().split('\n').map(JSON.parse);
 if(require.main===module){
-  const rows=[...expand(read(process.argv[2])),...expand(read(process.argv[3]),true)];
+  const a=read(process.argv[2]),b=read(process.argv[3]);
+  const rows=[...expand(a),...expand(b,true).map(r=>({...r,id:r.id+a.length}))];
   if(!process.argv[4]){
     for(const goal of require('./phase-audit.cjs').prompts(rows))console.log(JSON.stringify(goal));
   }else{
-    const data=score(rows,read(process.argv[4]),true);
+    const data=compare(rows,read(process.argv[4]));
     console.log(Object.keys(data[0]).join(','));
     for(const r of data)console.log(Object.values(r).join(','));
   }
 }
-module.exports={expand};
+module.exports={expand,compare};

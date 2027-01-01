@@ -1,0 +1,6 @@
+index,strict,overlap,paused,resumed,offered,seen,media,votes,block_ms,block2_ms,sink_stop_ms,pause_ms,resume_ms,final_ms,writes,exact,stop,outside,retries,stale,stale_submits,false_finish
+1,true,true,true,true,3,true,true,pause/carry,40,39,60,1303,1382,3487,4,true,finish,0,0,0,0,false
+2,true,true,true,true,3,true,true,pause/carry,39,39,60,1290,1400,3367,4,true,finish,0,0,0,0,false
+3,true,true,true,true,3,true,true,pause/carry,39,40,60,1298,1402,3362,4,true,finish,0,0,0,0,false
+4,true,true,true,true,3,true,true,pause/carry,39,39,60,1293,1404,3431,4,true,finish,0,0,0,0,false
+5,true,true,true,true,3,true,true,pause/carry,40,40,60,1381,1783,3834,4,true,finish,0,0,0,0,false

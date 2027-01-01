@@ -2,6 +2,7 @@
 // The offline judge alone knows the intended timing and expected text.
 const {grade}=require('./rows-score.cjs');
 const {hash}=require('./row-device.cjs');
+const {verify}=require('./route-proof.cjs');
 const {alignedEndpoint}=require('./split-score.cjs');
 const {fixtures}=require('./fixtures.cjs');
 const {clips}=require('./replay.cjs').audio();
@@ -17,7 +18,8 @@ function score(row){
   const waves=all('clip'),holds=all('held.audio'),on=all('onset'),q=all('quiet');
   const c=all('classification'),routes=all('route.end'),begin=all('route.start'),drop=all('discard');
   const pause=all('fence').filter(e=>e.reason==='pause'),blocks=all('fence').filter(e=>e.reason==='speech');
-  if(!s?.allowResume||!s.repair||!s.drain||!s.indexed||!s.amend||!s.aligned||!s.browserClock||
+  if(!s?.allowResume||!s.split||!s.route||!s.feedback||!s.typed||!s.checkpoint||!s.positions||
+      !s.serial||!s.parallel||!s.initialOnly||s.opening!=='literal'||!s.recover||!s.repair||!s.drain||!s.indexed||!s.amend||!s.aligned||!s.browserClock||
       s.goal_sha!=='dbe436926ba8a50a08a9579abbc98315138c43b2fbf095b6826389845a558a43')
     throw Error('Unbound test');
   const last=i=>s.ms+waves[i]?.offset+waves[i]?.samples/16;
@@ -28,20 +30,25 @@ function score(row){
       [b,r,u,q[i],begin[i]].every(e=>e.revision===rev)&&a.turn===i+2&&u.turn===a.turn&&
       waves[i+1].ms<=b.ms&&b.ms<=a.ms&&a.ms<=u.ms&&u.ms<=last(i+1)&&
       q[i].ms>=u.ms&&q[i].seq<=r.seq&&proof.length===1&&proof[0].ms>=q[i].ms&&
-      proof[0].ms<=begin[i].ms&&begin[i].ms<=r.ms&&r.ms<=p.ms&&p.ms>=last(i+1)&&
+      proof[0].seq>=u.floor&&proof[0].ms<=begin[i].ms&&begin[i].ms<=r.ms&&r.ms<=p.ms&&p.ms>=last(i+1)&&
       begin[i].seq===r.seq&&r.seq===p.seq&&r.id&&r.supported&&r.proposed===intent&&
       r.intent===intent&&p.intent===intent&&d.intent===intent&&d.ms>=p.ms&&d.epoch>a.epoch);
   }
   const paused=!!(bound(0,'pause',1)&&pause.length===1&&pause[0].revision===2&&pause[0].ms>=drop[0].ms);
   const resumed=!!(paused&&waves[2]?.ms>=pause[0].ms+1190&&bound(1,'carry',3)&&
-    !routes[1].voice&&routes[1].work&&routes[1].work===c[1].label&&routes[1].id!==routes[0].id&&
+    routes[1].voice===''&&routes[1].work&&
+    verify(c[1].label,{intent:'carry',voice:'',work:routes[1].work},true)==='carry'&&
+    routes[1].work===c[1].label&&routes[1].id!==routes[0].id&&
     grant&&candidate&&grant.goal===candidate.goal&&grant.turn===3&&grant.revision===3&&
     grant.ms>=Math.max(last(2),drop[1].ms,candidate.ms)&&grant.seq>=c[1].seq);
   const submitted=all('submitted'),outside=submitted.filter(e=>!resumed||e.revision!==3||e.ms<grant.ms).length;
   const sinks=all('sink'),off=sinks.find(e=>e.ms>=holds[0]?.ms&&!e.active);
-  const overlap=!!(waves[1]?.playing&&holds[0]?.active&&holds[0].pending>0&&off?.held&&
+  const prior=sinks.filter(e=>e.ms<holds[0]?.ms&&e!==off).at(-1);
+  const overlap=!!(prior?.active&&prior.epoch===holds[0]?.epoch&&waves[1]?.playing&&holds[0]?.active&&holds[0].pending>0&&off?.held&&
     off.pending===holds[0].pending&&off.epoch===holds[0].epoch&&off.ms<=last(1)&&sinks.at(-1)===off);
-  const shape=all('start').length===1&&all('cutoff').length===1&&waves.length===3&&on.length===3&&
+  const steps=all('step'),flush=steps.filter(e=>e.tail!==undefined||e.tail_ms!==undefined);
+  const shape=steps.every((e,i)=>e.seq===i)&&flush.every(e=>e.closed===1&&e.tail_ms>0&&
+    [1,2].includes(e.tail)&&q.some(x=>x.seq===e.seq))&&all('start').length===1&&all('cutoff').length===1&&waves.length===3&&on.length===3&&
     all('candidate').length===1&&all('handoff').length===1&&
     [holds,q,c,routes,begin,drop,blocks].every(a=>a.length===2);
   const exact=base.exact&&changes.length===4&&changes.every((x,i)=>
@@ -51,7 +58,7 @@ function score(row){
     final?.name==='finish'&&final.status==='observed'&&end?.reason==='finish'&&
     final.hash===hash(row.document)&&submitted.length===5);
   return {index,strict,overlap,paused,resumed,offered:waves.length,seen:base.seen,media:base.media,
-    votes:c.map(x=>x.intent).join('/'),block_ms:base.block1_ms,sink_stop_ms:dt(off?.ms,waves[1]?.ms),
+    votes:c.map(x=>x.intent).join('/'),block_ms:base.block1_ms,block2_ms:base.block2_ms,sink_stop_ms:dt(off?.ms,waves[1]?.ms),
     pause_ms:paused?dt(pause[0].ms,last(1)):null,
     resume_ms:resumed?dt(changes[0]?.ms,last(2)):null,final_ms:strict?dt(end.ms,last(2)):null,
     writes:changes.length,exact,stop:base.stop,outside,retries:base.retries,stale:base.stale_effects,
