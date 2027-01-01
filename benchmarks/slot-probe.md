@@ -1,5 +1,50 @@
 # Speech and tool-slot diagnostic
 
+## Acoustic controls at 10 Hz
+
+This separate diagnostic uses the live-input declarations with descriptive
+clicks and a neutral gray image. It bypasses WebRTC and the browser. There
+is no executor, locator, keyboard access, microphone, playback or reminder.
+The patched MiniCPM-o 5.5 service sees fresh sessions with five seconds
+of paced 16 kHz PCM, ten JPEGs per second and a one-second processing unit.
+The client declines proposals with a dry-run receipt. It may send one
+more second of silence with admission closed to drain pending receipts.
+
+Use an idle private forward on loopback port 51284. On macOS, with Pillow
+and the Samantha system voice, choose a new private directory and run
+
+```sh
+python3 -B tests/cue_inputs.py "$LAB/input" 3110698903
+node benchmarks/cue-probe.cjs "$LAB/input" > "$LAB/out.jsonl"
+```
+
+Four sampled digits give eight pairs. For speech, only the synthetic
+waveform carries the digit. For a 300 ms tone at 740 Hz, the user brief
+specifies a digit and asks for a key press only on hearing a beep.
+Each pair has an identical silent control, with the same brief, JPEG
+and observation duration. Repeat in both spoken-slot modes, alternating
+order across pairs. Quiet requests 601 listen decisions. Zero allows the
+model to speak. Both use the same end condition. The full set has 32
+rows. Keep failures, interrupted attempts and new runs separate.
+
+Compare the first proposed key and its zero-based media unit with the cue
+interval. Count any tool on silence or before the cue unit separately.
+Count extra calls and malformed arguments. Milliseconds start at ready,
+not at speech end. Correct proposals do not establish input delivery.
+Hashes allow checking that a control changed only PCM. System voices
+and JPEG encoders may differ across machines.
+
+The first short pilot used the first digit (6), with a 1,200 ms onset.
+All seven completed sessions drained 50/50 images each. Both spoken
+requests produced one correct key proposal in unit 2 (quiet 3,380 ms,
+free 3,378 ms). The quiet beep produced one correct proposal in unit 1
+(2,397 ms). All four silent controls produced zero proposals. No
+generated audio packets were observed. The pilot stopped during the
+eighth session when the independent operator needed the service again.
+This one digit gives no estimate of performance during a changing task.
+
+## Screenshot channel
+
 [Raw counts for every session](slot-probe.csv). Open a private loopback
 forward to the same patched service as the [screenshot client](verified.md).
 Use only a clean, non-personal Ubuntu desktop JPEG up to 524288 bytes.
