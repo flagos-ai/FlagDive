@@ -1515,6 +1515,74 @@ test('a pending field role still needs a live view and a fresh decision, never a
   }
 });
 
+test('a matched field narrows a fresh decision for one step, then drains before restoring controls',async()=>{
+  const {reviewedSession,toolsFor,WriteFence}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const edit=text=>['type',{field:'content',purpose:'content',text}];
+  for(const scenario of ['edit','wait','stale','cancel','conflict','expired','mismatch']){
+    const cancel=new AbortController(),streams=[],checks=[],posts=[],events=[];
+    const role=scenario==='conflict'?'address':'content';
+    const {transport}=serialTransport(streams,(index,unit)=>unit?undefined:[
+      edit('rejected draft'),['field',{role}],
+      scenario==='wait'?['wait']:scenario==='mismatch'?['type',{field:'search',purpose:'search',text:'wrong'}]:edit('new proposal'),
+      ['key',{key:'tab'}]
+    ][index]);
+    const note=(type,data)=>events.push([type,data]);
+    const options={scopeField:true,restrictTools:tools=>tools.filter(t=>t.name!=='fail'),
+      async matchView(jpeg){
+        checks.push(jpeg);
+        if(scenario==='cancel'&&checks.length===2)cancel.abort();
+        return !(scenario==='stale'&&checks.length===2||scenario==='expired'&&checks.length===3);
+      }};
+    const actor=reviewedSession('goal',note,cancel,transport,4,options);
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
+    const before='/9j/AA==',after='/9j/AQ==',writes=new WriteFence();
+    const run=observation=>decide({actor,runtime,signal:cancel.signal,observation,note,bound:true,writes,
+      async step(input){
+        posts.push(input);
+        return {type:'observation',step:posts.length,jpeg:after};
+      }});
+    const names=i=>streams[i].find(e=>e.type==='session.update').session.tools.map(t=>t.name);
+    await actor.connect();
+    const first=run({step:0,jpeg:before});
+    if(scenario==='cancel'){
+      await assert.rejects(first,/abort/i);
+      assert.equal(posts.length,0);
+      continue;
+    }
+    const next=await first;
+    assert.doesNotMatch(JSON.stringify(streams.slice(1)),/rejected draft/);
+    if(scenario==='conflict'){
+      assert.deepEqual(names(2),names(0));
+      assert.equal(posts.length,0);
+    }else{
+      assert.deepEqual(names(2),['type','wait']);
+      if(['stale','mismatch'].includes(scenario)){
+        assert.equal(next,null);
+        assert.equal(posts.length,0);
+      }else{
+        assert.deepEqual(posts,[scenario==='wait'?{action:'WAIT'}:{action:'TYPING',text:'new proposal'}]);
+        assert.deepEqual(checks,[before,before]);
+        if(scenario==='expired'){
+          assert.equal(await run(next),null);
+          assert.equal(actor.atLimit(),true);
+          assert.equal(events.filter(([type])=>type==='field.stale').length,1);
+          assert.equal(streams.length,3);
+          assert.equal(posts.length,1);
+        }else{
+          assert.equal((await run(next)).step,2);
+          assert.deepEqual(checks,[before,before,after]);
+          assert.deepEqual(names(3),names(0));
+          assert.equal(posts[1].action,'PRESS');
+          assert.equal(events.filter(([type])=>type==='field.restored').length,1);
+          assert.doesNotMatch(JSON.stringify(streams[3]),/new proposal|rejected draft/);
+        }
+      }
+    }
+    assert.equal((await actor.finish(after)).errors,0);
+  }
+});
+
 test('screenshot sessions stop before sending task or media if text input is not granted',async()=>{
   const {reviewedSession}=require('../benchmarks/verified.cjs');
   const streams=[],cancel=new AbortController();

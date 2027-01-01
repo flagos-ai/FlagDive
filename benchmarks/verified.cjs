@@ -418,19 +418,45 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
   let followup=options?.followup===true;
   let cold=options?.followup==='cold',reason;
   const denied=options?.reviewDenied?new DecisionGuard():null;
-  const resume=options?.resumeField===true;
+  const scoped=options?.scopeField===true;
+  const resume=options?.resumeField===true||scoped;
   if((outcome||followup||cold||denied||resume)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
-  let generation=0;
-  function open(){
+  let generation=0,editing=false,restore=false,stale=false;
+  function open(edit=false){
+    editing=edit;
     const owner=++generation;
+    // A temporary vocabulary can only narrow the operator's existing grant.
+    // WAIT returns control to the full actor without sending a keystroke.
+    const profile=edit?{...options,restrictTools(tools){
+      const granted=options.restrictTools?options.restrictTools(tools):tools;
+      return granted.filter(t=>['type','wait','fail'].includes(t.name));
+    }}:options;
     return session(instruction,(type,data)=>{
       if(denied&&owner===generation&&type==='tool.applied')denied.consumed(data.id);
       note(type,data);
-    },cancel,transport,slices,'bound',options);
+    },cancel,transport,slices,'bound',profile);
   }
   let current=open();
   const recent=[];
   let reviewed;
+  async function restoreControls(jpeg){
+    const settled=current.receiptFence(),stats=await current.finish(jpeg);
+    cancel.signal.throwIfAborted();
+    if(stats.errors||!settled())throw Error('unconfirmed field result');
+    const same=await options.matchView(jpeg);
+    cancel.signal.throwIfAborted();
+    if(same!==true){
+      stale=true;
+      note('field.stale',{});
+      return null;
+    }
+    current=open();
+    restore=false;
+    await current.connect('Continue the original request. Already sent: '+recent.join(', ')+
+      '. Inspect the current view and decide what remains. Do not repeat completed changes.');
+    note('field.restored',{});
+    return current.snapshot(jpeg);
+  }
   return {
     locate:options?.locate,
     checkPointer:options?.checkPointer,
@@ -438,7 +464,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     reserveReview:!!denied&&options.reserveReview===true,
     outcome,
     matchView:options?.matchView,
-    atLimit:()=>current.atLimit(),
+    atLimit:()=>stale||current.atLimit(),
     receiptFence(){
       const owner=current,settled=owner.receiptFence();
       // null means the proposal no longer has a live return address.
@@ -467,7 +493,11 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
       return ticket;
     },
     connect:()=>current.connect(),
-    snapshot:jpeg=>current.snapshot(jpeg),
+    fieldOnly:()=>editing,
+    snapshot(jpeg){
+      if(stale)return null;
+      return restore?restoreControls(jpeg):current.snapshot(jpeg);
+    },
     reply(id,result){
       const sent=current.reply(id,result);
       if(sent&&denied){
@@ -488,6 +518,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     finish:(jpeg,observer)=>current.finish(jpeg,observer),
     record(input){
       cold=false;
+      if(editing)restore=true;
       // Retain only trusted action names and validated shortcut identifiers.
       recent.push(input.keys?.join('+')??input.action);
       if(recent.length>5)recent.shift();
@@ -530,10 +561,17 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
         note('field.resume',{same:same===true,agrees:role===purpose});
         if(same!==true)return null;
       }
-      current=open();
+      current=open(scoped&&pending&&role===purpose);
       reviewed=recent.at(-1);
       const facts='Continue the task. Already sent: '+(recent.join(', ')||'none')+
         '. Do not repeat the last shortcut. Typing was withheld. Current focus estimate: '+role+'.';
+      if(editing){
+        note('field.scoped',{});
+        await current.connect(facts+' Pending destination: '+purpose+
+          '. Recheck the screen. If the edit is still appropriate, propose the text afresh using type. '+
+          'Use wait for normal controls or fail if impossible.');
+        return role;
+      }
       await current.connect(facts+(pending?
         ' Pending intent: type into '+purpose+'. Recheck the screen. If already focused, avoid refocusing. '+
         'Make a fresh proposal using the original task and current view. Otherwise reassess the destination.':
@@ -631,7 +669,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         const before={stamp:observation.jpeg};
         shortcuts?.check(input,before.stamp);
         if(guarded)guard?.check(input,before);
-        if(extra||actor.outcome?.needsView||proposal.heldUntil!==undefined){
+        if(extra||actor.fieldOnly?.()||actor.outcome?.needsView||proposal.heldUntil!==undefined){
           if((await actor.matchView(observation.jpeg))!==true)throw Error('scene_changed');
           authorize();
           if(proposal.heldUntil!==undefined&&!(performance.now()<proposal.heldUntil))throw Error('expired_input');
