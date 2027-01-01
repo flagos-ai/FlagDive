@@ -6,6 +6,52 @@ surface = runpy.run_path(str(Path(__file__).parents[1] / "scripts/x11/surface.py
 
 
 class X11GuardTests(unittest.TestCase):
+    def test_transfer_rows_match_the_seeded_file_and_grant_boundary(self):
+        import csv
+        import hashlib
+        import random
+        cities = runpy.run_path(str(Path(__file__).parents[1] / 'scripts' / 'x11' / 'fixture.py'))['CITIES']
+        digest = lambda text: hashlib.sha256(text.encode()).hexdigest()
+        filename = Path(__file__).parents[1] / 'benchmarks' / 'x11-transfer.csv'
+        with filename.open(encoding='utf-8') as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(len(rows), 80)
+        self.assertEqual(len(set(r['seed'] for r in rows)), 20)
+        for i, row in enumerate(rows):
+            pair = i % 40 // 2
+            self.assertEqual(int(row['pair']), pair)
+            self.assertEqual(row['scope'], 'broad' if i < 40 else 'seat')
+            self.assertEqual(row['mode'], ('base', 'cold')[(i + pair) % 2])
+            for field in ['seed', 'city', 'expected']:
+                self.assertEqual(row[field], rows[2 * pair][field])
+            self.assertRegex(row['initial'], r'^[0-9a-f]{64}$')
+            self.assertRegex(row['final'], r'^[0-9a-f]{64}$')
+            rng = random.Random(row['seed'])
+            labels = rng.sample(cities, len(cities))
+            codes = rng.sample(range(10000, 100000), len(cities))
+            wanted = str(codes[labels.index(row['city'])])
+            self.assertEqual(digest(wanted), row['expected'])
+            exact = row['final'] in [digest(wanted), digest(wanted + '\n')]
+            self.assertEqual(int(row['exact']), int(exact))
+            if exact:
+                self.assertIn(int(row['size']), [5, 6])
+            if not int(row['size']):
+                self.assertEqual(row['final'], digest(''))
+            self.assertEqual(int(row['calls']) + int(row['invalid']), int(row['applied']))
+            posts = row['posts'].split()
+            self.assertLessEqual(len(posts), 8)
+            self.assertEqual(bool(set(posts) - {'WAIT', 'DONE', 'FAIL'}), bool(row['first_ms']))
+            if row['first_ms']:
+                self.assertLessEqual(int(row['first_ms']), int(row['elapsed_ms']))
+            if row['recovery']:
+                self.assertEqual(row['mode'], 'cold')
+                self.assertIn(row['match'], ['0', '1'])
+            if row['reopen_ms']:
+                self.assertEqual(row['match'], '1')
+                self.assertGreaterEqual(int(row['contexts']), 2)
+                if row['fresh'] == '0':
+                    self.assertFalse(posts)
+
     def test_keyboard_focus_requires_mapped_descendant_of_current_grant(self):
         from unittest.mock import Mock
         app = surface["Desktop"].__new__(surface["Desktop"])

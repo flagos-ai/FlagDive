@@ -97,3 +97,69 @@ non-terminal action. First change is measured on receipt of a different
 JPEG after an input. Session duration includes the receipt drain and
 excludes final judging. An absent input has no latency value. All times
 are milliseconds. P50 is the median and P95 is nearest rank.
+
+### Results
+
+[Per-attempt ledger](x11-transfer.csv). The base and cold arms use
+the same initial JPEG within every pair. The broad and scoped runs
+also match pixel for pixel at the start. We retained every attempt.
+These are repeated trials of one transfer task family.
+
+| Tools | Session | Any input | Changed JPEG | DONE | Exact file | Applied / calls |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Broad | Base | 2/20 | 2/20 | 0 | 0/20 | 66/66 |
+| Broad | Cold | 2/20 | 2/20 | 0 | 0/20 | 66/66 |
+| Seat | Base | 20/20 | 3/20 | 14 | 0/20 | 213/213 |
+| Seat | Cold | 20/20 | 3/20 | 14 | 0/20 | 215/215 |
+
+| Tools | Session | First input P50 / P95 | First change P50 / P95 | Session P50 / P95 |
+| --- | --- | ---: | ---: | ---: |
+| Broad | Base | 897 / 908 | 1285 / 1308 | 2066.5 / 8079 |
+| Broad | Cold | 891.5 / 931 | 1284 / 1331 | 2074.5 / 8254 |
+| Seat | Base | 868 / 1040 | 4982 / 5168 | 3020 / 13432 |
+| Seat | Cold | 860 / 1000 | 4969 / 5090 | 2998.5 / 17360 |
+
+In each broad arm the operator vetoed 19 shortcuts and one click. We
+cannot infer the particular shortcuts from these records. In the seat
+arms, all attempts encountered at least one local grant refusal. The
+operator also vetoed one and three shortcuts respectively while a
+read-only window was active. Pi delivered negative results as well as
+positive ones. The controller can retire unselected calls and read focus
+separately. An applied receipt alone cannot establish useful work.
+
+In the seat arms, 32 and 35 clicks and four and two hotkeys were sent.
+No typing input reached the editor. All 28 accepted DONEs disagreed with
+the file check. Shorter sessions can reflect early failure. No run met the
+narrow cold restart condition, so this comparison cannot demonstrate a
+benefit from restarting. The default stays off.
+
+## Reproduction
+
+Use a private, disposable Debian account named `fdtrial`, never a shared
+desktop. Install Xvfb, xauth, dbus, xfwm4, xdotool, Mousepad, Chromium,
+Noto CJK fonts, Python 3 with Xlib and Pillow. Use an isolated network
+and no real documents or credentials. The page is a local file. A network
+proxy setting does not isolate a VM.
+
+On the operator copy `scripts/x11/{fixture,surface}.py` and
+`tests/x11_transfer.py`, retaining their relative paths. Provide an
+executable launcher at `FD_TRANSFER_HOST` that runs the following as
+the test user, with clean stdin/stdout for the JSON protocol.
+
+```sh
+exec env -i PATH=/usr/bin:/bin LANG=C.UTF-8 USER=fdtrial HOME=/home/fdtrial \
+  timeout -k 5 60 nice -n 10 xvfb-run -a -s "-screen 0 1920x1080x24 -nolisten tcp" \
+  dbus-run-session -- python3 -B tests/x11_transfer.py
+```
+
+On the controller use a private, idle loopback forward on port 51284.
+Run each row in order, one session at a time. The broad snapshot takes
+the first three arguments only. On the current branch supply the scope
+explicitly. The final file hash covers the actual bytes and the initial
+image hash covers the base64 JPEG.
+
+```sh
+npm ci --ignore-scripts
+export FD_TRANSFER_HOST=/absolute/path/to/operator-launcher
+node tests/x11-transfer.cjs "$SEED" "$CITY" "$MODE" "$SCOPE"
+```
