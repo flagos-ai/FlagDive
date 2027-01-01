@@ -9,7 +9,7 @@ const {WebSocket}=require('ws');
 const {model}=require('../FlagDive/solo/realtime.cjs');
 const {InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
 const {linuxChord}=require('../FlagDive/plugins/computer/key-name.cjs');
-const {decide,toolsFor,reviewedSession,WriteFence,inspectOutcome,inspectFinish}=require('../benchmarks/verified.cjs');
+const {decide,toolsFor,reviewedSession,WriteFence,inspectOutcome,inspectFinish,inspectValues}=require('../benchmarks/verified.cjs');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 
 function form(seed,fixture='checks'){
@@ -191,21 +191,37 @@ async function trial(page,instruction,options,createRuntime,row){
       row.finalImage=hash(observation.jpeg);
       const same=async()=>observation.jpeg===(await image(page,posts.length)).jpeg;
       row.stable=await same();
-      const order=row.audit==='confirm'?['confirm','evidence']:['evidence','confirm'];
+      const values=['blind','brief'].includes(row.audit);
+      const order=values?['blind','brief']:['confirm','evidence'];
+      if(order[0]!==row.audit)order.reverse();
+      const readings={};
       for(const policy of order){
         if(!row.stable)break;
-        const read=policy==='confirm'?inspectFinish:inspectOutcome;
+        const read=values?inspectValues:policy==='confirm'?inspectFinish:inspectOutcome;
+        const source=values?'readback':policy;
         const record=row[policy]={calls:0,applied:0};
         const started=performance.now();
-        record.verdict=await read(instruction,observation.jpeg,transport,row.slices,cancel.signal,type=>{
-          if(type===policy+'.tool_call'||type===policy+'.argument.rejected')record.calls++;
-          if(type===policy+'.tool.applied')record.applied++;
+        const result=await read(policy==='blind'?undefined:instruction,observation.jpeg,transport,row.slices,cancel.signal,type=>{
+          if(type===source+'.tool_call'||type===source+'.argument.rejected')record.calls++;
+          if(type===source+'.tool.applied')record.applied++;
         });
+        if(values)readings[policy]=result;
+        else record.verdict=result;
         record.ms=Math.round(performance.now()-started);
         row.stable=await same();
       }
+      if(values&&row.stable)return readings;
     }
   }finally{cancel.abort()}
+}
+
+// Offline judge only. The reader never receives the available options
+// through this path. Store coverage, not any raw transcription.
+function mentions(text,options,selected,requested){
+  const words=new Set(text?.toLowerCase().match(/[a-z]+/g)??[]);
+  const named=options.filter(v=>words.has(v.toLowerCase()));
+  const matches=vs=>named.length>0&&named.length===vs.length&&vs.every(v=>named.includes(v));
+  return {returned:typeof text==='string',count:named.length,selected:matches(selected),requested:matches(requested)};
 }
 
 function judge(targets,checked,changes,hits=[],posts=[]){
@@ -215,7 +231,7 @@ function judge(targets,checked,changes,hits=[],posts=[]){
     changes:changes.length,pointer,unverified_done:posts.at(-1)==='DONE'&&!exact};
 }
 async function main(folder,seed,rotation,slices='4',effects='off',track='solo',fixture='checks',limit='6',audit='none'){
-  assert.ok(['none','confirm','evidence'].includes(audit));
+  assert.ok(['none','confirm','evidence','blind','brief'].includes(audit));
   assert.match(seed,/^[a-f0-9]{16}$/);
   assert.match(rotation,/^(?:[0-3]|grouped)$/);
   assert.ok(['6','12'].includes(limit));
@@ -255,7 +271,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
           });
           for(const name of ['paste','copy','cut'])document.addEventListener(name,e=>e.preventDefault());
         });
-        await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,separateWait:row.separateWait,
+        const readings=await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,separateWait:row.separateWait,
           reviewMixed:row.reviewMixed,auditKeys:true,navigation:row.navigation?new Navigation():undefined,
           reviewEffects:row.reviewEffects,reviewOutcome:row.reviewOutcome,followup:row.followup},createRuntime,row);
         initial??=row.initial;
@@ -263,6 +279,10 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
         const [checked,changes,hits,selections]=await page.evaluate(()=>[
           [...document.querySelectorAll('input:checked,select')].map(el=>el.value),window.changes,window.hits,window.selections]);
         Object.assign(row,judge(targets,checked,changes,hits,row.posts));
+        if(readings){
+          const options=await page.evaluate(()=>[...document.querySelectorAll('input,option')].map(el=>el.value));
+          for(const policy of ['blind','brief'])Object.assign(row[policy],mentions(readings[policy],options,checked,targets));
+        }
         row.everMatched=selections.some(values=>judge(targets,values,[]).exact);
         if(fixture==='keyboard'||fixture==='keyboard-alt'){
           // Only the independent judge compares the two outcomes, after shutdown.
@@ -283,4 +303,4 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   }finally{await browser.close()}
 }
 if(require.main===module)main(...process.argv.slice(2)).catch(()=>{console.error('Diagnostic interrupted');process.exitCode=1});
-module.exports={form,judge,key,image,post,locatorImage,Navigation};
+module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions};

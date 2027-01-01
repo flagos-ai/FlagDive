@@ -959,6 +959,32 @@ test('the read-only terminal probe accepts one empty finish or fail and never cl
   }
 });
 
+test('goal-free readback omits the request and the audit omits the transcript',async()=>{
+  const {inspectValues,toolsFor}=require('../benchmarks/verified.cjs');
+  const {mentions}=require('./browser-options.cjs');
+  for(const prompt of [undefined,'private goal']){
+    const streams=[],logs=[],values='Field A: North, Field B: Stone';
+    const {transport,isActive}=serialTransport(streams,[['readback',{values}]]);
+    const text=await inspectValues(prompt,'/9j/AA==',transport,4,new AbortController().signal,
+      (type,data)=>logs.push({type,data}));
+    assert.equal(text,values);
+    assert.equal(isActive(),false);
+    assert.deepEqual(streams[0][0].session.tools.map(t=>t.name),['readback']);
+    assert.equal(JSON.stringify(streams[0]).includes('private goal'),!!prompt);
+    assert.doesNotMatch(JSON.stringify(logs),/private goal|North|Stone/);
+    assert.doesNotMatch(JSON.stringify(streams[0]),/North|Stone/);
+    const opts=['North','Birch','Elm','Stone'];
+    const judge=t=>mentions(t,opts,['North','Stone'],['Elm','Birch']);
+    assert.deepEqual(judge(text),{returned:true,count:2,selected:true,requested:false});
+    assert.deepEqual(judge('Birch Elm'),{returned:true,count:2,selected:false,requested:true});
+    assert.equal(judge('North Stone Elm').selected,false);
+    assert.equal(judge(undefined).returned,false);
+  }
+  assert.throws(()=>new (require('../FlagDive/solo/realtime.cjs').Realtime)({
+    scope:'verified',screenshotPolicy:'readback',omni:true,quiet:true,transport:()=>{},taskPrompt:'read',tools:toolsFor('bound')
+  }),/invalid policy/);
+});
+
 test('a revoked observation cannot open a new model connection',async()=>{
   const {inspectOutcome}=require('../benchmarks/verified.cjs');
   await assert.rejects(inspectOutcome('private task','/9j/AA==',assert.fail,4,
