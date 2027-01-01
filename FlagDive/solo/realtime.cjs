@@ -3,6 +3,7 @@
 // back to fewer frames or another endpoint after a failed negotiation.
 const {WebSocket}=require('../duplex.cjs');
 const model='MiniCPM-o-5_5';
+const handedOff=Symbol('waiting for live executor');
 // Mac trials stop by unit 90. Continuous input uses a separate bounded clock.
 const quietUnits=96;
 const slotPolicy=[
@@ -234,7 +235,7 @@ class Realtime {
      if(claim&&!this.inputSeal&&this.state==='ready'&&this.calls.get(claim.id)==='waiting'){
        if(claim.reason)this.rejectConflict(claim.id,claim.name,claim.reason);
        else if(claim.visible===false)this.rejectConflict(claim.id,claim.name,'await_fresh_view');
-       else this.onCall(claim.id,claim.name,claim.args);
+       else this.forwardCall(claim.id,claim.name,claim.args);
      }
      this.emit('unit.done',{unit_id:e.unit_id,index:this.units++,start_ms:m.t_start_ms,images_accepted:this.accepted});
      this.flushReplies();
@@ -311,7 +312,7 @@ class Realtime {
      if(review==='defer')return;
      if(review)return this.rejectConflict(id,e.name,review);
      if(this.overlap)this.onCall(id,e.name,args,response);
-     else this.onCall(id,e.name,args);
+     else this.forwardCall(id,e.name,args);
    }else if((t==='conversation.item.added'||t==='conversation.item.done')&&e.item?.type==='function_call_output'){
      const id=e.item.call_id;
      const done=t==='conversation.item.done';
@@ -344,6 +345,10 @@ class Realtime {
  rejectConflict(id,name,reason){
    this.emit('input.rejected',{id,name,reason,unit:this.units});
    this.respond(id,{posted:false,status:reason});
+ }
+ forwardCall(id,name,args){
+   if(this.batchReplies&&!this.verified)this.batchReplies.set(id,handedOff);
+   this.onCall(id,name,args);
  }
  screenshot(jpeg,pcm){
    // A synchronous unit.done listener may request the next frame.
@@ -414,7 +419,7 @@ class Realtime {
    // Never let an immediate refusal overtake the outcome of a Pi action.
    if(!this.batchReplies?.size||this.state!=='ready'||(this.verified&&this.frames!==this.units))return;
    for(const [id,result] of this.batchReplies){
-     if(result===null)break;
+     if(result===null||result===handedOff)break;
      this.batchReplies.delete(id);
      this.sendReply(id,result);
    }
@@ -446,7 +451,13 @@ class Realtime {
    if(this.state!=='ready')return;
    if(this.verified)ensure(!this.batchReplies?.size,'pending screenshot result');
    if(this.taskPrompt)this.sealInputs();
-   for(const [id,status] of this.calls)if(status==='waiting')this.respond(id,{ok:false,reason:'time limit'});
+   for(const [id,status] of this.calls)if(status==='waiting'){
+     // Direct shutdown may bypass the operator's more precise retirement.
+     // Only a proposal never handed to the writer is certainly unposted.
+     if(this.batchReplies)this.respond(id,this.batchReplies.get(id)===handedOff?
+       {status:'posting_unknown'}:{posted:false,status:'cancelled'});
+     else this.respond(id,{ok:false,reason:'time limit'});
+   }
    ensure(!this.batchReplies?.size,'pending tool result');
    this.state='draining';this.arm();this.post({type:'sglang.input_audio.end'});
  }

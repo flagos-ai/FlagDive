@@ -182,6 +182,22 @@ test('live results have bounded backlog and never skip an unresolved head',t=>{
   assert.equal(sent[0].item.call_id,'first');
 });
 
+for(const omni of [false,true]){
+  test('direct end keeps an outstanding input uncertain and a deferred finish unposted, omni='+omni,t=>{
+    const {voice,call,sent,actions}=session(t,'live-input',omni);
+    call('unresolved','key','{"key":"g"}');
+    call('held','finish');
+    assert.deepEqual(actions,[['unresolved','key']]);
+    voice.end();
+    assert.deepEqual(sent.map(e=>e.item?.call_id??e.type),['unresolved','held','sglang.input_audio.end']);
+    assert.deepEqual(JSON.parse(sent[0].item.output),{status:'posting_unknown'});
+    const claim=JSON.parse(sent[1].item.output);
+    assert.equal(claim.posted,false);
+    assert.equal(claim.status,'cancelled');
+    assert.equal(voice.respond('unresolved',{posted:true}),false);
+  });
+}
+
 test('a live cutoff retires a blocked head before forwarding an already resolved rejection',t=>{
   const {voice,call,sent}=session(t);
   call('writing','key');
