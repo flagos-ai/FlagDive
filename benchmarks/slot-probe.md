@@ -310,6 +310,32 @@ reference sessions, the six decision units proposed 2, 2, 3, 2, 2 and
 identical or that executing them together would have worked. This
 diagnostic cannot measure recovery after waiting.
 
+### Keyboard step limit
+
+[16 independent re-executions](browser-key-budget.csv) at `51fcb3b`
+compare the same eight keyboard-only requests with six or twelve posts.
+Use `node tests/browser-options.cjs /absolute/path/to/playwright SEED grouped 4 off solo keyboard LIMIT`
+with the ledger's order and limit (`mode`). Both arms used the reference
+policy, without either experimental reminder or wait feedback. The
+initial image hashes matched within every pair and matched the earlier
+list layouts. These are repeated layouts. Do not pool the trials.
+
+| Limit | Exact final | Ever matched | Key presses | Extra keys identical / different | Control changes | Wrong DONE | Session P50 / P95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 6 | 0/8 | 0/8 | 48 | 33 / 31 | 29 | 0 | 4057 / 4148 |
+| 12 | 0/8 | 0/8 | 91 | 64 / 56 | 40 | 1 | 7162.5 / 7343 |
+
+The judge recorded both selections on a native change event and compared
+them to the requested values only after the actor stopped. No observed
+transition ever reached the exact pair. Both arms used only the keyboard.
+All 112 and 213 tool results were applied respectively. Each extra key
+was refused and compared with the first key of its unit after Linux
+key-name normalization. No key values were exported. In the longer arm,
+seven sessions exhausted the limit and one finished early with the wrong
+state. More steps did not fix this workload. Equality alone cannot tell
+whether a repeated key is intentional, nor show what a later key would
+do with a different focus. No withheld inputs were replayed.
+
 ### Feedback after an input and a finish in the same unit
 
 [All 32 sessions](browser-mixed-finish.csv) used `1d67220` on 16 new
