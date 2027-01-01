@@ -479,6 +479,36 @@ serializes input and screenshots. The elapsed time includes work such as
 rendering and waiting for a frame request. It cannot isolate input cost or
 network delay. The audit runs after shutdown and changes no task policy.
 
+### Offline renderer load control
+
+Run `PYTHONPATH=. python3 tests/browser_pressure.py` with Playwright
+1.61.0, Chromium and PyAV 19.1.0. This Mac control uses the synchronous
+browser host, its input lease, the same four-step drag and the image
+encoder. It requires no live service, RTC link, guest or benchmark asset.
+Two blocks reverse the load order. Each matches the same shuffled idle,
+click and drag sequence across two fresh pages. A small canvas animation
+adds either zero or 50 ms of work per animation frame. The loop targets
+10 Hz. The page verifies the actual pointer down and up positions.
+
+[All 120 intervals](browser-pressure.csv) use the same browser host clock.
+Post time measures the local input dispatch until it returns. Image
+intervals include scheduling and browser work between consecutive JPEG
+completions. Percentiles use the median and nearest-rank P95.
+
+| Extra work / frame | Input | Median post ms | Image P50 / P95 ms | At least 300 ms |
+| --- | --- | ---: | ---: | ---: |
+| 0 ms | Idle | — | 105.3 / 118.5 | 0/20 |
+| 0 ms | Click | 1.3 | 93.5 / 124.7 | 0/20 |
+| 0 ms | Drag | 68.1 | 102.3 / 113.6 | 0/20 |
+| 50 ms | Idle | — | 251.3 / 252.9 | 0/20 |
+| 50 ms | Click | 49.1 | 301.7 / 305.2 | 17/20 |
+| 50 ms | Drag | 738.3 | 978.6 / 1015.8 | 20/20 |
+
+All actions reached the expected endpoints. The 300 ms threshold marks
+a slow interval, not a failed action. Local renderer load alone can
+produce long gaps in this synchronous driver. The effect size may differ
+on a Linux guest. The control cannot explain individual RTC failures.
+
 ## Independent input check
 
 This optional test never loads a benchmark, contacts a model or starts a
