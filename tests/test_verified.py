@@ -8,6 +8,21 @@ from benchmarks.verified import command, episode
 
 
 class OpeningAudit(unittest.TestCase):
+    def test_leading_wait_intervals_exclude_later_waits_and_model_time(self):
+        from benchmarks.opening_stats import audit
+        es = [{"type": "boot"}, {"type": "desktop", "ms": 100}]
+        for i, (action, start, end) in enumerate([
+                ("WAIT", 150, 5150), ("WAIT", 6000, 11000),
+                ("PRESS", 11700, 14000), ("WAIT", 15000, 20000)]):
+            es.extend([dict(type="post", action=action, ms=start, step=i),
+                       dict(type="stepped", ms=end, step=i+1)])
+        es.append(dict(type="result", status="timeout", ms=20500, steps=4, reward=0,
+                       profile={"screenshotPolicy": "bound"}))
+        row = audit(es)
+        self.assertEqual(row["leading_waits"], 2)
+        self.assertEqual(row["leading_wait_ms"], 10000)
+        self.assertEqual(row["desktop_to_first_input_ms"], 11600)
+
     def test_rebind_requires_verified_prior_calls_and_fresh_proposal(self):
         from benchmarks.opening_stats import audit
         def event(kind, **data):

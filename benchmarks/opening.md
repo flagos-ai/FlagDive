@@ -33,6 +33,14 @@ not the internal cause of a model decision. A final key rejection can
 follow a different error. The new policy checks the whole history.
 The counts do not predict how often it will activate on a fresh machine.
 
+Three solo trials started with one WAIT each (13,335 ms total). Six
+assisted trials started with seven WAITs (30,314 ms total). The
+`leading_wait_ms` field counts only consecutive initial WAIT intervals
+between submission and confirmed return on the client clock. It excludes
+later waits and gaps between steps. With no actual input, keep the wait
+cost and leave first input latency blank. The remainder includes setup of
+the actor, media handling, model processing and local checks.
+
 ## Policy
 
 Use only for a submitted task on an isolated operator. Never run this

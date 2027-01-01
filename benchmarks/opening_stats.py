@@ -24,6 +24,14 @@ def category(status):
 
 def audit(events):
     stats = summarize(events)
+    # Partition client time only. Do not subtract VM timestamps from
+    # client timestamps or attribute the remainder solely to inference.
+    leading = []
+    for post, step in zip((e for e in events if e["type"] == "post"),
+                          (e for e in events if e["type"] == "stepped")):
+        if post["action"] != "WAIT":
+            break
+        leading.append(step["ms"]-post["ms"])
     first = next((i for i, e in enumerate(events) if e["type"] == "post"), len(events))
     early = events[:first]
     views = [e for e in early if e["type"] == "opening.view"]
@@ -84,7 +92,7 @@ def audit(events):
                 reopen_ms=ready[0]["elapsed_ms"] if ready else None,
                 new_proposals=sum(e["type"] == "tool_call" for e in tail),
                 new_refusals=sum(e["type"] == "refused" for e in tail),
-                posted=int(first < len(events)),
+                posted=int(first < len(events)), leading_waits=len(leading), leading_wait_ms=sum(leading),
                 **{key: stats[key] for key in (
                     "input_steps", "changed_input_steps", "desktop_to_first_input_ms",
                     "proposals", "results", "applied", "retired", "status", "steps", "reward")})
