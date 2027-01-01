@@ -60,6 +60,23 @@ test('a pre-event policy denial allows a different model call but never replays 
   assert.equal((await f.result).stats.errors,0);
 });
 
+test('Omni reports only the editor key grant on a preflight veto and sends no key',async t=>{
+  const f=await setup(t,null,'{}',undefined,{executable:'/mock',profile:'omni'});
+  const {receipt}=require('../FlagDive/solo/omni.cjs');
+  f.voice.samples=40000;
+  await f.call('shortcut','key',{key:'ctrl+v'});
+  const result=f.replies[0].r;
+  assert.equal(result,require('../FlagDive/plugins/computer/x11.cjs').keyDenial);
+  assert.deepEqual(receipt(result),{posted:false,status:'outside_input_grant',
+    editor_keys:['ctrl+a','ctrl+z','ctrl+s','backspace']});
+  assert.ok(Object.isFrozen(result)&&Object.isFrozen(result.editor_keys));
+  assert.deepEqual(receipt({...result,editor_keys:['private']}),{posted:false,status:'outside_input_grant'});
+  await f.call('other','type',{text:'private'.repeat(16)});
+  assert.equal(receipt(f.replies[1].r).editor_keys,undefined);
+  assert.equal(f.commands.length,0);
+  f.voice.close();await f.result;
+});
+
 test('uncertain input closes the session and blocks later writes',async t=>{
   const f=await setup(t,{code:1},'changed');
   await f.call('one','type',{text:'first'});

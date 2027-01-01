@@ -171,12 +171,18 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
   const review=screenshotPolicy==='bound'&&options?.reviewEffects===true?new ScreenReview():null;
   let next=Promise.withResolvers(),candidate,summary,idle=0,reminders=0;
   let reminderAt=-Infinity,repair,conflictId,reviewAt,closing=false;
-  let waitConflict;
+  let waitConflict,checkPrior;
   const closed=Promise.withResolvers();
   const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:toolsFor(screenshotPolicy,options),transport,
     hz:1,quiet:true,omni:true,screenshotSlices,
     screenshotPolicy:screenshotPolicy==='bound'&&options?.slotGuidance?'slots':screenshotPolicy,
     emit(type,data){
+      // A delayed receipt can arrive between a proposal and unit.done.
+      // It cannot retroactively inform the model's earlier proposal.
+      if(checkPrior&&(type==='tool_call'||type==='argument.rejected')){
+        checkPrior();
+        checkPrior=undefined;
+      }
       if(navigation&&(type==='input.rejected'||type==='argument.rejected'))navigation.invalidate();
       if(type==='tool.applied')review?.consumed(data.id);
       if(options?.reviewMixed&&type==='input.rejected'&&data.name==='finish'&&data.reason==='conflicting_actions')
@@ -296,7 +302,10 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     receiptFence(){
       // Only earlier calls can block a proposal on this connection.
       const ids=[...voice.calls.keys()];
-      return ()=>ids.every(id=>voice.calls.get(id)==='applied');
+      const applied=()=>ids.every(id=>voice.calls.get(id)==='applied');
+      let late=false;
+      checkPrior=()=>{late=!applied()};
+      return ()=>!late&&applied();
     },
     check(input){
       if(input.action==='DONE'&&review?.reviewFinish()){
@@ -424,6 +433,8 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
   return {
     locate:options?.locate,
     checkPointer:options?.checkPointer,
+    keyDenial:options?.checkGrant&&options.keyDenial,
+    reserveReview:!!denied&&options.reserveReview===true,
     outcome,
     matchView:options?.matchView,
     atLimit:()=>current.atLimit(),
@@ -546,15 +557,16 @@ async function resolveInput(actor,proposal,args,jpeg,signal,authorize){
 }
 
 async function decide({actor,runtime,signal,observation,step,note,guard,writes,shortcuts,bound=false}){
-  let focus,reviewed=false,extra;
+  let focus,reviewed=false,extra,reserve=false;
   for(let attempt=1;;attempt++){
     if(actor.atLimit?.()){
       note('decision.limit',{step:observation.step,attempt});
       return null;
     }
-    if(attempt>3+Number(!!focus)+Number(reviewed)+Number(!!extra)){
+    const budget=3+Number(!!focus)+Number(reviewed)+Number(!!extra);
+    if(attempt>budget){
       if(extra||!bound)return null;
-      extra=actor.opportunity?.();
+      extra=reserve?{reason:'finish.review'}:actor.opportunity?.();
       if(!extra)return null;
       signal.throwIfAborted();
       const same=await actor.matchView(observation.jpeg);
@@ -664,10 +676,17 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
       }
       const status=refusal(proposal,err,!!actor.locate);
       note('refused',{step:observation.step,status,attempt,action:proposal.name});
-      const sent=actor.reply(proposal.id,{posted:false,status});
+      const keyDenied=proposal.name==='key'&&status==='outside_input_grant'&&actor.keyDenial;
+      const sent=actor.reply(proposal.id,keyDenied||{posted:false,status});
       if(status==='verify_after_rejected_input'){
-        if(!sent||await actor.matchView(observation.jpeg)!==true)return null;
+        const same=sent&&await actor.matchView(observation.jpeg)===true;
+        note('decision.challenge',{step:observation.step,attempt,remaining:Math.max(0,budget-attempt),sent,same});
+        if(!same)return null;
         signal.throwIfAborted();
+        // A challenge at the boundary would otherwise spend the last
+        // decision on a refusal. Use the existing single follow-up lease,
+        // including its ACK and current-view fences. Never replay input.
+        reserve=!!actor.reserveReview&&attempt===budget&&!extra;
       }
       if(status==='scene_changed'||status==='expired_input')return null; // no further decisions on this stale observation
     }

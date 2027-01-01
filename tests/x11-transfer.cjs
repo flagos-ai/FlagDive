@@ -35,7 +35,8 @@ function grant(input){
 
 async function run(seed,city,mode,scope='broad'){
   assert.match(seed,/^[a-f0-9]{16}$/);
-  assert.ok(cities.includes(city)&&(['base','cold'].includes(mode)||mode==='review'&&scope==='seat'));
+  const review=['review','limits','reserve'].includes(mode);
+  assert.ok(cities.includes(city)&&(['base','cold'].includes(mode)||review&&scope==='seat'));
   assert.ok(['broad','seat'].includes(scope));
   const binary=process.env.FD_TRANSFER_HOST;
   assert.ok(binary&&isAbsolute(binary));
@@ -52,6 +53,13 @@ async function run(seed,city,mode,scope='broad'){
   const cancel=new AbortController(),signal=cancel.signal;
   const row={seed,city,mode,scope,posts:[],events:{},failures:[]};
   const note=(type,data)=>{
+    if(type==='decision.challenge')row.challenge={...data,proposals:0,idle:0,refused:0};
+    if(row.challenge&&!row.challenge.advanced){
+      if(type==='pi.dispatch')row.challenge.proposals++;
+      if(type==='no_call')row.challenge.idle++;
+      if(type==='refused')row.challenge.refused++;
+      if(type==='decision.limit'||type==='decision.unsettled')row.challenge.stop=type;
+    }
     if(['tool_call','tool.applied','argument.rejected','ready','no_call','focus.read','tool.retired',
       'idle.review','decision.unsettled','input.rejected'].includes(type))
       row.events[type]=(row.events[type]??0)+1;
@@ -65,7 +73,8 @@ async function run(seed,city,mode,scope='broad'){
   const transport=()=>new WebSocket('ws://127.0.0.1:51284/v1/realtime?model='+model,
     {perMessageDeflate:false,followRedirects:false,handshakeTimeout:6000,maxPayload:2097152});
   const matchView=async()=> (await exchange({match:true})).same===true;
-  const options={followup:mode==='cold'?'cold':false,reviewDenied:mode==='review',matchView,checkPointer:matchView};
+  const options={followup:mode==='cold'?'cold':false,reviewDenied:review,matchView,checkPointer:matchView,
+    reserveReview:mode==='reserve',keyDenial:mode==='reserve'||mode==='limits'?x11.keyDenial:undefined};
   if(scope==='seat')Object.assign(options,{splitPointer:true,restrictTools:x11.restrictTools,
     checkGrant(input){
       try{grant(input)}catch(e){
@@ -108,6 +117,7 @@ async function run(seed,city,mode,scope='broad'){
         }});
       if(!next||next.type==='ended')break;
       observation=next;
+      if(row.challenge)row.challenge.advanced=true;
     }
     const stats=await actor.finish(observation.jpeg);
     row.elapsed_ms=elapsed();

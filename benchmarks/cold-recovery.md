@@ -164,6 +164,37 @@ comparison. The records do not identify whether a new decision was
 available after every challenge. The budget may already have been
 exhausted. No production default, grant or scoring condition changed.
 
+## Testing what follows a challenge
+
+The live X11 Omni controller now reports the editor's permitted keys
+when a keyboard command fails the local grant check before submission.
+This is the same immutable list used to check inputs. The result does
+not echo the rejected key, authorize a write, confirm focus or name a
+preferred action. Other denials and unknown submission outcomes keep
+their original handling.
+
+For a new screenshot comparison, use the seat scope with three modes.
+These are diagnostics, separate from the 100 attempts above.
+
+| Mode | Feedback on keyboard refusal | Last-slot challenge |
+| --- | --- | --- |
+| `review` | Status only | Ordinary budget |
+| `limits` | Status and editor key grant | Ordinary budget |
+| `reserve` | Status and editor key grant | Allow one fresh decision |
+
+The reserve uses the existing one-shot follow-up checks, only if
+the challenge consumed the last decision at that step. It cannot replay
+a previous proposal. A result that arrives after a proposal, even before
+the end of the same media unit, cannot authorize that proposal. Check the
+live view again before submission. The post cap and focus checks still apply.
+The normal OSWorld profiles and live voice controller do not add a slot.
+
+Each `challenge` record includes the remaining ordinary decisions, whether
+the receipt was sent and whether the live screen matched. Until the next
+observation, count Pi dispatches, no-candidate markers and refusals.
+Separate no remaining budget from a new decision that was idle or refused.
+A subsequent post is still subject to the independent file check.
+
 ## Reproduction
 
 Use a private, disposable Debian account named `fdtrial`, never a shared

@@ -698,7 +698,7 @@ test('a field-only inspection session cannot advertise any desktop action',()=>{
   assert.throws(()=>new Realtime({...options,tools:toolsFor('evidence')}),/invalid policy/);
 });
 
-function serialTransport(streams,script,textInput=true){
+function serialTransport(streams,script,textInput=true,lateUnit=-1){
   let active=false;
   function transport(){
     assert.equal(active,false);
@@ -725,10 +725,14 @@ function serialTransport(streams,script,textInput=true){
             fire('sglang.input_audio.accepted',{seq,accepted_end_ms:20*(seq+1)});
             if((seq+1)%50)return;
             const unit=Math.floor(seq/50),unit_id='unit_'+unit;
-            for(const call_id of ids.splice(0)){
-              const item={type:'function_call_output',call_id,status:'completed'};
-              fire('conversation.item.added',{item});fire('conversation.item.done',{item,sglang:{unit_id}});
+            const previous=ids.splice(0);
+            function applyReceipts(){
+              for(const call_id of previous){
+                const item={type:'function_call_output',call_id,status:'completed'};
+                fire('conversation.item.added',{item});fire('conversation.item.done',{item,sglang:{unit_id}});
+              }
             }
+            if(unit!==lateUnit)applyReceipts();
             if(script){
               const proposal=typeof script==='function'?script(index,unit):script[unit];
               if(proposal){
@@ -739,6 +743,7 @@ function serialTransport(streams,script,textInput=true){
             }else if(!unit&&index!==2)fire('response.function_call_arguments.done',
               {name:index?'field':'type',call_id:'call-'+index,
                arguments:JSON.stringify(index?{role:'search for a query'}:{text:'private marker',field:'file',purpose:'file'})});
+            if(unit===lateUnit)applyReceipts();
             fire('sglang.unit.done',{unit_id,sglang:{media_time:{t_start_ms:unit*1000,duration_ms:1000}}});
           });
         }
@@ -1006,6 +1011,45 @@ test('one applied grant refusal can challenge a later finish once without replay
     assert.equal(isActive(),false);
     assert.deepEqual(posts,mode==='stale'?[]:mode==='enabled'?['PRESS','DONE']:
       mode==='intervening'?['PRESS','PRESS']:['DONE']);
+  }
+});
+
+test('a last-slot finish challenge can reserve one fenced decision without repeating input',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const {keyDenial}=require('../FlagDive/plugins/computer/x11.cjs');
+  for(const mode of ['control','enabled','denied','idle','stale','late','unsettled','lateAck','cancel','ordinary']){
+    const notes=[],posts=[],streams=[],cancel=new AbortController();
+    const note=(type,data)=>notes.push({type,...data});
+    const next=['key',{key:'a'}],rejected=['key',{key:'d'}];
+    const script=[null,rejected,['finish'],mode==='denied'?rejected:mode==='idle'?null:next,next];
+    if(mode==='ordinary')script.shift();
+    const {transport}=serialTransport(streams,script,true,mode==='lateAck'?3:-1);
+    let checks=0;
+    const actor=reviewedSession('private',note,cancel,transport,4,{
+      reviewDenied:true,keyDenial,reserveReview:mode!=='control',
+      async matchView(){
+        if(++checks===2&&mode==='cancel')cancel.abort();
+        return !(mode==='stale'&&checks===2||mode==='late'&&checks===3);
+      },
+      checkGrant(input){if(input.key==='d')throw Error('outside_input_grant')}
+    });
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+    await actor.connect();
+    if(mode==='unsettled')actor.receiptFence=()=>()=>false;
+    const jpeg='/9j/AA==';
+    const run=()=>decide({actor,runtime,note,signal:cancel.signal,bound:true,observation:{step:0,jpeg},
+      step(input){posts.push(input);return {type:'observation',jpeg}}});
+    if(mode==='cancel')await assert.rejects(run(),{name:'AbortError'});
+    else{await run();await actor.finish(jpeg)}
+    assert.equal(streams.length,1);
+    const grants=streams[0].filter(e=>e.item?.type==='function_call_output')
+      .map(e=>JSON.parse(e.item.output)).filter(result=>result.status==='outside_input_grant');
+    assert.deepEqual(grants[0],keyDenial);
+    assert.equal(notes.find(e=>e.type==='decision.challenge').remaining,mode==='ordinary'?1:0);
+    if(mode==='lateAck')assert.ok(notes.some(e=>e.type==='decision.unsettled'));
+    assert.ok(notes.filter(e=>e.type==='decision.followup').length<=1);
+    assert.deepEqual(posts.map(p=>p.key),['enabled','ordinary'].includes(mode)?['a']:[]);
   }
 });
 

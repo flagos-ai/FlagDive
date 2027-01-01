@@ -1,6 +1,9 @@
 'use strict';
 const {linuxChord}=require('./key-name.cjs');
-const keys=['ctrl+a','ctrl+z','ctrl+s','backspace'];
+const keys=Object.freeze(['ctrl+a','ctrl+z','ctrl+s','backspace']);
+// Only a pre-dispatch keyboard policy refusal can request this receipt.
+// It describes the writable editor's ceiling, never the current focus.
+const keyDenial=Object.freeze({posted:false,status:'outside_input_grant',editor_keys:keys});
 // Project the screenshot interface onto this seat's existing input grant.
 // No application name, request, target, or preferred sequence is needed.
 function restrictTools(declarations){
@@ -86,4 +89,4 @@ function receipt(action,changed,denied=false){
   return {action,posted:!denied,window_changed:changed,
     request:denied?'未执行。看当前画面重新选择可用操作。':'查看新画面，任务未完成就立即调用下一步工具，已完成则调用 finish。'};
 }
-module.exports={tools,command,receipt,ClickReview,clickReceipt,restrictTools};
+module.exports={tools,command,receipt,ClickReview,clickReceipt,restrictTools,keyDenial};
