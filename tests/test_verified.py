@@ -80,3 +80,37 @@ class Operator(unittest.TestCase):
             self.assertTrue(json.loads(log.getvalue())["probe"])
             self.assertEqual(image.read_bytes(), b"pixels")
             self.assertEqual(image.stat().st_mode & 0o077, 0)
+
+
+class Diagnostics(unittest.TestCase):
+    def test_serial_sessions_and_private_columns(self):
+        from benchmarks.verified_stats import summarize
+        events = [
+            dict(type="boot"), dict(type="desktop", audit=True, ms=100),
+            dict(type="post", action="HOTKEY", step=0, ms=200, shortcut="private combination"),
+            dict(type="stepped", step=1, ms=1000, changed=True),
+            dict(type="closed", output_packets=1), dict(type="inspect.closed", output_packets=2),
+            dict(type="focus.read", role="private role"), dict(type="inspect.tool.applied"),
+            dict(type="post", action="TYPING", step=1, ms=1900, text="private payload"),
+            dict(type="stepped", step=2, ms=3000), dict(type="closed", output_packets=3),
+            dict(type="result", status="evaluated", steps=2, reward=0, ms=3100, profile=dict(screenshotPolicy="bound"))]
+        data = summarize(events)
+        self.assertNotIn("private", json.dumps(data))
+        self.assertEqual((data["desktop_to_first_post_ms"], data["next_post_p95_ms"]), (100, 900))
+        self.assertEqual((data["actor_contexts"], data["read_contexts"], data["output_packets"]), (2, 1, 6))
+        self.assertEqual((data["applied"], data["inspection_receipts"], data["typing_posts"]), (0, 1, 1))
+        with self.assertRaises(ValueError):
+            summarize(events[:-1])
+        events[8]["step"] = 2
+        with self.assertRaises(ValueError):
+            summarize(events)
+
+    def test_timeout_and_error_remain_visible(self):
+        from benchmarks.verified_stats import summarize
+        for status in ("timeout", "error"):
+            row = summarize([dict(type="boot"), dict(type="result", status=status, ms=12, reward=0, steps=0,
+                                                    profile=dict(screenshotPolicy="slots"))])
+            self.assertIsNone(row["desktop_to_first_post_ms"])
+            self.assertIsNone(row["next_post_p95_ms"])
+            self.assertIsNone(row["output_packets"])
+            self.assertEqual(row["status"], status)

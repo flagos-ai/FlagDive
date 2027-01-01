@@ -285,3 +285,23 @@ review, the controller refuses repeating the previous shortcut until the
 next accepted guest step. A file-role observation asks the actor to include
 any requested directory. The actor still supplies the entire input string.
 The controller never assembles a path from task text.
+
+## Summarizing diagnostics
+
+Run `python3 benchmarks/verified_stats.py --run trial-01 REVISION DIRECTORY`.
+Repeat the three-argument `--run` option for each attempt. Supply an anonymous
+label and the tested controller revision. Use only trusted local event logs.
+Keep the private trial directories outside Git. The CSV records counts and
+timing, omitting raw keys, text, images, file paths and provider IDs.
+A proposal counts even if Pi refuses it. Applied counts include receipts
+for refusals and extra calls. Inspection calls have their own counters.
+Retired proposals never reach the dispatcher. Failed comparisons include
+timeouts, even when the model connection closes cleanly.
+
+The first-post clock starts when the operator supplies the initial desktop.
+It includes session startup and can end on WAIT. Inter-step delays start at
+the previous observation and end at the next posted attempt. They include
+any renewed context or retries. P50 is the median and P95 uses nearest
+rank. These are within-run latencies. Neither is the time to a verified
+effect. Total elapsed time includes VM startup, settlement and teardown.
+Use the [cohort scorer](README.md) separately for official rewards.
