@@ -1,0 +1,9 @@
+trial,revision,policy,status,reward,steps,proposals,applied,retired,inspections,inspection_receipts,refusals,refused_repeats,idle_reviews,typing_posts,top_combo_posts,screen_changes,desktop_to_first_post_ms,next_post_p50_ms,next_post_p95_ms,elapsed_ms,output_packets,actor_contexts,read_contexts
+code-03,751608f,slots,timeout,0.0,3,4,4,0,0,0,0,0,0,0,0,3,940,765.0,1116,135466,0,1,0
+code-04,a0a2a30,focus,timeout,0.0,3,8,8,0,0,0,1,0,0,1,1,2,897,750.0,1094,140707,0,1,0
+code-05,51b655d,bound,evaluated,0.0,30,51,51,9,3,3,1,0,0,1,13,20,857,504,3117,261473,0,4,3
+code-06,4b02f7c,bound,evaluated,0.0,28,84,84,15,10,10,12,0,0,1,5,20,865,1030,4133,277614,0,11,10
+gimp-01,a0a2a30,focus,evaluated,0.0,30,67,67,2,0,0,0,0,0,0,28,3,782,546,763,258216,0,1,0
+gimp-02,51b655d,bound,timeout,0.0,3,21,21,3,0,0,4,0,0,0,0,2,895,812.5,1080,140878,0,1,0
+gimp-03,9cbb144,bound,evaluated,0.0,30,97,97,5,1,1,4,0,0,0,3,12,864,560,1160,275562,0,2,1
+code-07,df8f317,bound,evaluated,1.0,5,13,13,4,2,2,2,0,0,1,1,4,913,2260.5,4299,165730,0,3,2

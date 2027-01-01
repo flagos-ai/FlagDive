@@ -314,3 +314,6 @@ observations can veto a conflicting destination on byte-identical screenshots.
 A cache match cannot grant a write, and an unknown role is not cached.
 Private audit mode also distinguishes Enter, Escape, Tab and navigation arrows
 without recording literal text.
+
+See [the editor and GIMP trials](focus-results.md) for per-attempt timings,
+field-check overhead, failures and independent file checks.
