@@ -73,6 +73,27 @@ Press Ctrl-C or create `stop` in the trial directory to cancel. The time limit
 is a ceiling in seconds. A shorter probe is ineligible for direct comparison
 with a full ladder. Keep raw events and exports private.
 
+### Live capture prerequisite
+
+The isolated operator uses Playwright 1.61.0's internal
+[font wait switch](https://github.com/microsoft/playwright/blob/v1.61.0/packages/playwright-core/src/server/screenshotter.ts#L259-L263)
+only when starting its private driver. Capture the current viewport, including
+the caret and fallback fonts, without waiting for all web fonts to resolve.
+The 1,200 ms screenshot timeout, the RTC freshness fences and the input
+lease are unchanged. The same setting applies to every page. Do not replace a
+running operator or pool results with a different capture version.
+
+Before upgrading Playwright run `PYTHONPATH=. python3 tests/browser_capture.py`
+with Chromium, Playwright and PyAV installed. The isolated test holds a local
+font request open and checks both the stock screenshot timeout and a moving,
+editable viewport. In five Mac runs the stock call timed out 5/5 times. All
+200 live frames decoded, with 40 distinct images per run and 20/20 keystrokes
+read back. Per-run P95 capture plus encode and local decode was 27–38 ms.
+These figures exclude the guest, relay, WebRTC and inference. The original
+failure log ended in a font wait. Other renderer stalls remain possible.
+
+### Actor and media policies
+
 - Standard and patched endpoints are selected explicitly. No fallback across
   hosts. On the standard profile the task is included verbatim in the
   declaration descriptions in order, within the 512-byte budget for

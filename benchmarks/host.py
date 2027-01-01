@@ -88,9 +88,32 @@ def encoder():
     return enc
 
 
+@contextmanager
+def live_driver():
+    """Capture the composited viewport even while a web font is pending."""
+    from playwright.sync_api import sync_playwright
+    # Playwright 1.61's screenshotter normally waits for document.fonts.ready.
+    # Scope its internal switch to the private driver. Keep the same timeout,
+    # rasterization and frame checks. Revalidate on any Playwright upgrade.
+    key = "PW_TEST_SCREENSHOT_NO_FONTS_READY"
+    prior = os.environ.get(key)
+    os.environ[key] = "1"
+    try:
+        driver = sync_playwright().start()
+    finally:
+        if prior is None:
+            del os.environ[key]
+        else:
+            os.environ[key] = prior
+    try:
+        yield driver
+    finally:
+        driver.stop()
+
+
 def capture(page, enc, decoder, number):
     import av
-    raw = page.screenshot(type="jpeg", quality=91, timeout=1200)
+    raw = page.screenshot(type="jpeg", quality=91, timeout=1200, caret="initial")
     image, = decoder.decode(av.Packet(raw))
     require((image.width, image.height) == (1280,800), "Frame size changed")
     frame = image.reformat(format="yuv420p")
@@ -303,10 +326,9 @@ def host(code, path, browser, audio):
 
 
 def main(code, expected):
-    from playwright.sync_api import sync_playwright
     root = Path(__file__).resolve().parent / "skydive-arena"
     require(code in TASKS and tree_hash(root) == expected, "Unregistered arena content")
-    with sound() as gate, sync_playwright() as pw:
+    with sound() as gate, live_driver() as pw:
         browser = pw.chromium.launch(executable_path="/usr/bin/chromium", chromium_sandbox=True,
                                      ignore_default_args=["--mute-audio"])
         try:

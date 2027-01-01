@@ -4,7 +4,7 @@ from unittest import TestCase, mock
 
 from PIL import Image, ImageDraw
 
-from benchmarks.host import HeldInput, act, check_target
+from benchmarks.host import HeldInput, act, check_target, live_driver
 
 
 def sample(name, rect=None, created=5):
@@ -17,6 +17,30 @@ def sample(name, rect=None, created=5):
 
 
 class BrowserControls(TestCase):
+    def test_capture_setting_is_local_to_the_driver_even_on_startup_failure(self):
+        import sys
+        pw = mock.Mock()
+        key = "PW_TEST_SCREENSHOT_NO_FONTS_READY"
+        for previous in (None, "old"):
+            with mock.patch.dict(os.environ), mock.patch.dict(sys.modules, {"playwright.sync_api": pw}):
+                if previous is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = previous
+                driver = mock.Mock()
+                def start():
+                    self.assertEqual(os.environ[key], "1")
+                    return driver
+                pw.sync_playwright.return_value.start.side_effect = start
+                with live_driver() as running:
+                    self.assertIs(running, driver)
+                    self.assertEqual(os.environ.get(key), previous)
+                driver.stop.assert_called_once_with()
+                pw.sync_playwright.return_value.start.side_effect = RuntimeError("driver error")
+                with self.assertRaises(RuntimeError), live_driver():
+                    self.fail("driver did not start")
+                self.assertEqual(os.environ.get(key), previous)
+
     def test_target_and_context_must_both_be_stable(self):
         first = sample("old")
         distant = sample("other", (45, 20, 64, 39), 5.7)
