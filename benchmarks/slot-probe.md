@@ -178,3 +178,38 @@ This measures client emission only. The two error columns overlap. Use
 `node --test tests/verified.test.cjs` to check the invariant across all
 supported batch sizes including reversed verdicts. The model's response
 to better ordered feedback requires an independent experiment.
+
+### Paired inference results
+
+[All 64 runs](browser-options.csv) cover eight independent form layouts,
+four arms on each and two revisions. Use the listed seed with rotation
+`block % 4` and check out the corresponding revision for each run. We
+compared the initial screenshot hashes for every pair. The patched
+MiniCPM-o 5.5 endpoint used one session per arm. No auxiliary model,
+microphone, accessibility data or DOM observations informed the actor.
+
+| Revision | Exact set | Incorrect DONE | Clicks but no change event | Calls / applied | First input P50 / P95 (ms) | Session P50 / P95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `ffe076b` | 8/32 | 5/32 | 10/32 | 168 / 168 | 858.5 / 1026 | 3179 / 6491 |
+| `b5321f4` | 8/32 | 4/32 | 10/32 | 143 / 143 | 937 / 1130 | 3015.5 / 6050 |
+
+All four arms passed the same two layouts on both revisions. No pair
+flipped outcome. Four of five incorrect DONEs before the fix and three of
+four afterwards had no change events. Applied results include refusals.
+Posts include waits and termination. First input excludes both and measures
+submission, not visible effect. Session time includes failed attempts
+that ended early. P50 is the median and P95 the nearest rank.
+
+All reference runs preceded the ordered runs. Each block used a guest
+reset interval with no competing pilot request, finishing by 22.32 s
+after boot. Cache effects and time drift remain possible. At block 5,
+position 0 on the reference build, an extra setup attempt ended before
+the first screenshot hash or model connection, with no calls or inputs.
+The cause was not captured. We retained the failure separately and reran
+the same seed and rotation. The table includes every model session.
+
+Keep ordered receipts for protocol correctness. The lower proposal count
+did not improve the verified outcome. Several incorrect completions came
+after no changes, but the actor has no access to the evaluator. Subsequent
+tests should separate pointer hits from effects and challenge finish claims
+using fresh observations, without teaching the agent any form-specific rule.
