@@ -131,7 +131,7 @@ async function trial(page,instruction,options,createRuntime,row){
   const cancel=new AbortController(),start=performance.now();
   const counts=row.events={},calls=row.calls=[],posts=row.posts=[];
   const ends=row.unitEnds=[],postUnits=row.postUnits=[];
-  let closing=false;
+  let closing=false,firstPost;
   function note(type,data){
     if(closing&&type==='tool.retired')row.drain.push(data.name);
     if(type==='key.compared')counts[data.relation]=(counts[data.relation]||0)+1;
@@ -156,16 +156,25 @@ async function trial(page,instruction,options,createRuntime,row){
   }
   const transport=()=>new WebSocket('ws://127.0.0.1:51284/v1/realtime?model='+model,
     {perMessageDeflate:false,followRedirects:false,handshakeTimeout:6000,maxPayload:2097152});
+  let locate;
   if(row.track==='owl4b'){
     row.lookups=[];
-    options.locate=require('../scripts/x11/owl/locate.cjs').screenshotLocator({
+    locate=require('../scripts/x11/owl/locate.cjs').screenshotLocator({
       note,encode:jpeg=>locatorImage(page,jpeg),read:async()=>(await image(page,0)).jpeg
     });
   }
   if(options.reviewOutcome||options.followup||options.navigation||row.audit==='boundary')
     options.matchView=async jpeg=>jpeg===(await image(page,0)).jpeg;
-  const actor=reviewedSession(instruction,note,cancel,transport,row.slices,options);
-  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
+  const review=row.repoint&&new (require('../FlagDive/plugins/computer/repoint.cjs').FirstClickReview)({
+    signal:cancel.signal,match:async jpeg=>jpeg===(await image(page,0)).jpeg
+  });
+  let actor,runtime;
+  function bind(locator){
+    const config={...options,locate:locator,clickReview:review};
+    actor=reviewedSession(instruction,note,cancel,transport,row.slices,config);
+    runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',config)}],note});
+  }
+  bind(row.repoint==='renew'?undefined:locate);
   const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
   let observation=await image(page,0);
   row.initial=hash(observation.jpeg);
@@ -173,13 +182,19 @@ async function trial(page,instruction,options,createRuntime,row){
   try{
     await actor.connect();
     while(posts.length<row.limit){
+      let posted;
       const next=await decide({actor,runtime,guard,writes,shortcuts,bound:true,signal:cancel.signal,observation,note,
         async step(input){
           postUnits.push(ends.length-1);
           posts.push(input.action);
           if(row.fixture==='loading')(row.postTimes??=[]).push(Math.round(performance.now()-start));
           if(['DONE','FAIL'].includes(input.action))return {type:'ended'};
-          if(input.action!=='WAIT')row.first_input_ms??=Math.round(performance.now()-start);
+          if(input.action!=='WAIT'){
+            const now=performance.now();
+            row.first_input_ms??=Math.round(now-start);
+            if(review&&firstPost!==undefined)row.next_input_ms??=Math.round(now-firstPost);
+            firstPost??=now;
+          }
           if(input.action==='WAIT'&&row.observeWait){
             const {observeWait}=require('../FlagDive/plugins/computer/guards.cjs');
             const epoch=page.mainFrame(),started=performance.now();
@@ -192,11 +207,34 @@ async function trial(page,instruction,options,createRuntime,row){
             return frame.next;
           }
           await post(page,input);
+          if(review)posted=input;
           const next=await image(page,posts.length);
           if(row.fixture==='loading')(row.frames??=[]).push(hash(next.jpeg));
           return next;
         }});
       if(!next||next.type==='ended')break;
+      if(review){
+        if(next.jpeg!==observation.jpeg)row.first_change_ms??=Math.round(performance.now()-start);
+        if(posts.length===1){
+          row.same=observation.jpeg===next.jpeg;
+          if(posted?.action==='CLICK')row.firstPoint=hash(JSON.stringify([posted.x,posted.y]));
+        }
+        const replace=row.repoint==='renew'?async()=>{
+          row.closedCalls=counts.tool_call??0;
+          row.closedApplied=counts['tool.applied']??0;
+          row.closedRetired=counts['tool.retired']??0;
+          bind(locate); // the old context was sealed, drained and closed
+          await actor.connect();
+        }:undefined;
+        if(posts.length<row.limit){
+          const t=performance.now();
+          const eligible=await review.reconsider({actor,input:posted,before:observation,after:next,replace});
+          if(eligible){
+            row.eligible=true;
+            if(replace)row.renew_ms=Math.round(performance.now()-t);
+          }
+        }
+      }
       observation=next;
     }
     const before=ends.length;
@@ -260,7 +298,9 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   assert.match(rotation,/^(?:[0-3]|grouped)$/);
   assert.ok(['6','12'].includes(limit));
   assert.ok(['1','4','9'].includes(slices));
-  assert.ok(['off','review','outcome','followup','separate','mixed','nav','waitFeedback','observeWait'].includes(effects));
+  const repoint=effects==='control'||effects==='renew';
+  if(repoint)assert.ok(rotation==='grouped'&&audit==='none');
+  else assert.ok(['off','review','outcome','followup','separate','mixed','nav','waitFeedback','observeWait'].includes(effects));
   assert.ok(['solo','owl4b'].includes(track));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const {chromium}=require(resolve(folder));
@@ -276,16 +316,18 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
       const row={seed,arm,track,fixture,audit,limit:Number(limit),navigation:effects==='nav',separateWait:effects==='separate',reviewMixed:effects==='mixed',reviewWait:effects==='waitFeedback',
         slices:Number(slices),observeWait:effects==='observeWait',reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
+      if(repoint)row.repoint=effects;
       try{
         const page=await context.newPage();
         await page.setContent(content);
-        await page.evaluate(()=>{
+        await page.evaluate(measure=>{
           for(const list of document.querySelectorAll('select'))list.selectedIndex=0;
           document.querySelector('select')?.focus();
           window.changes=[];
           window.selections=[];
           window.hits=[];
           document.addEventListener('pointerdown',e=>{
+            if(measure&&e.button===0)window.firstPress??=[e.clientX,e.clientY,e.isTrusted];
             if(e.button===0)window.hits.push(e.target.closest('option')?.value??
               e.target.closest('label')?.querySelector('input')?.value??null);
           },true);
@@ -294,7 +336,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
             window.selections.push([...document.querySelectorAll('input:checked,select')].map(el=>el.value));
           });
           for(const name of ['paste','copy','cut'])document.addEventListener(name,e=>e.preventDefault());
-        });
+        },repoint);
         const readings=await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,separateWait:row.separateWait,
           reviewMixed:row.reviewMixed,reviewWait:row.reviewWait,auditKeys:true,navigation:row.navigation?new Navigation():undefined,
           reviewEffects:row.reviewEffects,reviewOutcome:row.reviewOutcome,followup:row.followup},createRuntime,row);
@@ -303,6 +345,11 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
         const [checked,changes,hits,selections]=await page.evaluate(()=>[
           [...document.querySelectorAll('input:checked,select')].map(el=>el.value),window.changes,window.hits,window.selections]);
         Object.assign(row,judge(targets,checked,changes,hits,row.posts));
+        if(row.firstPoint){
+          const [x,y,trusted]=await page.evaluate(()=>window.firstPress);
+          assert.equal(trusted,true);
+          assert.equal(hash(JSON.stringify([x,y])),row.firstPoint);
+        }
         if(fixture==='loading')row.finalSelection=hash(JSON.stringify([...checked].sort()));
         if(readings){
           const options=await page.evaluate(()=>[...document.querySelectorAll('input,option')].map(el=>el.value));

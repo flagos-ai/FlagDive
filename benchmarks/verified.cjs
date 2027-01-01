@@ -427,7 +427,8 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
       if(ticket)followup=false;
       return ticket;
     },
-    connect:()=>current.connect(),
+    clickReview:options?.clickReview,
+    connect:()=>current.connect(options?.clickReview?.reminder),
     snapshot:jpeg=>current.snapshot(jpeg),
     reply:(id,result)=>current.reply(id,result),
     finish:(jpeg,observer)=>current.finish(jpeg,observer),
@@ -480,6 +481,10 @@ async function resolveInput(actor,proposal,args,jpeg,signal,authorize){
     const grouped=proposal.name==='pointer';
     if(grouped&&(typeof args.kind!=='string'||!Object.hasOwn(mouse,args.kind)))throw Error('invalid pointer kind');
     let point;
+    if(actor.clickReview){
+      await actor.clickReview.fresh(jpeg);
+      authorize();
+    }
     try{
       point=await actor.locate({jpeg,target:args.target,id:proposal.id,signal});
     }catch(err){
@@ -492,6 +497,11 @@ async function resolveInput(actor,proposal,args,jpeg,signal,authorize){
     args=grouped?{kind:args.kind,point}:{point};
   }
   const input=command(proposal.name,args);
+  if(actor.clickReview){
+    await actor.clickReview.fresh(jpeg);
+    authorize();
+    actor.clickReview.check(input,jpeg);
+  }
   if(actor.checkPointer&&(proposal.name==='pointer'||Object.hasOwn(mouse,proposal.name))){
     if(!await actor.checkPointer(jpeg))throw Error('scene_changed');
     authorize();
@@ -574,7 +584,8 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         return {action:proposal.name==='pointer'?args.kind:proposal.name,posted:true,
           status:pending?'field_pending':status};
       }});
-      actor.reply(proposal.id,facts);
+      const sent=actor.reply(proposal.id,facts);
+      if(actor.clickReview&&!sent)throw Error('unverified_receipt');
       return next;
     }catch(err){
       if(posted||signal.aborted)throw err; // unknown side effects must never be replayed
