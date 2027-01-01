@@ -34,10 +34,14 @@ case "$1" in
       [[ -d /link && ! -e /link/venus.sock ]]
       bind=(--uds /link/venus.sock)
     fi
+    speed=(--enforce-eager)
+    if [[ "${FD_GRAPH:-}" == decode ]]; then
+      speed=(--compilation-config '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[1,2,4]}')
+    fi
     exec py/bin/vllm serve /weights --served-model-name inclusionAI/Agent-Venus-35BA3B \
       "${bind[@]}" --trust-remote-code --tensor-parallel-size 2 \
       --max-model-len 32768 --enable-prefix-caching --enable-auto-tool-choice \
-      --enforce-eager --moe-backend triton --gdn-prefill-backend triton \
+      "${speed[@]}" --moe-backend triton --gdn-prefill-backend triton \
       --attention-backend FLASH_ATTN --max-num-seqs 4 \
       --tool-call-parser qwen4 --reasoning-parser qwen4
     ;;

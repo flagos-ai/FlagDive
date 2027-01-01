@@ -16,7 +16,13 @@ class SplitTurn {
   #retired=false;
   #last=-1;
   #issued=false;
-  constructor(emit){
+  #endpoint;
+  #feedback;
+  #resolve;
+  #pending;
+  constructor(emit,feedback=false,route=false){
+    this.#resolve=route&&feedback;
+    this.#feedback=feedback;
     this.emit=emit;
     for(const w of [this.#goal,this.#ctrl])w.receive({type:'ready',chunk_ms:400,sample_rate:16000});
   }
@@ -30,6 +36,12 @@ class SplitTurn {
     this.#permission=null;
     this.#issued=false;
     return {type:'boundary',seq,offset};
+  }
+  quiet(seq){
+    if(!this.#feedback||this.#endpoint!==undefined||this.#boundary===undefined||
+      !Number.isSafeInteger(seq)||seq<this.#boundary||seq<=this.#last)throw Error('Stale endpoint');
+    this.#endpoint=seq;
+    return {type:'quiet',seq};
   }
   consume({seq,lanes}){
     if(seq!==this.#last+1||!lanes||typeof lanes!=='object')throw Error('Missing split channel');
@@ -48,14 +60,30 @@ class SplitTurn {
         this.#action=r;
         this.emit('candidate',{seq,goal:r.goals[0]});
       }else{
-        if(this.#intent)throw Error('Duplicate control');
+        if(this.#feedback&&(this.#endpoint===undefined||seq<this.#endpoint)){
+          this.emit('early.control',{seq});
+          continue;
+        }
+        if(this.#intent||this.#pending)throw Error('Duplicate control');
         const label=r.goals[0].replace(/[。！! ]+$/u,'');
-        this.#intent=names.get(label)??'hold';
-        this.emit('classification',{seq,label,intent:this.#intent});
-        if(this.#intent!=='mute'&&this.#intent!=='ack')this.#retired=true;
-        return this.#intent;
+        if(this.#resolve&&!names.has(label)){
+          this.#pending=Object.freeze({label,seq});
+          return this.#pending;
+        }
+        return this.#apply({seq,label},names.get(label)??'hold');
       }
     }
+  }
+  resolve(ticket,intent){
+    if(!ticket||ticket!==this.#pending||this.#retired)throw Error('Expired classification');
+    this.#pending=null;
+    return this.#apply(ticket,intent);
+  }
+  #apply({seq,label},intent){
+    this.#intent=intent;
+    this.emit('classification',{seq,label,intent});
+    if(intent!=='mute'&&intent!=='ack')this.#retired=true;
+    return intent;
   }
   take(listening){
     if(listening||this.#retired||this.held||this.#issued||!this.#action)return;

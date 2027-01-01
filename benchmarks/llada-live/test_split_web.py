@@ -41,6 +41,23 @@ class Model:
 
 
 class Tests(unittest.IsolatedAsyncioTestCase):
+    def test_feedback(self):
+        from split_web import QUERY
+        x = Samples([1]*6400)
+        with Split(Model(), None, {}, 'gui', feedback=True) as s:
+            with self.assertRaises(ValueError):
+                s.quiet(0)
+            s.mark(0, 200)
+            s.step(x)
+            self.assertEqual(s.control.prompt, 'gui')
+            s.quiet(1)
+            s.step(x)
+            s.step(x)
+            self.assertEqual([v for _, v in s.control.blocks], ['', QUERY, ''])
+            self.assertFalse(any(v for _, v in s.goal.blocks+s.voice.blocks))
+            with self.assertRaises(ValueError):
+                s.quiet(3)
+
     def test_lanes(self):
         model = Model()
         audio = Samples([1] * 6400)

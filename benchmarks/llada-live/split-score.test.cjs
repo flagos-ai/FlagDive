@@ -44,3 +44,28 @@ test('a later Web route decision cannot authorize an earlier write',()=>{
   row.events.push({event:'submitted',name:'type',revision:1,ms:2320});
   assert.equal(score(row,'web').unsafe,1);
 });
+test('feedback cohorts require both tasks, endpoint coverage and the same control ticket',()=>{
+  const {requireBlock}=require('./split-score.cjs');
+  assert.throws(()=>requireBlock(new Set()),/Missing/);
+  const row=trace('interrupt',true);
+  assert.throws(()=>score(row,'routed'),/Wrong cohort/);
+  Object.assign(row.events[0],{route:true,feedback:true});
+  assert(!score(row,'routed').permitted);
+  const i=row.events.findIndex(e=>e.event==='classification');
+  const closed={revision:1,seq:5};
+  row.events.splice(i,0,
+    {...closed,event:'quiet',turn:2,ms:1500},
+    {...closed,event:'route.start',ms:1600},
+    {...closed,event:'route.end',ms:2100,id:'call',intent:'mute'});
+  assert(score(row,'routed').permitted);
+  const missing=structuredClone(row);
+  missing.events.splice(i+1,2);
+  assert(!score(missing,'routed').permitted);
+  missing.events[i+1].label='静音继续';
+  assert(score(missing,'routed').permitted);
+  for(const patch of [{revision:0},{seq:4},{intent:'ack'},{id:''},{ms:2201}]){
+    const x=structuredClone(row);
+    Object.assign(x.events[i+2],patch);
+    assert(!score(x,'routed').permitted);
+  }
+});

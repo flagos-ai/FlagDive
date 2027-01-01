@@ -31,8 +31,10 @@ function control(goal){
 const {tape}=require('./turn-tape.cjs');
 
 async function drive({source,desk,emit,runtime}){
-  const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit):null;
-  const task_id=randomUUID(),wire=new LiveWire(),prompt=split?PROFILE:source.overlap?undefined:await preset();
+  const route=process.env.LIVE_ROUTE==='yes';
+  const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit,process.env.LIVE_FEEDBACK==='yes',route):null;
+  const feedback=split&&process.env.LIVE_FEEDBACK==='yes';
+  const task_id=randomUUID(),wire=new LiveWire(),prompt=split?(feedback?'flagdive-split/2':PROFILE):source.overlap?undefined:await preset();
   const ws=new WebSocket('ws://127.0.0.1:18884/api/conversation',{
     origin:'http://127.0.0.1:18884',perMessageDeflate:false,handshakeTimeout:6000,maxPayload:4194304});
   const send=msg=>ws.send(JSON.stringify(msg));
@@ -40,10 +42,12 @@ async function drive({source,desk,emit,runtime}){
   let rev=0,controller,done,started,sent=0,accepted=0,floor=0,turn=0;
   let first=false,speaking=false,tail=Promise.resolve(),failures=0;
   const goals=[];
-  const typed=process.env.LIVE_INTENT==='typed';
+  const scope=process.env.LIVE_INTENT==='scope';
+  const typed=scope||process.env.LIVE_INTENT==='typed';
   const recover=process.env.LIVE_RECOVER==='once';
-  let paused=false;
+  let paused=false,routing;
   function fence(reason){
+    routing?.abort(Error(reason));
     wire.cancel();
     controller?.abort(Error(reason));
     rev++;
@@ -109,7 +113,7 @@ async function drive({source,desk,emit,runtime}){
       try{
         if(classify){
           const {interpret}=require('./turn-policy.cjs');
-          const result=await interpret({goal,paused,signal});
+          const result=await interpret({goal,paused,signal,scope});
           if(!current())return;
           emit('intent',{...result,revision});
           if(result.intent==='cancel'){stop('cancel');return}
@@ -130,6 +134,28 @@ async function drive({source,desk,emit,runtime}){
       }
     });
   }
+  function applyIntent(intent){
+    if(!intent||intent==='ack')return;
+    send(wire.stopAudio());
+    emit('discard',{turn,epoch:wire.epoch,intent});
+    if(intent==='cancel')stop('cancel');
+    else if(intent!=='mute')fence(intent);
+  }
+  async function routeControl(ticket){
+    const {interpret}=require('./turn-policy.cjs');
+    const revision=rev;
+    routing=new AbortController();
+    const {signal}=routing;
+    emit('route.start',{revision,seq:ticket.seq});
+    try{
+      const result=await interpret({goal:ticket.label,paused,signal,overlap:true});
+      if(done||rev!==revision||signal.aborted)return;
+      emit('route.end',{revision,seq:ticket.seq,...result});
+      applyIntent(split.resolve(ticket,result.intent));
+      const next=split.take(gate.listening||gate.hot);
+      if(next&&!done)delegate(next);
+    }catch(e){if(!signal.aborted)fail(e)}
+  }
   ws.on('error',fail);
   ws.on('close',()=>{if(!done)fail(Error('Disconnected'))});
   ws.on('message',bytes=>{
@@ -148,12 +174,8 @@ async function drive({source,desk,emit,runtime}){
         if(done)return;
         const intent=split.consume(e);
         emit('step',{seq:e.seq,latency_ms:e.latency_ms,queue_ms:e.queue_ms,goal:e.lanes.goal?.state,control:e.lanes.control?.state,closed:e.lanes.control?.delegations?.length});
-        if(intent&&intent!=='ack'){
-          send(wire.stopAudio());
-          emit('discard',{turn,epoch:wire.epoch,intent});
-          if(intent==='cancel'){stop('cancel');return}
-          if(intent!=='mute'){fence(intent);return}
-        }
+        if(typeof intent==='object')void routeControl(intent);
+        else applyIntent(intent);
         request=split.take(gate.listening);
       }else{
         request=wire.receive(e);
@@ -166,7 +188,7 @@ async function drive({source,desk,emit,runtime}){
       if(e.type==='ready'){
         if(e.system_prompt?.source!==(source.overlap&&!split?'default':'custom'))throw Error('Missing GUI prompt');
         started=performance.now();
-        emit('start',{task_id,typed,recover,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});
@@ -191,7 +213,12 @@ async function drive({source,desk,emit,runtime}){
       if(done)break;
       const {chunk,info}=source.read(speaking);
       if(info)emit('clip',{...info,offset:n*20,playing:speaking});
+      const listening=gate.listening;
       gate.input(chunk,n*20);
+      if(feedback&&turn>1&&listening&&!gate.listening){
+        send(split.quiet(sent));
+        emit('quiet',{turn,seq:sent,revision:rev});
+      }
       if(!gate.listening&&!gate.hot&&gate.quiet>=18)gate.armed=true;
       if(playing){
         const ack=wire.played(playing);

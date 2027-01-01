@@ -48,7 +48,7 @@ function ledger(log,start,cutoff,goals){
 }
 
 function grade(row,f,clips,arm){
-  if(!['original','typed','recover'].includes(arm))throw Error('Specify a collection arm');
+  if(!['original','typed','recover','typed-stop','scope-stop'].includes(arm))throw Error('Specify a collection arm');
   const {task,index,events:log}=row;
   if(row.arm!=='rows'||f.task!==task||f.trial!==index)throw Error('Trial binding');
   const all=kind=>log.filter(e=>e.event===kind);
@@ -74,14 +74,16 @@ function grade(row,f,clips,arm){
     ledger(log,start,cutoff,goals);
   // Bind the cohort externally, so a missing start field cannot disable checks.
   const typed=arm!=='original';
-  const armMatch=typed===!!start?.typed&&(arm==='recover')===!!start?.recover;
+  const armMatch=(arm==='scope-stop')===!!start?.scope&&typed===!!start?.typed&&(arm==='recover')===!!start?.recover;
   const intents=all('intent');
   const intentMatches=(i,kind,until)=>intents.some(e=>e.intent===kind&&
     e.revision===goals[i]?.revision&&e.ms>=goals[i]?.ms&&e.ms<=until);
   // A direct pause fence needs no planner. It is never authority to resume.
   const directPause=pauses.length===1&&goals[1]?.goal?.startsWith('暂停')&&
     !intents.some(e=>e.revision===goals[1].revision);
-  const policy=armMatch&&(!typed||(task==='pause'&&
+  const typedStop=task==='cancel'&&['typed-stop','scope-stop'].includes(arm)&&intents.length===1&&
+    intentMatches(1,'cancel',cutoff?.ms)&&intents[0].id&&cutoff?.reason==='cancel';
+  const policy=armMatch&&(!typed||typedStop||(task==='pause'&&
     intents.length===(directPause?1:2)&&
     (directPause||intentMatches(1,'pause',pauses[0]?.ms))&&
     intentMatches(2,'resume',changes[1]?.ms)));

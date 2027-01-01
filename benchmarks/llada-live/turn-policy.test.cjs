@@ -28,3 +28,15 @@ test('reject malformed, direct-edit and late decisions before passing authority'
     return answer({intent:'resume'});
   }}),/abort/i);
 });
+test('only closed route results from the corresponding vocabulary are admissible',async()=>{
+  const input={goal:'test',signal:new AbortController().signal,overlap:true};
+  for(const intent of ['mute','ack']){
+    const ask=async p=>{
+      assert.deepEqual(p.tools.map(t=>t.function.name),['route']);
+      return answer({intent});
+    };
+    assert.equal((await interpret({...input,ask})).intent,intent);
+    await assert.rejects(interpret({...input,ask,overlap:false}));
+  }
+  await assert.rejects(interpret({...input,ask:async()=>answer({intent:'resume'})}));
+});

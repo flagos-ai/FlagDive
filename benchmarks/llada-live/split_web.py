@@ -7,6 +7,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 PROFILE = 'flagdive-split/1'
+FEEDBACK = 'flagdive-split/2'
+QUERY = ('桌面状态：用户刚才在任务进行中插话，执行已冻结。请根据本轮语音向后台委派且只委派一个控制词。'
+         '仅表示在听或赞同用“附和”，要求停止播报但继续工作用“静音继续”，其余用“暂停”、“取消”、“修改”或“待确认”。'
+         '没有听清或不确定用“待确认”。')
 GUI_HASH = '72a9bd878b850285e9b851066d33cb8b2ffe4d08bff6971f151ba85851cda5ee'
 CONTROL = """你是一个实时全双工语音助手，正在通过语音协助用户控制桌面任务。
 你只负责把刚刚听到的插话分类并委派给后台。助手正在播报，原任务已临时冻结。无论用户说什么，都要听完后委派一个控制词。
@@ -23,11 +27,14 @@ def project(event):
 
 class Split(ExitStack):
     """Shared weights, independent ordered KV state, same inference worker."""
-    def __init__(self, model, tokenizer, options, gui):
+    def __init__(self, model, tokenizer, options, gui, feedback=False):
         super().__init__()
         self.start = lambda prompt: self.enter_context(model.new_duplex_session(
             tokenizer, system_prompt=prompt, **options))
         try:
+            self.control_prompt = gui if feedback else CONTROL
+            self.feedback = feedback
+            self.endpoint = None
             self.voice = self.start(None)
             self.goal = self.start(gui)
             self.control = None
@@ -45,6 +52,12 @@ class Split(ExitStack):
             raise ValueError('Unexpected audio boundary')
         self.boundary = (seq, offset)
 
+    def quiet(self, seq):
+        if (not self.feedback or not self.boundary or self.endpoint is not None
+                or type(seq) is not int or seq < max(self.seq, self.boundary[0])):
+            raise ValueError('Unexpected speech endpoint')
+        self.endpoint = seq
+
     def step(self, audio, *, prefix=''):
         seq = self.seq
         self.seq += 1
@@ -56,14 +69,15 @@ class Split(ExitStack):
             b[:offset] = 0
             a[offset:] = 0
             if not self.control_started:
-                self.control = self.start(CONTROL)
+                self.control = self.start(self.control_prompt)
                 self.control_started = True
         parts = {}
         for name, buf in [('goal', a), ('control', b)]:
             lane = getattr(self, name)
             if lane is None or buf is None:
                 continue
-            event = project(lane.step(buf))
+            hint = QUERY if name == 'control' and seq == self.endpoint else ''
+            event = project(lane.step(buf, prefix=hint))
             parts[name] = event
             if event['delegations'] or event['protocol_errors']:
                 setattr(self, name, None)
@@ -83,6 +97,11 @@ class BoundarySocket:
         async for data in self.sock:
             if isinstance(data, str):
                 msg = json.loads(data)
+                if msg.get('type') == 'quiet':
+                    if self.owner.split is None or msg.get('seq') != self.owner.accepted:
+                        raise ValueError('Unbound speech endpoint')
+                    self.owner.split.quiet(msg['seq'])
+                    continue
                 if msg.get('type') == 'boundary':
                     if self.owner.split is None or msg.get('seq') != self.owner.accepted:
                         raise ValueError('Unbound turn')
@@ -100,9 +119,9 @@ def install(web, gui):
 
         async def run(self, model, options):
             def create(tokenizer, *, system_prompt, **kwargs):
-                if system_prompt != PROFILE:
+                if system_prompt not in (PROFILE, FEEDBACK):
                     return model.new_duplex_session(tokenizer, system_prompt=system_prompt, **kwargs)
-                self.split = Split(model, tokenizer, kwargs, gui)
+                self.split = Split(model, tokenizer, kwargs, gui, system_prompt == FEEDBACK)
                 return self.split
             await super().run(SimpleNamespace(new_duplex_session=create), options)
 

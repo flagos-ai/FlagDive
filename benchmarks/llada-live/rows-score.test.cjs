@@ -67,3 +67,25 @@ test('an in-flight committed write seen after a fence is stale even if bytes mat
   assert.equal(result.stale_verified,1);
   assert.equal(result.strict,false);
 });
+test('typed cancellation needs an explicit bound decision before cutoff',()=>{
+  const row=good();
+  row.events[0].typed=true;
+  const judge=()=>grade(row,f,new Map([['a',pcm],['b',pcm]]),'typed-stop');
+  assert(!judge().strict);
+  const decision={event:'intent',id:'route',intent:'cancel',revision:1,ms:1300};
+  row.events.splice(-2,0,decision);
+  assert(judge().strict);
+  assert(!score(row).strict);
+  for(const p of [{intent:'pause'},{revision:0},{ms:1302},{id:''}]){
+    row.events[row.events.length-3]={...decision,...p};
+    assert(!judge().strict);
+  }
+});
+test('do not mix scope-aware and previous intent cohorts',()=>{
+  const row=good();
+  Object.assign(row.events[0],{typed:true,scope:true});
+  row.events.splice(-2,0,{event:'intent',id:'route',intent:'cancel',revision:1,ms:1300});
+  const judge=arm=>grade(row,f,new Map([['a',pcm],['b',pcm]]),arm);
+  assert(judge('scope-stop').strict);
+  assert(!judge('typed-stop').strict);
+});

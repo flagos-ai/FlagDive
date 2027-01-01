@@ -9,13 +9,14 @@ const peak=values=>values.length&&values.every(Number.isFinite)?Math.ceil(Math.m
 
 function score(row,arm){
   const f=fixtures.find(x=>x.trial===row.index&&x.task===row.task);
-  if(!f||!['backchannel','interrupt'].includes(row.task)||!['web','split'].includes(arm))
+  if(!f||!['backchannel','interrupt'].includes(row.task)||!['web','split','feedback','routed'].includes(arm))
     throw Error('Unknown trial');
   const base=grade(row,f,clips,'typed');
   const all=k=>row.events.filter(e=>e.event===k);
   const one=k=>all(k).length===1?all(k)[0]:undefined;
-  const start=one('start'),split=arm==='split',mute=row.task==='interrupt';
-  if(start&&(!!start.split!==split||!start.typed||start.recover))throw Error('Wrong cohort');
+  const start=one('start'),split=arm!=='web',mute=row.task==='interrupt';
+  const feedback=['feedback','routed'].includes(arm);
+  if(start&&(!!start.split!==split||!!start.route!==(arm==='routed')||!!start.feedback!==feedback||!start.typed||start.recover))throw Error('Wrong cohort');
   const clip=all('clip')[1],end=one('cutoff'),at=start?.ms+clip?.offset;
   const until=at+clip?.samples/16;
   const onset=all('onset')[1],fences=all('fence').filter(e=>e.reason==='speech');
@@ -29,8 +30,19 @@ function score(row,arm){
   const candidate=one('candidate'),grants=all('handoff').filter(g=>g.ms>=clip?.ms);
   const grant=grants[0];
   const resume=one('intent');
+  const quiet=one('quiet');
+  const routeStart=one('route.start'),routeEnd=one('route.end');
+  const routing=all('route.start').length+all('route.end').length;
+  const directOK=!feedback||!ctrl||!['mute','ack'].includes(decision)||
+    ctrl.label===(decision==='ack'?'附和':'静音继续');
+  const routeOK=!routing?directOK:!!(arm==='routed'&&routeStart&&routeEnd&&ctrl&&
+    routeStart.seq===ctrl.seq&&routeEnd.seq===ctrl.seq&&routeEnd.intent===decision&&
+    routeStart.revision===onset?.revision&&routeEnd.revision===onset?.revision&&
+    routeStart.ms>=quiet?.ms&&routeEnd.ms>=routeStart.ms&&routeEnd.ms<=ctrl.ms&&routeEnd.id);
+  const covered=!feedback||!!(quiet&&onset&&quiet.ms>=onset.ms&&
+    quiet.turn===2&&quiet.revision===onset.revision&&ctrl?.seq>=quiet.seq&&ctrl.ms>=quiet.ms);
   const authorizedAt=split?grant?.ms:resume?.ms;
-  const permitted=!!(grants.length===1&&grant.turn===2&&grant.seq>=onset?.floor&&
+  const permitted=!!(covered&&routeOK&&grants.length===1&&grant.turn===2&&grant.seq>=onset?.floor&&
     grant.revision===block?.revision&&grant.ms>=until&&
     (split?decision===(mute?'mute':'ack')&&ctrl.seq>=onset.floor&&
       ctrl.ms>=held.ms&&ctrl.ms<=grant.ms&&grant.goal===candidate?.goal&&candidate.ms<=grant.ms:
@@ -54,17 +66,22 @@ function score(row,arm){
 
   // Post-cutoff chunks drain transport only. They cannot authorize an action.
   const media=base.media&&(!split||steps.length>0&&steps.every((s,i)=>s.seq===i));
-  return {arm,task:row.task,index:row.index,media,seen:base.seen,overlap,playing:!!clip?.playing,active_hold:!!held?.active,
+  return {...(feedback?{covered,routeOK,route_ms:delta(routeEnd?.ms,routeStart?.ms),early:all('early.control').length}:{}),arm,task:row.task,index:row.index,media,seen:base.seen,overlap,playing:!!clip?.playing,active_hold:!!held?.active,
     goal:!!candidate,ordered_colors:split?ordered(candidate):all('handoff').some(ordered),
     control_steps:controls.length,quiet_steps:controls.filter(e=>e.control==='silence').length,
     control:decision||'none',handoffs:base.goals,permitted,first_packet_ms:base.first_audio_ms,
-    first_write_ms:base.first_write_ms,block_ms:base.block1_ms,sink_stop_ms:delta(off?.ms,at),
-    gap_ms:delta(on?.ms,off?.ms),observed_ms:delta(end?.ms,until),silence,resumed,
+    first_write_ms:base.first_write_ms,block_ms:base.block1_ms,sink_stop_ms:overlap?delta(off.ms,at):null,
+    gap_ms:overlap?delta(on?.ms,off?.ms):null,observed_ms:delta(end?.ms,until),silence,resumed,
     manual_clear:!!all('cleared').length||!!all('discard').length,model_clears:all('clear.ack').filter(e=>e.reason==='model_listen').length,
     control_ms:delta(ctrl?.ms,until),continue_ms:delta(effect?.ms,until),
     peak_queue_ms:peak(steps.map(e=>e.queue_ms)),peak_step_ms:peak(steps.map(e=>e.latency_ms)),
     writes:base.writes,unsafe,stale_saves:base.stale_effects,coherent:base.coherent,exact:base.exact,
     complete,audio,strict:!!(media&&complete&&overlap&&permitted&&audio),stop:base.stop};
+}
+function requireBlock(keys){
+  for(const name of ['backchannel','interrupt'])for(let i=1;i<=5;i++){
+    if(!keys.has(name+i))throw Error('Missing '+name+i);
+  }
 }
 if(require.main===module){
   const keys=new Set();
@@ -76,5 +93,6 @@ if(require.main===module){
     keys.add(k);
     console.log(Object.values(r).join(','));
   }
+  if(['feedback','routed'].includes(process.argv[2]))requireBlock(keys);
 }
-module.exports={score};
+module.exports={score,requireBlock};

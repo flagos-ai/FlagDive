@@ -43,3 +43,35 @@ test('cancellation, change, pause, unbound and unknown control never release a p
   assert.throws(()=>init().consume({seq:0,lanes:{control:lane('附和')}}));
   assert.throws(()=>init().consume({seq:0,lanes:{goal:{...lane('edit'),protocol_errors:['bad']}}}));
 });
+test('a feedback decision must cover the endpoint, including a buffered early packet',()=>{
+  const t=new SplitTurn(()=>{},true);
+  assert.throws(()=>t.quiet(0));
+  t.boundary(0,0);
+  t.consume({seq:0,lanes:{goal:lane('job'),control:lane('附和')}});
+  assert(!t.take(false));
+  assert.deepEqual(t.quiet(2),{type:'quiet',seq:2});
+  assert.throws(()=>t.quiet(3));
+  t.consume({seq:1,lanes:{control:lane('静音继续')}});
+  assert(!t.take(false));
+  t.consume({seq:2,lanes:{control:lane('静音继续')}});
+  assert(!t.take(true));
+  assert.equal(t.take(false).intent,'mute');
+  assert(!t.take(false));
+});
+test('one closed natural control binds one Venus decision and a fresh ticket',()=>{
+  for(const intent of ['mute','ack','pause','hold','cancel','revise']){
+    const t=new SplitTurn(()=>{},true,true);
+    t.consume({seq:0,lanes:{goal:lane('old task')}});
+    const old=t.take(false);
+    t.boundary(1,0);
+    t.quiet(2);
+    t.consume({seq:1,lanes:{}});
+    const pending=t.consume({seq:2,lanes:{control:lane('natural control')}});
+    assert(!t.take(false)&&!t.current(old));
+    assert.throws(()=>t.resolve({...pending},intent));
+    t.resolve(pending,intent);
+    assert.throws(()=>t.resolve(pending,intent));
+    assert.equal(!!t.take(false),['mute','ack'].includes(intent));
+    assert(!t.take(false));
+  }
+});

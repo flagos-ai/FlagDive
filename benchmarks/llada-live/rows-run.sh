@@ -9,7 +9,14 @@ tasks=(cancel revise pause)
 mode=original
 recover=off
 prefix=
+route=no
 case "${1:-original}" in
+  routed) tasks=(backchannel interrupt); mode=typed; route=yes; prefix=typed- ;;
+  scope-stop) tasks=(cancel); mode=scope; prefix=scope- ;;
+  typed-stop) tasks=(cancel); mode=typed; prefix=typed- ;;
+  changes) tasks=(revise);;
+  cancel) tasks=(cancel);;
+  feedback) tasks=(backchannel interrupt); mode=typed; prefix=split- ;;
   split) tasks=(backchannel interrupt); mode=typed; prefix=split- ;;
   split-pilot) tasks=(interrupt); mode=typed; prefix=pilot- ;;
   typed) tasks=(pause); mode=typed; prefix=typed- ;;
@@ -31,14 +38,17 @@ for i in 1 2 3 4 5; do
       [[ "$(nerdctl -n "$nsp" inspect --format '{{.State.Running}}' "$id")" = true ]]
       if [[ "$role" = live ]]; then actor="$id"; fi
     done
-    split=no
+    split=no; feedback=no
+    if [[ "${1:-}" = feedback || "${1:-}" = routed ]];then split=yes;feedback=yes;fi
     if [[ "${1:-}" == split* ]]; then split=yes; fi
-    runner=(nerdctl -n "$nsp" exec -e AB_DISPOSABLE=yes -e LIVE_SPLIT="$split" -e LIVE_INTENT="$mode" -e LIVE_RECOVER="$recover" "$actor")
+    runner=(nerdctl -n "$nsp" exec -e AB_DISPOSABLE=yes -e LIVE_SPLIT="$split" -e LIVE_ROUTE="$route" -e LIVE_FEEDBACK="$feedback" -e LIVE_INTENT="$mode" -e LIVE_RECOVER="$recover" "$actor")
     "${runner[@]}" curl -fsS --max-time 5 -o /dev/null --unix-socket /link/venus.sock http://localhost/health
     "${runner[@]}" curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:18884/
     "${runner[@]}" bash -ec 'command -v xvfb-run dbus-run-session mousepad >/dev/null; test -x /lab/desk/project/runtime/bin/node'
+    "${runner[@]}" bash -ec 'cd /lab/desk/project;runtime/bin/node -e "require(\"./benchmarks/llada-live/rows.cjs\")"'
     echo "Begin $trial $(date +%T)"
     "${runner[@]}" bash /lab/desk/desk.sh run rows "$trial" "$prefix$trial" || echo "Failed $trial"
+    grep -q '"event":"start"' "$folder/desk/$prefix$trial/events.jsonl" || exit 3
     echo "End $trial $(date +%T)"
     sleep 1
   done
