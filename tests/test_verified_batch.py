@@ -24,7 +24,7 @@ class Batch(unittest.TestCase):
         folder.mkdir()
         domain, uid = key.split("/")
         row = dict(domain=domain, id=uid, status="evaluated", steps=3, reward=.5,
-                   profile=self.plan["profile"])
+                   profile=self.plan["profile"], guest_network="user")
         write(folder/"outcome.json", row)
         write(folder/"events.jsonl", dict(type="result", ms=100, **row))
 
@@ -73,3 +73,28 @@ class Batch(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unresolved"):
             self.batch()
         self.assertEqual(self.invoked, self.keys[:1])
+
+    def test_public_network_cannot_replace_a_reviewed_private_run(self):
+        self.plan["review"][self.keys[0]] = "isolated"
+        with self.assertRaisesRegex(ValueError, "guest network"):
+            self.batch()
+        self.assertEqual(self.invoked, self.keys[:1])
+
+    def test_internal_guest_preserves_the_original_denominator_and_actor(self):
+        from benchmarks.verified_batch import read_row
+        self.plan["review"][self.keys[0]] = "isolated"
+        write(self.root/"plan.json", self.plan)
+        folder = self.root / "001"
+        folder.mkdir()
+        domain, uid = self.keys[0].split("/")
+        row = dict(domain=domain, id=uid, status="evaluated", steps=1, reward=0,
+                   guest_network="internal", profile=self.plan["profile"])
+        write(folder/"outcome.json", row)
+        write(folder/"events.jsonl", dict(type="result", ms=100, **row))
+        summary = self.batch()
+        self.assertEqual((summary["assigned"], summary["profile"]), (len(self.keys), row["profile"]))
+        self.assertEqual(summary["guest_networks"]["internal"], {"assigned":1,"passed":0,"evaluated":1})
+        self.assertEqual(summary["guest_networks"]["user"]["assigned"], 3)
+        self.assertEqual(self.invoked, self.keys[1:])
+        with self.assertRaisesRegex(ValueError, "guest network"):
+            read_row(folder, self.keys[0], "run", row["profile"])

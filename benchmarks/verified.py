@@ -3,12 +3,14 @@ import argparse
 import base64
 import re
 import contextlib
+import ipaddress
 import io
 import json
 import os
 from pathlib import Path
 import sys
 import time
+import uuid
 from unittest.mock import patch
 
 if __package__:
@@ -19,8 +21,27 @@ else:
 IMAGE = "happysixd/osworld-docker@sha256:0e6497a9295647cf05bf2b2af522fdd79bdeba2737595259cab310a3bcf6baa9"
 
 
+def private_endpoint(provider, network):
+    """Reach the dedicated QEMU container from the Linux operator only."""
+    network.reload()
+    provider.container.reload()
+    settings = provider.container.attrs["NetworkSettings"]
+    links = list(settings["Networks"].values())
+    if (network.attrs.get("Internal") is not True or len(links) != 1
+            or links[0]["NetworkID"] != network.id or any(settings["Ports"].values())
+            or set(network.attrs["Containers"]) != {provider.container.id}):
+        raise RuntimeError("Unexpected guest network")
+    host = ipaddress.IPv4Address(links[0]["IPAddress"])
+    if not host.is_private or host.is_loopback or host.is_unspecified:
+        raise RuntimeError("Expected a dedicated bridge address")
+    provider.server_host = str(host)
+    provider.server_port, provider.chromium_port = 5000, 9222
+    provider.vnc_port, provider.vlc_port = 8006, 8080
+    os.environ["NO_PROXY"] = os.environ["no_proxy"] = "localhost,127.0.0.1," + str(host)
+
+
 @contextlib.contextmanager
-def desktop(disk, ram):
+def desktop(disk, ram, isolated=False):
     from desktop_env.desktop_env import DesktopEnv
     from desktop_env.providers.docker.provider import DockerProvider
     if not disk.is_file() or disk.stat().st_mode & 0o222:
@@ -29,17 +50,38 @@ def desktop(disk, ram):
     # only loopback inside the dedicated Linux runner and retain the original
     # Docker manager, guest, setup, observation, action and evaluator code.
     create = DockerProvider._create_container
+    wait = DockerProvider._wait_for_vm_ready
+    network = None
 
     def local(provider, **options):
         options["environment"]["RAM_SIZE"] = ram
-        options["ports"] = {p: ("127.0.0.1", n) for p, n in options["ports"].items()}
+        if isolated:
+            options.pop("ports")
+            options["network"] = network.id
+        else:
+            options["ports"] = {p: ("127.0.0.1", n) for p, n in options["ports"].items()}
         return create(provider, **options)
+
+    def ready(provider, **options):
+        private_endpoint(provider, network)
+        return wait(provider, **options)
 
     envvars = dict(OSWORLD_DOCKER_NETWORK="user", OSWORLD_DOCKER_LOCAL_IMAGE=IMAGE,
                    OSWORLD_DOCKER_READY_TIMEOUT="120",
                    NO_PROXY="localhost,127.0.0.1", no_proxy="localhost,127.0.0.1")
     envvars["OSWORLD_VM_SECRET_MOUNTS"] = ""
-    with patch.dict(os.environ, envvars), patch.object(DockerProvider, "_create_container", local):
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(patch.dict(os.environ, envvars))
+        stack.enter_context(patch.object(DockerProvider, "_create_container", local))
+        if isolated:
+            import docker
+            client = docker.from_env()
+            stack.callback(client.close)
+            network = client.networks.create("flagdive-" + uuid.uuid4().hex, driver="bridge", internal=True)
+            stack.callback(network.remove)
+            if network.attrs.get("Internal") is not True:
+                raise RuntimeError("Guest isolation not available")
+            stack.enter_context(patch.object(DockerProvider, "_wait_for_vm_ready", ready))
         session = DesktopEnv(provider_name="docker", path_to_vm=str(disk.resolve()),
                              action_space="computer_13", os_type="Ubuntu", headless=True,
                              require_a11y_tree=False, require_terminal=False, recording_update="off",
@@ -157,6 +199,7 @@ def main():
     run.add_argument("--probe", action="store_true")
     run.add_argument("--case", help="Operator-selected domain/uuid")
     parser.add_argument("--full", action="store_true")
+    parser.add_argument("--isolated", action="store_true", help="No external guest route or published ports")
     parser.add_argument("--probe-output", type=Path)
     args = parser.parse_args()
     if args.probe_output and not args.probe:
@@ -177,7 +220,7 @@ def main():
         if uid not in cases[domain]:
             raise ValueError("Unassigned case")
         spec = json.loads((root/"evaluation_examples"/"examples"/domain/(uid+".json")).read_bytes())
-    with contextlib.redirect_stdout(sys.stderr), desktop(args.disk, args.ram) as session:
+    with contextlib.redirect_stdout(sys.stderr), desktop(args.disk, args.ram, args.isolated) as session:
         image = ready_screen(session.controller)
         if spec:
             result = episode(session, spec, send, sys.stdin)
@@ -189,6 +232,7 @@ def main():
                     capture.write(image)
             result = dict(probe=True, screen=[1920,1080], image_bytes=len(image))
     result["ram"] = args.ram
+    result["guest_network"] = "internal" if args.isolated else "user"
     send(result)
 
 

@@ -8,6 +8,31 @@ from benchmarks.verified import command, episode
 
 
 class Operator(unittest.TestCase):
+    def test_internal_guest_requires_exclusive_unpublished_network(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from benchmarks.verified import private_endpoint
+        import os
+        network = Mock(id="bridge")
+        network.attrs = {"Internal":True, "Containers":{"guest":{}}}
+        link = dict(NetworkID="bridge", IPAddress="192.168.120.5")
+        settings = dict(Networks={"bridge":link}, Ports={"5000/tcp":None})
+        provider = SimpleNamespace(container=Mock(id="guest", attrs={"NetworkSettings":settings}))
+        with patch.dict(os.environ):
+            private_endpoint(provider, network)
+            self.assertEqual(provider.server_host, link["IPAddress"])
+            self.assertEqual(provider.server_port, 5000)
+            self.assertIn(provider.server_host, os.environ["no_proxy"].split(","))
+            for target, override in [
+                (network.attrs, dict(Internal=False)),
+                (network.attrs, dict(Containers={"guest":{}, "unrelated":{}})),
+                (settings, dict(Networks={"other":link, "bridge":link})),
+                (settings, dict(Ports={"5000/tcp":[{"HostPort":"5000"}]})),
+                (link, dict(NetworkID="other")), (link, dict(IPAddress="127.0.0.1"))
+            ]:
+                with patch.dict(target, override), self.assertRaises(RuntimeError):
+                    private_endpoint(provider, network)
+
     def test_keyboard_and_coordinates(self):
         self.assertEqual(command({"action":"CLICK","x":1919,"y":1079}),
                          {"action_type":"CLICK","parameters":{"x":1919,"y":1079}})

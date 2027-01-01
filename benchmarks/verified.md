@@ -46,7 +46,7 @@ disk read-only. Use the [pinned checkout](README.md) under
 `~/goal1/osworld/`. Install the upstream Python dependencies required by
 DesktopEnv and its evaluators into `env/` there. The lab used Python 3.12
 and CPU-only Torch for evaluator imports. No policy model runs on this host.
-The operator restricts published Docker ports to loopback, uses user networking
+The operator restricts published Docker ports to loopback, uses QEMU user networking
 and disables optional secret mounts. Its RAM override of 2560M is specific
 to the constrained runner. Report resource-related failures separately.
 
@@ -62,7 +62,18 @@ echo 'b795b6cd4c69b252c1b4f10150a347795555032501b60fd031751ed09b896712  Ubuntu.q
   qemu-img check Ubuntu.qcow2
 docker pull happysixd/osworld-docker@sha256:0e6497a9295647cf05bf2b2af522fdd79bdeba2737595259cab310a3bcf6baa9
 PYTHONPATH=upstream env/bin/python -Bu verified.py Ubuntu.qcow2 --ram 2560M --probe
+PYTHONPATH=upstream env/bin/python -Bu verified.py Ubuntu.qcow2 --ram 2G --isolated --probe
 ```
+
+For synthetic account or mail fixtures, use `--isolated` on a dedicated Linux
+operator. The container joins a fresh [internal Docker bridge](https://docs.docker.com/reference/cli/docker/network/create/#network-internal-mode---internal)
+with no port publishing. The host reaches only its assigned guest address
+for the upstream controller. The operator checks the sole network, membership
+and port bindings before waiting for the desktop. A failed check stops the
+launch. It never retries on an ordinary bridge. The host remains reachable
+from the bridge, so keep secrets and unrelated services off this operator.
+Host-side fixture retrieval and evaluation are separate. This mode does
+not attest to an offline model deployment.
 
 ## Mac controller
 
@@ -89,10 +100,16 @@ as strict success.
 Use a frozen checkout and one dedicated model slot. The controller uses
 the pinned manifest and prints a review sheet in a stable hash order.
 Review the upstream configs on the operator side before starting. Replace
-every `pending` with `run` or an actual obstacle (`account`, `network`,
+every `pending` with `run` (user networking), `isolated` (internal bridge),
+or an actual obstacle (`account`, `network`,
 `external_action`, `missing_fixture`, `permission`). No other value is
 accepted. A blocked assignment stays in the denominator at zero and
 prevents a claim of full evaluation. The sheet never reaches the model.
+Choose networking for authorization and connectivity before starting.
+It cannot change tool access, prompts or scoring. The plan pins this choice
+and each executed row records `guest_network`. The batch summary reports
+assigned, evaluated and strict pass counts by guest network. Keep any
+blocked cases in the overall denominator.
 
 ```sh
 lab=experiments/runs/goal1

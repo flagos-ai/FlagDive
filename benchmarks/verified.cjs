@@ -368,6 +368,9 @@ async function main(){
   }
   const full=argv[0]==='--full';
   if(full)argv.shift();
+  const isolated=argv[0]==='--isolated';
+  if(isolated)argv.shift();
+  const guest_network=isolated?'internal':'user';
   const [key,dir,slices,...rest]=argv;
   const profile=profileFor(slices);
   const {ram,operatorHash,screenshotSlices,screenshotPolicy}=profile;
@@ -387,7 +390,8 @@ async function main(){
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor(screenshotPolicy)}],note});
   const cancel=new AbortController(),{signal}=cancel;
   const cmd='cd ~/goal1/osworld && echo "'+operatorHash+'  verified.py" | sha256sum --check --status && '+
-    'PYTHONPATH=upstream env/bin/python -Bu verified.py Ubuntu.qcow2 --ram '+ram+(full?' --full':'')+' --case '+key;
+    'PYTHONPATH=upstream env/bin/python -Bu verified.py Ubuntu.qcow2 --ram '+ram+(full?' --full':'')+
+    (isolated?' --isolated':'')+' --case '+key;
   const child=spawn(guest,[cmd],{stdio:['pipe','pipe',fs.openSync(path.join(dir,'operator.log'),'wx',0o600)]});
   const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
   const stop=()=>cancel.abort(Error('interrupted'));
@@ -403,9 +407,9 @@ async function main(){
     return JSON.parse(value);
   }
   let steps=0,actor;
-  let outcome={domain,id,reward:0,steps,status:'error'};
+  let outcome={domain,id,reward:0,steps,status:'error',guest_network};
   try{
-    note('boot',{domain,id,...profile});
+    note('boot',{domain,id,...profile,guest_network});
     let obs=await read();
     signal.throwIfAborted();
     if(obs.type!=='observation'||obs.step!==0)throw Error('invalid initial state');
@@ -440,7 +444,8 @@ async function main(){
     child.stdin.end();
     const stats=await actor.finish(obs.jpeg);
     const result=await read();
-    if(result.domain!==domain||result.id!==id||result.steps!==steps||!['evaluated','timeout'].includes(result.status))
+    if(result.domain!==domain||result.id!==id||result.steps!==steps||result.guest_network!==guest_network||
+        !['evaluated','timeout'].includes(result.status))
       throw Error('invalid operator outcome');
     if(stats.errors)throw Error('incomplete drain');
     outcome=result;

@@ -15,6 +15,7 @@ else:
 
 ACTOR = Path(__file__).with_name("verified.cjs")
 BLOCKS = {"account", "network", "external_action", "missing_fixture", "permission"}
+RUN = {"run", "isolated"}
 
 
 def order(cases):
@@ -26,7 +27,7 @@ def decisions(keys, review):
     selection = {}
     for row in review.splitlines():
         key, value = row.split()
-        if key in selection or value not in BLOCKS | {"run"}:
+        if key in selection or value not in BLOCKS | RUN:
             raise ValueError("Duplicate or unreviewed assignment")
         selection[key] = value
     if set(selection) != set(keys):
@@ -46,12 +47,14 @@ def read_row(folder, key, decision, profile):
     row = json.loads(path.read_text())
     domain, uid = key.split("/")
     osworld.results({domain: [uid]}, [row])
-    if row["profile"] != profile or (decision == "run") == (row["status"] == "blocked"):
+    if row["profile"] != profile or (decision in RUN) == (row["status"] == "blocked"):
         raise ValueError("Unexpected profile or assignment disposition")
-    if decision != "run":
+    if decision not in RUN:
         if row.get("reason") != decision or row["steps"]:
             raise ValueError("Unexpected block record")
     else:
+        if row.get("guest_network") != ("internal" if decision == "isolated" else "user"):
+            raise ValueError("Unexpected guest network")
         with (folder / "events.jsonl").open() as stream:
             results = [e for e in map(json.loads, stream) if e["type"] == "result"]
         if len(results) != 1 or {k:v for k,v in results[0].items() if k not in ("type","ms")} != row:
@@ -79,7 +82,7 @@ def run(cases, root, plan, execute):
             if not folder.exists():
                 if (root / "stop").exists():
                     return None
-                if decision == "run":
+                if decision in RUN:
                     execute(key, folder)
                 else:
                     folder.mkdir(mode=0o700)
@@ -90,6 +93,13 @@ def run(cases, root, plan, execute):
             rows.append(row)
             print(n, len(keys), row["status"], row["steps"], flush=True)
         result = osworld.results(cases, rows)
+        result["guest_networks"] = {}
+        for row in rows:
+            group = result["guest_networks"].setdefault(
+                row.get("guest_network", "blocked"), dict(assigned=0, evaluated=0, passed=0))
+            group["assigned"] += 1
+            group["evaluated"] += row["status"] == "evaluated"
+            group["passed"] += row["reward"] == 1
         report = root / "outcomes.jsonl"
         content = "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows)
         if not report.exists():
@@ -136,7 +146,8 @@ def main():
     def execute(key, folder):
         if profile() != plan["profile"]:
             raise ValueError("Actor changed during the run")
-        invocation = cmd + (["--full"] if args.full else []) + [key, str(folder), args.slices]
+        private = ["--isolated"] if choices[key] == "isolated" else []
+        invocation = cmd + (["--full"] if args.full else []) + private + [key, str(folder), args.slices]
         # A controller failure stops dispatch. On resume the existing outcome
         # must reconcile with its event log or remain unresolved.
         subprocess.run(invocation, check=True, stdout=subprocess.DEVNULL)
