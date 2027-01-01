@@ -82,6 +82,18 @@ test('isolated visual forms have identical pixels for a layout and require the e
   const first=form('90b294be726805cd'),other=form('13c80b06ba8b9212');
   assert.notEqual(first.content,other.content);
   assert.deepEqual(first,form('90b294be726805cd'));
+  const lists=form('90b294be726805cd','lists');
+  const keyboard=form('90b294be726805cd','keyboard');
+  assert.equal(keyboard.content,lists.content);
+  assert.deepEqual(keyboard.targets,lists.targets);
+  assert.notEqual(keyboard.instruction,lists.instruction);
+  const choices=[...lists.content.matchAll(/<option>(\w+)<\/option>/g)].map(item=>item[1]);
+  assert.equal(new Set(choices).size,8);
+  assert.ok(choices.slice(1,4).includes(lists.targets[0]));
+  assert.ok(choices.slice(5).includes(lists.targets[1]));
+  assert.equal(judge(lists.targets,[choices[0],lists.targets[1]],[]).exact,false);
+  assert.equal(judge(lists.targets,lists.targets,[]).exact,true);
+  assert.throws(()=>form('90b294be726805cd','unknown'));
   const [a,b]=first.targets;
   assert.equal(judge([a,b],[a,b],[]).exact,true);
   assert.equal(judge([a,b],[b],[b]).exact,false);
@@ -578,8 +590,11 @@ function serialTransport(streams,script,textInput=true){
             }
             if(script){
               const proposal=typeof script==='function'?script(index,unit):script[unit];
-              if(proposal)fire('response.function_call_arguments.done',{call_id:'unit-'+unit,
-                name:proposal[0],arguments:JSON.stringify(proposal[1]??{})});
+              if(proposal){
+                const batch=Array.isArray(proposal[0])?proposal:[proposal];
+                batch.forEach(([name,args],i)=>fire('response.function_call_arguments.done',{
+                  call_id:'unit-'+unit+(i?'-'+i:''),name,arguments:JSON.stringify(args??{})}));
+              }
             }else if(!unit&&index!==2)fire('response.function_call_arguments.done',
               {name:index?'field':'type',call_id:'call-'+index,
                arguments:JSON.stringify(index?{role:'search for a query'}:{text:'private marker',field:'file',purpose:'file'})});
@@ -595,6 +610,36 @@ function serialTransport(streams,script,textInput=true){
   }
   return {transport,isActive:()=>active};
 }
+
+test('mixed waits never grant a second input or reuse one from a previous screen',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const separateWait of [false,true]){
+    const streams=[],posts=[],cancel=new AbortController();
+    const {transport}=serialTransport(streams,[
+      [['wait'],['key',{key:'a'}]],
+      [['key',{key:'b'}],['wait'],['key',{key:'c'}]]
+    ]);
+    const opts={separateWait};
+    const actor=reviewedSession('private task',()=>{},cancel,transport,4,opts);
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',opts)}]});
+    await actor.connect();
+    const wait=streams[0][0].session.tools.find(t=>t.name==='wait');
+    assert.equal(wait.description.includes('Call alone'),separateWait);
+    let observation={step:0,jpeg:'/9j/AA=='};
+    for(let i=1;i<=2;i++)observation=await decide({actor,runtime,signal:cancel.signal,bound:true,
+      observation,note(){},step(input){
+        posts.push(input);
+        return {type:'observation',step:i,jpeg:i===1?'/9j/AQ==':'/9j/Ag=='};
+      }});
+    await actor.finish(observation.jpeg);
+    assert.deepEqual(posts,[{action:'WAIT'},{action:'PRESS',key:'b'}]);
+    const replies=streams[0].filter(m=>m.item?.type==='function_call_output').map(m=>JSON.parse(m.item.output));
+    const status=separateWait?'wait_must_be_alone_reassess_next_screen':'one_action_per_step';
+    assert.deepEqual(replies.map(r=>r.posted),[true,false,true,false,false]);
+    assert.deepEqual(replies.filter(r=>!r.posted).map(r=>r.status),[status,status,'one_action_per_step']);
+  }
+});
 
 test('late feedback grants at most one fresh, live-checked decision in the same connection',async()=>{
   const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');

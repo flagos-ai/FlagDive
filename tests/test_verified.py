@@ -178,6 +178,9 @@ class Diagnostics(unittest.TestCase):
                                    next_unit_proposed_input=1, next_post_input=1,
                                    next_post_wait=1, next_post_stop_or_none=0, next_unit_input_then_wait=1))
         self.assertNotIn("private", str(row))
+        separate = wait("pointer")
+        separate[-1]["result"]["status"] = "wait_must_be_alone_reassess_next_screen"
+        self.assertEqual(batch_evidence(separate), batch_evidence(wait("pointer")))
         ended = batch_evidence(wait("type") + [dict(type="tool.retired", name="type")])
         self.assertEqual(ended["next_post_stop_or_none"], 1)
         self.assertEqual(ended["next_unit_proposed_input"], 0)

@@ -28,7 +28,7 @@ const declarations=[
   tool('finish','Stop after checking the result.'),
   tool('fail','Stop if the task is impossible.')
 ];
-function toolsFor(policy,{splitPointer=false,locate}={}){
+function toolsFor(policy,{splitPointer=false,locate,separateWait=false}={}){
   if(policy==='confirm')return declarations.filter(t=>t.name==='finish'||t.name==='fail');
   if(policy==='evidence')return [tool('evidence','Judge the visible result only.',{
     state:'satisfied if all requested outcomes are visible, contradicted if any visible detail conflicts, uncertain otherwise.'
@@ -49,7 +49,9 @@ function toolsFor(policy,{splitPointer=false,locate}={}){
   }):declarations.find(t=>t.name==='type');
   const pointing=splitPointer?declarations.filter(t=>Object.hasOwn(mouse,t.name))
     .map(t=>locate?tool(t.name,t.description,position):t):[pointer];
-  return [key,type,...declarations.filter(t=>['wait','finish','fail','scroll'].includes(t.name)),...pointing];
+  const rest=declarations.filter(t=>['wait','finish','fail','scroll'].includes(t.name))
+    .map(t=>separateWait&&t.name==='wait'?tool('wait','Only while the screen is loading. Call alone. Each input already returns a new screen.'):t);
+  return [key,type,...rest,...pointing];
 }
 
 // Diagnostic categories only. Never log model argument values or turn
@@ -172,8 +174,12 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       if(type==='ready'||type==='unit.done')next.resolve();
     },
     onCall(id,name,args){
-      if(candidate)voice.respond(id,{posted:false,status:'one_action_per_step'});
-      else candidate={id,name,args};
+      if(!candidate){candidate={id,name,args};return}
+      // Later calls have not seen the result of the first. Refuse them
+      // in wire order without saving their arguments for a future frame.
+      const separate=options?.separateWait&&(candidate.name==='wait'||name==='wait');
+      const status=separate?'wait_must_be_alone_reassess_next_screen':'one_action_per_step';
+      voice.respond(id,{posted:false,status});
     },
     onClose(stats){
       cancel.signal.removeEventListener('abort',onAbort);

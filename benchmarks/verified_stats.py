@@ -80,7 +80,8 @@ def batch_evidence(events):
         elif kind == "tool_result":
             item = pending.pop(event.get("id"), None)
             result = event.get("result") or {}
-            if item and result.get("status") == "one_action_per_step" and result.get("posted") is False:
+            if (item and result.get("status") in {"one_action_per_step", "wait_must_be_alone_reassess_next_screen"}
+                    and result.get("posted") is False):
                 item[1] = True
                 dropped += 1
         elif kind == "post":

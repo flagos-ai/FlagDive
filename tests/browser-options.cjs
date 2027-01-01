@@ -11,10 +11,22 @@ const {InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-inpu
 const {decide,toolsFor,reviewedSession,WriteFence}=require('../benchmarks/verified.cjs');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 
-function form(seed){
+function form(seed,fixture='checks'){
   const pool='Amber Birch Cobalt Dawn Elm Fir Grove Hazel Ivy Jade Kelp Lime Moss North Olive Pine'.split(' ');
   const order=(names,salt)=>names.map(name=>[hash(seed+salt+name),name]).sort().map(x=>x[1]);
   const labels=order(pool,'layout').slice(0,8);
+  if(fixture==='lists'||fixture==='keyboard'){
+    const groups=[labels.slice(0,4),labels.slice(4)];
+    const targets=groups.map((g,i)=>order(g.slice(1),'request'+i)[0]);
+    const instruction='Set Origin to '+targets[0]+' and Destination to '+targets[1]+'.'+
+      (fixture==='keyboard'?' Use only the keyboard.':'');
+    const content='<style>body{margin:90px;font:44px sans-serif;color:#222}main{display:flex;gap:80px}'+
+      'select{display:block;font:inherit;width:580px;margin-top:22px}option{padding:15px}</style>'+
+      '<h2>Route</h2><main>'+groups.map((g,i)=>'<label>'+(i?'Destination':'Origin')+
+      '<select size="4">'+g.map(v=>'<option>'+v+'</option>').join('')+'</select></label>').join('')+'</main>';
+    return {instruction,content,targets};
+  }
+  assert.equal(fixture,'checks');
   const targets=order(labels,'request').slice(0,2);
   const instruction='Select only '+targets.join(' and ')+' on this form. Leave all other options unchecked.';
   const content='<style>body{margin:80px;font:44px sans-serif;color:#222}main{display:grid;'+
@@ -79,7 +91,11 @@ async function post(page,{action,x,y,text,dy,...params}){
 async function trial(page,instruction,options,createRuntime,row){
   const cancel=new AbortController(),start=performance.now();
   const counts=row.events={},calls=row.calls=[],posts=row.posts=[];
+  const ends=row.unitEnds=[],postUnits=row.postUnits=[];
   function note(type,data){
+    if(type==='unit.done')ends.push(calls.length);
+    if(type==='tool_result'&&['one_action_per_step','wait_must_be_alone_reassess_next_screen'].includes(data.result.status))
+      counts[data.result.status]=(counts[data.result.status]||0)+1;
     if(type==='decision.followup')row.extension={step:data.step,reason:data.reason,same:data.same};
     if(type==='decision.unsettled')counts[type]=(counts[type]||0)+1;
     if(type==='outcome.read')row.outcome={state:data.state,ms:data.ms_read,step:data.step};
@@ -115,6 +131,7 @@ async function trial(page,instruction,options,createRuntime,row){
     while(posts.length<6){
       const next=await decide({actor,runtime,guard,writes,shortcuts,bound:true,signal:cancel.signal,observation,note,
         async step(input){
+          postUnits.push(ends.length-1);
           posts.push(input.action);
           if(['DONE','FAIL'].includes(input.action))return {type:'ended'};
           if(input.action!=='WAIT')row.first_input_ms??=Math.round(performance.now()-start);
@@ -136,44 +153,52 @@ function judge(targets,checked,changes,hits=[],posts=[]){
   return {exact,first_change_correct:changes.length?targets.includes(changes[0]):null,
     changes:changes.length,pointer,unverified_done:posts.at(-1)==='DONE'&&!exact};
 }
-async function main(folder,seed,rotation,slices='4',effects='off',track='solo'){
+async function main(folder,seed,rotation,slices='4',effects='off',track='solo',fixture='checks'){
   assert.match(seed,/^[a-f0-9]{16}$/);
-  assert.match(rotation,/^[0-3]$/);
+  assert.match(rotation,/^(?:[0-3]|grouped)$/);
   assert.ok(['1','4','9'].includes(slices));
-  assert.ok(['off','review','outcome','followup'].includes(effects));
+  assert.ok(['off','review','outcome','followup','separate'].includes(effects));
   assert.ok(['solo','owl4b'].includes(track));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const {chromium}=require(resolve(folder));
   const browser=await chromium.launch();
-  const {instruction,content,targets}=form(seed);
+  const {instruction,content,targets}=form(seed,fixture);
   // Balanced predecessor order over each four independent layouts.
-  const arms=[0,1,3,2].map(n=>(n+Number(rotation))%4);
+  const arms=rotation==='grouped'?[0]:[0,1,3,2].map(n=>(n+Number(rotation))%4);
   let initial;
   try{
     for(const arm of arms){
       const context=await browser.newContext({viewport:{width:1920,height:1080},offline:true,
         serviceWorkers:'block',acceptDownloads:false,permissions:[]});
-      const row={seed,arm,track,slices:Number(slices),reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
+      const row={seed,arm,track,fixture,separateWait:effects==='separate',
+        slices:Number(slices),reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       try{
         const page=await context.newPage();
         await page.setContent(content);
         await page.evaluate(()=>{
+          for(const list of document.querySelectorAll('select'))list.selectedIndex=0;
+          document.querySelector('select')?.focus();
           window.changes=[];
           window.hits=[];
           document.addEventListener('pointerdown',e=>{
-            if(e.button===0)window.hits.push(e.target.closest('label')?.querySelector('input')?.value??null);
+            if(e.button===0)window.hits.push(e.target.closest('option')?.value??
+              e.target.closest('label')?.querySelector('input')?.value??null);
           },true);
           document.addEventListener('change',e=>window.changes.push(e.target.value));
           for(const name of ['paste','copy','cut'])document.addEventListener(name,e=>e.preventDefault());
         });
-        await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,
+        await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,separateWait:row.separateWait,
           reviewEffects:row.reviewEffects,reviewOutcome:row.reviewOutcome,followup:row.followup},createRuntime,row);
         initial??=row.initial;
         assert.equal(row.initial,initial);
         const [checked,changes,hits]=await page.evaluate(()=>[
-          [...document.querySelectorAll('input:checked')].map(el=>el.value),window.changes,window.hits]);
+          [...document.querySelectorAll('input:checked,select')].map(el=>el.value),window.changes,window.hits]);
         Object.assign(row,judge(targets,checked,changes,hits,row.posts));
+        if(fixture==='keyboard'){
+          row.keyboardOnly=row.posts.every(action=>['PRESS','HOTKEY','TYPING','WAIT','DONE','FAIL'].includes(action));
+          row.success=row.exact&&row.keyboardOnly;
+        }
       }catch(err){
         row.failed=true;
         row.stage=!row.initial?'setup':!row.contexts?'connect':!row.elapsed_ms?'actor':'verify';
