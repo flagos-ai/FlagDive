@@ -17,10 +17,10 @@ function editor({desk,runtime,model,emit,verified}){
   const expected=()=>hash(lines.join('\n'));
   return {
     snapshot(){return lines.slice()},
-    async frame(){
+    async frame(after=-1){
       for(let i=0;i<25;i++){
         const f=desk.frame();
-        if(f.frame>mark)return f;
+        if(f.frame>Math.max(after,mark))return f;
         await delay(20);
       }
       throw Error('Missing post-action frame');

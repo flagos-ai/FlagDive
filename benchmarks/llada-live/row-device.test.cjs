@@ -30,6 +30,13 @@ test('only registered single row edits through Pi, no skipped lines or multiline
   assert.deepEqual(writes,['x','x\ny','z\ny']);
   assert.deepEqual(progress,[1,2,2]);
 });
+test('a rapid proposal rejection waits past the rejected frame',async()=>{
+  const {driver,desk}=await setup();
+  const pending=[5,5,6];
+  desk.frame=()=>({frame:pending.shift()});
+  assert.equal((await driver.frame(5)).frame,6);
+  assert.equal(pending.length,0);
+});
 test('a late write is read back but cannot trigger another action',async()=>{
   const {desk,edit,writes,progress,ctl,notes}=await setup();
   const issue=desk.issue;

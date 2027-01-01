@@ -98,7 +98,7 @@ async function plan({goal,tools,current,signal,frame,dispatch,emit,ask=query,rec
       repaired=true;
       for(const item of batch)seen.add(item?.id);
       const previous=image.frame;
-      image=await frame();
+      image=await frame(previous);
       check();
       if(!(image.frame>previous))throw Error('Missing fresh view after batch');
       emit('retry',{step,frame:image.frame,status:mismatch?'scope':'batch',rejected:batch.length});
