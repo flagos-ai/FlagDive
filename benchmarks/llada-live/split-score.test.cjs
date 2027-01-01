@@ -120,3 +120,23 @@ test('work-only never counts as an acknowledged mute, even with matched evidence
   reply.work='改成新任务';
   assert(!score(row,'native').carry);
 });
+
+test('an active cue belongs to the exact aligned endpoint and revision',()=>{
+  const r=trace('interrupt',true);
+  Object.assign(r.events[0],{play:true,aligned:true,browserClock:true,route:true,
+    feedback:true,recover:true,drain:true,repair:true,indexed:true,positions:true,
+    amend:true,initialOnly:true,parallel:true,serial:true,checkpoint:true,opening:'literal',
+    goal_sha:'dbe436926ba8a50a08a9579abbc98315138c43b2fbf095b6826389845a558a43'});
+  const held=r.events.find(e=>e.event==='held.audio');
+  Object.assign(held,{seq:2,offset:320});
+  const profile={event:'control.profile',seq:5,turn:2,revision:1,blocks:3,profile:'current'};
+  r.events.push({event:'quiet',turn:2,revision:1,seq:5},profile);
+  assert.equal(score(r,'voice-proof').blocks,3);
+  assert.throws(()=>score(r,'listen-proof'),/cohort/);
+  for(const change of [{profile:'whole'},{revision:0},{blocks:4},{seq:6},{turn:3}]){
+    r.events[r.events.length-1]={...profile,...change};
+    assert.throws(()=>score(r,'voice-proof'),/cue/);
+  }
+  r.events.pop();
+  assert.throws(()=>score(r,'voice-proof'),/cue/);
+});

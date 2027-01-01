@@ -8,6 +8,9 @@ const split=require('./split-score.cjs');
 const guard=require('./guard-score.cjs');
 const deferred=require('./deferred-score.cjs');
 const {digest}=require('./phase-route.cjs');
+assert([undefined,'playback'].includes(process.argv[3]));
+const playback=process.argv[3]==='playback';
+const baseline=playback?'listen-proof':'listen-drain';
 const ids=new Set(),pairs=new Map(),actions=new Set();
 function inspect(row,arm){
   const all=k=>row.events.filter(e=>e.event===k);
@@ -18,7 +21,10 @@ function inspect(row,arm){
   const key=row.task+row.index;
   const resume=arm==='listen-resume',hold=arm.startsWith('guard-');
   assert.equal(!!start.allowResume,resume);
-  if(arm==='listen-drain')pairs.set(key,clips.map(x=>x.sha));
+  if(arm===baseline){
+    assert(!pairs.has(key));
+    pairs.set(key,clips.map(x=>x.sha));
+  }
   else assert.deepEqual(clips.slice(0,hold||resume?1:2).map(x=>x.sha),pairs.get(key).slice(0,hold||resume?1:2));
   const judge=resume?deferred.score(row):hold?guard.audit(row,arm):split.score(row,arm);
   const rejected=all('lane.rejected'),routes=all('route.end');
@@ -43,11 +49,12 @@ function inspect(row,arm){
     writes:saves.length,followups:Math.max(0,commands.length-1),fresh:recent};
 }
 const data=[];
-for(const arm of ['listen-drain','listen-proof','guard-listen-proof','listen-resume']){
-  const file=(arm==='listen-resume'?'br1':'bx1')+'-all-'+arm+'.log';
+for(const arm of playback?['listen-proof','voice-proof','guard-voice-proof']:['listen-drain','listen-proof','guard-listen-proof','listen-resume']){
+  const file=(playback?'vm1':arm==='listen-resume'?'br1':'bx1')+'-all-'+arm+'.log';
   const lines=fs.readFileSync(path.join(process.argv[2],file),'utf8').trim().split('\n');
   const rows=lines.map(JSON.parse);
   assert.equal(rows.length,arm==='listen-resume'?5:10);
+  assert.equal(new Set(rows.map(r=>r.task+r.index)).size,rows.length);
   data.push(...rows.map(row=>inspect(row,arm)));
 }
 console.log(Object.keys(data[0]).join(','));

@@ -74,6 +74,8 @@ async function drive({source,desk,emit,runtime}){
   const reread=process.env.LIVE_REREAD==='yes';
   if(reread&&(!drain||afterSave==='off'))throw Error('Reread requires bounded control');
   const branch=process.env.LIVE_BRANCH==='yes';
+  const play=process.env.LIVE_PLAY==='yes';
+  if(play&&(!drain||reread||allowResume))throw Error('Invalid active control');
   const guard=process.env.LIVE_GUARD==='yes';
   const distinguish=process.env.LIVE_DISTINGUISH==='yes';
   if(distinguish&&!guard)throw Error('Missing bounded control');
@@ -303,7 +305,14 @@ async function drive({source,desk,emit,runtime}){
           emit('control.reread',{seq:e.seq,turn,revision:rev,cause:retry.cause,status:retry.status,
             blocks:retry.blocks,elapsed_ms:retry.ms});
         }
-        if(e.lanes.control?.veto!==undefined&&!guard)throw Error('Unexpected control guard');
+        const control=e.lanes.control;
+        if(control?.profile!==undefined||play&&control&&split.endpoint===e.seq){
+          if(!play||!split.held||split.endpoint!==e.seq||!Number.isSafeInteger(control.blocks)||
+            control.blocks<1||control.profile!==(control.blocks<4?'current':'whole'))
+            throw Error('Unbound playback hint');
+          emit('control.profile',{seq:e.seq,turn,revision:rev,blocks:control.blocks,profile:control.profile});
+        }
+        if(control?.veto!==undefined&&!guard&&!play)throw Error('Unexpected control guard');
         const intent=split.consume(e);
         emit('step',{seq:e.seq,latency_ms:e.latency_ms,queue_ms:e.queue_ms,goal:e.lanes.goal?.state,control:e.lanes.control?.state,origin:e.lanes.control?.origin,closed:e.lanes.control?.delegations?.length,tail:e.lanes.control?.tail,tail_ms:e.lanes.control?.tail_ms});
         if(typeof intent==='object')void routeControl(intent,!!retry);
@@ -320,9 +329,9 @@ async function drive({source,desk,emit,runtime}){
       if(e.type==='ready'){
         if(e.system_prompt?.source!==(source.overlap&&!split?'default':'custom'))throw Error('Missing GUI prompt');
         if(opening&&(e.opening!==opening||!/^[a-f0-9]{64}$/.test(e.goal_sha)))throw Error('Missing profile proof');
-        if(!!e.guard!==guard||!!e.branch!==branch||!!e.reread!==reread||!!e.drain!==drain)throw Error('Wrong endpoint schedule');
+        if(!!e.play!==play||!!e.guard!==guard||!!e.branch!==branch||!!e.reread!==reread||!!e.drain!==drain)throw Error('Wrong endpoint schedule');
         started=performance.now();
-        emit('start',{task_id,...(distinguish?{distinguish}:{}),...(guard?{guard}:{}),...(clarify?{clarify}:{}),...(branch?{branch}:{}),...(reread?{reread}:{}),browserClock,drain,repair,allowResume,afterSave,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,...(play?{play}:{}),...(distinguish?{distinguish}:{}),...(guard?{guard}:{}),...(clarify?{clarify}:{}),...(branch?{branch}:{}),...(reread?{reread}:{}),browserClock,drain,repair,allowResume,afterSave,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});
@@ -336,7 +345,7 @@ async function drive({source,desk,emit,runtime}){
   });
   try{
     await once(ws,'open');
-    send({type:'start',chunk_ms:400,delegation_mode:'preview',system_prompt:drain?prompt+'/drain'+(reread?'/reread':'')+(branch?'/branch':'')+(guard?'/guard':''):prompt});
+    send({type:'start',chunk_ms:400,delegation_mode:'preview',system_prompt:drain?prompt+'/drain'+(reread?'/reread':'')+(branch?'/branch':'')+(guard?'/guard':'')+(play?'/play':''):prompt});
     for(let n=0;!started&&!done&&n<1250;n++)await wait(20);
     if(!started)throw Error('Voice not ready');
     let blocks=[],playing;

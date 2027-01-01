@@ -8,7 +8,7 @@ const delta=(b,a)=>Number.isFinite(b-a)?Math.round(b-a):null;
 const peak=values=>values.length&&values.every(Number.isFinite)?Math.ceil(Math.max(...values)):null;
 
 function score(row,arm){
-  const repair=arm==='listen-proof',drain=repair||arm==='listen-drain';
+  const play=arm==='voice-proof',repair=play||arm==='listen-proof',drain=repair||arm==='listen-drain';
   const f=fixtures.find(x=>x.trial===row.index&&x.task===row.task);
   if(!f||!['backchannel','interrupt'].includes(row.task)||!drain&&!['web','split','feedback','routed','clock','context','native','aligned'].includes(arm))
     throw Error('Unknown trial');
@@ -18,7 +18,7 @@ function score(row,arm){
   const start=one('start'),split=arm!=='web',mute=row.task==='interrupt';
   const aligned=drain||arm==='aligned',native=aligned||arm==='native',context=arm==='context',timed=native||context||arm==='clock',routed=timed||arm==='routed';
   const feedback=arm==='feedback'||routed;
-  if(start&&(!!start.split!==split||!!start.aligned!==aligned||!!start.native!==(native&&!aligned)||!!start.contextLane!==context||!!start.browserClock!==timed||!!start.route!==routed||!!start.feedback!==feedback||!start.typed||!!start.recover!==drain||!!start.drain!==drain||!!start.repair!==repair))throw Error('Wrong cohort');
+  if(start&&(!!start.play!==play||!!start.split!==split||!!start.aligned!==aligned||!!start.native!==(native&&!aligned)||!!start.contextLane!==context||!!start.browserClock!==timed||!!start.route!==routed||!!start.feedback!==feedback||!start.typed||!!start.recover!==drain||!!start.drain!==drain||!!start.repair!==repair))throw Error('Wrong cohort');
   if(drain&&(!start?.indexed||!start.positions||!start.amend||!start.initialOnly||!start.parallel||
      !start.serial||!start.checkpoint||start.opening!=='literal'||
      start.goal_sha!=='dbe436926ba8a50a08a9579abbc98315138c43b2fbf095b6826389845a558a43'))
@@ -41,6 +41,12 @@ function score(row,arm){
   const grant=grants[0];
   const resume=one('intent');
   const quiet=one('quiet');
+  const profile=one('control.profile');
+  const expected=quiet?.seq-held?.seq+1-Number(held?.offset>0);
+  if(all('control.profile').length>1||profile&&(!play||profile.turn!==2||
+      profile.revision!==quiet?.revision||profile.seq!==quiet?.seq||profile.blocks!==expected||
+      profile.profile!==(expected<4?'current':'whole'))||play&&ctrl&&!profile)
+    throw Error('Playback cue does not match the endpoint');
   const routeStart=one('route.start'),routeEnd=one('route.end');
   const routing=all('route.start').length+all('route.end').length;
   const directOK=!feedback||!ctrl||!['mute','ack'].includes(decision)||
@@ -113,7 +119,7 @@ function score(row,arm){
   const flush=steps.filter(e=>e.tail!==undefined||e.tail_ms!==undefined);
   if(flush.length&&(!drain||flush.length!==1||flush[0].seq!==quiet?.seq||
     ![1,2].includes(flush[0].tail)||!(flush[0].tail_ms>0)||flush[0].closed!==1))throw Error('Bad flush');
-  return {...(repair?{reviewed:!!routeEnd?.first,previous:routeEnd?.first?.proposed}:{}),...(drain?{flushed:flush[0]?.tail??0,retries:base.retries,false_finish:base.false_finish,
+  return {...(play?{profile:profile?.profile,blocks:profile?.blocks}:{}),...(repair?{reviewed:!!routeEnd?.first,previous:routeEnd?.first?.proposed}:{}),...(drain?{flushed:flush[0]?.tail??0,retries:base.retries,false_finish:base.false_finish,
     stale_submits:base.stale_submits,stale_reads:base.stale_verified}:{}),...evidence,...route,...(aligned?{shifted,delay_ms:((6400-held?.offset)%6400)/16}:{}),...(native?{proposal:routeEnd?.proposed,proofOK,carry,
     outside,workOnly:!!(media&&carry&&tail&&fileOK&&silence&&one('discard').epoch>held.epoch)}:{}),arm,task:row.task,index:row.index,media,seen:base.seen,overlap,playing:!!clip?.playing,active_hold:!!held?.active,
     goal:!!candidate,ordered_colors:split?ordered(candidate):all('handoff').some(ordered),
@@ -150,6 +156,6 @@ if(require.main===module){
     keys.add(k);
     console.log(Object.values(r).join(','));
   }
-  if(['feedback','routed','clock','context','native','aligned','listen-drain','listen-proof'].includes(process.argv[2]))requireBlock(keys);
+  if(['feedback','routed','clock','context','native','aligned','listen-drain','listen-proof','voice-proof'].includes(process.argv[2]))requireBlock(keys);
 }
 module.exports={score,requireBlock,alignedEndpoint};

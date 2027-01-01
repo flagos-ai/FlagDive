@@ -15,6 +15,7 @@ NATIVE = 'flagdive-split/native'
 ALIGNED = 'flagdive-split/aligned'
 AMEND = 'flagdive-split/amend'
 DRAIN = AMEND+'/literal/drain'
+PLAY = DRAIN+'/play'
 REREAD = DRAIN+'/reread'
 BRANCH = REREAD+'/branch'
 GUARD = BRANCH+'/guard'
@@ -54,7 +55,7 @@ def guard_control(event, delta, hint):
 
 class Split(ExitStack):
     """Shared weights, independent ordered KV state, same inference worker."""
-    def __init__(self, model, tokenizer, options, gui, feedback=False, context=False, native=False, aligned=False, amend=False, opening=None, drain=False, reread=False, branch=False, guard=False):
+    def __init__(self, model, tokenizer, options, gui, feedback=False, context=False, native=False, aligned=False, amend=False, opening=None, drain=False, reread=False, branch=False, guard=False, play=False):
         super().__init__()
         self.start = lambda prompt: self.enter_context(model.new_duplex_session(
             tokenizer, system_prompt=prompt, **options))
@@ -70,6 +71,9 @@ class Split(ExitStack):
                 check_source()
             if guard and not branch:
                 raise ValueError('Missing guarded branch')
+            if play and (not drain or reread):
+                raise ValueError('Active playback requires a single endpoint')
+            self.play = play
             self.guard = guard
             self.branch = branch
             self.reread = reread
@@ -121,6 +125,8 @@ class Split(ExitStack):
         if self.reread and not self.branch:
             from speech_retry import ControlBuffer
             self.buffer = ControlBuffer()
+        self.blocks = 0
+        self.cue = QUERY
         self.turns += 1
         self.boundary = (seq, offset)
         if self.aligned:
@@ -171,6 +177,11 @@ class Split(ExitStack):
             if lane is None or buf is None:
                 continue
             hint = QUERY if not self.native and name == 'control' and seq == self.endpoint else ''
+            if self.play and name == 'control':
+                self.blocks += 1
+                if hint:
+                    from playback_hint import select, message
+                    self.cue = hint = message(select(self.blocks), QUERY)
             if name == 'control' and self.buffer:
                 self.buffer.append(buf)
             if self.branch and hint:
@@ -183,8 +194,10 @@ class Split(ExitStack):
                 if self.buffer:
                     event = self.buffer.finish(event, self.fresh, project)
                     self.buffer = None
-            if self.guard and name=='control' and self.endpoint is not None:
-                event = guard_control(event,seq-self.endpoint,QUERY)
+            if (self.guard or self.play) and name=='control' and self.endpoint is not None:
+                event = guard_control(event,seq-self.endpoint,self.cue)
+            if self.play and hint:
+                event.update(profile=select(self.blocks), blocks=self.blocks)
             parts[name] = event
             if event['delegations'] or event['protocol_errors'] or 'veto' in event:
                 if name == 'control':
@@ -246,7 +259,8 @@ def install(web, gui):
                 guard = system_prompt == GUARD
                 branch = guard or system_prompt == BRANCH
                 reread = branch or system_prompt == REREAD
-                drain = reread or system_prompt == DRAIN
+                play = system_prompt == PLAY
+                drain = play or reread or system_prompt == DRAIN
                 opening = 'literal' if drain else OPENINGS.get(system_prompt)
                 if opening:
                     system_prompt = AMEND
@@ -257,14 +271,14 @@ def install(web, gui):
                 self.split = Split(model, tokenizer, kwargs, gui, system_prompt != PROFILE,
                                    context=system_prompt == CONTEXT, native=system_prompt == NATIVE,
                                    aligned=system_prompt in (ALIGNED, AMEND), amend=system_prompt == AMEND,
-                                   opening=opening, drain=drain, reread=reread, branch=branch, guard=guard)
+                                   opening=opening, drain=drain, reread=reread, branch=branch, guard=guard, play=play)
                 return self.split
             await super().run(SimpleNamespace(new_duplex_session=create), options)
 
         async def send(self, kind, **fields):
             if kind == 'ready' and self.split and self.split.opening:
                 fields.update(opening=self.split.opening, goal_sha=self.split.goal_sha, drain=self.split.drain,
-                              reread=self.split.reread, branch=self.split.branch, guard=self.split.guard)
+                              reread=self.split.reread, branch=self.split.branch, guard=self.split.guard, play=self.split.play)
             if kind == 'accepted':
                 self.accepted += 1
             if kind == 'chunk' and self.split:

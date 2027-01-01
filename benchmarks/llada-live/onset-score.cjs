@@ -10,6 +10,7 @@ const onset=['baseline','warm','before','relay','onset','split'];
 const plain=s=>s.normalize('NFKC').replace(/[\p{P}\s]/gu,'');
 
 const settle=['tail','warm-tail','clean','notice','report','opening'];
+const playback=['current','both','roles','faithful','separate','whole'];
 const calendar=['tail-1','tail-2','opening-1','opening-2','repeat-1','repeat-2'];
 function project(rows,profiles=onset){
   const dates=new Map();
@@ -31,8 +32,8 @@ function project(rows,profiles=onset){
         const mode=profiles[(key+j)%profiles.length];
         const r=rows[out.length];
         assert(r&&r.key===key&&r.mode===mode&&r.silent===silent,'Unmatched input');
-        if(profiles===calendar){
-          const date=mode.slice(-1);
+        if(profiles===calendar||profiles===playback){
+          const date=profiles===playback?'session':mode.slice(-1);
           assert.match(r.prompt_sha,/^[a-f0-9]{64}$/);
           if(dates.has(date))assert.equal(dates.get(date),r.prompt_sha,'Date drift');
           dates.set(date,r.prompt_sha);
@@ -50,7 +51,7 @@ function project(rows,profiles=onset){
           if(tail)assert.equal(seq,quiet);
         }
         const {text,kind}=ref.get(sha);
-        out.push({...(profiles===calendar?{stamp:r.prompt_sha}:{}),key,kind:silent?'silence':kind,mode,quiet,seq,tail,status,
+        out.push({...(profiles===calendar||profiles===playback?{stamp:r.prompt_sha}:{}),key,kind:silent?'silence':kind,mode,quiet,seq,tail,status,
           exact:Number(!!label&&!silent&&plain(text)===plain(label)),
           status_echo:Number(/任务进行中插话|执行已冻结/u.test(label)),
           digest:label?hash(label).slice(0,16):'',ms,peak_mib});
@@ -62,9 +63,9 @@ function project(rows,profiles=onset){
   return out;
 }
 if(require.main===module){
-  if(![undefined,'settle','calendar'].includes(process.argv[3]))throw Error('Unexpected sweep');
+  if(![undefined,'settle','calendar','playback'].includes(process.argv[3]))throw Error('Unexpected sweep');
   const out=project(fs.readFileSync(process.argv[2],'utf8').trim().split('\n').map(JSON.parse),
-    process.argv[3]==='calendar'?calendar:process.argv[3]?settle:onset);
+    process.argv[3]==='playback'?playback:process.argv[3]==='calendar'?calendar:process.argv[3]?settle:onset);
   console.log(Object.keys(out[0]).join(','));
   for(const r of out)console.log(Object.values(r).join(','));
 }

@@ -44,3 +44,12 @@ class OnsetTest(unittest.TestCase):
             self.assertEqual(r['status'],'closed' if n<=5 else 'missing')
             self.assertEqual(lane.steps[:3],[(1,''),(2,''),(3,QUERY)])
             self.assertTrue(all(t==(0,'') for t in lane.steps[3:]))
+
+    def test_playback_hints_do_not_encode_an_answer(self):
+        from onset_probe import PLAYBACK, feedback
+        for mode in PLAYBACK:
+            lane=Lane(4)
+            result=read(lane,[1,2,3],mode)
+            self.assertEqual(result['status'],'closed')
+            self.assertEqual(lane.steps,[(1,''),(2,''),(3,feedback(mode,2,2)),(0,'')])
+            self.assertTrue(lane.steps[2][1])

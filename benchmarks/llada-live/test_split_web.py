@@ -9,8 +9,7 @@ class Samples(list):
         return Samples(self)
 
     def __setitem__(self, key, value):
-        assert value == 0
-        super().__setitem__(key, [0] * len(self[key]))
+        super().__setitem__(key, [0] * len(self[key]) if value == 0 else value)
 
 
 class Lane:
@@ -271,3 +270,36 @@ class VetoTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PlaybackTests(unittest.TestCase):
+    def test_only_control_packets_count_and_echo_cannot_grant(self):
+        from playback_hint import message, select
+        from split_web import QUERY
+        for length in (3, 4):
+            with Split(Model(), None, {}, 'gui', feedback=True, aligned=True,
+                       amend=True, drain=True, play=True) as s:
+                s.mark(0, 320)
+                block = Samples([1]*6400)
+                for _ in range(length):
+                    s.step(block)
+                s.quiet(length, 0)
+                cue = message(select(length), QUERY)
+                s.control.requests = [dict(content=cue)]
+                s.step(block)
+                result = s.events[length]['control']
+                self.assertEqual(result['profile'], 'current' if length == 3 else 'whole')
+                self.assertEqual(result['blocks'], length)
+                self.assertEqual(result['veto'], 'overlap')
+                self.assertFalse(result['delegations'])
+                self.assertTrue(all(not msg for _, msg in s.voice.blocks))
+                self.assertIsNone(s.control)
+
+    def test_refuse_undefined_and_replayed_profiles(self):
+        from playback_hint import select
+        for count in (True, 0, None, -1):
+            with self.assertRaises(ValueError):
+                select(count)
+        with self.assertRaises(ValueError):
+            Split(Model(), None, {}, 'gui', feedback=True, aligned=True,
+                  amend=True, drain=True, play=True, reread=True)

@@ -15,7 +15,13 @@ MODES = ('baseline', 'warm', 'before', 'relay', 'onset', 'split')
 SETTLE = ('tail', 'warm-tail', 'clean', 'notice', 'report', 'opening')
 
 
+PLAYBACK = ('current', 'both', 'roles', 'faithful', 'separate', 'whole')
+
+
 def feedback(mode, seq, last):
+    if mode in PLAYBACK:
+        from playback_hint import message
+        return message(mode, QUERY) if seq==last else ''
     if mode in SETTLE:
         if seq != last:
             return ''
@@ -50,7 +56,7 @@ def read(lane, blocks, mode):
         try:
             e = project(lane.step(buf, prefix=feedback(mode, seq, last)))
             if seq == last:
-                if mode in SETTLE:
+                if mode in SETTLE or mode in PLAYBACK:
                     # Diagnostic only. Include up to two additional silent
                     # inputs even if Live is still listening at the endpoint.
                     for n in (1,2):
@@ -78,6 +84,10 @@ CALENDAR = ('tail-1','tail-2','opening-1','opening-2','repeat-1','repeat-2')
 
 
 def run(model,tok,gui,frames,mode):
+    if mode in PLAYBACK:
+        with model.new_duplex_session(tok,system_prompt=gui,mode='ar',sampling='greedy') as lane:
+            stamp = hashlib.sha256(lane.prompt['text'].encode()).hexdigest()
+            return dict(prompt_sha=stamp,**read(lane,frames,mode))
     if mode in CALENDAR:
         from calendar_probe import session
         hint = 'opening' if mode.startswith('opening') else 'tail'
@@ -109,6 +119,8 @@ def main():
     modes = SETTLE if Path('/lab/probe/settle').is_file() else MODES
     if Path('/lab/probe/calendar').is_file():
         modes = CALENDAR
+    if Path('/lab/probe/playback').is_file():
+        modes = PLAYBACK
     seen = set()
     for i,s in enumerate(slots):
         end = s['quiet']
