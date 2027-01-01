@@ -77,6 +77,45 @@ test('a named target changes only the coordinate field and cannot bypass Pi or r
   }
 });
 
+test('published keyboard contrast keeps the image fixed and verifies the requested selection independently',()=>{
+  const {form}=require('./browser-options.cjs');
+  const sha=v=>require('node:crypto').createHash('sha256').update(JSON.stringify(v)).digest('hex');
+  const file=require.resolve('../benchmarks/browser-navigation-contrast.csv');
+  const csv=require('node:fs').readFileSync(file,'utf8').trim();
+  assert.ok(!csv.includes('"')); // simple, unquoted synthetic fields only
+  const [head,...lines]=csv.split(/\r?\n/).map(line=>line.split(','));
+  const layouts=new Map();
+  for(const line of lines){
+    assert.equal(line.length,head.length);
+    const r=Object.fromEntries(head.map((k,i)=>[k,line[i]]));
+    assert.match(r.fixture,/^keyboard(-alt)?$/);
+    assert.match(r.mode,/^(nav|off)$/);
+    assert.match(r.final_selection_sha256,/^[a-f0-9]{64}$/);
+    const goal=sha(form(r.seed,r.fixture).targets);
+    const exact=goal===r.final_selection_sha256;
+    const actions=r.posts.split(' ').filter(Boolean);
+    const keys=actions.every(a=>['PRESS','HOTKEY','TYPING','WAIT','DONE','FAIL'].includes(a));
+    assert.equal(+r.exact,+exact);
+    assert.equal(+r.keyboard_only,+keys);
+    assert.equal(+r.success,Number(exact&&keys));
+    assert.equal(+r.wrong_claim,Number(actions.at(-1)==='DONE'&&!(exact&&keys)));
+    assert.equal(r.calls,r.applied);
+    if(!layouts.has(r.seed))layouts.set(r.seed,[]);
+    layouts.get(r.seed).push(r);
+  }
+  assert.equal(layouts.size,20);
+  for(const group of layouts.values()){
+    assert.equal(group.length,4);
+    assert.equal(new Set(group.map(r=>r.initial_sha256)).size,1);
+    assert.equal(new Set(group.map(r=>r.fixture+r.mode)).size,4);
+    for(const mode of ['off','nav']){
+      const [a,b]=group.filter(r=>r.mode===mode);
+      assert.equal(a.same_selection,b.same_selection);
+      assert.equal(+a.same_selection,Number(a.final_selection_sha256===b.final_selection_sha256));
+    }
+  }
+});
+
 test('isolated visual forms have identical pixels for a layout and require the exact requested set',()=>{
   const {form,judge}=require('./browser-options.cjs');
   const first=form('90b294be726805cd'),other=form('13c80b06ba8b9212');

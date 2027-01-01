@@ -367,7 +367,48 @@ presses and none delivered three. The shorter session time includes
 failures and comes with fewer model units. It does not measure speech
 latency. Matching pixels in a disposable page cannot verify that a
 real desktop still has the same focus or that the user has not taken
-over. Keep this opt-in pending tests of sensitivity to the request.
+over. This remains a browser-only diagnostic.
+
+### Same screen, different requests
+
+The [80 attempts at e0fa3d8](browser-navigation-contrast.csv) used
+20 previously unseen layouts. Each layout had two requests, changing
+both targets while preserving initial pixels. Both policies received
+both requests in new contexts. These are 40 paired requests clustered
+in 20 layouts. Keep this cohort separate from the eight earlier layouts.
+
+Run `node tests/browser-options.cjs /absolute/path/to/playwright SEED grouped 4 MODE solo FIXTURE 6`
+in ledger order, substituting `off` or `nav` and `keyboard` or
+`keyboard-alt`. As above, MiniCPM-o 5.5 used silent screenshots on the
+patched service and no other decision or localization model. There was
+no audio task, live stream, accessibility hint or DOM observation in
+the input. The independent judge required both requested values **and**
+keyboard-only posts. One session in each arm used a click and failed.
+
+| Policy | Exact and keyboard-only | Correct / wrong DONE | Keys | Calls applied | First input P50 / P95 (ms) | Session P50 / P95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Off | 1/40 | 0 / 3 | 224 | 531/531 | 837.5 / 928 | 4096 / 4495 |
+| Navigation | 13/40 | 0 / 3 | 227 | 339/339 | 838 / 934 | 3141.5 / 4105 |
+
+Navigation gained 13 requests, lost one and missed the other 26 in
+both arms. Of 20 layouts it solved both requests on three, one request
+on seven and neither on ten. The control solved one request on one
+layout. Final selections differed between requests on 19/20 and 16/20
+layouts, respectively. Different outputs alone cannot prove instruction
+following. Every successful final state occurred at the six-post cap.
+Every standalone DONE was wrong. The median session reduction of 954.5 ms
+includes failures. First submission time was essentially unchanged.
+
+The navigation arm issued 76 two-key groups and one three-key group.
+No expiry or live mismatch was logged. This does not establish safety
+on another application. The default operator is unchanged.
+
+Run `node --test tests/verified.test.cjs` to check the shared initial
+image hashes, both policies per request and the recorded outcomes.
+The outcome digest covers only the ordered pair of synthetic selections
+at shutdown, encoded as UTF-8 JSON. The test recomputes the target pair
+from each seed and request variant and separately checks the posted
+input types. It cannot reconstruct the model session from these hashes.
 
 ### Feedback after an input and a finish in the same unit
 
