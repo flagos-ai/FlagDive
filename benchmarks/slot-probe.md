@@ -43,6 +43,29 @@ generated audio packets were observed. The pilot stopped during the
 eighth session when the independent operator needed the service again.
 This one digit gives no estimate of performance during a changing task.
 
+### Full paired run
+
+[32 fresh sessions](cue-probe.csv) used the seed above and the same frozen
+probe (`18d82c6`). The short pilot is excluded. Every session consumed
+80,000 samples and accepted 50/50 images. The maximum input schedule slip
+was 6 ms. Each of 16 sound-present sessions had one proposal with an explicit
+negative receipt consumed. No malformed calls or extra proposals occurred.
+
+| Condition | Correct first key | Silence without calls | Cue onset to any proposal, P50 / P95 ms | Generated audio packets |
+| --- | ---: | ---: | ---: | ---: |
+| Speech, quiet | 3/4 | 4/4 | 2,600 / 2,997 | 0 |
+| Speech, free | 3/4 | 4/4 | 2,692 / 2,996 | 6 |
+| Tone, quiet | 4/4 | 4/4 | 1,196 / 1,798 | 0 |
+| Tone, free | 4/4 | 4/4 | 1,197 / 1,896 | 4 |
+
+Nearest-rank latency starts at the synthetic clip offset and includes
+incorrect proposals. The audio packet count is model output, not playback.
+Both speech modes proposed a click for the same request for key 9.
+The tone trials with a text-specified digit elicited the right key even
+for that digit. With four unique utterances, one voice and a fixed image,
+this neither isolates the reason for the click nor rules out interference
+from speech generation during complex tasks. No benchmark reward is involved.
+
 ## Screenshot channel
 
 [Raw counts for every session](slot-probe.csv). Open a private loopback
