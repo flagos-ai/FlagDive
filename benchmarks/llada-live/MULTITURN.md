@@ -154,3 +154,104 @@ The first lab ran on two idle H100s from approximately 16:05:39 to
 An in-service memory sample was 70,251 / 10,065 MiB. No tariff or
 energy measurement was available. Both devices were released before
 admitting the separate follow-up process.
+
+## Follow-up blocks
+
+All blocks retained the idle-device guard, isolated X11 permissions,
+checkpoint and 10 Hz client of the primary block. Each had fresh inputs
+from the same fixture set and no retries within a scored trial. The first
+and second follow-up arms change the interface. They are exploratory
+ablations, not part of the A/B receipt comparison.
+
+- **I, 16:34:27–16:37:39**, actor `e014a5d`. Two trials reached both
+  corrections. Trial 04 succeeded end to end. The first and second edits
+  were verified 2,862 and 2,886 ms after their recordings ended, with
+  the next line saved after 3,859 and 3,824 ms. The trial took 30.724 s
+  through cutoff. Trial 01 committed the first change and two subsequent
+  lines. It proposed the correct second change with revision 2. The
+  refusal was early: the client had 25 complete units for a quiet
+  boundary at 25.520 s. The actual second input had ended at 25.348 s.
+  The other three did not start writing (premature finish, missing text
+  and no tool). No instruction or contents were replayed by the harness.
+- **J, 16:43:20–16:46:47**, actor `9c8fc94`. This arm alone in the first
+  two follow-ups can hold a fully scoped edit for the end of the open
+  model unit. It needs an already consumed post-speech denial in that
+  unit, the same task and revision, a matching media offset, no new
+  speech and a deadline of 1,250 ms. The previous edit is never retried.
+  The local lab's MiniCPM-o adapter emits tool receipts with the input
+  sequence before completed calls. Function-call output itself does not
+  carry a unit ID. This guard is deliberately conservative.
+  No J trial entered the wait path. Its effect remains unmeasured.
+  Three first edits succeeded. Trials 01 and 03 skipped the next
+  unwritten line, so the editor refused the later lines. Trial 04
+  completed all six saves through two corrections. The model sent
+  finish while the last write was in flight. Finish was refused, the
+  file was correct, and strict success remained 0/5.
+- **A/B overlap, 16:46:48–16:55:51**, actor `9c8fc94`. The first launch
+  before this block produced ten invalid trials: playout was not notifying
+  the input source. These traces are retained separately under
+  `broken-trigger`. The runner was stopped, its last child finished, a
+  packet wiring regression was added, and both arms were rerun from the
+  beginning. This problem did not affect save-triggered tasks.
+  In the corrected block all 20 trials drained the 10 Hz transport.
+  13/20 had a type call missing text and exited unverified before an
+  overlap could be triggered. This is a client observation. There is no
+  raw decoder trace distinguishing model from parser. Seven active
+  queues were interrupted, none restarted and no task was completed.
+  All four triggered acknowledgments caused false playback interruption.
+  The three requested mutes also stopped playback, but none continued
+  the work. Report these denominators separately from first-attempt
+  performance.
+
+| Follow-up | First PCM packet | First verified save | First local fence | First edit | Next save |
+| --- | --- | --- | --- | --- | --- |
+| I | 1243/1309 (5) | 2899.5/2913 (2) | 40/40 (2) | 2826/2862 (2) | 3824.5/3859 (2) |
+| J | 1221/1290 (5) | 2874/2906 (3) | 40/40 (3) | 2811/2885 (3) | 3881/3881 (1) |
+| A, acknowledgment | 1651/1763 (5) | — | 39/39 (2) | — | — |
+| B, acknowledgment | 1636/1764 (5) | — | 40.5/41 (2) | — | — |
+| A, mute | 1695/1718 (5) | — | 39/39 (1) | — | — |
+| B, mute | 1695/1717 (5) | — | 40.5/41 (2) | — | — |
+
+Each cell is P50/P95 in milliseconds (observed count). For overlap,
+A reached 2/5 acknowledgment and 1/5 mute triggers. B reached 2/5
+of each. Both scored 0/5 on each task. Dashes mean missing measurements.
+The test client consumes PCM blocks on a timer and drops them locally
+during a hold. Audio packets do not have independent revision proof
+in this study. Restart counts alone do not establish that audio after
+reopening belongs to the new instruction. No audio was played on a
+physical speaker or passed through a microphone.
+
+
+**K, 16:55:55–16:59:41**, adds a single waiting finish slot. It requires
+an independently verified device readback, server consumption of the
+write result, a fresh frame, the same revision and no further speech,
+with a 2,400 ms budget. Trial 04 demonstrates a false finish despite
+these checks. A fourth-line proposal had been refused during the second
+interruption. The model then requested a third-line replacement and
+finish 1 ms apart. The queued finish passed after the replacement.
+Only three rows were on disk. This is an invalid terminal action and a
+failed trial. No audible success message is inferred. Do not deploy K.
+
+Four first corrections succeeded in K, two trials reached a second
+correction, and none completed strictly. First packet P50/P95 was
+1225/1293 (5), first write 2895.5/2912 (4), first fence 40/40 (4),
+first correction 2797.5/2884 (4), first continuation 3840/3883 (2).
+One second correction was verified in 2860 ms. The second continuation
+was missing. No J or K trial actually exercised the unit waiting slot.
+The only deferred finish produced the failure described above.
+
+[All follow-up rows](ab-follow.csv) distinguish the receipt arms
+(A/B), inline (I), unit guard (J) and finish experiment (K). Use
+`ab-run.sh inline`, `fenced`, `overlap` or `finish` as appropriate.
+Order for I, J and K is 1 through 5. Stage `unit-fence.cjs` for J
+and K and also `finish-barrier.cjs` for K. The J and corrected
+overlap actor is pinned at `9c8fc94`. No model request was delegated
+to MiniMax M4, Bison, GLiDE or GUI-Owl. The private namespace had no
+external network, the actor used only the local MiniCPM-o websocket,
+and service logs had no matches for the excluded decision models.
+DSH reviewed code out of band. The second lease ran approximately
+16:32:19–16:59:47 on two H100s, about 0.92 allocated GPU-hours
+including startup and invalid launches. There is no measured tariff.
+Both devices returned to zero allocated MiB and the namespace was empty.
+The current data does not establish a reliable inline improvement or
+justify deployment. Never credit a document hash as proof of task scope.

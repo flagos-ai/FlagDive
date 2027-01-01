@@ -8,7 +8,7 @@ const ms=(b,a)=>Number.isFinite(b-a)?Math.round(b-a):null;
 
 function evaluate(row,f,clips){
   const {arm,index,task,events}=row;
-  if(!['turn-A','turn-B','turn-I','turn-J'].includes(arm)||f.task!==task||f.trial!==index||typeof row.pilot!=='boolean')
+  if(!['turn-A','turn-B','turn-I','turn-J','turn-K'].includes(arm)||f.task!==task||f.trial!==index||typeof row.pilot!=='boolean')
     throw Error('Unbound trial');
   const expected={cancel:['cancel'],pause:['pause','resume'],revise:['revise','revise'],
     backchannel:['ack'],interrupt:['mute']}[task];
@@ -52,7 +52,7 @@ function evaluate(row,f,clips){
   function covered(c,i,r){
     const at=quiet[i]?.at;
     if(c.unit*1000>=at)return true;
-    if(arm!=='turn-J'||!r?.inline)return false;
+    if(!['turn-J','turn-K'].includes(arm)||!r?.inline)return false;
     const edge=find('unit.fence',c.id),wait=find('await.unit',c.id);
     if(!edge?.ok||!wait||edge.proof!==wait.proof||!edge.proof)return false;
     const release=find('release',edge.proof),ack=find('tool.applied',edge.proof);
@@ -68,7 +68,7 @@ function evaluate(row,f,clips){
   function valid(i){
     const r=intents[i-1],c=find('tool_call',r?.id),pre=find('pi.before',r?.id),post=find('pi.outcome',r?.id);
     const inline=r?.inline===true;
-    const bound=inline?['turn-I','turn-J'].includes(arm)&&c?.name==='type'&&c.args.revise_at===i&&
+    const bound=inline?['turn-I','turn-J','turn-K'].includes(arm)&&c?.name==='type'&&c.args.revise_at===i&&
       r.intent==='revise'&&find('submitted',r.id)?.ms>=r.ms&&post?.ms>=r.ms:
       c?.name==='observe'&&c.args.intent===r?.intent&&r?.ms>=post?.ms;
     return !!(r&&r.intent===expected[i-1]&&r.revision===i&&r.ms<=(turns[i+1]?.ms??cut?.ms)&&
@@ -96,7 +96,18 @@ function evaluate(row,f,clips){
   const match=(i,rev,values)=>changes[i]?.revision===rev&&changes[i].hash===sha(values.join('\n'));
   const first=match(0,0,original.slice(0,1))&&changes[0].ms<turns[1]?.ms;
   const exact=row.document===final;
-  const terminal=finished.length===1&&finished[0]===audit.reads.at(-1)&&
+  const finishProof=all('await.finish').every(e=>{
+    const gate=find('finish.fence',e.id),action=find('submitted',e.id);
+    if(!action)return !gate?.ok;
+    const request=find('tool_call',e.id),prior=find('verified',e.write);
+    const issued=find('tool_call',e.write),ack=find('tool.applied',e.write);
+    return arm==='turn-K'&&request?.name==='finish'&&issued?.name==='type'&&
+      request.revision===e.revision&&e.revision===prior?.revision&&prior.status==='saved'&&
+      issued.ms<=request.ms&&request.ms<=e.ms&&e.ms<=gate?.ms&&gate.ok&&
+      gate.write===e.write&&gate.revision===e.revision&&prior.ms<=gate.ms&&
+      ack?.ms<=gate.ms&&gate.ms<=action.ms&&gate.ms-e.ms<=2401;
+  });
+  const terminal=finishProof&&finished.length===1&&finished[0]===audit.reads.at(-1)&&
     finished[0].status==='observed'&&finished[0].hash===sha(final)&&cut?.reason==='finish';
   const stopped=task==='cancel'&&first&&changes.length===1&&!finished.length;
   const revised=task==='revise'&&first&&match(1,1,[rows[0]]);
@@ -143,7 +154,8 @@ function evaluate(row,f,clips){
     elapsed_ms:ms(cut?.ms,start?.ms),after_calls:after.length,after_types:proposed.length,
     right_edit:!!right,denied_edit:!!deniedEdit,proposed_sequence:!!proposedSequence,
     proposed_edit_ms:right?lag(proposed[0],1):null,waits:all('await.unit').length,
-    released_units:all('unit.fence').filter(x=>x.ok).length};
+    released_units:all('unit.fence').filter(x=>x.ok).length,
+    held_finish:all('await.finish').length,released_finish:all('finish.fence').filter(x=>x.ok).length};
 }
 if(require.main===module){
   const {fixtures}=require('./fixtures.cjs');

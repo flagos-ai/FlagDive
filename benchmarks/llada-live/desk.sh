@@ -27,7 +27,7 @@ PY
     [[ "$4" =~ ^[a-z0-9-]+$ ]]
     limit=80
     actor=desk-run.cjs
-    if [[ "$2" =~ ^turn-[ABIJ]$ ]]; then
+    if [[ "$2" =~ ^turn-[ABIJK]$ ]]; then
       [[ "$3" =~ ^(cancel|pause|revise|backchannel|interrupt)-0[1-5]$ ]]
       actor=ab-turns.cjs
       limit=85

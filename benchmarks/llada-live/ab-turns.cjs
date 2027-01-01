@@ -8,7 +8,7 @@ const {desktop,loopback}=require('./desk-run.cjs');
 const {editor,tools:edits}=require('./row-device.cjs');
 const {Authority,observe,inlineTools}=require('./ab-state.cjs');
 const {tape}=require('./turn-tape.cjs');
-const inlineArm=arm=>arm==='I'||arm==='J';
+const inlineArm=arm=>['I','J','K'].includes(arm);
 const declarations=arm=>inlineArm(arm)?inlineTools([...edits,observe]):[...edits,observe];
 
 async function run({arm,source,desk,runtime,note}){
@@ -18,7 +18,7 @@ async function run({arm,source,desk,runtime,note}){
   let queued=0,playing=false,tail=0,notice;
   const device=editor({desk,runtime,model,emit:note,verified:()=>{}});
   const revision=()=>state.revision;
-  const fence=arm==='J'?new (require('./unit-fence.cjs').UnitFence)(note):null;
+  const fence=['J','K'].includes(arm)?new (require('./unit-fence.cjs').UnitFence)(note):null;
   function settle(decision){
     if(!decision)return;
     const {id,name,args}=decision.call;
@@ -60,7 +60,7 @@ async function run({arm,source,desk,runtime,note}){
   gate.armed=true;
   function answer(id,name,status,posted=false){
     if(stop)return;
-    const ok=rt.respond(id,{action:name,posted,status:state.receipt(arm==='J'?'I':arm,status)});
+    const ok=rt.respond(id,{action:name,posted,status:state.receipt(inlineArm(arm)?'I':arm,status)});
     if(!ok)throw Error('Missing result channel');
   }
   // Retain only an ID for the denied action. The original arguments are
@@ -73,15 +73,35 @@ async function run({arm,source,desk,runtime,note}){
     if(ready()&&Number.isFinite(quietAfter))fence?.issued(id,revision(),quietAfter);
     answer(id,name,'stale');
   }
+  let inFlight,ending;
+  async function deferFinish(id,args,write,signal){
+    const {canFinish}=require('./finish-barrier.cjs');
+    const rev=revision();
+    note('await.finish',{id,write:write.id,revision:rev});
+    const ok=await canFinish({write,revision:rev,signal,
+      active:()=>!stop&&revision()===rev&&ready()&&inFlight===write,
+      applied:key=>rt.calls.get(key)==='applied',frame:device.frame});
+    ending=null;
+    if(stop)return;
+    note('finish.fence',{id,write:write.id,revision:rev,ok});
+    if(ok)return call(id,'finish',args);
+    note('refused',{id,name:'finish',revision:rev,reason:'unverified'});
+    answer(id,'finish','unverified');
+  }
   function call(id,name,args){
     const rev=revision();
     if(stop)return;
     // Never retain a proposal across a speech boundary or queue two edits.
+    if(arm==='K'&&!ending&&job&&name==='finish'&&!Object.keys(args).length&&
+       inFlight&&inFlight.revision===rev&&ready()&&!fence.busy){
+      ending=deferFinish(id,args,inFlight,controller.signal).catch(error=>rt.close(error.message));
+      return;
+    }
     const atomic=inlineArm(arm)&&name==='type'&&Object.hasOwn(args,'revise_at');
     const eligible=atomic?state.inline(rev,args):state.permits(rev,name,args);
-    if(fence&&atomic&&eligible&&ready()&&!job&&fence.wait({id,name,args},{
+    if(fence&&atomic&&eligible&&ready()&&!job&&!ending&&fence.wait({id,name,args},{
       revision:rev,unit:rt.units,at:quietAfter,now:performance.now()}))return;
-    if(job||fence?.busy||!ready()||turn>1&&rt.units*1000<quietAfter||!eligible){
+    if(job||ending||fence?.busy||!ready()||turn>1&&rt.units*1000<quietAfter||!eligible){
       const reason=job?'busy':!ready()?'listening':rt.units*1000<quietAfter?'early':'unauthorized';
       note('refused',{id,name,revision:rev,reason});
       if(arm!=='A'&&reason==='listening'&&turn>1&&!notice){
@@ -96,6 +116,8 @@ async function run({arm,source,desk,runtime,note}){
       if(stop||rev!==revision()||!ready())throw Error('Lost permission');
       desk.frame();
     };
+    const bound=name==='type'?{id,revision:rev}:null;
+    inFlight=bound;
     job=scheduler.run(id,name,async()=>{
       check();
       if(name==='observe'){
@@ -125,6 +147,7 @@ async function run({arm,source,desk,runtime,note}){
       if(name==='type'){
         if(result.status!=='saved')throw Error('Write unverified');
         state.verified(rev,result.line,result.lines);
+        bound.saved=true;
       }
       note('receipt',{id,revision:rev,result});
       answer(id,name,result.status,true);
@@ -132,11 +155,12 @@ async function run({arm,source,desk,runtime,note}){
       else source.verified(result.lines);
       return result;
     }).catch(error=>{
+      if(bound)bound.failed=true;
       if(stop)return;
       note('failure',{id,message:error.message});
       answer(id,name,'unverified');
       cutoff('unverified');
-    }).finally(()=>{job=null});
+    }).finally(()=>{if(bound)bound.settled=true;job=null});
   }
   async function pump(){
     note('start',{task_id,arm,unit:1000,hz:10});
@@ -197,13 +221,13 @@ async function run({arm,source,desk,runtime,note}){
     },onClose:stats=>{closed=true;cutoff('closed');done.resolve(stats)}});
   rt.connect();
   const stats=await done.promise;
-  await Promise.allSettled([job,media]);
+  await Promise.allSettled([job,media,ending]);
   note('done',{...stats,arm,changed,maxAge,packets:rt.packets,sent:sample});
   if(stats.errors)process.exitCode=1;
 }
 
 async function main(){
-  const arm=process.argv[2]?.match(/^turn-([ABIJ])$/)?.[1];
+  const arm=process.argv[2]?.match(/^turn-([ABIJK])$/)?.[1];
   if(!arm||process.env.AB_ISOLATED!=='yes'||process.env.AB_INSTRUCTIONS)throw Error('Private session required');
   const source=tape(process.argv[3]);
   const {createRuntime}=await import('../../FlagDive/pi/runtime.mjs');
