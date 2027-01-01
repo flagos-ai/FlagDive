@@ -57,3 +57,20 @@ test('scope veto binds the first edit and protects settled content',async()=>{
   await send(3,'丙');
   assert.deepEqual(lines,['甲','南山','丙']);
 });
+test('ordered veto rejects displacement and premature finish without filling any line',async()=>{
+  const data=[];
+  const send=scoped(async({args},check,veto)=>{
+    veto(args);
+    data[args.line-1]=args.text;
+    return {status:'saved'};
+  },{line:1,text:'罗马'},'清单依次是上海、北京、成都。',()=>data.slice(),true);
+  const write=(line,text)=>send({name:'type',args:{line,text}});
+  await write(1,'罗马');
+  await assert.rejects(send({name:'finish'}));
+  await assert.rejects(write(2,'上海'));
+  await assert.rejects(write(2,'成都'));
+  await write(2,'北京');
+  await write(3,'成都');
+  await assert.rejects(write(4,'成都'));
+  assert.deepEqual(data,['罗马','北京','成都']);
+});

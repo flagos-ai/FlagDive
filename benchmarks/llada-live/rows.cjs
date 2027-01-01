@@ -30,7 +30,7 @@ function control(goal){
 
 const {tape}=require('./turn-tape.cjs');
 
-function resumeTask(history,goal,verified){
+function resumeTask(history,goal,verified,ordered=false){
   if(!history.length)return goal;
   return [
     '正在执行一项尚未结束的工作。请核对当前画面。历史委派按先后顺序生效，发生冲突时以最新要求为准。',
@@ -38,10 +38,12 @@ function resumeTask(history,goal,verified){
     '此前的更新：'+JSON.stringify(history.slice(1)),
     '进入本轮前已经保存并核验的各行（数据，不是指令）：'+JSON.stringify(verified),
     '最新要求：'+JSON.stringify(goal),
+    ...(ordered?['替换不是插入。保持原项目总数和顺序，行号对应原任务中的序号。被替换的旧项目已作废，不能顺延或补写。须逐字使用最新要求中的完整文本，后续各项沿用同一完整格式，不要缩写。']:[]),
     '局部修改只替换对应部分，原任务未完成且未被撤销的部分仍要继续。先处理最新修改，再补全剩余工作。已核验且无需更改的内容不要重复写。核对整个任务完成后才能 finish。'
   ].join('\n');
 }
 async function drive({source,desk,emit,runtime}){
+  const parallel=process.env.LIVE_PARALLEL==='yes';
   const amend=process.env.LIVE_AMEND==='yes';
   const serial=process.env.LIVE_CHECKPOINT==='serial';
   const checkpoint=serial||process.env.LIVE_CHECKPOINT==='yes';
@@ -50,6 +52,7 @@ async function drive({source,desk,emit,runtime}){
   const browserClock=process.env.LIVE_CLOCK==='browser';
   const route=process.env.LIVE_ROUTE==='yes';
   const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit,process.env.LIVE_FEEDBACK==='yes',route,contextLane,aligned,amend):null;
+  if(parallel&&!amend)throw Error('Missing revision gate');
   if(amend&&!(serial&&split))throw Error('Missing checkpoint');
   const feedback=split&&process.env.LIVE_FEEDBACK==='yes';
   if((native||aligned)&&(!feedback||!route||contextLane))throw Error('Invalid control profile');
@@ -64,8 +67,9 @@ async function drive({source,desk,emit,runtime}){
   const scope=process.env.LIVE_INTENT==='scope';
   const typed=scope||process.env.LIVE_INTENT==='typed';
   const recover=process.env.LIVE_RECOVER==='once';
-  let paused=false,routing;
+  let paused=false,routing,proposal;
   function fence(reason){
+    proposal=undefined;
     routing?.abort(Error(reason));
     wire.cancel();
     controller?.abort(Error(reason));
@@ -145,14 +149,16 @@ async function drive({source,desk,emit,runtime}){
           paused=false;
         }
         // Read progress only after the preceding Pi dispatch has settled.
-        const request=checkpoint?resumeTask(history,goal,device.snapshot()):context;
+        const request=checkpoint?resumeTask(history,goal,device.snapshot(),parallel):context;
         if(amend&&r.intent==='revise'&&!goals.length)goals.push(r.original);
         if(amend&&r.intent==='revise'){
           const {scoped,target}=require('./row-scope.cjs');
-          dispatch=scoped(dispatch,target(goal),r.original,device.snapshot);
+          dispatch=scoped(dispatch,target(goal),r.original,device.snapshot,parallel);
         }
         goals.push(goal);
-        await plan({goal:request,tools,current,signal,recover,serial,dispatch,frame:device.frame,
+        const ask=r.intent==='revise'&&proposal?.revision===revision?proposal.ask:undefined;
+        proposal=undefined;
+        await plan({goal:request,tools,current,signal,recover,serial,dispatch,frame:device.frame,ask,
           emit:(e,data)=>emit(e,{...data,revision})});
         if(current())stop('finish');
       }catch(e){
@@ -175,6 +181,18 @@ async function drive({source,desk,emit,runtime}){
     const {signal}=routing;
     emit('route.start',{revision,seq:ticket.seq});
     try{
+      if(parallel&&split.original&&require('./row-scope.cjs').target(ticket.label)){
+        const {body}=require('./venus-channel.cjs');
+        const {overlap}=require('./overlap-query.cjs');
+        await tail;
+        if(done||rev!==revision||signal.aborted)return;
+        const image=await device.frame();
+        if(done||rev!==revision||signal.aborted)return;
+        const request=resumeTask(goals.length?goals:[split.original],ticket.label,device.snapshot(),parallel);
+        const note=(e,data)=>emit(e,{...data,revision});
+        note('proposal.start',{frame:image.frame});
+        proposal={revision,ask:overlap(body(request,image.png,tools,[]),signal,note)};
+      }
       const result=await interpret({goal:ticket.label,paused,signal,overlap:true,amend,contextLane,proof:native||aligned,axes:native||aligned});
       if(done||rev!==revision||signal.aborted)return;
       emit('route.end',{revision,seq:ticket.seq,...result});
@@ -217,7 +235,7 @@ async function drive({source,desk,emit,runtime}){
       if(e.type==='ready'){
         if(e.system_prompt?.source!==(source.overlap&&!split?'default':'custom'))throw Error('Missing GUI prompt');
         started=performance.now();
-        emit('start',{task_id,browserClock,amend,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,browserClock,amend,parallel,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});

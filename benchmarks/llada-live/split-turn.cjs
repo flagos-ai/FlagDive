@@ -63,6 +63,7 @@ class SplitTurn {
     this.#endpoint=seq;
     return {type:'quiet',seq};
   }
+  get original(){return this.#action?.goals[0]}
   get endpoint(){return this.#endpoint}
   consume({seq,lanes}){
     if(seq!==this.#last+1||!lanes||typeof lanes!=='object')throw Error('Missing split channel');

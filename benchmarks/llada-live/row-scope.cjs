@@ -12,17 +12,38 @@ function target(label){
   if(!claim||line<1||line>128||!claim[1].trim())return;
   return {line,text:claim[1].trim()};
 }
-function scoped(dispatch,patch,original,snapshot){
+// An unambiguous ordered list is an additional veto, never a source of
+// actions. Keep positions stable when a model treats replacement as insertion.
+function order(original){
+  const lists=[...original.matchAll(/依次(?:是|为|填入|填写|输入|写入|写|填)?[：:]?\s*([^，。；;！？\n]+)/gu)];
+  if(lists.length!==1)return;
+  const parts=lists[0][1].replace(/[一二三四五六七八九十\d]+(?:种|项|个|条|行)[\p{Script=Han}]*$/u,'').split('、').map(x=>x.trim());
+  if(parts.length>=2&&parts.every(v=>v&&v.length<=128))return parts;
+}
+function scoped(dispatch,patch,original,snapshot,ordered=false){
+  const items=ordered&&order(original);
+  if(items&&patch?.line>items.length)throw Error('Outside original list');
+  function supported(line,text){
+    if(!items)return original.includes(text);
+    const item=items[line-1];
+    if(!item)return false;
+    if(item===text)return true;
+    // An abbreviated list may share a unit present in both delegations.
+    // Never add that unit locally. Only validate what Venus sent.
+    const unit=text.slice(item.length);
+    return items.every(x=>x.length===1)&&text.startsWith(item)&&unit.length===1&&
+      original.includes(unit)&&patch.text.endsWith(unit);
+  }
   if(!patch||patch.line>snapshot().length+1)throw Error('Unbound edit');
   let pending=true;
   return async(call,check)=>{
     if(call.name!=='type'){
-      if(pending)throw Error('Patch not verified');
+      if(pending||items&&snapshot().length!==items.length)throw Error('Patch not verified');
       return dispatch(call,check);
     }
     const result=await dispatch(call,check,({line,text})=>{
       if(pending?line!==patch.line||text!==patch.text:
-         line!==snapshot().length+1||!original.includes(text))throw Error('Outside edit scope');
+         line!==snapshot().length+1||!supported(line,text))throw Error('Outside edit scope');
     });
     if(result.status!=='saved'||snapshot()[patch.line-1]!==patch.text)throw Error('Unverified change');
     pending=false;
