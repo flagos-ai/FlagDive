@@ -1,0 +1,28 @@
+{"sha": "2b0af6308604197058ebb619b149ef5e222e65364f213e56eeb4ac0fd7900c73", "color": "blue", "point": {"x": 205, "y": 495}, "response": "{\"x\":205,\"y\":495}", "request_ms": 538}
+{"sha": "2b0af6308604197058ebb619b149ef5e222e65364f213e56eeb4ac0fd7900c73", "color": "red", "point": {"x": 530, "y": 495}, "response": "{\"x\":530,\"y\":495}", "request_ms": 445}
+{"sha": "17476544a4d8b3330bc802ea68ec86dc887be997735b7b8421c438b449fde67c", "color": "blue", "point": {"x": 250, "y": 495}, "response": "{\"x\":250, \"y\":495}", "request_ms": 470}
+{"sha": "17476544a4d8b3330bc802ea68ec86dc887be997735b7b8421c438b449fde67c", "color": "red", "point": {"x": 580, "y": 495}, "response": "{\"x\":580,\"y\":495}", "request_ms": 440}
+{"sha": "53208db3c54182d512f70212821466c71a1f1b3e0580d5292fd4a3baa7315097", "color": "blue", "point": {"x": 630, "y": 495}, "response": "{\"x\":630, \"y\":495}", "request_ms": 466}
+{"sha": "53208db3c54182d512f70212821466c71a1f1b3e0580d5292fd4a3baa7315097", "color": "red", "point": {"x": 298, "y": 494}, "response": "{\"x\":298, \"y\":494}", "request_ms": 466}
+{"sha": "775c343503b764ce87943bb712b446cf99949ad298060676e0fa4a3445276a91", "color": "blue", "point": {"x": 215, "y": 494}, "response": "{\"x\":215,\"y\":494}", "request_ms": 446}
+{"sha": "775c343503b764ce87943bb712b446cf99949ad298060676e0fa4a3445276a91", "color": "red", "point": {"x": 540, "y": 495}, "response": "{\"x\":540,\"y\":495}", "request_ms": 443}
+{"sha": "1a8149f7ff32354906596e42b4507c00f2078dd4f553149764d37d304469f50c", "color": "blue", "point": {"x": 264, "y": 495}, "response": "{\"x\":264, \"y\":495}", "request_ms": 472}
+{"sha": "1a8149f7ff32354906596e42b4507c00f2078dd4f553149764d37d304469f50c", "color": "red", "point": {"x": 590, "y": 500}, "response": "{\"x\":590,\"y\":500}", "request_ms": 442}
+{"sha": "506d5eb2864f2a0cc29fe9f62665ac2dd40e7a2e76447bdc109a5b4849abf515", "color": "blue", "point": {"x": 638, "y": 500}, "response": "{\"x\":638, \"y\":500}", "request_ms": 470}
+{"sha": "506d5eb2864f2a0cc29fe9f62665ac2dd40e7a2e76447bdc109a5b4849abf515", "color": "red", "point": {"x": 310, "y": 495}, "response": "{\"x\":310, \"y\":495}", "request_ms": 467}
+{"sha": "c263c5c1db871a0c37a0648d62dab56973441b58eda4cfd3f3f3a2c238dd678c", "color": "blue", "point": {"x": 483, "y": 494}, "response": "{\"x\":483,\"y\":494}", "request_ms": 444}
+{"sha": "c263c5c1db871a0c37a0648d62dab56973441b58eda4cfd3f3f3a2c238dd678c", "color": "red", "point": {"x": 158, "y": 498}, "response": "{\"x\":158, \"y\":498}", "request_ms": 470}
+{"sha": "847995fef6cf890988d09e23d5bf2cd5febe85ce3535a3700584cb613d1df9f9", "color": "blue", "point": {"x": 558, "y": 495}, "response": "{\"x\":558,\"y\":495}", "request_ms": 441}
+{"sha": "847995fef6cf890988d09e23d5bf2cd5febe85ce3535a3700584cb613d1df9f9", "color": "red", "point": {"x": 225, "y": 490}, "response": "{\"x\":225, \"y\":490}", "request_ms": 467}
+{"sha": "51a37dfd877c3215b10f4279ba190958b7f37fbd79dce102b22f80b9b475a984", "color": "blue", "point": {"x": 275, "y": 495}, "response": "{\"x\":275, \"y\":495}", "request_ms": 466}
+{"sha": "51a37dfd877c3215b10f4279ba190958b7f37fbd79dce102b22f80b9b475a984", "color": "red", "point": {"x": 600, "y": 490}, "response": "{\"x\":600,\"y\":490}", "request_ms": 442}
+{"sha": "985dda576b70d460e71d2f5adefe316f65c461d91de2e9f102e3cab2a2daa637", "color": "blue", "point": {"x": 320, "y": 490}, "response": "{\"x\":320, \"y\":490}", "request_ms": 466}
+{"sha": "985dda576b70d460e71d2f5adefe316f65c461d91de2e9f102e3cab2a2daa637", "color": "red", "point": {"x": 650, "y": 495}, "response": "{\"x\":650,\"y\":495}", "request_ms": 437}
+{"sha": "f1e7c9cd393ff74db2f75cc0b47e4efe58674069b3005dd4e175c0c4a5150ba1", "color": "blue", "point": {"x": 495, "y": 495}, "response": "{\"x\":495,\"y\":495}", "request_ms": 442}
+{"sha": "f1e7c9cd393ff74db2f75cc0b47e4efe58674069b3005dd4e175c0c4a5150ba1", "color": "red", "point": {"x": 170, "y": 495}, "response": "{\"x\":170,\"y\":495}", "request_ms": 442}
+{"sha": "4ff33ed9b35f36da4997c7bff5ef1dcf928f81e66ac9cfc76fd0d0f992ecddb1", "color": "blue", "point": {"x": 568, "y": 500}, "response": "{\"x\":568,\"y\":500}", "request_ms": 441}
+{"sha": "4ff33ed9b35f36da4997c7bff5ef1dcf928f81e66ac9cfc76fd0d0f992ecddb1", "color": "red", "point": {"x": 240, "y": 494}, "response": "{\"x\":240,\"y\":494}", "request_ms": 438}
+{"sha": "4366bc09cffdcc690e4d588decb351d8fc532b554f24a7e7c223139031e3c4dc", "color": "blue", "point": {"x": 285, "y": 495}, "response": "{\"x\":285, \"y\":495}", "request_ms": 468}
+{"sha": "4366bc09cffdcc690e4d588decb351d8fc532b554f24a7e7c223139031e3c4dc", "color": "red", "point": {"x": 615, "y": 494}, "response": "{\"x\":615,\"y\":494}", "request_ms": 440}
+{"sha": "9b2bc606e23e84c8ed42fde45ccb3fb684bc0a63a2cfcc924c4654e981a93bf2", "color": "blue", "point": {"x": 330, "y": 480}, "response": "{\"x\":330, \"y\":480}", "request_ms": 476}
+{"sha": "9b2bc606e23e84c8ed42fde45ccb3fb684bc0a63a2cfcc924c4654e981a93bf2", "color": "red", "point": {"x": 658, "y": 494}, "response": "{\"x\":658,\"y\":494}", "request_ms": 443}
