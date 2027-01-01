@@ -68,6 +68,40 @@ Of 1,260 confirmed posts, 956 had a visible change in the review interval,
 Both scored zero. The independent judge remains necessary even when a
 visible effect follows a confirmed input.
 
+### Did the next input follow the acknowledgment?
+
+[Pair audit](arena-ack.csv) uses adjacent confirmed browser posts from
+the same trial. The two cohorts remain separate. The post-run reporter
+joins each call ID to the local positive tool result and the server's
+explicit receipt and consumption events. It uses event order to resolve
+ties. A later send cannot convert a queued proposal into a fresh call.
+
+| Frozen actor | Adjacent pairs | Next proposal before ACK | After ACK across interruptions | After ACK in continuous stream | Unconfirmed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1af243d | 577 | 168 | 73 | 336 | 0 |
+| 09b24c3 | 1,247 | 374 | 171 | 702 | 0 |
+
+- The continuous column requires no transport gap, backpressure,
+  cancellation or cutoff between the earlier proposal and the later post.
+  Timing columns measure the interval from the local consumption notice
+  to the next complete call in this column. The server can deliver them
+  together. Milliseconds between these events cannot establish inference
+  latency or causal use of feedback.
+- In the second cohort, 654 of those 702 pairs had a distinct post-input
+  image with a changed source digest, sampled and accepted within the
+  second call's media horizon. Of those, 606 had a subsequent change as
+  well. The earlier actor lacked the required capture boundary, so the
+  two evidence fields are blank there.
+- Separately, 53 of the 702 had a new source report arriving *after* the
+  ACK and a non-held sample accepted within the next proposal's horizon.
+  The changed image used in the prior check can predate the ACK. A capture
+  report is timed locally and can include earlier guest activity.
+- B2 scored zero despite 167 pairs with both changes. Independently
+  checking a requested result is essential. These counts condition on
+  two delivered inputs. They exclude single-post stalls and do not measure
+  the probability of continuation or success. Keep all assignments in the
+  trial ledger, including missing and incomplete reports.
+
 ## Setup
 
 Use an isolated Linux guest with a disposable account named `fdtrial`. The

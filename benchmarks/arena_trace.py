@@ -58,6 +58,100 @@ def delivery(captures, frames):
     return counts
 
 
+def followups(events):
+    """Adjacent confirmed inputs. Never credit a proposal already in the queue."""
+    calls, posts, source, slots, reviews = {}, {}, {}, {}, {}
+    order, fresh = {}, {}
+    results, received, applied = set(), set(), {}
+    session = None
+    ready = explicit = False
+    unit = accepted = epoch = 0
+    stack = 0
+    for i, e in enumerate(events):
+        t, key = e["type"], e.get("id")
+        if t == "trial":
+            stack = e.get("hz", 0) * e.get("unit_ms", 0) // 1000
+        if t == "wire" and e.get("session_id"):
+            session = session or e["session_id"]
+            require(session == e["session_id"], "Mixed model sessions")
+        if t == "ready":
+            require(not ready, "Multiple ready events")
+            ready = True
+            explicit = e.get("receipts") is True
+        if t in ("rtc.gap", "rtc.backpressure", "revoked", "operator.cutoff", "input.end") or (
+                t == "wire" and e.get("kind") == "response.done" and e.get("status") == "cancelled"):
+            epoch += 1
+        if t == "capture":
+            source[key] = e
+            order[key] = i
+        if t == "frame" and not e.get("retired") and e.get("app") != "Mask":
+            slots.setdefault(e["capture_id"], (e["index"], i))
+            if not e.get("held") and e["capture_id"] in order:
+                fresh[e["index"]] = order[e["capture_id"]]
+        if t == "image.accepted":
+            require(e["index"] == accepted, "Missing image receipt")
+            accepted += 1
+        if t == "unit.done":
+            unit += 1
+        if t == "tool_call":
+            require(key not in calls, "Duplicate call")
+            calls[key] = (i, unit, min(accepted, (unit+1)*stack), epoch, e["ms"])
+        if t == "input.posted":
+            require(key not in posts, "Duplicate post")
+            posts[key] = (i, e.get("through"), epoch)
+        if t == "tool_result" and e["result"].get("posted") is True and key in posts:
+            results.add(key)
+        if t == "tool.received" and key in results:
+            received.add(key)
+        if t == "tool.applied" and session and explicit and key in received and e.get("unit_id") == f"unit_{unit}":
+            require(key not in applied, "Duplicate consumption")
+            applied[key] = (i, unit, e["ms"], epoch)
+        if t == "input.review" and e.get("changed") is True and key in posts:
+            # Cross-check the host's before/after hashes and the actual slot
+            # carrying the changed image. An earlier unchanged slot is insufficient.
+            before, end = source.get(e.get("from")), source.get(e.get("to"))
+            offset, through, issued = posts[key]
+            slot, pos = slots.get(e.get("to"), (-1, -1))
+            if (before and end and through is not None and offset < pos < i and issued == epoch
+                    and before["epoch"] == end["epoch"] and before["stamp"] != end["stamp"]
+                    and before["serial"] <= through < end["serial"]):
+                reviews[key] = (slot, epoch, i)
+    pairs = max(0, len(posts)-1)
+    early = interrupted = new_capture = observed = visible = 0
+    delays = []
+    # The explicit receipt may arrive even later than the following post.
+    for previous, key in zip(posts, list(posts)[1:]):
+        ack = applied.get(previous)
+        if not ack or key not in calls or previous not in calls:
+            continue
+        proposed, current, limit, generation, ms = calls[key]
+        require(calls[previous][0] < posts[previous][0] and proposed < posts[key][0], "Post before proposal")
+        if proposed <= ack[0] or current < ack[1]:
+            early += 1
+            continue
+        if not (calls[previous][3] == posts[previous][2] == ack[3] == generation == posts[key][2]):
+            interrupted += 1
+            continue
+        require(ms >= ack[2], "Negative receipt interval")
+        delays.append(ms - ack[2])
+        # The result review may already precede the explicit ACK. Separately
+        # require a new, non-held source report between ACK and next call.
+        new_capture += any(ack[0] < fresh.get(j, -1) < proposed for j in range(ack[1]*stack, limit))
+        if previous in reviews:
+            slot, gen, checked = reviews[previous]
+            if checked < proposed and slot < limit and gen == generation == posts[key][2]:
+                observed += 1
+                visible += key in reviews
+    p50, p95 = quantiles(delays)
+    after = len(delays)
+    if not any(through is not None for _, through, _ in posts.values()):
+        observed = visible = None
+    return dict(adjacent=pairs, pre_ack=early, interrupted_pair=interrupted, post_ack=after,
+                unconfirmed_pair=pairs-early-after-interrupted, capture_after_ack=new_capture,
+                prior_change_in_view=observed, two_changes=visible,
+                ack_to_call_p50_ms=p50, ack_to_call_p95_ms=p95)
+
+
 def metrics(events, entry=None):
     """Return allowlisted counts only. No action arguments or local paths."""
     grouped = collections.defaultdict(list)
@@ -164,7 +258,7 @@ def metrics(events, entry=None):
                 holds=kinds["hold"], releases=kinds["release"],
                 stable_region=sum(x["status"] == "stable_target" for x in grouped["target.review"]),
                 after_cutoff=late, actor_ms=summary.get("ms"), total_ms=last("result")["ms"],
-                **delivery(grouped["capture"], frames))
+                **delivery(grouped["capture"], frames), **followups(events))
 
 
 def row(label, commit, directory):
