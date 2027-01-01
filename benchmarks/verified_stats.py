@@ -10,6 +10,62 @@ from statistics import median
 import sys
 
 
+def receipt_kind(flags):
+    if not flags or any(type(value) is not bool for value in flags):
+        return "other"
+    return "posted" if all(flags) else "mixed" if any(flags) else "refused"
+
+
+def receipt_flow(events):
+    """Count outcomes per receipt-bearing unit, never per tool or image."""
+    groups = defaultdict(Counter)
+    pending, applied = {}, defaultdict(list)
+    proposed = retired = False
+    row = None
+    for e in events:
+        kind = e["type"]
+        if kind == "closed":
+            if applied:
+                raise ValueError("Receipt without a matching unit")
+            pending.clear()
+            proposed = retired = False
+            row = None
+        elif kind == "tool_result" and e.get("id"):
+            pending[e["id"]] = (e.get("result") or {}).get("posted")
+        elif kind == "tool.applied":
+            if not e.get("unit_id"):
+                raise ValueError("Missing receipt unit")
+            applied[e["unit_id"]].append(pending.pop(e.get("id"), None))
+        elif kind in ("tool_call", "argument.rejected"):
+            proposed = True
+        elif kind == "tool.retired":
+            retired = True
+        elif kind == "unit.done":
+            flags = applied.pop(e.get("unit_id"), [])
+            row = None
+            if flags:
+                row = groups[receipt_kind(flags)]
+                row["receipts"] += len(flags)
+                row["units"] += 1
+                # Do not call an empty final drain a missed decision.
+                row["retired" if retired else "proposed" if proposed else "unmarked"] += 1
+            proposed = retired = False
+        elif row is not None and kind in ("post", "no_call"):
+            if kind == "post":
+                action = e["action"]
+                row["wait" if action == "WAIT" else "terminal" if action in ("DONE", "FAIL") else "input"] += 1
+            else:
+                row["no_candidate"] += 1
+            row = None
+    if applied:
+        raise ValueError("Receipt without a matching unit")
+    if not groups:
+        groups["none"] = Counter()
+    fields = ("receipts", "units", "proposed", "retired", "unmarked", "input", "wait", "terminal", "no_candidate")
+    return [dict(receipt=key, **{field: counts[field] for field in fields})
+            for key, counts in sorted(groups.items())]
+
+
 def decision_flow(events):
     """Classify missing candidates by direct unit evidence, never elapsed time."""
     totals = Counter()
@@ -37,14 +93,8 @@ def decision_flow(events):
                 last = "proposal"
             elif not seen and not flags:
                 last = "cold"
-            elif flags and all(v is True for v in flags):
-                last = "posted"
-            elif flags and all(v is False for v in flags):
-                last = "refused"
-            elif flags and all(type(v) is bool for v in flags):
-                last = "mixed"
             else:
-                last = "other"
+                last = receipt_kind(flags)
             proposed = False
         elif kind == "no_call":
             totals[last or "other"] += 1
@@ -273,18 +323,29 @@ def main():
     parser.add_argument("--flow", action="store_true", help="Include unit-level receipt and pointer diagnostics")
     parser.add_argument("--stops", action="store_true", help="Include final decision markers and follow-up checks")
     parser.add_argument("--batches", action="store_true", help="Track input proposals refused alongside a wait")
+    parser.add_argument("--receipts", action="store_true", help="Report per-unit transitions instead of trial totals")
     parser.add_argument("--run", nargs=3, action="append", required=True, metavar=("LABEL", "REVISION", "DIR"))
     writer = None
     args = parser.parse_args()
+    if args.receipts and (args.flow or args.stops or args.batches):
+        parser.error("Use --receipts separately from the trial summary")
     for label, revision, folder in args.run:
         if not re.fullmatch("[a-z][a-z0-9-]{0,35}", label) or not re.fullmatch("[0-9a-f]{7,40}", revision):
             parser.error("Use a neutral label and Git revision")
         with (Path(folder) / "events.jsonl").open() as f:
-            data = dict(trial=label, revision=revision, **summarize(map(json.loads, f), args.flow, args.stops, args.batches))
-        if writer is None:
-            writer = csv.DictWriter(sys.stdout, fieldnames=list(data), lineterminator="\n")
-            writer.writeheader()
-        writer.writerow(data)
+            events = map(json.loads, f)
+            if args.receipts:
+                complete = list(events)
+                summarize(complete)
+                rows = receipt_flow(complete)
+            else:
+                rows = [summarize(events, args.flow, args.stops, args.batches)]
+        for row in rows:
+            data = dict(trial=label, revision=revision, **row)
+            if writer is None:
+                writer = csv.DictWriter(sys.stdout, fieldnames=list(data), lineterminator="\n")
+                writer.writeheader()
+            writer.writerow(data)
 
 
 if __name__ == "__main__":

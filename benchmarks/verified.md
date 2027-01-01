@@ -623,3 +623,61 @@ without recording literal text.
 
 See [the editor and GIMP trials](focus-results.md) for per-attempt timings,
 field-check overhead, failures and independent file checks.
+
+### Receipt-bearing units and first inputs
+
+[Attempt totals](verified-starts.csv) and [unit groups](verified-receipts.csv)
+cover the first 25 assignments on each frozen track at `377dbbe`.
+These overlap the 13- and 16-pair prefixes. Attempt 16 on the assisted
+track still counts as a setup error. This checkpoint cannot estimate
+the complete Verified score. No outcome was replaced.
+
+| Track | Positive reward | Input sent | No proposal | Proposals but no post | Wait only | Setup error |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Solo | 0/25 | 15 | 3 | 6 | 1 | 0 |
+| Coordinate-assisted | 1/25 | 15 | 3 | 6 | 0 | 1 |
+
+The first input P50 / P95 after desktop observation was 1514 / 6364 ms
+solo and 2689 / 13809 ms assisted, conditional on the 15 attempts per
+track with input. The first changed observation after an input arrived
+at 5059.5 / 9604 ms (14 solo) and 6161 / 16652 ms (15 assisted). These
+are screenshot steps including the guest wait. A pixel change can be
+unrelated to the action. Neither timing measures speech response.
+
+Run the two views separately, repeating `--run` for each completed attempt.
+
+```sh
+python3 benchmarks/verified_stats.py --flow --stops --batches --run solo-001 377dbbe "$RUN/solo/001"
+python3 benchmarks/verified_stats.py --receipts --run solo-001 377dbbe "$RUN/solo/001"
+```
+
+The receipt view joins results by call ID and application by unit ID
+inside one connection. The group describes the **previous** results.
+The columns on the right describe the **current** unit. Several results
+can land together. Count at most one proposal-bearing unit even when
+multiple calls arrive. A malformed proposal is still a proposal.
+A wait or termination counts as a post but neither is an input.
+
+| Track | Receipts for | Receipts | Units | Proposed | Retired | Unmarked | Input | Wait | No candidate |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Solo | Posts only | 29 | 29 | 23 | 1 | 5 | 11 | 2 | 5 |
+| Solo | Refusals only | 174 | 91 | 59 | 27 | 5 | 27 | 13 | 1 |
+| Solo | Both | 423 | 169 | 159 | 4 | 6 | 78 | 44 | 6 |
+| Assisted | Posts only | 33 | 33 | 18 | 1 | 14 | 8 | 6 | 12 |
+| Assisted | Refusals only | 134 | 74 | 52 | 21 | 1 | 22 | 11 | 0 |
+| Assisted | Both | 493 | 186 | 178 | 5 | 3 | 133 | 15 | 3 |
+
+Proposed, retired and unmarked partition units. Input, wait and explicit
+no-candidate markers are separate outcomes. None of these units posted
+a terminal action. Retired proposals are outside input authority. Some
+unmarked units were empty drains, so only an explicit `no_call` counts
+as no candidate. `none` rows retain trials without receipts. Unit IDs
+do not establish whether the model used a result before generating a
+proposal.
+
+All 1286 actor calls received applied receipts, with zero early or
+out-of-order results. Of 77 waits sharing a unit with at least one refused
+input, 71 had another input proposal in the next unit. The next post
+was an input in 43 cases, a wait in 31 and terminal or absent in three.
+Blindly retrying a write after silence would miss this distinction.
+The operator and judge remain unchanged.

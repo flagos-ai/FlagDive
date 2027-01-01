@@ -241,6 +241,45 @@ class Diagnostics(unittest.TestCase):
         events[-1]["operator_ms"] = dict(setup=1, interaction=1, cleanup=2)
         self.assertIsNone(summarize(events, flow=True)["operator_settlement_ms"])
 
+    def test_receipt_flow_distinguishes_units_from_calls_and_drain(self):
+        from benchmarks.verified_stats import receipt_flow
+
+        def receipt(call, unit, posted):
+            return [dict(type="tool_result", id=call, result=dict(posted=posted)),
+                    dict(type="tool.applied", id=call, unit_id=unit)]
+
+        rows = receipt_flow([
+            *receipt("private-a", "u0", True), *receipt("private-b", "u0", False),
+            dict(type="tool_call"), dict(type="tool_call"), dict(type="unit.done", unit_id="u0"),
+            dict(type="post", action="PRESS"), dict(type="unit.done", unit_id="u1"),
+            dict(type="post", action="WAIT"), *receipt("c", "u2", False),
+            dict(type="tool.retired"), dict(type="unit.done", unit_id="u2"),
+            dict(type="tool_result", id="private-a", result=dict(posted=True)), dict(type="closed"),
+            dict(type="tool.applied", id="private-a", unit_id="u0"), dict(type="argument.rejected"),
+            dict(type="unit.done", unit_id="u0"), dict(type="no_call"),
+            *receipt("d", "u1", True), dict(type="unit.done", unit_id="u1"), dict(type="no_call"),
+            dict(type="inspect.tool.applied", id="other", unit_id="u2"), dict(type="closed")])
+        self.assertNotIn("private", str(rows))
+        r = {row["receipt"]: row for row in rows}
+        self.assertEqual(r["mixed"], dict(receipt="mixed", units=1, receipts=2, proposed=1, retired=0,
+                                          unmarked=0, input=1, wait=0, terminal=0, no_candidate=0))
+        self.assertEqual(r["refused"]["retired"], 1)
+        self.assertEqual(r["refused"]["no_candidate"], 0)
+        self.assertEqual(r["posted"]["no_candidate"], 1)
+        self.assertEqual(r["posted"]["unmarked"], 1)
+        self.assertEqual(r["other"]["proposed"], 1)
+        self.assertEqual(r["other"]["no_candidate"], 1)
+
+    def test_receipt_flow_keeps_empty_trials_and_rejects_missing_boundaries(self):
+        from benchmarks.verified_stats import receipt_flow
+
+        self.assertEqual(receipt_flow([])[0]["receipt"], "none")
+        for end in ([], [dict(type="closed")]):
+            with self.assertRaises(ValueError):
+                receipt_flow([dict(type="tool.applied", unit_id="missing"), *end])
+        with self.assertRaises(ValueError):
+            receipt_flow([dict(type="tool.applied")])
+
     def test_candidate_gaps_bind_to_matching_units_only(self):
         from benchmarks.verified_stats import decision_flow
 
