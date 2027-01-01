@@ -22,7 +22,8 @@ only after independently reading the result?
 | D | LLaDA3.0-Live | MiniCPM-o 5.5 | [Independent Live + MiniCPM-o trials](HYBRID.md) |
 | E | Realtime-Venus-Omni-1.5 | Native synchronized video and optional external planner | Separate pa and omni probes, no desktop dispatch |
 
-See [Live delegation fidelity and event-driven editing](LANE.md) for the latest C-X trials.
+See [speech onset and matched routing](PHASE.md) for the latest C-X trials.
+See [Live delegation fidelity and event-driven editing](LANE.md) for the previous desktop trials.
 See [buffered playout and stop controls](OVERLAP.md) for their playback baseline.
 See [C-X latency and interrupted work](CFAST.md) for the earlier runs. Use isolated reserved GPUs, an independent endpoint and
 a disposable desktop. Reuse existing images and weights read-only when

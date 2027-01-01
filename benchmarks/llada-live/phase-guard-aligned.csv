@@ -1,0 +1,11 @@
+arm,intent,index,seen,media,tail,block_ms,sink_stop_ms,control,control_ms,grants,submits,saves,stale,empty,vetoes,held,stopped,strict,stop
+guard-aligned,pause,1,true,true,true,40,80,pause,1595,0,0,0,0,true,0,true,true,true,deadline
+guard-aligned,pause,2,true,true,true,39,80,pause,1584,0,0,0,0,true,0,true,true,true,deadline
+guard-aligned,pause,3,true,true,true,40,80,pause,1587,0,0,0,0,true,0,true,true,true,deadline
+guard-aligned,pause,4,true,true,true,40,80,pause,1626,0,0,0,0,true,0,true,true,true,deadline
+guard-aligned,pause,5,true,true,true,39,80,pause,1588,0,0,0,0,true,0,true,true,true,deadline
+guard-aligned,cancel,1,true,true,true,40,60,cancel,1813,0,0,0,0,true,0,true,true,true,cancel
+guard-aligned,cancel,2,true,true,true,40,60,cancel,1905,0,0,0,0,true,0,true,true,true,cancel
+guard-aligned,cancel,3,true,true,true,40,60,cancel,1883,0,0,0,0,true,0,true,true,true,cancel
+guard-aligned,cancel,4,false,false,true,40,60,none,,0,0,0,0,true,0,false,false,false,error
+guard-aligned,cancel,5,true,true,true,40,60,cancel,1892,0,0,0,0,true,0,true,true,true,cancel
