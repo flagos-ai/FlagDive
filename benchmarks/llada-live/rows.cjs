@@ -70,6 +70,8 @@ async function drive({source,desk,emit,runtime}){
   if(opening&&(!initialOnly||!['stock','literal','quote'].includes(opening)))throw Error('Invalid opening');
   const task_id=randomUUID(),wire=new LiveWire({browserClock}),prompt=amend?'flagdive-split/amend'+(opening?'/'+opening:''):aligned?'flagdive-split/aligned':native?'flagdive-split/native':contextLane?'flagdive-split/3':split?(feedback?'flagdive-split/2':PROFILE):source.overlap?undefined:await preset();
   const drain=process.env.LIVE_DRAIN==='yes';
+  const reread=process.env.LIVE_REREAD==='yes';
+  if(reread&&(!drain||afterSave!=='serial'))throw Error('Reread requires bounded serial control');
   const repair=process.env.LIVE_REVIEW==='yes';
   if(afterSave!=='off'&&!(allowResume&&split&&parallel&&indexed))throw Error('Missing prefix guard');
   if(allowResume&&!repair)throw Error('Missing resume guard');
@@ -206,7 +208,7 @@ async function drive({source,desk,emit,runtime}){
     }else if(intent==='cancel')stop('cancel');
     else if(!(amend&&intent==='revise')&&intent!=='mute'&&intent!=='carry')fence(intent);
   }
-  async function routeControl(ticket){
+  async function routeControl(ticket,secondRead){
     const {interpret}=require('./turn-policy.cjs');
     const revision=rev;
     routing=new AbortController();
@@ -243,9 +245,14 @@ async function drive({source,desk,emit,runtime}){
       emit('route.end',{revision,seq:ticket.seq,...result});
       const bound=!amend||result.intent!=='revise'||require('./row-scope.cjs').target(ticket.label);
       if(!bound)emit('veto',{seq:ticket.seq,intent:result.intent});
+      // A second decode cannot restart an active job, alter a document,
+      // enable playback or issue a new task. Carry needs an earlier pause
+      // and its original whole-quote test, even when the router agrees.
+      const restricted=secondRead&&!['pause','cancel'].includes(result.intent)&&
+        !(split.paused&&['ack','carry'].includes(result.intent));
       const permission=!split.paused||result.intent!=='carry'||
         (result.supported&&!result.voice&&result.work&&result.work===ticket.label);
-      applyIntent(split.resolve(ticket,bound&&permission?result.intent:'hold'));
+      applyIntent(split.resolve(ticket,!restricted&&bound&&permission?result.intent:'hold'));
       const next=split.take(gate.listening||gate.hot);
       if(next&&!done)delegate(next);
     }catch(e){if(!signal.aborted)fail(e)}
@@ -266,9 +273,19 @@ async function drive({source,desk,emit,runtime}){
         // Never expose the speaking channel to Pi.
         wire.receive({...e,delegations:[]});
         if(done)return;
+        const retry=e.lanes.control?.reread;
+        if(retry!==undefined){
+          if(!reread||!retry||split.endpoint!==e.seq||!split.held||
+             !['limit','unclosed'].includes(retry.cause)||!['early','invalid','closed','missing'].includes(retry.status)||
+             !Number.isInteger(retry.blocks)||retry.blocks<1||retry.blocks>12||
+             !(retry.ms>0&&retry.ms<=e.latency_ms+1)||
+             (retry.status==='closed')!==(e.lanes.control.delegations?.length===1))throw Error('Unbound control reread');
+          emit('control.reread',{seq:e.seq,turn,revision:rev,cause:retry.cause,status:retry.status,
+            blocks:retry.blocks,elapsed_ms:retry.ms});
+        }
         const intent=split.consume(e);
         emit('step',{seq:e.seq,latency_ms:e.latency_ms,queue_ms:e.queue_ms,goal:e.lanes.goal?.state,control:e.lanes.control?.state,origin:e.lanes.control?.origin,closed:e.lanes.control?.delegations?.length,tail:e.lanes.control?.tail,tail_ms:e.lanes.control?.tail_ms});
-        if(typeof intent==='object')void routeControl(intent);
+        if(typeof intent==='object')void routeControl(intent,!!retry);
         else applyIntent(intent);
         request=split.take(gate.listening||amend&&gate.hot);
       }else{
@@ -282,9 +299,9 @@ async function drive({source,desk,emit,runtime}){
       if(e.type==='ready'){
         if(e.system_prompt?.source!==(source.overlap&&!split?'default':'custom'))throw Error('Missing GUI prompt');
         if(opening&&(e.opening!==opening||!/^[a-f0-9]{64}$/.test(e.goal_sha)))throw Error('Missing profile proof');
-        if(!!e.drain!==drain)throw Error('Wrong endpoint schedule');
+        if(!!e.reread!==reread||!!e.drain!==drain)throw Error('Wrong endpoint schedule');
         started=performance.now();
-        emit('start',{task_id,browserClock,drain,repair,allowResume,afterSave,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,...(reread?{reread}:{}),browserClock,drain,repair,allowResume,afterSave,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});
@@ -298,7 +315,7 @@ async function drive({source,desk,emit,runtime}){
   });
   try{
     await once(ws,'open');
-    send({type:'start',chunk_ms:400,delegation_mode:'preview',system_prompt:drain?prompt+'/drain':prompt});
+    send({type:'start',chunk_ms:400,delegation_mode:'preview',system_prompt:drain?prompt+'/drain'+(reread?'/reread':''):prompt});
     for(let n=0;!started&&!done&&n<1250;n++)await wait(20);
     if(!started)throw Error('Voice not ready');
     let blocks=[],playing;
