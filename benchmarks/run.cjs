@@ -19,6 +19,9 @@ async function run(){
     [null,null,args[1],'600',...args.slice(2)]:args;
   const guest=process.env.FD_GUEST,seconds=Number(limit);
   const owl=track==='owl4b';
+  const source=process.env.FD_BROWSER_CAPTURE??'browser';
+  if(!['browser','display'].includes(source))throw Error('Unsupported browser capture');
+  const display=source==='display';
   if(process.env.FD_ARENA_POLICY)throw Error('Per-task control selection is disabled. Remove FD_ARENA_POLICY.');
   const policy='uniform';
   const assignment=dir&&/^(?:A[12]|B[123]|C[12]|D[12]|E[1234])$/.test(code)&&path.isAbsolute(guest||'');
@@ -27,7 +30,9 @@ async function run(){
     throw Error('Set FD_GUEST and pass task, fresh directory, upstream|patched, seconds (5–600), optional solo|owl4b');
   const controls=tools(owl);
   const operatorHash=createHash('sha256').update(fs.readFileSync(path.join(__dirname,'host.py'))).digest('hex');
+  const viewHash=display?createHash('sha256').update(fs.readFileSync(path.join(__dirname,'private_view.py'))).digest('hex'):null;
   const policyHash=createHash('sha256').update(JSON.stringify(controls));
+  policyHash.update(JSON.stringify([source,viewHash]));
   for(const src of [__filename,require.resolve('../FlagDive/solo/realtime.cjs'),
       require.resolve('../FlagDive/gateway.cjs'),require.resolve('../FlagDive/duplex.cjs'),
       ...(owl?[require.resolve('../scripts/x11/owl/locate.cjs')]:[]),
@@ -43,7 +48,7 @@ async function run(){
       require.resolve('../FlagDive/plugins/computer/serial.cjs'),require.resolve('../FlagDive/pi/runtime.mjs'),
       path.join(__dirname,'host.py')])policyHash.update(fs.readFileSync(src));
   const actor_sha256=policyHash.digest('hex');
-  const omni=service==='patched',config={revision,model,track,policy,actor_sha256,quiet:omni,service,lang:'en',viewport:[1280,800],
+  const omni=service==='patched',config={revision,model,track,policy,actor_sha256,quiet:omni,service,source,lang:'en',viewport:[1280,800],
     model_size:omni?[1280,800]:[1024,640],
     actions:'mouse+keyboard',input:'screen+audio',hz:10,unit_ms:1000,seconds};
   if(profile)return console.log(JSON.stringify({config,content}));
@@ -63,7 +68,8 @@ async function run(){
     sha256:createHash('sha256').update(JSON.stringify(runtime.declarations)).digest('hex')});
   const priv=fs.mkdtempSync('/tmp/fd-arena-'),sock=path.join(priv,'video');
   let surface,voice,rtc,seq=0,pending,shown,done,summary,finish,ended=false,bytes=0,sound=0;
-  const host=spawn(guest,["sudo -n -Hu fdtrial sh -c 'cd ~/goal1 && pw/bin/python -Bu host.py "+code+" "+content+"'"],
+  const launch=display?'xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" ':'';
+  const host=spawn(guest,["sudo -n -Hu fdtrial sh -c 'cd ~/goal1 && "+launch+"pw/bin/python -Bu host.py "+code+" "+content+(display?" display":"")+"'"],
     {stdio:['pipe','pipe','inherit']});
   const closed=once(host,'close');
   const post=obj=>host.stdin.write(JSON.stringify(obj)+'\n');
@@ -249,7 +255,8 @@ async function run(){
   function connect(msg){
     if(stopped())return cancel();
     if(voice)throw Error('duplicate lobby');
-    if(msg.protocol!==5||msg.operator_hash!==operatorHash)throw Error('input operator revision mismatch');
+    if(msg.protocol!==(display?6:5)||msg.operator_hash!==operatorHash||(msg.view_hash??null)!==viewHash)
+      throw Error('input operator revision mismatch');
     note('lobby',{browser:msg.browser,prompt_sha256:createHash('sha256').update(msg.prompt).digest('hex')});
     voice=new Realtime({scope:'live-input',taskPrompt:msg.prompt,hz:10,omni,quiet:omni,
       finishVisible:()=>!!fresh()&&!unseen(voice.units,true),
