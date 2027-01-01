@@ -15,13 +15,13 @@ class X11GuardTests(unittest.TestCase):
         filename = Path(__file__).parents[1] / 'benchmarks' / 'x11-transfer.csv'
         with filename.open(encoding='utf-8') as stream:
             rows = list(csv.DictReader(stream))
-        self.assertEqual(len(rows), 80)
+        self.assertEqual(len(rows), 100)
         self.assertEqual(len(set(r['seed'] for r in rows)), 20)
         for i, row in enumerate(rows):
-            pair = i % 40 // 2
+            pair = i % 40 // 2 if i < 80 else i - 80
             self.assertEqual(int(row['pair']), pair)
             self.assertEqual(row['scope'], 'broad' if i < 40 else 'seat')
-            self.assertEqual(row['mode'], ('base', 'cold')[(i + pair) % 2])
+            self.assertEqual(row['mode'], ('base', 'cold')[(i + pair) % 2] if i < 80 else 'review')
             for field in ['seed', 'city', 'expected']:
                 self.assertEqual(row[field], rows[2 * pair][field])
             self.assertRegex(row['initial'], r'^[0-9a-f]{64}$')
@@ -43,6 +43,15 @@ class X11GuardTests(unittest.TestCase):
             self.assertEqual(bool(set(posts) - {'WAIT', 'DONE', 'FAIL'}), bool(row['first_ms']))
             if row['first_ms']:
                 self.assertLessEqual(int(row['first_ms']), int(row['elapsed_ms']))
+            failures = row['failures'].split()
+            if row['mode'] == 'review':
+                self.assertEqual(len(row['denials'].split()), failures.count('outside_input_grant'))
+                self.assertEqual(int(bool(row['withheld'])), failures.count('verify_after_rejected_input'))
+                if row['withheld']:
+                    self.assertTrue(row['denials'])
+                    self.assertTrue(0 <= int(row['withheld']) <= len(posts))
+            else:
+                self.assertFalse(row['denials'] or row['withheld'])
             if row['recovery']:
                 self.assertEqual(row['mode'], 'cold')
                 self.assertIn(row['match'], ['0', '1'])

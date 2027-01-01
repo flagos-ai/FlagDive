@@ -133,6 +133,37 @@ the file check. Shorter sessions can reflect early failure. No run met the
 narrow cold restart condition, so this comparison cannot demonstrate a
 benefit from restarting. The default stays off.
 
+### Rechecking completion after a rejected input
+
+A separate diagnostic at `5936c59` reuses the live DecisionGuard. If
+the service applied a local grant refusal and no post intervened, the
+guard may challenge one finish in the same generation. A fresh decision
+requires matching live pixels and remaining budget. The controller never
+generates a substitute action. The `withheld` column counts preceding
+posts, including zero. A blank means no challenge. Only this cohort
+recorded denial categories. The `clipboard` category groups copy, cut and
+paste chords. It contains no key values or clipboard contents.
+
+All 20 initial images matched the earlier seat attempts. We applied
+203/203 receipts. All 20 attempts proposed a clipboard shortcut, accounting
+for all 44 local grant refusals. Three shortcuts also reached a read-only
+window and were blocked by the operator. The 32 clicks, three hotkeys and
+one wait yielded no typing. Thirteen finishes were withheld, with **zero
+subsequent posts in those 13 sessions**. Zero DONEs reached the operator.
+Every final file remained empty. A reduced number of accepted false
+completions cannot be counted as recovery.
+
+| Review cohort | Count | P50 ms | P95 ms |
+| --- | ---: | ---: | ---: |
+| First input | 20/20 | 857.5 | 980 |
+| First change | 3/20 | 4966 | 5203 |
+| Session | 20/20 | 3050.5 | 13085 |
+
+This is a sequential repeat on the same seeds, separate from the cold
+comparison. The records do not identify whether a new decision was
+available after every challenge. The budget may already have been
+exhausted. No production default, grant or scoring condition changed.
+
 ## Reproduction
 
 Use a private, disposable Debian account named `fdtrial`, never a shared
