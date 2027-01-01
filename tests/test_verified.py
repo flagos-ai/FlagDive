@@ -7,6 +7,49 @@ from unittest.mock import patch
 from benchmarks.verified import command, episode
 
 
+class OpeningAudit(unittest.TestCase):
+    def test_rebind_requires_verified_prior_calls_and_fresh_proposal(self):
+        from benchmarks.opening_stats import audit
+        def event(kind, **data):
+            return dict(type=kind, ms=1, **data)
+        def view(phase):
+            return event("opening.view", phase=phase, reason="pointer_requires_kind_and_point", same=True)
+        events = [
+            event("boot"), event("desktop"), event("ready"),
+            event("tool_call", id="old"), event("unit.done"),
+            event("refused", status="pointer_requires_kind_and_point"),
+            event("tool_result", id="old"), view("before"), event("tool.applied", id="old"),
+            event("tool.retired", id="late"), event("closed", errors=0, output_packets=0),
+            view("closed"), event("ready"), view("connected"), event("opening.ready", elapsed_ms=103),
+            event("tool_call", id="new"), event("unit.done"), event("pointer.checked", same=True),
+            event("post", action="CLICK", step=0), event("stepped", step=1, changed=False),
+            event("result", status="timeout", reward=0, steps=1, profile={"screenshotPolicy": "bound"})]
+        row = audit(events)
+        self.assertEqual(row["start"], "pointer")
+        self.assertEqual(row["new_proposals"], 1)
+        self.assertEqual(row["retired"], 1)
+        self.assertEqual(row["input_steps"], 1)
+        self.assertEqual(row["changed_input_steps"], 0)
+        for i in (7, 8, 10, 11, 12, 13, 14, 15, 16, 17):
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                audit(events[:i]+events[i+1:])
+        events[8]["id"] = "unrelated"
+        with self.assertRaisesRegex(ValueError, "Unsettled"):
+            audit(events)
+
+    def test_stale_before_replacement_does_not_count_as_recovered(self):
+        from benchmarks.opening_stats import audit
+        row = audit([
+            {"type": "boot"}, {"type": "desktop"}, {"type": "no_call"},
+            {"type": "opening.view", "phase": "before", "same": False, "reason": "idle"},
+            {"type": "result", "status": "timeout", "ms": 8, "steps": 0, "reward": 0,
+             "profile": {"screenshotPolicy": "bound"}}])
+        self.assertEqual(row["start"], "idle")
+        self.assertEqual(row["fresh_checks"], 1)
+        self.assertEqual(row["renewed"], 0)
+        self.assertEqual(row["posted"], 0)
+
+
 class Operator(unittest.TestCase):
     @patch("benchmarks.verified.screenshot", side_effect=["actor", "changed"])
     @patch("benchmarks.verified.time.sleep")
