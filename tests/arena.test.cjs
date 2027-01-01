@@ -17,7 +17,7 @@ test('Arena maps both edges, refuses off-image guesses and shortcuts',()=>{
 });
 
 test('Arena has a dedicated tool, prompt, clock and service policy',t=>{
-  const options={scope:'arena',arenaPrompt:'Opaque official prompt',hz:10,transport(){},
+  const options={scope:'arena',arenaPrompt:'Opaque official prompt — '.repeat(38),hz:10,transport(){},
     tools:tools(),emit(){},onClose(){}};
   for(const bad of [{tools:[{name:'observe'}]},{tools:[{name:'request_plan'}]},{hz:5},
     {arenaPrompt:''},{arenaPrompt:undefined},{transport:null},{quiet:true},{unitMs:200,omni:true}]){
@@ -33,7 +33,8 @@ test('Arena has a dedicated tool, prompt, clock and service policy',t=>{
     if(omni)assert.ok(!session.instructions.includes(options.arenaPrompt));
     else {
       assert.equal(session.instructions,undefined);
-      assert.ok(session.tools.at(-1).description.endsWith(options.arenaPrompt));
+      assert.equal(session.tools.filter(t=>t.description.includes('User task part')).map(t=>t.description.split(/User task part [0-9]+:\n/)[1]).join(''),options.arenaPrompt);
+      assert.ok(session.tools.every(t=>Buffer.byteLength(t.description)<=512));
     }
     assert.equal(session.sglang.stack_frames,10);
     assert.equal(session.sglang.sampling?.force_listen_count,omni?601:undefined);
@@ -101,4 +102,28 @@ test('Arena cutoff retires late proposals through drain without posting new resu
   assert.deepEqual(wire,['sglang.input_audio.end']);
   assert.equal(notes.filter(x=>x==='tool.retired').length,2);
   s.close();
+});
+
+test('Alternating ineffective actions exhaust the same-scene budget',()=>{
+  const {InputGuard}=require('../benchmarks/actions.cjs');
+  const guard=new InputGuard(),frame={stamp:'flat',epoch:1};
+  const a=action('key',{key:'1'}),b=action('move',{point:'309,210'});
+  for(const cmd of [a,b,a,b]){
+    guard.check(cmd,frame);
+    guard.record(cmd,frame,frame);
+  }
+  assert.throws(()=>guard.check(a,frame),/repeated_without_change/);
+  assert.throws(()=>guard.check(b,frame),/repeated_without_change/);
+  guard.check(action('click',{point:'309,210'}),frame);
+  guard.check(a,{...frame,stamp:'updated'});
+});
+
+test('Revocation preserves a dispatched input when review was cut short',()=>{
+  const {retirePending}=require('../benchmarks/actions.cjs');
+  const results=[];
+  const voice={calls:new Map([['a','waiting'],['b','waiting'],['c','waiting'],['d','applied']]),
+    respond:(id,r)=>results.push([id,r])};
+  retirePending(voice,new Set(['a']),'b');
+  assert.deepEqual(results,[['a',{posted:true,status:'effect_unknown'}],
+    ['b',{posted:false,status:'posting_unknown'}],['c',{posted:false,status:'cancelled'}]]);
 });

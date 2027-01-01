@@ -43,7 +43,7 @@ def sound():
                                "-L", "module-native-protocol-unix socket=" + server,
                                "-L", "module-null-sink sink_name=arena rate=48000"]) as pulse:
             try:
-                for _ in range(100):
+                for _ in range(600):
                     if Path(server).exists():
                         break
                     time.sleep(0.02)
@@ -138,12 +138,21 @@ def host(code, path, browser, audio):
     # A one-way cutoff in the operator. No score, selector, visibility or
     # successful-action hint goes to the model. Continue media through drain.
     terminal = False
+    revoked = False
     download = page.locator("#rDownload" if code == "A1" else "#download")
     for line in sys.stdin:
         msg = json.loads(line)
         kind = msg["type"]
         if kind == "end":
             break
+        if kind == "settle":
+            # Only the world clock can advance now. Polling never sends
+            # observations back to a stopped actor or executes an action.
+            revoked = True
+            audio.clear()
+            send("settled", visible=download.is_visible())
+            continue
+        require(not revoked, "Operator already revoked input")
         require(page.url == original and len(page.context.pages) == 1, "Left benchmark")
         if kind == "frame":
             cache.append(capture(page, enc, decoder, n))
@@ -166,6 +175,9 @@ def host(code, path, browser, audio):
             audio.set()
         elif kind == "input":
             require(audio.is_set() and n > 0, "Input not active")
+            if not terminal and download.is_visible():
+                terminal = True
+                send("terminal")
             if terminal:
                 send("retired", seq=msg["seq"])
                 continue

@@ -99,9 +99,12 @@ def jpeg(frame, arena=False):
 
 class Latest:
     """Always drain the video track. A slow model cannot create a video FIFO."""
-    def __init__(self, arena=False):
+    def __init__(self, arena=False, standard=False):
         self.arena = arena
         self.size = (1280, 800) if arena else (980, 752)
+        # Same viewport and pointing geometry. The stock receiver rejects
+        # the larger JPEG. Keep the two input profiles separate in reports.
+        self.model_size = (1024, 640) if arena and standard else self.size
         self.ready = asyncio.Event()
         self.count = 0
         self.previous = -1
@@ -145,10 +148,14 @@ class Latest:
             age = time.monotonic() - self.last
         check(age < .38, "video stalled")
         idx, count, at, raw = self.id, self.count, self.last, self.frame
+        if self.size != self.model_size:
+            raw = await asyncio.to_thread(raw.reformat, *self.model_size)
         data = await asyncio.to_thread(jpeg, raw, self.arena)
         info = dict(type="rtc.slot", index=index, t_ms=media_ms, capture_id=idx,
                     received=count, rx_ms=round((at-self.first)*1000),
                     rx_age_ms=round(age*1000), held=idx == self.previous, bytes=len(data))
+        if self.arena:
+            info["model_size"] = list(self.model_size)
         self.previous = idx
         send(channel, info)
         return dict(type="sglang.input_image.append", event_id="frame-"+str(index),
@@ -285,7 +292,7 @@ async def receive(host, rotate=False, omni=False, native76=False, short_units=Fa
     reader = await standard_input()
     pc = peer()
     offer = json.loads(await asyncio.wait_for(reader.readline(), 10))
-    video = Latest(arena)
+    video = Latest(arena, standard=not omni)
     connected = asyncio.Event()
     disconnected = asyncio.Event()
     queue = asyncio.Queue(maxsize=64)
@@ -475,7 +482,7 @@ async def transmit(args):
         await pc.setLocalDescription(await pc.createOffer())
         receiver = 'PYTHONPATH=lib python3 -Bu peer.py --receive --host ' + args.host
         if args.arena:
-            receiver = ('PYTHONPATH=lib python3 -Bu peer-arena-v1.py --receive --arena '
+            receiver = ('PYTHONPATH=lib python3 -Bu peer-arena-v2.py --receive --arena '
                         + ('--omni ' if args.omni else '') + '--host ' + args.host)
         elif args.omni:
             # A missing experimental gateway must fail closed, never run the control.

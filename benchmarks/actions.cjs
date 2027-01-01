@@ -31,16 +31,28 @@ function action(name,args){
 // Repeated non-progress on identical pixels is a reason to reconsider, not
 // a reason to synthesize an alternative input. New pixels reset this budget.
 class InputGuard {
+  history=[];
+  same(frame){return this.stamp===frame.stamp&&this.epoch===frame.epoch}
   check(cmd,frame){
+    if(!this.same(frame))return;
     const key=JSON.stringify(cmd);
-    if(this.key===key&&this.stamp===frame.stamp&&this.epoch===frame.epoch&&this.count>=2)
-      throw Error('repeated_without_change');
+    if(this.history.filter(x=>x===key).length>=2)throw Error('repeated_without_change');
   }
   record(cmd,before,after){
-    const key=JSON.stringify(cmd);
-    if(!after||before.stamp!==after.stamp||before.epoch!==after.epoch){this.count=0;return}
-    this.count=this.key===key&&this.stamp===after.stamp&&this.epoch===after.epoch?this.count+1:1;
-    Object.assign(this,{key,stamp:after.stamp,epoch:after.epoch});
+    if(!this.same(before))this.history=[];
+    if(!after||before.stamp!==after.stamp||before.epoch!==after.epoch){this.history=[];return}
+    this.history.push(JSON.stringify(cmd));
+    if(this.history.length>6)this.history.shift();
+    Object.assign(this,{stamp:after.stamp,epoch:after.epoch});
   }
 }
-module.exports={tools,action,InputGuard};
+function retirePending(voice,issued,pendingId){
+    // Never tell the model a posted input was refused just because its
+    // pixel review was interrupted. An in-flight post is uncertain.
+    for(const [id,status] of voice.calls)if(status==='waiting'){
+      const uncertain=pendingId===id;
+      voice.respond(id,issued.has(id)?{posted:true,status:'effect_unknown'}:
+        {posted:false,status:uncertain?'posting_unknown':'cancelled'});
+    }
+}
+module.exports={tools,action,InputGuard,retirePending};

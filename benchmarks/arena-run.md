@@ -22,7 +22,7 @@ as in the [X11 lab](../scripts/x11/README.md). It must accept one command and
 preserve stdin and stdout. The launcher invokes `sudo -n -Hu fdtrial`. Use only
 in a controlled test environment. No model argument is interpolated in a shell.
 The Mac requires the existing Node and RTC setup. Install a **separate** copy of
-[peer.py](../FlagDive/rtc/peer.py) as `peer-arena-v1.py` alongside the other
+[peer.py](../FlagDive/rtc/peer.py) as `peer-arena-v2.py` alongside the other
 Octopus receivers. Keep its hash with the raw run. Verify the local loopback
 GUI-Owl 4B SGLang forward before using the optional
 [coordinate track](../scripts/x11/owl/README.md).
@@ -42,16 +42,20 @@ is a ceiling in seconds. A shorter probe is ineligible for direct comparison
 with a full ladder. Keep raw events and exports private.
 
 - Standard and patched endpoints are selected explicitly. No fallback across
-  hosts. On the standard profile the task is included verbatim in the finish
-  tool's description and must be echoed in the session update. The patched
+  hosts. On the standard profile the task is included verbatim in the
+  declaration descriptions in order, within the 512-byte budget for
+  each. All parts must be echoed in the session update. The patched
   profile uses a single user message before audio, requests non-spoken action
   slots through the ceiling, and verifies the grant. These delivery modes
   differ. Report incompatibilities and do not attribute all differences to
   decoding.
 - The guest supplies the upstream agent prompt and real-time 1280×800 pixels.
   Playwright captures the offline viewport as JPEG. PyAV encodes H.264.
-  Octopus samples WebRTC at 10 Hz for one-second units, preserving dimensions
-  and bounding each JPEG for the 1 MiB input limit. PCM16 is sent in 20 ms
+  Octopus samples WebRTC at 10 Hz for one-second units. The patched profile
+  preserves 1280×800. The tested upstream deployment rejects 1280×800 JPEG
+  and accepts 1024×640. Its explicit profile therefore scales the image to
+  1024×640 after RTC reception. Report this as a different input condition.
+  The gateway bounds each JPEG for the 1 MiB input limit. PCM16 is sent in 20 ms
   packets. The game clock keeps running during inference. A repeated slot
   counts as held even if its contents would be identical. Distinct frames,
   elapsed FPS and model decisions are different metrics.
@@ -68,8 +72,41 @@ with a full ladder. Keep raw events and exports private.
   request a new decision. No replay of the prior action or input audio.
 - The operator watches only for the final log download control. Its appearance
   irrevocably blocks browser inputs. No score or hint is sent to the actor.
+  A model finish also revokes control. After early finish the operator can
+  wait for autonomous game settlement up to the original time limit without
+  streaming, calling the model or taking any more game actions.
   The client drains through the next complete media unit. The operator can
   export only after action revocation. Verify the detailed JSON separately,
   check `closed`, `session.done`, the browser role, audio and clock in
   `events.jsonl`. A failed drain or missing log must be reported even when
   one of them succeeded. An operator cutoff is not model-initiated completion.
+
+## Initial integration diagnostics
+
+[All 12 B1 probes](arena-diagnostics.csv) include startup failures. None of
+these produced a complete ladder. No Arena aggregate or pass rate is implied.
+The time limits, instructions, localization profile and implementation changed
+during bring-up. Use the rows for diagnosis only. The rejected column counts
+events, so an aborted review can overlap a posted input on an earlier build.
+
+- Rows 01–05 exercised chunk sizing, missing follow-up after a misclick,
+  narration, video interruption and an unsupported instruction field.
+- On row 06, a 220-second patched run with GUI-Owl coordinate assistance
+  reached the game and had 497 applied tool receipts. Only one of 222 posted
+  inputs was a click. An image choice collided with another tool.
+- On row 07 the bounded live queue admitted four clicks including Start, with
+  196 key presses, 430 refusals and one finish request. The client retired a
+  second late finish and closed with 2,940/2,940 accepted frames, 48 held,
+  631/631 tool receipts and zero generated audio packets. The model stopped
+  before the upstream report appeared. An early stop earns no verified result.
+- Rows 08–11 isolate the virtual sink startup and standard service profile.
+  A neutral-frame probe also rejected 1280×800 and accepted 1024×640 on that
+  deployment. Row 11 accepted 260/260 images, but no call arrived. The echoed
+  tool descriptions alone cannot establish comprehension.
+- Row 12 used the same 26-second ceiling and full resolution with the patched
+  service. It accepted 260/260 frames but only 50/51 tool receipts. The screen
+  stayed unchanged. A two-action cycle defeated the consecutive-repeat guard
+  and an aborted review of a posted input was misreported as a refusal.
+  Subsequent builds retain six recent no-effect actions and separate posted,
+  pending and cancelled inputs during cutoff. A single optional receipt unit
+  runs with browser control revoked. This grace period cannot add actions.

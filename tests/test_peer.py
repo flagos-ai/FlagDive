@@ -17,6 +17,9 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         from FlagDive.rtc.peer import jpeg
         self.assertEqual(Latest().size, (980, 752))
         self.assertEqual(Latest(arena=True).size, (1280, 800))
+        self.assertEqual(Latest(arena=True).model_size, (1280, 800))
+        self.assertEqual(Latest(arena=True, standard=True).model_size, (1024, 640))
+        self.assertEqual(Latest(standard=True).model_size, (980, 752))
         image = Image.effect_noise((1280, 800), 20).convert("RGB")
         packet = jpeg(av.VideoFrame.from_image(image), arena=True)
         self.assertLessEqual(len(packet)*10 + 32000, 1048576)

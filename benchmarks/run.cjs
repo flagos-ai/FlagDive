@@ -7,7 +7,7 @@ const {once}=require('node:events');
 const {createInterface}=require('node:readline');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {RTCTransport}=require('../FlagDive/rtc/transport.cjs');
-const {tools,action,InputGuard}=require('./actions.cjs');
+const {tools,action,InputGuard,retirePending}=require('./actions.cjs');
 const {SerialActions}=require('../FlagDive/plugins/computer/serial.cjs');
 const revision='55382bfa4b0734debf00c2dde039a44ac342f878';
 const content='93a2986d845071e4d61031bb8e1a06905b27562c019f58ae7f82bffb7b06ff24';
@@ -26,6 +26,7 @@ async function run(){
   const t0=performance.now();
   const note=(type,data={})=>fs.writeSync(log,JSON.stringify({...data,type,ms:Math.round(performance.now()-t0)})+'\n');
   const omni=service==='patched',config={revision,model,track,quiet:omni,service,lang:'en',viewport:[1280,800],
+    model_size:omni?[1280,800]:[1024,640],
     actions:'mouse+keyboard',input:'screen+audio',hz:10,unit_ms:1000,seconds};
   note('trial',{...config,code,content});
   const abort=new AbortController(),signal=abort.signal;
@@ -51,8 +52,15 @@ async function run(){
     });
   }
   const locate=owl?require('../scripts/x11/owl/locate.cjs').createLocator('4b-sglang',null,note,capture):null;
-  let terminal=false;
-  let guard,lastCall=0,lastAck=0,reminded=false;
+  let terminal=false,cutoff;
+  const issued=new Set();
+  let settle,guard,lastCall=0,lastAck=0,reminded=false;
+  function closeHost(){
+    clearInterval(settle);
+    if(host.stdin.writableEnded)return;
+    host.stdin.end('{"type":"end"}\n');
+    guard=setTimeout(()=>host.kill(),8000);
+  }
   function stop(reason){
     if(ended)return;
     ended=true;
@@ -60,8 +68,14 @@ async function run(){
     abort.abort();
     pending?.reject(Error('revoked'));
     surface?.destroy();
-    host.stdin.end('{"type":"end"}\n');
-    guard=setTimeout(()=>host.kill(),8000);
+    if(reason==='session closed'&&finish&&!terminal&&seq&&voice.samples<seconds*16000){
+      note('operator.settle');
+      const until=rtc.start+seconds*1000;
+      settle=setInterval(()=>{
+        if(performance.now()>=until)closeHost();
+        else post({type:'settle'});
+      },500);
+    }else closeHost();
     voice?.close(reason);
   }
   const server=net.createServer(socket=>{
@@ -72,11 +86,11 @@ async function run(){
       if(!ended&&line==='next')post({type:'frame'});
     });
   });
-  const cancel=()=>stop('operator stop');
+  const cancel=()=>ended?closeHost():stop('operator stop');
   process.once('SIGINT',cancel);
   process.once('SIGTERM',cancel);
   const poll=setInterval(()=>{if(fs.existsSync(path.join(out,'stop')))cancel()},50);
-  const deadline=setTimeout(()=>stop('timeout'),(seconds+35)*1000);
+  const deadline=setTimeout(()=>ended?closeHost():stop('timeout'),(seconds+35)*1000);
   host.stdin.on('error',()=>stop('browser input error'));
   function fresh(){
     return !signal.aborted&&!rtc.lagging&&shown&&performance.now()-shown.captured<600;
@@ -114,9 +128,10 @@ async function run(){
         note('input.request',{id,seq:n,frame:shown.id,...cmd});
         await new Promise((resolve,reject)=>{
           const alarm=setTimeout(()=>stop('input result unknown'),1500);
-          pending={seq:n,resolve,reject,alarm};
+          pending={seq:n,id,resolve,reject,alarm};
           post({type:'input',seq:n,...cmd});
         });
+        issued.add(id);
         note('input.posted',{id,seq:n});
         const until=performance.now()+550,first=shown.id;
         while(!signal.aborted&&shown.id<first+3&&performance.now()<until)
@@ -130,7 +145,8 @@ async function run(){
       }});
       if(!ended&&!terminal)voice.respond(id,result);
     }catch(e){
-      refuse(id,name,e.message);
+      if(issued.has(id))note('review.retired',{id,name});
+      else refuse(id,name,e.message);
     }
   }
   function connect(msg){
@@ -139,7 +155,10 @@ async function run(){
     voice=new Realtime({scope:'arena',arenaPrompt:msg.prompt,hz:10,omni,quiet:omni,
       tools:runtime.declarations,onCall,
       transport:()=>rtc=new RTCTransport({arena:true,binary:path.join(__dirname,'relay.cjs'),
-        doc:sock,image:'arena',note,omni,shown:f=>{shown=f}}),
+        doc:sock,image:'arena',omni,shown:f=>{shown=f},note:(type,data)=>{
+          if(type==='frame'&&String(data.model_size)!==String(config.model_size))throw Error('unexpected model input size');
+          note(type,data);
+        }}),
       emit(type,data){
         note(type,data);
         if(type==='wire'&&data.kind==='response.done'&&data.status==='cancelled')serial.invalidate();
@@ -160,6 +179,13 @@ async function run(){
       }});
     voice.connect();
   }
+  function revoke(){
+    if(cutoff!==undefined)return;
+    cutoff=voice.samples;
+    voice.sealArena();
+    abort.abort();
+    retirePending(voice,issued,pending?.id);
+  }
   function pcm(msg){
     if(voice.state!=='ready')return;
     const samples=voice.samples;
@@ -167,10 +193,13 @@ async function run(){
     if(samples%16000===0){
       const acknowledged=finish&&['applied','unconfirmed'].includes(voice.calls.get(finish));
       if(terminal||samples>=seconds*16000||acknowledged){
-        note('input.end',{finish:!!acknowledged,terminal,samples});
-        abort.abort();
-        voice.end();
-        return;
+        revoke();
+        if(!voice.receipts||samples-cutoff>=16000||[...voice.calls.values()].every(s=>s==='applied')){
+          note('input.end',{finish:!!acknowledged,terminal,samples});
+          voice.end();
+          return;
+        }
+        note('receipt.grace',{samples});
       }
     }
     if(samples%1600===0)voice.sample();
@@ -183,7 +212,10 @@ async function run(){
     voice.input(chunk);
   }
   function handle(msg){
-    if(msg.type==='export'&&ended){
+    if(msg.type==='settled'&&ended&&msg.visible){
+      note('operator.settled');
+      closeHost();
+    }else if(msg.type==='export'&&ended){
       const entry={task:code,config,report:msg.report};
       fs.writeFileSync(path.join(out,'entry.json'),JSON.stringify(entry),{flag:'wx',mode:0o600});
       note('export',{rounds:msg.report.rounds.length});
@@ -193,8 +225,7 @@ async function run(){
     else if(msg.type==='terminal'){
       note('operator.cutoff');
       terminal=true;
-      abort.abort();
-      voice.sealArena();
+      if(voice.state==='ready')revoke();
     }else if(msg.type==='retired'&&pending?.seq===msg.seq){
       clearTimeout(pending.alarm);
       pending.reject(Error('retired'));
@@ -225,7 +256,7 @@ async function run(){
     if(status!==0||!done||!summary||summary.errors)process.exitCode=1;
   }finally{
     stop('cleanup');
-    clearTimeout(guard);clearTimeout(deadline);clearInterval(poll);
+    clearInterval(settle);clearTimeout(guard);clearTimeout(deadline);clearInterval(poll);
     clearTimeout(pending?.alarm);
     server.close();
     fs.rmSync(priv,{recursive:true,force:true});

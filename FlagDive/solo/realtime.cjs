@@ -89,11 +89,21 @@ class Realtime {
      if(this.unitMs!==1000)session.sglang.timebase={native_unit_ms:this.unitMs};
      if(this.omni)require('./omni.cjs').configureOmni(session,this.overlap);
      if(this.arenaPrompt&&!this.omni){
-       // This upstream profile rejects session.instructions. Keep the same
-       // official brief, attach it once to a declared tool, and verify echo.
-       this.briefTool=session.tools.find(t=>t.name==='finish');
-       ensure(this.briefTool,'missing finish tool');
-       this.briefTool.description+='\nUser task:\n'+this.arenaPrompt;
+       // No user text channel here. Preserve every code point in order
+       // across the existing declarations, with no new callable capability.
+       const chars=Array.from(this.arenaPrompt);
+       const parts=[];
+       for(const tool of session.tools){
+         if(!chars.length)break;
+         const prefix=tool.description+'\nUser task part '+(parts.length+1)+':\n';
+         let part='';
+         while(chars.length&&Buffer.byteLength(prefix+part+chars[0])<=512)part+=chars.shift();
+         ensure(part,'no task capacity');
+         tool.description=prefix+part;
+         parts.push(tool);
+       }
+       ensure(!chars.length,'task exceeds upstream capacity');
+       this.briefTools=parts;
      }
      if(this.arenaPrompt&&this.omni)session.instructions='You are operating in duplex Agent mode. Use the non-spoken tool channel for actions. Do not narrate. Continue from the current screen and sound after each tool result. A posted click is not proof of success. If the screen stays unchanged, locate the intended control again and correct the point.';
      // Listen occupies only the spoken slot. Leave the FC slot, PCM,
@@ -121,14 +131,14 @@ class Realtime {
      this.maxBytes=fmt.max_bytes;
      this.state='ready';this.arm();
      if(this.arenaPrompt){
-       if(this.briefTool){
-         ensure(s.tools.some(t=>t.name==='finish'&&t.description===this.briefTool.description),'unconfirmed task brief');
+       if(this.briefTools){
+         ensure(this.briefTools.every((t,i)=>s.tools[i]?.name===t.name&&s.tools[i]?.description===t.description),'unconfirmed task brief');
        }else{
          ensure(g.supports_text_injection===true,'task input unsupported');
          this.post({type:'conversation.item.create',item:{type:'message',role:'user',
            content:[{type:'input_text',text:this.arenaPrompt}]}});
        }
-       this.emit('brief',{channel:this.briefTool?'tool-description':'input_text'});
+       this.emit('brief',{channel:this.briefTools?'tool-descriptions':'input_text',parts:this.briefTools?.length});
      }
      this.emit('ready',{mode:'realtime',model,input_hz:16000,unit_ms:g.native_unit_ms,video_hz:this.hz,
        format:fmt,receipts:this.receipts,...(this.quiet?{listen_units:this.listenUnits}:{}),
