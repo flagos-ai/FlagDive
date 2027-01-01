@@ -597,6 +597,9 @@ The actor can still finish incorrectly. Only the separate evaluator scores it.
 Retired proposals never reach the dispatcher. Failed comparisons include
 timeouts, even when the model connection closes cleanly.
 
+The isolated [last-click experiment](pointer-review.md) compares a one-frame
+pointer cue with matched JPEG encoding. Neither arm is used to score OSWorld.
+
 The first-post clock starts when the operator supplies the initial desktop.
 It includes session startup and can end on WAIT. The separate input clock
 ends on the first keyboard or mouse submission with a matching environment

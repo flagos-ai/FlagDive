@@ -58,6 +58,20 @@ test('the cue cannot make an unchanged screen count as progress or reach a retry
   assert.deepEqual(stamps,[['raw','raw'],['raw','raw']]);
 });
 
+test('a rejected proposal consumes the cue even if Pi retries on the same observation',async()=>{
+  const images=[],receipts=[],observation=frame(1),view=pointerView(()=> 'marked');
+  view.posted(click,observation);
+  const queue=[{id:'bad',name:'pointer',args:{point:'500,500'}},ask('ok')];
+  const actor={pointerView:view,matchView:jpeg=>jpeg==='raw',
+    snapshot:jpeg=>{images.push(jpeg);return queue.shift()},
+    reply:(id,result)=>receipts.push([id,result.posted])};
+  const next=await decide({actor,runtime:await runtime(),signal:new AbortController().signal,
+    observation,step:()=>frame(2),note(){}});
+  assert.equal(next.step,2);
+  assert.deepEqual(images,['marked','raw']);
+  assert.deepEqual(receipts,[['bad',false],['ok',true]]);
+});
+
 test('a stale view or cancellation while rendering prevents the next input',async()=>{
   const pi=await runtime();
   for(const mode of ['stale','no reader','abort']){
