@@ -125,21 +125,6 @@ class Navigation {
   clear(){return this.tail.splice(0).map(p=>p.id)}
 }
 
-// A matching image alone cannot establish document identity. Revoke the
-// whole diagnostic on a new document, another tab or loss of the target.
-function watchPage(page,cancel){
-  cancel.signal.throwIfAborted();
-  const stop=()=>cancel.abort(Error('review surface changed'));
-  const context=page.context();
-  const events=[[page,'framenavigated'],[page,'close'],[page,'crash'],[context,'page']];
-  for(const [owner,event] of events)owner.on(event,stop);
-  cancel.signal.addEventListener('abort',()=>{
-    for(const [owner,event] of events)owner.off(event,stop);
-  },{once:true});
-  if(page.isClosed()||context.pages().length!==1||context.pages()[0]!==page)stop();
-  cancel.signal.throwIfAborted();
-}
-
 // The driver sees only a fresh page and a user instruction. The desired
 // selection is not passed to it. The caller reads the DOM after shutdown.
 async function trial(page,instruction,options,createRuntime,row){
@@ -190,7 +175,7 @@ async function trial(page,instruction,options,createRuntime,row){
     runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',config)}],note});
   }
   try{
-    if(review)watchPage(page,cancel);
+    if(review)require('./browser-scope.cjs').watchPage(page,cancel);
     bind(row.repoint==='renew'?undefined:locate);
     const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
     if(review)await page.evaluate(()=>{
@@ -398,4 +383,3 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
 }
 if(require.main===module)main(...process.argv.slice(2)).catch(()=>{console.error('Diagnostic interrupted');process.exitCode=1});
 module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions};
-module.exports.watchPage=watchPage;

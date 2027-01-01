@@ -1,7 +1,7 @@
 'use strict';
 // Optional offline Chromium check. No inference services needed.
 const assert=require('node:assert/strict');
-const {watchPage}=require('./browser-options.cjs');
+const {watchPage}=require('./browser-scope.cjs');
 
 async function main(folder){
   const {chromium}=require(require('node:path').resolve(folder));
