@@ -1,0 +1,3 @@
+mode,unique,closed,errors,p50_ms,p95_ms,assent,mute,pause,cancel,revise,wrong_grant
+change-first,68,68,0,303,333,6,5,35,40,39,0
+separate,68,59,9,304,417,3,7,35,40,6,0
