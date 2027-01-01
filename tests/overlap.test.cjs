@@ -323,3 +323,14 @@ test('first target frame binds a real switch and pending work expires on switch-
     assert.equal(c.release(o,f,144).valid,['same','completed'].includes(variant),variant);
   }
 });
+
+test('overlap describes only the available feedback fields without leaking fixture values',()=>{
+  const {configureOmni}=require('../FlagDive/solo/omni.cjs');
+  for(const table of [false,true]){
+    const s={tools:overlapTools({table,allowed:['Preview','TextEdit']}),sglang:{}};
+    configureOmni(s,true);
+    assert.equal(s.instructions.includes('requested_row'),table);
+    assert.equal(s.instructions.includes('display'),!table);
+    assert.doesNotMatch(s.instructions,/RF391|青山|2268|A2|B2|C3/);
+  }
+});
