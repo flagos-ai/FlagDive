@@ -1,0 +1,99 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {Realtime}=require('../FlagDive/solo/realtime.cjs');
+const {tools}=require('../FlagDive/plugins/computer/live-input.cjs');
+
+function session(t,scope='live-input',omni=true){
+  const sent=[],actions=[],events=[];
+  const voice=new Realtime({scope,taskPrompt:'Review the result.',transport(){},
+    hz:scope==='verified'?1:10,omni,quiet:omni,tools:tools().filter(t=>['key','finish'].includes(t.name)),
+    onCall:(id,name)=>actions.push([id,name]),emit:(type,data)=>events.push({type,...data}),onClose(){}});
+  t.after(()=>voice.close());
+  voice.state='ready';
+  voice.receipts=omni;
+  voice.ws={readyState:1,bufferedAmount:0,terminate(){},send:raw=>sent.push(JSON.parse(raw))};
+  const call=(id,name,args='{}')=>voice.event({type:'response.function_call_arguments.done',
+    call_id:id,name,arguments:args});
+  const unit=()=>voice.event({type:'sglang.unit.done',unit_id:'unit_'+voice.units,
+    sglang:{media_time:{t_start_ms:voice.units*1000,duration_ms:1000}}});
+  const ack=(id,done)=>voice.event({type:'conversation.item.'+(done?'done':'added'),
+    item:{type:'function_call_output',call_id:id,status:'completed'},sglang:{unit_id:'unit_'+voice.units}});
+  return {voice,call,unit,ack,actions,events,sent};
+}
+
+for(const scope of ['verified','live-input']){
+  test(scope+' holds only finish, rejects a mixed unit and allows a fresh decision',t=>{
+    const {voice,call,unit,actions,events,sent,ack}=session(t,scope);
+    call('a','finish');
+    call('b','key','{"key":"g"}');
+    assert.deepEqual(actions,[]);
+    unit();
+    assert.deepEqual(actions,[]);
+    assert.equal(sent.length,2);
+    assert.equal(events.filter(e=>e.type==='input.rejected'&&e.reason==='conflicting_actions').length,2);
+    for(const id of ['a','b']){ack(id,false);ack(id,true)}
+    call('c','key','{"key":"w"}');
+    assert.deepEqual(actions,[['c','key']]);
+    voice.respond('c',{posted:true});
+    call('d','finish');
+    unit();
+    assert.equal(actions.length,1);
+    for(const id of ['c','d']){ack(id,false);ack(id,true)}
+    call('e','finish');
+    assert.equal(actions.length,1);
+    unit();
+    assert.deepEqual(actions.at(-1),['e','finish']);
+  });
+}
+
+test('a late receipt cannot inform an earlier completion claim',t=>{
+  const {voice,call,unit,ack,actions,events}=session(t);
+  call('a','key');
+  voice.respond('a',{posted:true});
+  unit();
+  ack('a',false);
+  call('b','finish');
+  ack('a',true);
+  unit();
+  assert.deepEqual(actions,[['a','key']]);
+  assert.ok(events.some(e=>e.id==='b'&&e.reason==='receipt_pending'));
+});
+
+test('legacy Omni keeps submission unconfirmed and still checks the batch',t=>{
+  const {voice,call,unit,actions}=session(t);
+  voice.receipts=false;
+  call('a','key');
+  voice.respond('a',{posted:true});
+  unit();
+  call('b','finish');
+  unit();
+  assert.equal(voice.calls.get('a'),'unconfirmed');
+  assert.deepEqual(actions,[['a','key'],['b','finish']]);
+});
+
+test('standard upstream waits for item.done without an extension-specific receipt',t=>{
+  const {voice,call,unit,actions}=session(t,'live-input',false);
+  call('a','key');
+  voice.respond('a',{posted:true});
+  unit();
+  assert.equal(voice.calls.get('a'),'sent');
+  voice.event({type:'conversation.item.done',item:{type:'function_call_output',call_id:'a',status:'completed'}});
+  call('b','finish');
+  unit();
+  assert.deepEqual(actions,[['a','key'],['b','finish']]);
+});
+
+test('no pending finish survives cancellation, cutoff, malformed or duplicate proposals',t=>{
+  for(const mode of ['cancel','stop','malformed','duplicate','gap']){
+    const {voice,call,unit,actions,sent}=session(t);
+    call('a','finish');
+    if(mode==='cancel')voice.event({type:'response.done',response:{status:'cancelled'}});
+    if(mode==='stop')voice.end();
+    if(mode==='gap')voice.finishReview.invalidate();
+    if(mode==='malformed')call('b','key','[');
+    if(mode==='duplicate')call('b','finish');
+    unit();
+    assert.deepEqual(actions,[],mode);
+    assert.equal(sent.filter(e=>e.item?.call_id==='a').length,1);
+  }
+});

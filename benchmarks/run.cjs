@@ -31,6 +31,7 @@ async function run(){
   const operatorHash=createHash('sha256').update(fs.readFileSync(path.join(__dirname,'host.py'))).digest('hex');
   const policyHash=createHash('sha256').update(JSON.stringify(controls));
   for(const src of [__filename,require.resolve('../FlagDive/solo/realtime.cjs'),
+      require.resolve('../third_party/desktop-feedback/history.cjs'),
       require.resolve('../FlagDive/solo/omni.cjs'),require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
       require.resolve('../FlagDive/plugins/computer/key-name.cjs'),
       require.resolve('../FlagDive/plugins/computer/serial.cjs'),require.resolve('../FlagDive/pi/runtime.mjs'),
@@ -184,11 +185,12 @@ async function run(){
       transport:()=>rtc=new RTCTransport({arena:true,binary:path.join(__dirname,'relay.cjs'),
         doc:sock,image:'arena',omni,shown:f=>{shown=f},note:(type,data)=>{
           if(type==='frame'&&String(data.model_size)!==String(config.model_size))throw Error('unexpected model input size');
-          if(type==='rtc.gap'||type==='rtc.backpressure'){serial.invalidate();release()}
+          if(type==='rtc.gap'||type==='rtc.backpressure'){voice.finishReview?.invalidate();serial.invalidate();release()}
           note(type,data);
         }}),
       emit(type,data){
         note(type,data);
+        if(type==='input.rejected'){lastCall=voice.units;refused=true}
         if(type==='wire'&&data.kind==='response.done'&&data.status==='cancelled'){serial.invalidate();release()}
         if(type==='tool.applied')lastAck=voice.units;
         const retry=refused&&!retried;

@@ -66,13 +66,17 @@ with a full ladder. Keep raw events and exports private.
   uses GUI-Owl on a cached screenshot matching the sampled digest. It never
   returns a plan. The action is refused on a changed view.
 - Pi serializes inputs. One dependent proposal may wait at most 500 ms for
-  another frame of the same scene. Each posted action is reviewed against
+  another frame of the same scene. An explicit release may end the driver's
+  current input lease across frame changes within that epoch. Each posted action is reviewed against
   subsequent frames. A screen change does not prove success. An unchanged
   screen limits repeated identical inputs. One capability-gated reminder can
   request a new decision. No replay of the prior action or input audio.
 - The operator watches only for the final log download control. Its appearance
   irrevocably blocks browser inputs. No score or hint is sent to the actor.
-  A model finish also revokes control. After early finish the operator can
+  A model finish must stand alone in its native unit, with prior tool results
+  settled when the service provides receipts. Subsequent calls in a mixed
+  batch cannot execute after its finish proposal. Operator stop never waits
+  for this check. After an accepted finish the operator can
   wait for autonomous game settlement up to the original time limit without
   streaming, calling the model or taking any more game actions.
   The client drains through the next complete media unit. The operator can

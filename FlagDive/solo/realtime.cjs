@@ -40,6 +40,10 @@ class Realtime {
        taskPrompt.length>0&&taskPrompt.length<8000,'invalid benchmark session');
      this.taskPrompt=taskPrompt;
      this.verified=verified;
+     if(tools.some(t=>t.name==='finish')){
+       const {FinishReview}=require('../../third_party/desktop-feedback/history.cjs');
+       this.finishReview=new FinishReview();
+     }
      if(verified)ensure(omni&&quiet,'invalid screenshot transport');
    }
    const allowed=overlap?['switch_app','calculator_keys','save_text','save_table']:scope==='desktop'?actions:scope==='presentation'?presentation:
@@ -92,6 +96,7 @@ class Realtime {
    if(this.state==='closed')return;
    const s=e.session,t=e.type;
    const response=e.response_id??e.response?.id;
+   if(t==='response.done'&&e.response?.status==='cancelled')this.finishReview?.invalidate();
    if(this.transcript&&t==='response.done')this.transcript.end(response);
    // Local correlation only. Never execute a transcript, a partial argument
    // or response.done output. Do not store raw audio, images or error bodies.
@@ -195,6 +200,11 @@ class Realtime {
        return;
      }
      ensure(!this.emptyEnd&&m.t_start_ms===this.units*this.unitMs&&m.duration_ms===this.unitMs,'audio clock mismatch');
+     const claim=this.finishReview?.close();
+     if(claim&&!this.inputSeal&&this.state==='ready'&&this.calls.get(claim.id)==='waiting'){
+       if(claim.reason)this.rejectConflict(claim.id,claim.name,claim.reason);
+       else this.onCall(claim.id,claim.name,claim.args);
+     }
      this.emit('unit.done',{unit_id:e.unit_id,index:this.units++,start_ms:m.t_start_ms,images_accepted:this.accepted});
      if(this.state!=='closed')this.arm();
    }else if(t==='response.output_audio_transcript.delta'){
@@ -252,10 +262,14 @@ class Realtime {
      let args;
      try{if(typeof e.arguments==='string'&&e.arguments.length<=this.argumentLimit)args=JSON.parse(e.arguments)}catch{}
      if(!args||typeof args!=='object'||Array.isArray(args)){
+       this.finishReview?.malformed();
        if(this.audit)this.emit('argument.rejected',{id,reason:'invalid arguments'});
        this.respond(id,{ok:false,reason:'invalid arguments'});return
      }
      this.emit('tool_call',{id,name:e.name,args,...(this.audit?{response_id:response}:{})});
+     const review=this.finishReview?.offer({id,name:e.name,args},this.calls);
+     if(review==='defer')return;
+     if(review)return this.rejectConflict(id,e.name,review);
      if(this.overlap)this.onCall(id,e.name,args,response);
      else this.onCall(id,e.name,args);
    }else if((t==='conversation.item.added'||t==='conversation.item.done')&&e.item?.type==='function_call_output'){
@@ -286,6 +300,10 @@ class Realtime {
      ensure(unapplied===unconfirmed,'unapplied tools');
      this.state='done';this.ws.close(1000);
    }
+ }
+ rejectConflict(id,name,reason){
+   this.emit('input.rejected',{id,name,reason,unit:this.units});
+   this.respond(id,{posted:false,status:reason});
  }
  screenshot(jpeg){
    ensure(this.verified&&this.state==='ready'&&this.frames===this.units&&

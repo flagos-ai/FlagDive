@@ -47,4 +47,35 @@ class ActionFeedback {
     this.notes=this.notes.filter((n,i)=>i>=end||n.version>this.seen);
   }
 }
-module.exports={Recovery,ActionFeedback};
+// SkydiveLight ActionFeedback.report, adapted to Realtime's unit boundary
+// and existing call ledger. An action is still dispatched immediately.
+// Only a claim of completion needs a closed, unambiguous batch. A receipt
+// arriving later cannot retroactively inform an earlier model decision.
+class FinishReview {
+  count=0;
+  malformed(){this.count++}
+  offer(call,ledger){
+    this.count++;
+    if(this.claim)return 'conflicting_actions';
+    if(call.name!=='finish')return;
+    this.claim=call;
+    for(const [id,state] of ledger){
+      if(id!==call.id&&state!=='applied'&&state!=='unconfirmed'){
+        this.pending=true;
+        break;
+      }
+    }
+    return 'defer';
+  }
+  invalidate(){if(this.claim)this.cancelled=true}
+  close(){
+    const {claim,count,pending,cancelled}=this;
+    this.count=0;
+    this.claim=undefined;
+    this.pending=this.cancelled=false;
+    if(!claim)return;
+    const reason=cancelled?'stale':count!==1?'conflicting_actions':pending?'receipt_pending':undefined;
+    return {...claim,reason};
+  }
+}
+module.exports={Recovery,ActionFeedback,FinishReview};

@@ -7,6 +7,13 @@ Two small Apache-2.0 routines ported from Python to CommonJS. The rest of FlagDi
 
 No upstream worker, backend model, desktop service or Python dependency is started.
 
+The live and screenshot clients also use a small adaptation of
+[SkydiveLight ActionFeedback.report](https://github.com/skydivelight/SkydiveLight/blob/bbde0216af2f217e49856f5e058f793c2f0db7cb/server/actions/feedback.py#L45-L56)
+in `history.cjs`. FlagDive uses the native unit boundary and the per-call
+Realtime ledger for the closed and pending checks. It refuses mixed finish
+and action proposals. A service without explicit acknowledgments leaves sent
+results unconfirmed. A clean stop is never evidence that the task passed.
+
 ## Incremental actions
 
 Two small adaptations in [stream.cjs](stream.cjs) keep the provider's native function-call boundaries.
