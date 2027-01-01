@@ -173,7 +173,7 @@ not echo the rejected key, authorize a write, confirm focus or name a
 preferred action. Other denials and unknown submission outcomes keep
 their original handling.
 
-For a new screenshot comparison, use the seat scope with three modes.
+The follow-up screenshot comparison uses the seat scope with three modes.
 These are diagnostics, separate from the 100 attempts above.
 
 | Mode | Feedback on keyboard refusal | Last-slot challenge |
@@ -194,6 +194,57 @@ the receipt was sent and whether the live screen matched. Until the next
 observation, count Pi dispatches, no-candidate markers and refusals.
 Separate no remaining budget from a new decision that was idle or refused.
 A subsequent post is still subject to the independent file check.
+
+### Paired results
+
+[All 120 assignments in execution order](x11-feedback.csv) ran at
+`91e4978` on the isolated Chromium and Mousepad seat. The 20 prior
+materials and 20 new materials were interleaved. Each triplet used a
+fresh desktop per mode with a rotating order. All 40 triplets matched
+on their initial image digest. This was a text request with screenshots
+and silent units. Only MiniCPM-o 5.5 made decisions. No locator, AX,
+clipboard grant, additional decision model or user intervention.
+
+**Each mode saved the correct file in 0/40 trials.** All 120 files were
+empty. All trials submitted input. No typing action posted and no DONE
+was accepted. There were 192 clicks, four hotkeys and two waits.
+Each mode had 39/40 trials with at least one clipboard shortcut denied.
+The remaining triplet ended at a seat veto. A field inspection (67 total)
+does not guarantee a subsequent typing proposal.
+
+| Materials | Mode | Calls applied | Clipboard refusals | Withheld finishes | Extra decisions | Subsequent Pi proposals |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Prior | review | 209/209 | 47 | 13 | 0 | 0 |
+| Prior | limits | 244/244 | 51 | 14 | 0 | 0 |
+| Prior | reserve | 237/237 | 50 | 17 | 17 | 0 |
+| New | review | 191/191 | 43 | 12 | 0 | 0 |
+| New | limits | 166/166 | 39 | 12 | 0 | 0 |
+| New | reserve | 177/177 | 40 | 12 | 12 | 0 |
+
+All 80 challenges occurred on the final ordinary slot. The client returned
+the refusal and the live view matched in every case. In 51/80 cases the
+budget ended there. In 29/80 the actor received one additional observation.
+All 29 returned no candidate to Pi. None produced a second dispatch,
+another refusal or a post. An empty candidate slot cannot distinguish
+model silence from filtering upstream. We observed no benefit from the
+grant list or the extra slot under these conditions. The trial did not
+test a wider input grant or a different recovery policy.
+
+| Materials | Mode | First input P50/P95 ms (n=20) | Changed JPEG n | First change P50/P95 ms | Session P50/P95 ms (n=20) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Prior | review | 870.5/934 | 3 | 5024/5131 | 3064/17401 |
+| Prior | limits | 858.5/964 | 3 | 5037/5117 | 3052/20787 |
+| Prior | reserve | 857.5/962 | 3 | 5215/5521 | 3116/19310 |
+| New | review | 856.5/957 | 4 | 3282/9735 | 3070.5/17960 |
+| New | limits | 861/912 | 3 | 1397/5269 | 3027.5/4943 |
+| New | reserve | 865/928 | 4 | 3334/9824 | 3074.5/10946 |
+
+First change includes only trials with a changed observation. Appearance
+can change without advancing the task. No successful completion latency
+is available. Recreate each row with the seed, city and mode in the table,
+using scope `seat`. The offline test in `tests/test_x11.py` regenerates
+the expected digits, checks file digests and reconciles each challenge
+against the recorded posts and remaining budget.
 
 ## Reproduction
 
