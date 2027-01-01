@@ -99,6 +99,7 @@ def run(folder, rows, procs, stop):
         op = json.loads(line)
         if op['name']=='close':
             break
+        edges={}
         prior=front()
         result='observed'
         if op['name']=='switch_app':
@@ -121,30 +122,39 @@ def run(folder, rows, procs, stop):
                         time.sleep(.04)
                         if front()!='editor':
                             raise RuntimeError('Lost foreground')
-                        x('key','--clearmodifiers','ctrl+a','ctrl+v')
-                        time.sleep(.15)
+                        from write_fence import command, clock
+                        pasted = command(op, edges, 'paste',
+                            lambda: x('key','--clearmodifiers','ctrl+a','ctrl+v'), emit)
+                        if pasted:
+                            time.sleep(.15)
                     finally:
                         if clip.poll() is None:
                             clip.terminate()
                 time.sleep(.07)
                 if front()!='editor':
                     raise RuntimeError('Lost foreground')
-                x('key','--clearmodifiers','ctrl+s')
-                for _ in range(40):
-                    if doc.read_text() in (text,text+'\n'):
-                        break
-                    time.sleep(.025)
+                if not pasted:
+                    result='cancelled'
+                elif not command(op, edges, 'save',
+                        lambda: x('key','--clearmodifiers','ctrl+s'), emit):
+                    result='dirty'
                 else:
-                    capture().save(folder/'unverified.png')
-                    raise RuntimeError('Unverified save')
-                result='saved'
+                    for _ in range(40):
+                        if doc.read_text() in (text,text+'\n'):
+                            break
+                        time.sleep(.025)
+                    else:
+                        capture().save(folder/'unverified.png')
+                        raise RuntimeError('Unverified save')
+                    result='saved'
+                    edges['disk_seen']=clock()
         elif op['name'] not in ('observe','finish'):
             raise ValueError('Unknown operation')
         time.sleep(.08)
         current=front()
         if result in ('visible','saved'):
             capture().save(folder/('effect-'+str(op['seq'])+'.png'))
-        emit(seq=op['seq'], app=current, changed=prior!=current, status=result,
+        emit(seq=op['seq'], app=current, changed=prior!=current, status=result, edges=edges,
              hash=hashlib.sha256(doc.read_bytes()).hexdigest())
     stop.set()
     thread.join(1)

@@ -52,6 +52,9 @@ function desktop(source){
       if(row.png){
         frame=row;
         first.resolve();
+      }else if(pending&&row.seq===seq&&Object.hasOwn(row,'stage')){
+        if(!pending.permit)throw Error('Unexpected worker checkpoint');
+        child.stdin.write(JSON.stringify(pending.permit(row))+'\n');
       }else if(pending&&row.seq===seq){
         const current=pending;
         pending=null;
@@ -67,12 +70,14 @@ function desktop(source){
       if(!frame||Date.now()-frame.wall>450)throw Error('Stale camera');
       return frame;
     },
-    async issue(name,args={}){
+    async issue(name,args={},check){
       if(error)throw error;
       if(pending)throw Error('Desktop busy');
       pending=Promise.withResolvers();
       const timer=setTimeout(()=>fail(Error('Missing device receipt')),4000);
-      child.stdin.write(JSON.stringify({seq:++seq,name,text:args.text})+'\n');
+      const guard=Boolean(check&&name==='type');
+      if(guard)pending.permit=require('./write-fence.cjs').permits(seq+1,check);
+      child.stdin.write(JSON.stringify({seq:++seq,name,text:args.text,guard})+'\n');
       try{return await pending.promise}finally{clearTimeout(timer)}
     },
     async close(){

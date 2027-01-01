@@ -105,3 +105,35 @@ test('inline edits require an explicit current revision after Pi validation and 
   assert(!state.inline(state.revision,{line:1,revise_at:state.revision}));
   assert(!state.inline(1,candidate));
 });
+test('revocation stops a second OS command, duplicate and cross-action grants fail closed',()=>{
+  const {permits}=require('./write-fence.cjs');
+  const ctl=new AbortController();
+  const ask=permits(1,()=>ctl.signal.throwIfAborted());
+  const paste={seq:1,stage:'paste'},save={seq:1,stage:'save'};
+  assert.equal(ask(paste).granted,true);
+  ctl.abort();
+  assert.equal(ask(save).granted,false);
+  assert.throws(()=>ask(save));
+  const stale=permits(1,()=>ctl.signal.throwIfAborted());
+  assert.equal(stale(paste).granted,false);
+  assert.throws(()=>stale(save));
+  for(const request of [save,{...paste,seq:2}]){
+    const denied=permits(1,()=>{});
+    assert.throws(()=>denied(request));
+    assert.throws(()=>denied(paste));
+  }
+});
+test('dirty device never claims success or performs compensating writes',async()=>{
+  const {desk,notes,edit,progress}=await setup();
+  const calls=[];
+  desk.issue=async(name,args,check)=>{
+    calls.push(name);
+    if(name==='type')check();
+    return {status:name==='type'?'dirty':'observed',app:'editor',hash:hash('')};
+  };
+  await assert.rejects(edit(1,'text'));
+  assert.deepEqual(calls,['observe','type','observe']);
+  assert.deepEqual(progress,[]);
+  assert.equal(notes.find(e=>e.event==='withheld').diskUnchanged,true);
+  assert(!notes.some(e=>e.event==='verified'));
+});

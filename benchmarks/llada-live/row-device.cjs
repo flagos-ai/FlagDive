@@ -49,9 +49,14 @@ function editor({desk,runtime,model,emit,verified}){
           }
           const frame=desk.frame();
           emit('submitted',{...binding,frame:frame.frame});
-          const effect=await desk.issue(name,{text});
+          const effect=await desk.issue(name,{text},check);
           emit('device',{...binding,...effect});
           const after=await desk.issue('observe');
+          if(['dirty','cancelled'].includes(effect.status)){
+            const unchanged=after.app==='editor'&&after.hash===expected()&&after.hash===effect.hash;
+            emit('withheld',{...binding,status:effect.status,diskUnchanged:unchanged});
+            throw Error(unchanged?'Interrupted before save':'Unknown disk state');
+          }
           if(after.app!=='editor'||after.hash!==hash(text)||effect.hash!==after.hash)
             throw Error('Unknown effect: reconcile before continuing');
           mark=desk.frame().frame;
