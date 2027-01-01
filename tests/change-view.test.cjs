@@ -68,22 +68,31 @@ test('typed selection readback requires an exact label and counts unseen extras'
   assert.equal(selectedScore(['Red'],undefined).all,null);
 });
 
-test('the blind ledger preserves the frozen schedule and keeps unavailable changes unscored',()=>{
-  const {createHash}=require('node:crypto');
-  const {readFileSync}=require('node:fs');
-  const file=require.resolve('../benchmarks/browser-changes.csv');
-  const [fields,...rows]=readFileSync(file,'utf8').trim().split(/\r?\n/).map(s=>s.split(','));
-  assert.equal(rows.length,40);
-  const plan=rows.map((values,i)=>{
+function ledger(file){
+  const data=require('node:fs').readFileSync(require.resolve('../benchmarks/'+file+'.csv'),'utf8');
+  const [fields,...rows]=data.trim().split(/\r?\n/).map(s=>s.split(','));
+  return rows.map(values=>{
     assert.equal(fields.length,values.length);
-    const r=Object.fromEntries(fields.map((field,j)=>[field,values[j]]));
+    return Object.fromEntries(fields.map((field,j)=>[field,values[j]]));
+  });
+}
+
+for(const [file,digest] of [
+  ['browser-changes','84807a0de139c347aa68fdcc4754ec94f58b15897d79fdf54cad528afa31f76d'],
+  ['browser-selection','511679d40646a2086f111301584af82be05438e616be9886139e07996a144812']
+])test(file+' preserves the frozen schedule and keeps unavailable changes unscored',()=>{
+  const {createHash}=require('node:crypto');
+  const rows=ledger(file);
+  assert.equal(rows.length,40);
+  const plan=rows.map((r,i)=>{
     assert.equal(+r.index,i);
     assert.match(r.initial,/^[a-f0-9]{64}$/);
     assert.ok(+r.exact<=+r.everMatched);
     assert.equal(+r.unverified_done,Number(r.posts.endsWith('DONE')&&!+r.exact));
     if(r.after)assert.equal(r.posts.split(' ')[0],'CLICK');
     if(r.area)assert.ok(r.after&&+r.area>=.25&&+r.area<1);
-    for(const mode of ['full','crop']){
+    const modes=r.compare?['full','crop','fullArray','cropArray']:['full','crop'];
+    for(const mode of modes){
       const field=k=>r[mode+'_'+k];
       assert.equal(!!field('ms'),!!r.area);
       if(!+r.firstChange||!r.area){
@@ -94,9 +103,26 @@ test('the blind ledger preserves the frozen schedule and keeps unavailable chang
       assert.ok(+field('clean')<=+field('contains'));
       assert.ok(+field('contains')<=+field('returned'));
     }
-    return {fixture:r.fixture,order:r.order,seed:r.seed};
+    return {compare:r.compare,fixture:r.fixture,order:r.order,seed:r.seed};
   });
   assert.equal(new Set(plan.map(x=>x.seed)).size,40);
-  assert.equal(createHash('sha256').update(JSON.stringify(plan)+'\n').digest('hex'),
-    '84807a0de139c347aa68fdcc4754ec94f58b15897d79fdf54cad528afa31f76d');
+  assert.equal(createHash('sha256').update(JSON.stringify(plan)+'\n').digest('hex'),digest);
+});
+
+test('transfer fixtures keep the same labels across three distinct selections',()=>{
+  const {states}=require('./selection-transfer.cjs');
+  const rows=ledger('selection-transfer');
+  assert.equal(rows.length,60);
+  assert.equal(new Set(rows.map(r=>r.digest)).size,60);
+  const jobs=states(rows[0].seed);
+  for(const [i,r] of rows.entries()){
+    const job=jobs[i];
+    assert.deepEqual([+r.layout,r.kind,+r.size],[job.layout,job.kind,job.size]);
+    assert.equal(+r.exact,Number(!!+r.returned&&+r.count===+r.size&&!+r.extra));
+    assert.equal(new Set(job.names).size,6);
+    assert.ok(job.selected.every(v=>job.names.includes(v)));
+    const group=jobs.filter(j=>j.layout===job.layout);
+    assert.deepEqual(group.map(j=>j.size).sort(),[0,1,2]);
+    assert.ok(group.every(j=>j.names===job.names));
+  }
 });

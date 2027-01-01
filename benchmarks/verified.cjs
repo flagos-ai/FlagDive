@@ -29,12 +29,12 @@ const declarations=[
   tool('fail','Stop if the task is impossible.')
 ];
 function toolsFor(policy,{splitPointer=false,locate,separateWait=false}={}){
-  if(policy==='selection')return [{name:'read_selection',description:'Read visible selection without taking action.',
-    parameters:{type:'object',properties:{labels:{type:'array',items:{type:'string'},
-      description:'Exact labels of selected items only. Empty array if none.'}},required:['labels'],additionalProperties:false}}];
   if(policy==='readback')return [tool('readback','Read visible controls without acting.',{
     values:'Current label and displayed value pairs, or unknown if unclear.'
   })];
+  if(policy==='selection')return [{name:'read_selection',description:'Read visible selection without taking action.',
+    parameters:{type:'object',properties:{labels:{type:'array',items:{type:'string'},
+      description:'Exact labels of selected items only. Empty array if none.'}},required:['labels'],additionalProperties:false}}];
   if(policy==='confirm')return declarations.filter(t=>t.name==='finish'||t.name==='fail');
   if(policy==='evidence')return [tool('evidence','Judge the visible result only.',{
     state:'satisfied if all requested outcomes are visible, contradicted if any visible detail conflicts, uncertain otherwise.'
