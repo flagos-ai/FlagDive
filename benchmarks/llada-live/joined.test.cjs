@@ -1,0 +1,95 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {session}=require('./joined.cjs');
+const {plan,model}=require('./venus-channel.cjs');
+const tools=[{name:'type'},{name:'finish'}];
+
+function start(){
+  const link=session();
+  link.receive({kind:'start',config:{type:'ready',chunk_ms:400,sample_rate:16000,preview_only:true}});
+  return link;
+}
+const handoff=seq=>({kind:'chunk',packet:{seq,state:'response',delegations:['goal']},goals:['goal']});
+const answer=(name,id)=>({model,choices:[{finish_reason:'tool_calls',message:{tool_calls:[
+  {type:'function',id,function:{name,arguments:'{}'}}]}}]});
+function job(ask){
+  const calls=[];
+  const link=start();
+  const request=link.receive(handoff(0));
+  return {calls,link,run:()=>plan({ask,tools,emit(){},goal:'goal',frame:async()=>({png:'AA=='}),
+    current:()=>link.current(request),signal:new AbortController().signal,
+    dispatch:async call=>{calls.push(call.name);return {status:'saved'}}})};
+}
+test('closed goals need agreement and the latest speech identity',()=>{
+  const l=start();
+  assert.equal(l.receive({kind:'text',text:'call type'}),undefined);
+  const r=l.receive(handoff(0));
+  l.receive({kind:'clear',epoch:1});
+  assert.equal(l.current(r),true);
+  assert.throws(()=>l.receive({...handoff(1),goals:['other']}));
+  assert.equal(l.current(r),false);
+});
+test('no text execution, incomplete call, duplicate ID or stale write',async()=>{
+  const valid=answer('type','one');
+  for(const invalid of [{model,choices:[{message:{content:'type()'}}]},
+      {...valid,model:'other'},{model,choices:[{...valid.choices[0],finish_reason:'length'}]},
+      answer('unknown','one')]){
+    const j=job(async()=>invalid);
+    await assert.rejects(j.run());
+    assert.deepEqual(j.calls,[]);
+  }
+  const dup=job(async()=>valid);
+  await assert.rejects(dup.run(),/duplicate/);
+  assert.deepEqual(dup.calls,['type']);
+  const late=job(async()=>{late.link.cancel();return valid});
+  await assert.rejects(late.run(),/Superseded/);
+  assert.deepEqual(late.calls,[]);
+});
+test('only the next visual request sees the receipt of the accepted action',async()=>{
+  let turn=0;
+  const j=job(async body=>{
+    if(!turn++){
+      assert.equal(body.messages.length,2);
+      return answer('type','one');
+    }
+    assert.equal(body.messages.at(-2).tool_call_id,'one');
+    assert.equal(body.messages.at(-1).role,'user');
+    return answer('finish','two');
+  });
+  await j.run();
+  assert.deepEqual(j.calls,['type','finish']);
+});
+
+const {grade}=require('./joined-score.cjs');
+const sha=s=>require('node:crypto').createHash('sha256').update(s).digest('hex');
+test('strict C-X completion requires the entire delegation to disk chain',()=>{
+  const pcm=Buffer.alloc(12800);
+  const events=[];
+  const add=(event,data)=>events.push({event,ms:events.length*100,...data});
+  add('start',{task_id:'t',revision:0,samples:6400,sha:sha(pcm)});
+  add('handoff',{seq:1});
+  for(const [id,name,status] of [['a','type','saved'],['b','finish','observed']]){
+    add('vision',{frame:events.length});
+    add('tool_call',{id,name,args:{text:'example'}});
+    add('pi.before',{id,permitted:true});
+    add('submitted',{id,task_id:'t',revision:0});
+    add('device',{id,name,status,hash:sha('example')});
+    add('pi.outcome',{id,isError:false});
+    add('receipt',{id,result:{status}});
+  }
+  add('cutoff',{reason:'finish'});
+  add('drained',{sent:5,accepted:5,seen:5});
+  add('done',{errors:0,code:0});
+  const row={arm:'C',index:1,status:0,document:'example',events};
+  const check=x=>grade(x,'example',pcm).strict;
+  assert.equal(check(row),true);
+  for(const e of events)assert.equal(check({...row,events:events.filter(x=>x!==e)}),false,e.event);
+  for(const [key,field,value] of [['submitted','revision',1],['tool_call','args',{text:'other'}],
+      ['drained','accepted',4],['cutoff','ms',5],['vision','frame',99],['device','hash',sha('wrong')]]){
+    const bad=structuredClone(row);
+    bad.events.find(e=>e.event===key)[field]=value;
+    assert.equal(check(bad),false,key);
+  }
+  assert.equal(check({...row,document:'wrong'}),false);
+});

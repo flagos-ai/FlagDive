@@ -24,7 +24,20 @@ PY
     ./runtime/bin/node -e 'import("./FlagDive/pi/runtime.mjs").then(m=>console.log(typeof m.createRuntime))'
     ;;
   run)
-    [[ "$2" =~ ^[AB]$ && "$3" =~ ^input[1-5]$ && "$4" =~ ^[a-z0-9-]+$ ]]
+    [[ "$4" =~ ^[a-z0-9-]+$ ]]
+    limit=80
+    actor=desk-run.cjs
+    if [[ "$2" = rows ]]; then
+      [[ -S /link/venus.sock && "$3" =~ ^(cancel|pause|revise)-0[1-5]$ ]]
+      actor=rows.cjs
+      limit=120
+    else
+      [[ "$2" =~ ^[ABC]$ && "$3" =~ ^input[1-5]$ ]]
+    fi
+    if [[ "$2" = C ]]; then
+      [[ -S /link/venus.sock && -f /lab/livehf/examples/agent_venus/bridge.py ]]
+      actor=joined.cjs
+    fi
     run=$PWD/$4
     mkdir "$run"
     export LANG=C.UTF-8 NO_AT_BRIDGE=1 HOME=/tmp/user AB_ISOLATED=yes
@@ -34,8 +47,8 @@ PY
     export HOME="$trial"
     cd "$trial"
     set +e
-    timeout 70 xvfb-run -a -s "-screen 0 960x640x24 -nolisten tcp" dbus-run-session -- \
-      /lab/desk/project/runtime/bin/node /lab/desk/project/benchmarks/llada-live/desk-run.cjs "$2" "$3" \
+    timeout "$limit" xvfb-run -a -s "-screen 0 960x640x24 -nolisten tcp" dbus-run-session -- \
+      /lab/desk/project/runtime/bin/node /lab/desk/project/benchmarks/llada-live/"$actor" "$2" "$3" \
       > "$run/events.jsonl" 2>"$run/stderr.log"
     rc=$?
     set -e

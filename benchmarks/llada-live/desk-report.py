@@ -11,13 +11,16 @@ notice = re.compile(r"dbus-daemon\[\d+\]: \[session uid=\d+ pid=\d+\] "
                     r"|Successfully activated service 'ca.desrt.dconf')")
 
 for trial in sys.argv[1:]:
-    binding = re.fullmatch(r'[a-z0-9-]+-([ab])([1-5])', trial)
-    if not binding:
+    binding = re.fullmatch(r'[a-z0-9-]+-([abc])([1-5])', trial)
+    turns = re.fullmatch(r'(cancel|revise|pause)-0([1-5])', trial)
+    if not binding and not turns:
         raise ValueError(trial)
     folder = Path(trial)
     events = [json.loads(line) for line in (folder/'events.jsonl').read_text().splitlines()
               if not notice.fullmatch(line)]
-    print(json.dumps(dict(arm=binding[1].upper(), index=int(binding[2]), events=events,
+    print(json.dumps(dict(arm=binding[1].upper() if binding else 'rows',
+                          index=int((binding or turns)[2]), events=events,
+                          **({'task': turns[1]} if turns else {}),
                           document=(folder/'Note.txt').read_bytes().decode('utf-8') if (folder/'Note.txt').exists() else None,
                           status=int((folder/'status').read_text()) if (folder/'status').exists() else None),
                      ensure_ascii=False))

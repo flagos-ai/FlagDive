@@ -33,6 +33,25 @@ case "$mode" in
     ;;
   *) exit 2 ;;
 esac
+entry=$root/$role.sh
+# The optional joined arm uses one vLLM Unix socket. Neither service
+# can reach a network or any other desktop. Refuse stale run folders.
+if [[ -n "${LAB_JOIN:-}" ]]; then
+    [[ "$LAB_JOIN" =~ ^join-[a-z0-9]+$ && -d "$root/$LAB_JOIN/link" ]]
+    case "$role" in
+      venus)
+        [[ ! -e "$root/$LAB_JOIN/link/venus.sock" ]]
+        opts+=(-v "$root/$LAB_JOIN/link:/link" -e LAB_JOIN=yes)
+        entry=$root/$LAB_JOIN/venus.sh
+        ;;
+      live)
+        [[ "$mode" = web && -S "$root/$LAB_JOIN/link/venus.sock" ]]
+        opts+=(-v "$root/$LAB_JOIN/link:/link:ro" -v "$root/$LAB_JOIN/desk:/lab/desk"
+               -v "$root/py:/lab/py:ro" -v "$root/fc.yaml:/lab/fc.yaml:ro")
+        ;;
+      *) exit 2 ;;
+    esac
+fi
 python3 -B - "$repo" "$assets" <<'PY_CHECK'
 import sys
 from models import valid
@@ -62,7 +81,7 @@ export nsp
 id=$(nerdctl -n "$nsp" run -d --pull never --net none --name "$nsp-$role" \
     --gpus "$devices" --shm-size 16g --ulimit memlock=-1:-1 "${opts[@]}" \
     -v "$root/voices:/lab/voices:ro" -v "$assets/weights/$repo:/weights:ro" \
-    -v "$root/$role.sh:/lab/$role.sh:ro" -w /lab --entrypoint /bin/bash "$tag" "/lab/$role.sh" "$mode")
+    -v "$entry:/lab/$role.sh:ro" -w /lab --entrypoint /bin/bash "$tag" "/lab/$role.sh" "$mode")
 [[ "$id" =~ ^[a-f0-9]{64}$ ]]
 echo "Started $id"
 trap 'nerdctl -n "$nsp" stop -t 5 "$id" >/dev/null 2>&1 || true; nerdctl -n "$nsp" rm "$id" >/dev/null 2>&1 || true' EXIT

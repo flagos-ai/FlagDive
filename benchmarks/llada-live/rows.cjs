@@ -1,0 +1,216 @@
+'use strict';
+const {WebSocket}=require('ws');
+const {randomUUID}=require('node:crypto');
+const {once}=require('node:events');
+const {setTimeout:wait}=require('node:timers/promises');
+const fs=require('node:fs');
+const {SpeechGate}=require('../../FlagDive/solo/turns.cjs');
+const {isStop}=require('./duplex.cjs');
+const {LiveWire}=require('./wire.cjs');
+const {model,plan}=require('./venus-channel.cjs');
+const {desktop,pcm}=require('./desk-run.cjs');
+const {editor,tools,hash}=require('./row-device.cjs');
+
+async function preset(){
+  const res=await fetch('http://127.0.0.1:18884/api/status',{redirect:'error',signal:AbortSignal.timeout(5000)});
+  const {gui}= (await res.json()).system_prompt_presets;
+  if(hash(gui)!=='72a9bd878b850285e9b851066d33cb8b2ffe4d08bff6971f151ba85851cda5ee')throw Error('Preset drift');
+  return gui;
+}
+
+// Restrictive controls only on closed delegations, never ordinary speech.
+// Revoking authority is local. This parser cannot create an edit.
+function control(goal){
+  if(isStop(goal)||/^(取消|停止|终止)(当前|这个|本次|正在进行的)?(任务|操作|工作)(?=$|[，,。；;！! ])/u.test(goal))
+    return 'cancel';
+  if(/^(暂停|暂缓|挂起)(一下|当前|这个|本次|正在进行的)?(任务|操作|工作|执行|写入)?(?=$|[，,。；;！! ])/u.test(goal))
+    return 'pause';
+  return null;
+}
+
+// Only the stimulus source knows which recording follows a verified effect.
+// It emits PCM samples. Neither the actor nor the model sees a task label.
+function tape(key){
+  if(!/^(cancel|pause|revise)-0[1-5]$/.test(key))throw Error('Unknown fixture');
+  let clip,index=0,offset=0,resumeAt;
+  function play(){
+    const f='/lab/desk/stimuli/'+key+'/0'+(index+1)+'.wav';
+    if(!fs.existsSync(f))return;
+    if(clip)throw Error('Overlapping stimuli');
+    clip=pcm(f);
+    offset=0;
+    index++;
+  }
+  play();
+  return {
+    verified(count){if(index===1&&count===1||index===2&&count===3&&key.startsWith("revise-"))play()},
+    paused(){if(index===2&&key.startsWith("pause-"))resumeAt=performance.now()+1200},
+    read(){
+      if(resumeAt&&performance.now()>=resumeAt&&!clip){resumeAt=0;play()}
+      const chunk=Buffer.alloc(640);
+      if(!clip)return {chunk};
+      const info=offset===0?{index,samples:clip.length/2,sha:hash(clip)}:null;
+      clip.copy(chunk,0,offset,offset+640);
+      offset+=640;
+      if(offset>=clip.length)clip=null;
+      return {chunk,info};
+    }
+  };
+}
+
+async function drive({source,desk,emit,runtime}){
+  const task_id=randomUUID(),wire=new LiveWire(),prompt=await preset();
+  const ws=new WebSocket('ws://127.0.0.1:18884/api/conversation',{
+    origin:'http://127.0.0.1:18884',perMessageDeflate:false,handshakeTimeout:6000,maxPayload:4194304});
+  const send=msg=>ws.send(JSON.stringify(msg));
+  const device=editor({desk,runtime,model,emit,verified:source.verified});
+  let rev=0,controller,done,started,sent=0,accepted=0,floor=0,turn=0;
+  let first=false,speaking=false,tail=Promise.resolve(),failures=0;
+  const goals=[];
+  function fence(reason){
+    wire.cancel();
+    controller?.abort(Error(reason));
+    rev++;
+    emit('fence',{task_id,revision:rev,reason});
+  }
+  function stop(reason){
+    if(done)return;
+    done=reason;
+    fence(reason);
+    emit('cutoff',{reason});
+  }
+  function fail(e){
+    if(done)return;
+    emit('failure',{message:String(e.message).slice(0,140)});
+    failures++;
+    stop('error');
+  }
+  const gate=new SpeechGate({pause(_reason,onset){
+    turn++;
+    floor=sent;
+    if(turn>1){
+      const active=speaking;
+      fence('speech');
+      const msg=wire.stopAudio();
+      speaking=false;
+      send(msg);
+      emit('cleared',{turn,active,epoch:wire.epoch,onset});
+    }
+    emit('onset',{turn,floor,onset,revision:rev});
+  }});
+  gate.armed=true;
+  function delegate(r){
+    if(!turn||r.seq<floor||gate.listening){
+      emit('held',{seq:r.seq,turn});
+      return;
+    }
+    if(r.goals.length!==1)throw Error('Ambiguous goals');
+    if(controller&&!controller.signal.aborted){
+      controller.abort(Error('superseded'));
+      rev++;
+    }
+    const goal=r.goals[0];
+    emit('handoff',{seq:r.seq,goal,turn,revision:rev});
+    const decision=control(goal);
+    if(decision==='cancel'){stop('cancel');return}
+    if(decision==='pause'){fence('pause');source.paused();return}
+    controller=new AbortController();
+    const {signal}=controller,revision=rev;
+    const history=goals.slice();
+    goals.push(goal);
+    const context=history.length?'Prior user requests for context only: '+JSON.stringify(history)+
+      '\nCurrent request takes precedence. Retain unaffected progress. '+goal:goal;
+    const current=()=>!done&&revision===rev&&wire.current(r)&&!signal.aborted;
+    const dispatch=device.bind({signal,revision,task_id});
+    tail=tail.then(async()=>{
+      if(!current())return;
+      try{
+        await plan({goal:context,tools,current,signal,dispatch,frame:device.frame,
+          emit:(e,data)=>emit(e,{...data,revision})});
+        if(current())stop('finish');
+      }catch(e){
+        if(!signal.aborted||!['speech','superseded','cancel','deadline'].includes(signal.reason?.message))fail(e);
+        else emit('retired',{revision});
+      }
+    });
+  }
+  ws.on('error',fail);
+  ws.on('close',()=>{if(!done)fail(Error('Disconnected'))});
+  ws.on('message',bytes=>{
+    try{
+      const e=JSON.parse(bytes);
+      if(e.type==='accepted'){
+        if(e.seq!==accepted++)throw Error('Acceptance gap');
+        return;
+      }
+      if(e.type==='stopped'&&done)return;
+      if(e.type==='chunk'&&e.seq!==wire.lastSeq+1)throw Error('Stream gap');
+      const request=wire.receive(e);
+      if(e.type==='ready'){
+        if(e.system_prompt?.source!=='custom')throw Error('Missing GUI prompt');
+        started=performance.now();
+        emit('start',{task_id});
+      }
+      if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
+        first=true;emit('first.audio',{});
+      }
+      if(e.type==='cancel_audio'){
+        speaking=false;
+        emit('clear.ack',{epoch:e.epoch,reason:e.reason});
+      }
+      if(request&&!done)delegate(request);
+    }catch(e){fail(e)}
+  });
+  try{
+    await once(ws,'open');
+    send({type:'start',chunk_ms:400,delegation_mode:'preview',system_prompt:prompt});
+    for(let n=0;!started&&!done&&n<1250;n++)await wait(20);
+    if(!started)throw Error('Voice not ready');
+    let blocks=[],playing;
+    for(let n=0;!done&&n<4000;n++){
+      await wait(Math.max(0,started+(n+1)*20-performance.now()));
+      if(done)break;
+      const {chunk,info}=source.read();
+      if(info)emit('clip',{...info,offset:n*20});
+      gate.input(chunk,n*20);
+      if(!gate.listening&&!gate.hot&&gate.quiet>=18)gate.armed=true;
+      if(playing){
+        const ack=wire.played(playing);
+        if(ack)send(ack);
+      }
+      playing=wire.nextAudio();
+      speaking=!!playing;
+      blocks.push(chunk);
+      if(blocks.length===20){
+        ws.send(wire.input(Buffer.concat(blocks)));
+        sent++;
+        blocks=[];
+      }
+    }
+    stop('deadline');
+    await tail;
+    for(let i=0;i<150&&wire.lastSeq+1<sent;i++)await wait(20);
+    if(ws.readyState===WebSocket.OPEN)send({type:'stop'});
+    emit('done',{failures,sent,accepted,received:wire.lastSeq+1});
+    if(failures||accepted!==sent||wire.lastSeq+1!==sent)process.exitCode=1;
+  }finally{
+    stop('closed');
+    await tail;
+    ws.close();
+    setTimeout(()=>ws.terminate(),2000).unref();
+  }
+}
+async function main(){
+  if(process.env.AB_ISOLATED!=='yes')throw Error('Private display required');
+  if(process.argv[2]!=='rows')throw Error('Rows mode required');
+  const source=tape(process.argv[3]);
+  const {createRuntime}=await import('../../FlagDive/pi/runtime.mjs');
+  const origin=performance.now();
+  const emit=(event,data)=>console.log(JSON.stringify({event,ms:Math.round((performance.now()-origin)*100)/100,...data}));
+  const runtime=createRuntime({plugins:[{id:'rows',label:'Editor',tools:()=>tools}],note:emit});
+  const desk=desktop([]);
+  try{await desk.ready;await drive({source,desk,emit,runtime})}
+  finally{await desk.close()}
+}
+if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1});
+module.exports={tape,control};
