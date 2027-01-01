@@ -123,9 +123,9 @@ async function run(){
       assert.equal(await range.inputValue(),i===11?'19':'20');
     }
     assert.equal(blocked.length,9);
-    assert.deepEqual(advisories,[4]);
+    assert.deepEqual(advisories,[6]);
     assert.equal(loop.stalled,false);
-    console.log('9 ineffective repeats refused, one negative review on attempt 4, new direction accepted');
+    console.log('9 ineffective repeats refused, one negative review on attempt 6, new direction accepted');
     // Stop after handing a real screenshot request to Chromium. Measure
     // guard rejection only. The browser may still finish its passive read.
     const latencies=[];

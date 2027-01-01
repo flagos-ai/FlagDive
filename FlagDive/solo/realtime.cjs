@@ -401,7 +401,7 @@ class Realtime {
        result.task_status='pending';
      }
    }
-   else if(this.omni)result=require('./omni.cjs').receipt(result,this.quiet&&this.canRemind);
+   else if(this.omni)result=require('./omni.cjs').receipt(result);
    if(this.batchReplies){
      ensure(this.batchReplies.has(id),'unknown tool result');
      this.batchReplies.set(id,result);

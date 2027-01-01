@@ -118,12 +118,8 @@ class DenialLoop {
     if(this.#waiting.size>8)this.#waiting.delete(this.#waiting.keys().next().value);
     // This proposal does not count as another consumed refusal. A changed
     // strategy must not inherit a hint from an unrelated earlier cycle.
-    // The input guard has already seen this command posted twice with
-    // unchanged pixels. One *consumed* refusal followed by the same
-    // refusal is enough for a review. It cannot trigger a standalone retry.
-    const repeated=reason==='repeated_without_change'&&this.#recent.at(-1)===digest;
     return Number.isSafeInteger(unit)&&unit>=this.#unit&&unit-this.#unit<=4&&
-      (repeated||(this.stalled&&this.#recent.slice(-2).includes(digest)));
+      this.stalled&&this.#recent.slice(-2).includes(digest);
   }
   atBoundary(unit,receipt){
     return unit===this.#unit&&receipt===this.#receipt&&this.stalled;
