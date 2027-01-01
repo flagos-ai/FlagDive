@@ -223,6 +223,35 @@ after no changes, but the actor has no access to the evaluator. Subsequent
 tests should separate pointer hits from effects and challenge finish claims
 using fresh observations, without teaching the agent any form-specific rule.
 
+### One extra decision after feedback
+
+[All 32 sessions](browser-followup.csv) use the browser path in
+`c0d001f` on the patched MiniCPM-o 5.5 endpoint. Each of four new seeds
+has the same four arms above. They are correlated trials on **four**
+layouts. Run `node tests/browser-options.cjs /absolute/path/to/playwright SEED BLOCK 4 off solo`
+and repeat with `followup` in place of `off`. Reverse the order on odd
+blocks. Each batch ran during a guest boot gap. Initial image hashes
+matched within each block. Neither arm used auxiliary inference, voice
+instructions, AX, DOM observations or judge feedback. These are silent
+screenshot decisions in offline Chromium, separate from OSWorld and
+live video tests.
+
+| Policy | Exact set | DONE / wrong DONE | Calls / applied | First input P50 / P95 (ms) | Session P50 / P95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Off | 3/16 | 4 / 2 | 76 / 76 | 912.5 / 1157 | 2877 / 6633 |
+| Follow-up | 4/16 | 6 / 2 | 72 / 72 | 932 / 1056 | 3320 / 7802 |
+
+The final selection was correct in both runs of three pairs, only with
+follow-up in one pair, and in neither run of twelve pairs. A correct
+selection did not require a DONE. Of ten matching live views at the
+extra decision, all followed an idle reminder. Seven yielded no input.
+The other three produced a click on a requested option, but only one
+ended with the exact set. Neither wrong DONE in the enabled group used
+the extra decision. No format repair was exercised. The comparison
+does not establish a general gain, and the median session took 443 ms
+longer. Keep the [extension](verified.md#bounded-opportunity-after-feedback)
+off by default.
+
 ### Pointer hit audit
 
 [Matched trials](browser-hits.csv) on eight **new** layouts used the same

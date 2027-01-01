@@ -230,6 +230,9 @@ It rechecks the view before dispatch. A changed view stops the step.
 The guest's eight read limit remains in effect. One unit is reserved
 for the final receipt drain. There is no added decision after an input
 with an unknown outcome. The opt-in profile has no OSWorld score yet.
+See the [paired browser control](slot-probe.md#one-extra-decision-after-feedback)
+for the separate screenshot experiment and the cases where a matching
+view still produced no action.
 
 On a named pointer proposal the operator converts only the current JPEG
 to a 1600×900 PNG. The point service receives this and the short target
