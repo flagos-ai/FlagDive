@@ -148,15 +148,26 @@ class OverlapActions extends TableActions {
   }
 }
 
-// One-shot reminders carry no action arguments. Let the
-// last speech unit and all preceding receipts reach the model before nudging.
+// One-shot reminders carry no arguments. A trailing silence slot follows
+// the final PCM packet in order. Never cross an open tool/receipt boundary.
 class Continuation {
   used=new Set();
   waitUntil=0;
+  observe(owner,frame){
+    if(!owner?.target)return;
+    if(owner.target===frame.app)owner.epoch??=frame.epoch;
+    if(owner.epoch!==undefined&&(owner.target!==frame.app||owner.epoch!==frame.epoch))
+      owner.expired=true;
+  }
+  confirm(owner,result){
+    // A confirmed foreground and an unresolved selector can coexist.
+    owner.confirmed=!!owner.target&&owner.target===result.app&&
+      (result.ok||result.status==='row_conflict');
+  }
   // One complete dependent call, only within the same response. A
   // save must arrive after speech, never park it to wait for consent.
   defer(id,name,args,owner,ended,now,response){
-    if(this.next||!owner?.target||owner.signal.aborted||
+    if(this.next||!owner?.target||owner.signal.aborted||owner.expired||
        (owner.id&&(!response||response!==owner.response)))return false;
     const allowed=owner.target==='Calculator'&&!owner.calculating&&name==='calculator_keys'||
       ended&&owner.target==='Preview'&&name==='save_table'||
@@ -171,9 +182,9 @@ class Continuation {
     const next=this.next;
     this.next=null;
     if(!next)return;
-    const valid=!next.expired&&owner===next.owner&&!owner.signal.aborted&&owner.confirmed&&
+    const valid=!next.expired&&!owner.expired&&owner===next.owner&&!owner.signal.aborted&&owner.confirmed&&
       owner.target===frame?.app&&now-next.now<=1500&&now-frame.captured<450&&
-      (owner.epoch===undefined||frame.epoch===owner.epoch);
+      Number.isInteger(owner.epoch)&&frame.epoch===owner.epoch;
     return {...next,valid:!!valid};
   }
   drained(voice,verified,elapsed){
@@ -181,9 +192,16 @@ class Continuation {
     if(elapsed>=8000)throw Error('unconsumed terminal receipts');
     return false;
   }
-  response({kind,response_id:id}){
-    if(kind==='response.created')this.speaking=id;
-    if(kind==='response.done'&&this.speaking===id)this.speaking=null;
+  response({kind,response_id:id,status}){
+    if(kind==='response.created'){
+      if(this.next&&this.next.response!==id)this.next.expired=true;
+      this.speaking=id;
+    }
+    if(kind==='response.done'){
+      if(this.next&&this.next.response===id&&['cancelled','failed','incomplete'].includes(status))
+        this.next.expired=true;
+      if(this.speaking===id)this.speaking=null;
+    }
   }
   result(result,at,unchanged=false){
     this.after=at;
@@ -195,13 +213,18 @@ class Continuation {
     this.waitUntil=Math.max(this.waitUntil??0,Number(unit.slice(5))+1);
   }
   due(voice,{busy,ended,source,fresh,terminal}){
-    if(!voice.canRemind||busy||terminal||!fresh||voice.units<this.waitUntil||voice.units*16000<ended||
+    if(!voice.canRemind||busy||terminal||!fresh||voice.units<this.waitUntil||
        [...voice.calls.values()].some(state=>state!=='applied'))return;
     if(!ended){
       if(!source||this.used.has('rtc.stage'))return;
       this.used.add('rtc.stage');
       return 'rtc.stage';
     }
+    // Put the end marker alongside the last audio in the current unit,
+    // rather than spending another second of silence to deliver it. This
+    // is a request for a decision. It cannot release a held edit.
+    if(voice.units*16000<ended&&
+       (!this.waitUntil||!source||this.denied||voice.samples!==ended||(voice.units+1)*16000<=ended))return;
     let kind=this.denied?'rtc.retry':source?'rtc.resume':'rtc.speech_end';
     if(this.used.has(kind)){
       const repeat=this.noChange&&this.waitUntil>this.last;

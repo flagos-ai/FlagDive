@@ -71,8 +71,8 @@ test('return requires a direct instruction and extraction agrees across both fra
 });
 test('one dependent waits only for the very same confirmed focus request',()=>{
   const c=new Continuation();
-  const owner={target:'TextEdit',signal:new AbortController().signal};
-  const frame={app:'TextEdit',captured:100};
+  const owner={target:'TextEdit',epoch:3,signal:new AbortController().signal};
+  const frame={app:'TextEdit',epoch:3,captured:100};
   const offer=()=>c.defer('b','save_text',{text:'x'},owner,1,50);
   assert.equal(c.defer('a','save_text',{},owner,0,50),false);
   assert.equal(offer(),true);
@@ -288,4 +288,38 @@ test('no-op detection is local and keeps a known visible receipt on the wire',()
   v.respond('x',{ok:true,status:'already_visible',app:'Calculator'});
   assert.equal(local.unchanged,true);
   assert.deepEqual(remote,{ok:true,status:'visible',app:'Calculator'});
+});
+
+test('end cue may join the last PCM unit only after the last packet and previous receipt unit',()=>{
+  const c=new Continuation(),v={samples:23680,units:1,canRemind:true,calls:new Map()};
+  const due=()=>c.due(v,{ended:24000,source:true,fresh:true});
+  assert.equal(due(),undefined);
+  v.samples=24000;
+  assert.equal(due(),undefined);
+  c.applied('unit_0');
+  assert.equal(due(),'rtc.resume');
+  assert.equal(due(),undefined);
+  const blocked=new Continuation();
+  blocked.applied('unit_1');
+  assert.equal(blocked.due(v,{ended:24000,source:true,fresh:true}),undefined);
+  v.units=2;
+  v.samples=36000;
+  assert.equal(blocked.due(v,{ended:24000,source:true,fresh:true}),'rtc.resume');
+});
+
+test('first target frame binds a real switch and pending work expires on switch-away or new reply',()=>{
+  for(const variant of ['same','other','new','cancelled','completed','never_seen']){
+    const c=new Continuation(),o=new AbortController();
+    Object.assign(o,{id:'a',target:'Preview',response:'r'});
+    assert.ok(c.defer('b','save_table',{row:'A7'},o,1,101,'r'));
+    const f={app:'Preview',epoch:8,captured:130};
+    c.observe(o,{app:'TextEdit',epoch:7});
+    if(variant!=='never_seen')c.observe(o,f);
+    if(variant==='other')c.observe(o,{app:'TextEdit',epoch:9});
+    if(variant==='new')c.response({kind:'response.created',response_id:'r2'});
+    if(['cancelled','completed'].includes(variant))
+      c.response({kind:'response.done',response_id:'r',status:variant});
+    c.confirm(o,{ok:false,status:'row_conflict',app:'Preview',requested_row:'A7'});
+    assert.equal(c.release(o,f,144).valid,['same','completed'].includes(variant),variant);
+  }
 });

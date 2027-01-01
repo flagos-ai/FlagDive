@@ -140,7 +140,7 @@ function focusEarly(app,from='TextEdit'){
    if(overlap){
      const reply=await runtime.dispatch({id:'local-'+app,name:'switch_app',args:{app},signal:owner.signal,model});
      if(!reply.ok)return;
-     owner.confirmed=reply.app===app;
+     continuation.confirm(owner,reply);
    }else await actions.focus(app,true);
    note(app==='TextEdit'?'editor_staged':'source_ready',{app});
  })().catch(e=>{
@@ -168,10 +168,10 @@ function onCall(id,name,args,response){
    owner.response=response;
    if(name==='switch_app'&&typeof args.app==='string')owner.target=normalizeApp(args.app);
    if(name==='calculator_keys'){owner.calculating=true;owner.target='Calculator'}
-   if(owner.target===actions.latest?.app)owner.epoch=actions.latest?.epoch;
+   if(actions.latest)continuation.observe(owner,actions.latest);
  }
  working=runtime.dispatch({id,name,args,signal:owner.signal,model}).then(result=>{
-   owner.confirmed=result.ok&&result.app===owner.target;
+   continuation?.confirm(owner,result);
    if(overlap&&actions.stalled)continuation.finalDenial=id;
    lastReply=clock();
    if(!owner.signal.aborted&&!closed)voice.respond(id,result);
@@ -224,7 +224,7 @@ process.once('SIGINT',()=>stop('cancelled'));process.once('SIGTERM',()=>stop('ca
  }
  const tools=runtime.declarations;
  const transport=rtc?()=>new RTCTransport({binary,doc,image,table,note,overlap,omni:overlap,
-    shown:f=>actions.shown(f),observed:o=>actions.observed(o)}):undefined;
+    shown:f=>{continuation?.observe(controller,f);actions.shown(f)},observed:o=>actions.observed(o)}):undefined;
  voice=new Session({mode:'omni',transport,hz,tools,...(overlap?{omni:true,scope:'overlap'}:{}),audio:()=>{},onClose:finish,onCall,onCancel(id){
    if((controller?.id===id||continuation?.next?.id===id)&&working)stop('call cancelled')
  },emit(type,d){

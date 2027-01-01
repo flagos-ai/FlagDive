@@ -93,7 +93,7 @@ def measure(path):
     assert len(frames) == len(acks) == len(units)*hz == end["frames"] == end["accepted"]
     assert end["total_samples"] == len(units)*16000 == one("drained")["ms_consumed"]*16
     assert not one("session.done")["unapplied"]
-    assert {e["id"] for e in all_of("tool_call")} == {e["id"] for e in all_of("tool.applied")}
+    assert {e["id"] for e in all_of("tool_call")+all_of("argument.rejected")} == {e["id"] for e in all_of("tool.applied")}
     assert all(c["id"] == i for i, c in enumerate(captures))
     for i, (f, ack) in enumerate(zip(frames, acks)):
         assert f["index"] == i == ack["index"] and f["t_ms"]*hz == 1000*i
