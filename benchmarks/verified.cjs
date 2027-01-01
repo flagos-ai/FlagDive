@@ -168,7 +168,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
   if(navigation&&typeof options.matchView!=='function')throw Error('navigation requires a live view check');
   const review=screenshotPolicy==='bound'&&options?.reviewEffects===true?new ScreenReview():null;
   let next=Promise.withResolvers(),candidate,summary,idle=0,reminders=0;
-  let reminderAt=-Infinity,repair,conflictId,reviewAt;
+  let reminderAt=-Infinity,repair,conflictId,reviewAt,closing=false;
   const closed=Promise.withResolvers();
   const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:toolsFor(screenshotPolicy,options),transport,
     hz:1,quiet:true,omni:true,screenshotSlices,
@@ -189,7 +189,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       }
       // Only the isolated navigation diagnostic can retain a tentative
       // key. The regular operator always refuses subsequent calls.
-      if(navigation?.hold(candidate,{id,name,args}))return;
+      if(!closing&&navigation?.hold(candidate,{id,name,args}))return;
       const separate=options?.separateWait&&(candidate.name==='wait'||name==='wait');
       const status=separate?'wait_must_be_alone_reassess_next_screen':'one_action_per_step';
       voice.respond(id,{posted:false,status});
@@ -214,16 +214,16 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     repair=undefined;
     // Keep one unit available to drain the final receipt.
     if(atLimit())return null;
-    const held=navigation?.take();
+    const held=!closing&&navigation?.take();
     if(held)return held;
     next=Promise.withResolvers();
     candidate=null;
-    navigation?.begin(voice.calls);
+    if(!closing)navigation?.begin(voice.calls);
     voice.screenshot(jpeg);
     await next.promise;
     cancel.signal.throwIfAborted();
-    if(navigation&&!navigation.ready())declineTail();
-    if(screenshotPolicy==='bound'&&!voice.inputSeal){
+    if(!closing&&navigation&&!navigation.ready())declineTail();
+    if(!closing&&screenshotPolicy==='bound'&&!voice.inputSeal){
       idle=candidate?0:idle+1;
       if(candidate)reminderAt=-Infinity;
       // Use an existing reminder earlier only after the fresh unit consumed
@@ -243,6 +243,29 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     }
     return candidate;
   }
+  // One fresh decision with no actuator. A terminal report is a model
+  // claim, never an environment step or proof that the goal was met.
+  async function terminal(jpeg,runtime){
+    const result={units:0,claim:'unavailable'};
+    if(atLimit()||!await options?.matchView?.(jpeg))return result;
+    const earlier=[...voice.calls.keys()];
+    const proposal=await snapshot(jpeg);
+    result.units=1;
+    result.proposals=voice.calls.size-earlier.length;
+    if(!proposal)return result;
+    const {id,name,args}=proposal;
+    if(result.proposals===1&&['finish','fail'].includes(name)&&!Object.keys(args).length&&
+        earlier.every(k=>voice.calls.get(k)==='applied')){
+      result.claim=await runtime.dispatch({...proposal,signal:cancel.signal,model,
+        execute:async(_,progress,authorize)=>{
+          const current=await options.matchView(jpeg);
+          authorize();
+          return current?name:'unavailable';
+        }});
+    }
+    if(!voice.respond(id,{posted:false,status:'observation_only'}))throw Error('missing observation receipt');
+    return result;
+  }
   return {
     async connect(context){
       cancel.signal.throwIfAborted();
@@ -253,7 +276,10 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       if(context&&screenshotPolicy==='bound')voice.post({type:'conversation.item.create',
         item:{type:'message',role:'system',content:[{type:'input_text',text:context}]}});
     },
-    snapshot,atLimit,
+    snapshot(jpeg){
+      if(closing)throw Error('session closing');
+      return snapshot(jpeg);
+    },atLimit,
     opportunity(){
       if(summary||voice.state!=='ready'||voice.inputSeal||atLimit())return;
       const reason=repair??(voice.units-reminderAt<=1?'idle.review':undefined);
@@ -290,14 +316,21 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       }
       return sent;
     },
-    async finish(jpeg){
+    async finish(jpeg,observer){
+      if(closing)return closed.promise;
+      closing=true;
+      let report;
       if(!summary){
         declineTail();
+        if(observer)report=await terminal(jpeg,observer);
         voice.sealInputs();
         if([...voice.calls.values()].some(v=>v!=='applied'))await snapshot(jpeg);
         voice.end();
       }
-      return closed.promise;
+      const stats=await closed.promise;
+      if(!report)return stats;
+      if(stats.errors||!await options?.matchView?.(jpeg)||cancel.signal.aborted)report.claim='unavailable';
+      return {...stats,report};
     }
   };
 }
@@ -388,7 +421,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     connect:()=>current.connect(),
     snapshot:jpeg=>current.snapshot(jpeg),
     reply:(id,result)=>current.reply(id,result),
-    finish:jpeg=>current.finish(jpeg),
+    finish:(jpeg,observer)=>current.finish(jpeg,observer),
     record(input){
       // Retain only trusted action names and validated shortcut identifiers.
       recent.push(input.keys?.join('+')??input.action);

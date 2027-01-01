@@ -685,6 +685,60 @@ test('mixed waits never grant a second input or reuse one from a previous screen
   }
 });
 
+test('last observation can report a single terminal claim but cannot submit another input',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {Navigation}=require('./browser-options.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const key=['key',{key:'down'}],jpeg='/9j/AA==';
+  for(const [batch,expected,stale] of [
+    [['finish'],'finish'],[['fail'],'fail'],[['finish',{extra:true}]],[[key,['finish']]],
+    [[['finish'],key]],[[['finish'],['finish']]],[[key,key]],[undefined],
+    [['finish'],undefined,1],[['finish'],undefined,2],[['finish'],undefined,3],[[['key','bad'],['finish']]],
+  ]){
+    const streams=[],cancel=new AbortController(),events=[],navigation=new Navigation();
+    const {transport,isActive}=serialTransport(streams,[[key,key],batch,['finish']]);
+    const note=(name,data)=>events.push([name,data]);
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}],note});
+    let checks=0;
+    const actor=reviewedSession('private task',note,cancel,transport,4,
+      {navigation,matchView:async view=>view===jpeg&&++checks!==stale});
+    await actor.connect();
+    const proposal=await actor.snapshot(jpeg);
+    assert.equal(proposal.name,'key');
+    assert.equal(actor.reply(proposal.id,{posted:true,status:'screen_changed'}),true);
+    const stats=await actor.finish(jpeg,runtime);
+    assert.equal(stats.errors,0);
+    assert.equal(stats.report.claim,expected??'unavailable');
+    assert.equal(stats.report.units,stale===1?0:1);
+    assert.equal(isActive(),false);
+    assert.equal(navigation.take(),undefined);
+    assert.throws(()=>actor.snapshot(jpeg),/closing/);
+    const outputs=streams[0].filter(e=>e.item?.call_id).map(e=>JSON.parse(e.item.output));
+    assert.equal(outputs.filter(r=>r.posted).length,1);
+    const dispatched=events.filter(([n])=>n==='pi.dispatch').map(([,d])=>d.name);
+    assert.deepEqual(dispatched,expected?[expected]:stale>1?['finish']:[]);
+    assert.equal(events.some(([n])=>n==='idle.review'),false);
+  }
+});
+
+test('cancellation during the closing screen check cannot produce a claim',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const {transport,isActive}=serialTransport([],[['finish']]);
+  const cancel=new AbortController();
+  let checks=0;
+  const actor=reviewedSession('test',()=>{},cancel,transport,4,{
+    async matchView(){
+      if(++checks===2)cancel.abort();
+      return true;
+    }
+  });
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+  await actor.connect();
+  await assert.rejects(actor.finish('/9j/AA==',runtime),/abort/i);
+  assert.equal(isActive(),false);
+});
+
 test('isolated navigation groups stay serial, view-bound, short and revocable',async()=>{
   const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
   const {Navigation}=require('./browser-options.cjs');

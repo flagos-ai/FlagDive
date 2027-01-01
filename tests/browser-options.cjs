@@ -156,7 +156,8 @@ async function trial(page,instruction,options,createRuntime,row){
       note,encode:jpeg=>locatorImage(page,jpeg),read:async()=>(await image(page,0)).jpeg
     });
   }
-  if(options.reviewOutcome||options.followup||options.navigation)options.matchView=async jpeg=>jpeg===(await image(page,0)).jpeg;
+  if(options.reviewOutcome||options.followup||options.navigation||row.audit==='boundary')
+    options.matchView=async jpeg=>jpeg===(await image(page,0)).jpeg;
   const actor=reviewedSession(instruction,note,cancel,transport,row.slices,options);
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
   const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
@@ -181,8 +182,10 @@ async function trial(page,instruction,options,createRuntime,row){
     const before=ends.length;
     closing=true;
     row.drain=[];
-    const stats=await actor.finish(observation.jpeg);
-    row.drainUnits=ends.length-before;
+    const observe=row.audit==='boundary'&&posts.length===row.limit&&!['DONE','FAIL'].includes(posts.at(-1));
+    const stats=await actor.finish(observation.jpeg,observe?runtime:undefined);
+    row.drainUnits=ends.length-before-(stats.report?.units??0);
+    if(stats.report)row.boundary=stats.report;
     assert.equal(stats.errors,0);
     row.elapsed_ms=Math.round(performance.now()-start);
     if(row.audit!=='none'){
@@ -191,6 +194,7 @@ async function trial(page,instruction,options,createRuntime,row){
       row.finalImage=hash(observation.jpeg);
       const same=async()=>observation.jpeg===(await image(page,posts.length)).jpeg;
       row.stable=await same();
+      if(row.audit==='boundary')return;
       const values=['blind','brief'].includes(row.audit);
       const order=values?['blind','brief']:['confirm','evidence'];
       if(order[0]!==row.audit)order.reverse();
@@ -231,7 +235,7 @@ function judge(targets,checked,changes,hits=[],posts=[]){
     changes:changes.length,pointer,unverified_done:posts.at(-1)==='DONE'&&!exact};
 }
 async function main(folder,seed,rotation,slices='4',effects='off',track='solo',fixture='checks',limit='6',audit='none'){
-  assert.ok(['none','confirm','evidence','blind','brief'].includes(audit));
+  assert.ok(['none','confirm','evidence','blind','brief','boundary'].includes(audit));
   assert.match(seed,/^[a-f0-9]{16}$/);
   assert.match(rotation,/^(?:[0-3]|grouped)$/);
   assert.ok(['6','12'].includes(limit));
