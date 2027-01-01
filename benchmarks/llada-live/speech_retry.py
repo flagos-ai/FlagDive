@@ -48,3 +48,23 @@ def read(lane, blocks, project):
                 return None, 'invalid'
             return event, 'closed'
     return None, 'missing'
+
+
+def branch_endpoint(lane, buf, hint, project, drain):
+    """Snapshot only before the endpoint hint, never after malformed output."""
+    from speech_branch import checkpoint
+    count = lane.audio.seen + 1
+    if count>LIMIT:
+        return drain(lane, buf, project(lane.step(buf, prefix=hint)), project)
+    child, prep = checkpoint(lane)
+    with child:
+        first = drain(lane, buf, project(lane.step(buf, prefix=hint)), project)
+        event = first
+        if first['protocol_errors'] in ELIGIBLE and not first['delegations']:
+            started = time.monotonic()
+            out, status = read(child, [buf], project)
+            elapsed = round((time.monotonic()-started)*1000, 2)
+            cause = 'limit' if first['protocol_errors']==ELIGIBLE[1] else 'unclosed'
+            event = dict(out if status=='closed' else first,
+                         reread=dict(cause=cause, status=status, blocks=count, ms=elapsed))
+        return dict(event, branch=dict(blocks=count, prep_ms=prep))

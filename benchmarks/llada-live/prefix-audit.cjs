@@ -39,6 +39,14 @@ for(const arm of process.argv.slice(3)){
     tamper('edited file',(_,r)=>r.document+='*');
     tamper('false completion',e=>e('cutoff').reason='error');
     tamper('revived speech',(e,r)=>r.events.push({event:'sink',active:true,ms:e('cutoff').ms}));
+    if(get('control.branch').length){
+      tamper('wrong branch',e=>e('control.branch').turn++);
+      tamper('wrong audio span',e=>e('control.branch').blocks--);
+      tamper('old revision',e=>e('control.branch').revision--);
+      tamper('unexpected checkpoint',e=>delete e('start').branch);
+      tamper('invalid checkpoint timing',e=>e('control.branch').prep_ms=-1);
+      tamper('late checkpoint',e=>e('control.branch').ms=e('cutoff').ms);
+    }
     if(get('control.reread').length){
       assert(!outcome.first);
       tamper('wrong retry phase',e=>e('control.reread').seq--);

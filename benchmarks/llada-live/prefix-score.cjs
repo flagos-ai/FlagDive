@@ -87,14 +87,25 @@ function score(row,arm){
   const stopped=!!(held[0]?.active&&off?.held&&off.epoch===held[0].epoch&&
     off.pending===held[0].pending&&off.ms<=last(1));
   const repeats=all('control.reread');
-  const schedule=(!start.reread||start.reread===true)&&
+  const forks=all('control.branch');
+  const chunkCount=i=>q[i]?.seq-held[i]?.seq+Number(held[i]?.offset<=0);
+  const expectedForks=q.map((e,i)=>({e,i})).filter(({i})=>chunkCount(i)<=12);
+  const forkOK=start.branch===undefined?!forks.length:start.branch===true&&start.reread===true&&
+    forks.length===expectedForks.length&&expectedForks.every(({e,i},j)=>{
+      const f=forks[j],step=steps[e.seq];
+      return f.turn===i+2&&f.seq===e.seq&&f.blocks===chunkCount(i)&&f.revision===e.revision&&
+        f.ms>=e.ms&&f.ms<=step?.ms&&Number.isFinite(f.prep_ms)&&f.prep_ms>0&&
+        f.prep_ms<=step.latency_ms+1;
+    });
+  const schedule=forkOK&&(!start.reread||start.reread===true)&&
     new Set(repeats.map(x=>x.turn)).size===repeats.length&&repeats.every(r=>{
       const i=r.turn-2, step=steps[r.seq];
       return start.reread===true&&Number.isInteger(i)&&i>=0&&i<lastTurn&&
         r.revision===blocks[i]?.revision&&r.seq===q[i]?.seq&&r.ms>=q[i]?.ms&&r.ms<=step?.ms&&
         r.status==='closed'&&step.closed===1&&step.seq===r.seq&&
         ['limit','unclosed'].includes(r.cause)&&Number.isInteger(r.blocks)&&
-        r.blocks>=1&&r.blocks<=12&&r.blocks===r.seq-held[i]?.seq+Number(held[i]?.offset<=0)&&
+        r.blocks>=1&&r.blocks<=12&&r.blocks===chunkCount(i)&&
+        (!start.branch||forks.some(f=>f.turn===r.turn&&f.ms<=r.ms&&f.prep_ms+r.elapsed_ms<=step.latency_ms+1))&&
         r.elapsed_ms>0&&r.elapsed_ms<=step.latency_ms+1;
     });
   const shape=schedule&&[held,q,c,routes,begin,d,blocks].every(g=>g.length===lastTurn)&&on.length===lastTurn+1&&
@@ -117,7 +128,11 @@ function score(row,arm){
     statuses:repeats.map(e=>e.status).join('/'),
     reread_ms:Math.round(repeats.reduce((n,r)=>n+r.elapsed_ms,0))
   }:{};
-  return {...retry,...probe,...(aside?{acknowledged,early:submits.filter(beforeRelease).length}:{}),
+  const state=start.branch?{
+    checkpoints:forks.length,prep_ms:forks.map(f=>f.prep_ms).join('/'),
+    retried_turns:repeats.map(r=>r.turn).join('/')
+  }:{};
+  return {...state,...retry,...probe,...(aside?{acknowledged,early:submits.filter(beforeRelease).length}:{}),
     arm,index:row.index,strict,first:strict&&!base.retries&&!repeats.length,seen:base.seen,media:base.media,
     coherent:base.coherent,exact,paused,resumed,restored,prepared,joined:!!joined,miss:!!miss,pixels:miss?.pixels,
     votes:c.map(e=>e.intent).join('/'),offered:waves.length,active:!!held[0]?.active,silent,

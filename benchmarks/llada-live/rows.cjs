@@ -72,6 +72,8 @@ async function drive({source,desk,emit,runtime}){
   const drain=process.env.LIVE_DRAIN==='yes';
   const reread=process.env.LIVE_REREAD==='yes';
   if(reread&&(!drain||afterSave==='off'))throw Error('Reread requires bounded control');
+  const branch=process.env.LIVE_BRANCH==='yes';
+  if(branch&&!reread)throw Error('Branch requires bounded reread');
   const repair=process.env.LIVE_REVIEW==='yes';
   if(afterSave!=='off'&&!(allowResume&&split&&parallel&&indexed))throw Error('Missing prefix guard');
   if(allowResume&&!repair)throw Error('Missing resume guard');
@@ -273,12 +275,20 @@ async function drive({source,desk,emit,runtime}){
         // Never expose the speaking channel to Pi.
         wire.receive({...e,delegations:[]});
         if(done)return;
+        const fork=e.lanes.control?.branch;
+        if(fork!==undefined){
+          if(!branch||!fork||split.endpoint!==e.seq||!split.held||
+             !Number.isInteger(fork.blocks)||fork.blocks<1||fork.blocks>12||
+             !Number.isFinite(fork.prep_ms)||fork.prep_ms<=0||fork.prep_ms>e.latency_ms+1)
+            throw Error('Unbound endpoint state');
+          emit('control.branch',{seq:e.seq,turn,revision:rev,blocks:fork.blocks,prep_ms:fork.prep_ms});
+        }
         const retry=e.lanes.control?.reread;
         if(retry!==undefined){
-          if(!reread||!retry||split.endpoint!==e.seq||!split.held||
+          if(!reread||!retry||branch&&fork?.blocks!==retry.blocks||split.endpoint!==e.seq||!split.held||
              !['limit','unclosed'].includes(retry.cause)||!['early','invalid','closed','missing'].includes(retry.status)||
              !Number.isInteger(retry.blocks)||retry.blocks<1||retry.blocks>12||
-             !(retry.ms>0&&retry.ms<=e.latency_ms+1)||
+             !Number.isFinite(retry.ms)||!(retry.ms>0&&retry.ms<=e.latency_ms+1)||
              (retry.status==='closed')!==(e.lanes.control.delegations?.length===1))throw Error('Unbound control reread');
           emit('control.reread',{seq:e.seq,turn,revision:rev,cause:retry.cause,status:retry.status,
             blocks:retry.blocks,elapsed_ms:retry.ms});
@@ -299,9 +309,9 @@ async function drive({source,desk,emit,runtime}){
       if(e.type==='ready'){
         if(e.system_prompt?.source!==(source.overlap&&!split?'default':'custom'))throw Error('Missing GUI prompt');
         if(opening&&(e.opening!==opening||!/^[a-f0-9]{64}$/.test(e.goal_sha)))throw Error('Missing profile proof');
-        if(!!e.reread!==reread||!!e.drain!==drain)throw Error('Wrong endpoint schedule');
+        if(!!e.branch!==branch||!!e.reread!==reread||!!e.drain!==drain)throw Error('Wrong endpoint schedule');
         started=performance.now();
-        emit('start',{task_id,...(reread?{reread}:{}),browserClock,drain,repair,allowResume,afterSave,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,...(branch?{branch}:{}),...(reread?{reread}:{}),browserClock,drain,repair,allowResume,afterSave,indexed,positions,opening,goal_sha:e.goal_sha,amend,parallel,initialOnly,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});
@@ -315,7 +325,7 @@ async function drive({source,desk,emit,runtime}){
   });
   try{
     await once(ws,'open');
-    send({type:'start',chunk_ms:400,delegation_mode:'preview',system_prompt:drain?prompt+'/drain'+(reread?'/reread':''):prompt});
+    send({type:'start',chunk_ms:400,delegation_mode:'preview',system_prompt:drain?prompt+'/drain'+(reread?'/reread':'')+(branch?'/branch':''):prompt});
     for(let n=0;!started&&!done&&n<1250;n++)await wait(20);
     if(!started)throw Error('Voice not ready');
     let blocks=[],playing;
