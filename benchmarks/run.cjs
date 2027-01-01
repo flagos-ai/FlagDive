@@ -152,7 +152,7 @@ async function run(){
   function connect(msg){
     if(voice)throw Error('duplicate lobby');
     note('lobby',{browser:msg.browser,prompt_sha256:createHash('sha256').update(msg.prompt).digest('hex')});
-    voice=new Realtime({scope:'arena',arenaPrompt:msg.prompt,hz:10,omni,quiet:omni,
+    voice=new Realtime({scope:'arena',taskPrompt:msg.prompt,hz:10,omni,quiet:omni,
       tools:runtime.declarations,onCall,
       transport:()=>rtc=new RTCTransport({arena:true,binary:path.join(__dirname,'relay.cjs'),
         doc:sock,image:'arena',omni,shown:f=>{shown=f},note:(type,data)=>{
@@ -182,7 +182,7 @@ async function run(){
   function revoke(){
     if(cutoff!==undefined)return;
     cutoff=voice.samples;
-    voice.sealArena();
+    voice.sealInputs();
     abort.abort();
     retirePending(voice,issued,pending?.id);
   }

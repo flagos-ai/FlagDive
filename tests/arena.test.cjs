@@ -17,10 +17,10 @@ test('Arena maps both edges, refuses off-image guesses and shortcuts',()=>{
 });
 
 test('Arena has a dedicated tool, prompt, clock and service policy',t=>{
-  const options={scope:'arena',arenaPrompt:'Opaque official prompt — '.repeat(38),hz:10,transport(){},
+  const options={scope:'arena',taskPrompt:'Opaque official prompt — '.repeat(38),hz:10,transport(){},
     tools:tools(),emit(){},onClose(){}};
   for(const bad of [{tools:[{name:'observe'}]},{tools:[{name:'request_plan'}]},{hz:5},
-    {arenaPrompt:''},{arenaPrompt:undefined},{transport:null},{quiet:true},{unitMs:200,omni:true}]){
+    {taskPrompt:''},{taskPrompt:undefined},{transport:null},{quiet:true},{unitMs:200,omni:true}]){
     assert.throws(()=>new Realtime({...options,...bad}));
   }
   for(const omni of [false,true]){
@@ -30,10 +30,10 @@ test('Arena has a dedicated tool, prompt, clock and service policy',t=>{
     s.ws={readyState:1,bufferedAmount:0,send:line=>{const m=JSON.parse(line);if(m.session)session=m.session;else brief=m.item},terminate(){}};
     s.state='connecting';
     s.event({type:'session.created',session:{model}});
-    if(omni)assert.ok(!session.instructions.includes(options.arenaPrompt));
+    if(omni)assert.ok(!session.instructions.includes(options.taskPrompt));
     else {
       assert.equal(session.instructions,undefined);
-      assert.equal(session.tools.filter(t=>t.description.includes('User task part')).map(t=>t.description.split(/User task part [0-9]+:\n/)[1]).join(''),options.arenaPrompt);
+      assert.equal(session.tools.filter(t=>t.description.includes('User task part')).map(t=>t.description.split(/User task part [0-9]+:\n/)[1]).join(''),options.taskPrompt);
       assert.ok(session.tools.every(t=>Buffer.byteLength(t.description)<=512));
     }
     assert.equal(session.sglang.stack_frames,10);
@@ -45,7 +45,7 @@ test('Arena has a dedicated tool, prompt, clock and service policy',t=>{
     s.start=performance.now();
     s.event({type:'session.updated',session:{...session,model,sglang:{...session.sglang,granted},
       audio:{input:{format:{rate:16000}},output:{format:{rate:24000}}}}});
-    if(omni)assert.deepEqual(brief,{type:'message',role:'user',content:[{type:'input_text',text:options.arenaPrompt}]});
+    if(omni)assert.deepEqual(brief,{type:'message',role:'user',content:[{type:'input_text',text:options.taskPrompt}]});
     else assert.equal(brief,undefined);
   }
 });
@@ -89,12 +89,12 @@ test('Live Pi capacity is one pending proposal, retired on a changed, stale or c
 
 test('Arena cutoff retires late proposals through drain without posting new results',()=>{
   const notes=[],wire=[];
-  const s=new Realtime({scope:'arena',arenaPrompt:'Task',tools:tools(),transport(){},hz:10,
+  const s=new Realtime({scope:'arena',taskPrompt:'Task',tools:tools(),transport(){},hz:10,
     onCall:()=>assert.fail('late action'),onClose(){},emit:type=>notes.push(type)});
   s.state='ready';
   s.ws={readyState:1,bufferedAmount:0,send:line=>wire.push(JSON.parse(line).type),terminate(){}};
   const late=id=>s.event({type:'response.function_call_arguments.done',name:'click',call_id:id,arguments:'{}'});
-  s.sealArena();
+  s.sealInputs();
   late('one');
   s.end();
   late('two');

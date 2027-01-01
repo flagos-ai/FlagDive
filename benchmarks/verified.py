@@ -1,0 +1,190 @@
+"""Isolated OSWorld operator. Import the pinned upstream checkout on PYTHONPATH."""
+import argparse
+import base64
+import re
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import time
+from unittest.mock import patch
+
+if __package__:
+    from .osworld import cohort, pilot
+else:
+    from osworld import cohort, pilot
+
+IMAGE = "happysixd/osworld-docker@sha256:0e6497a9295647cf05bf2b2af522fdd79bdeba2737595259cab310a3bcf6baa9"
+
+
+@contextlib.contextmanager
+def desktop(disk, ram):
+    from desktop_env.desktop_env import DesktopEnv
+    from desktop_env.providers.docker.provider import DockerProvider
+    if not disk.is_file() or disk.stat().st_mode & 0o222:
+        raise ValueError("Use a verified read-only base image")
+    # The upstream Docker provider publishes on all host interfaces. Bind
+    # only loopback inside the dedicated Linux runner and retain the original
+    # Docker manager, guest, setup, observation, action and evaluator code.
+    create = DockerProvider._create_container
+
+    def local(provider, **options):
+        options["environment"]["RAM_SIZE"] = ram
+        options["ports"] = {p: ("127.0.0.1", n) for p, n in options["ports"].items()}
+        return create(provider, **options)
+
+    envvars = dict(OSWORLD_DOCKER_NETWORK="user", OSWORLD_DOCKER_LOCAL_IMAGE=IMAGE,
+                   NO_PROXY="localhost,127.0.0.1", no_proxy="localhost,127.0.0.1")
+    envvars["OSWORLD_VM_SECRET_MOUNTS"] = ""
+    with patch.dict(os.environ, envvars), patch.object(DockerProvider, "_create_container", local):
+        session = DesktopEnv(provider_name="docker", path_to_vm=str(disk.resolve()),
+                             action_space="computer_13", os_type="Ubuntu", headless=True,
+                             require_a11y_tree=False, require_terminal=False, recording_update="off",
+                             screen_size=(1920, 1080))
+        try:
+            yield session
+        finally:
+            session.close()
+
+
+def inspect_frame(image):
+    from PIL import Image
+    with Image.open(io.BytesIO(image)) as data:
+        if data.size != (1920, 1080):
+            raise ValueError(f"Unexpected desktop resolution {data.size}")
+        data.verify()
+
+
+def ready_screen(controller):
+    """Wait for the clean desktop before allowing the upstream setup to run."""
+    from PIL import Image
+    for _ in range(30):
+        image = controller.get_screenshot()
+        if image:
+            inspect_frame(image)
+            with Image.open(io.BytesIO(image)) as im:
+                colors = im.convert("RGB").resize((160, 90)).getcolors(128)
+            if colors is None:
+                return image
+        time.sleep(2)
+    raise RuntimeError("Desktop remained blank")
+
+
+def screenshot(image):
+    from PIL import Image
+    inspect_frame(image)
+    with Image.open(io.BytesIO(image)) as im:
+        rgb = im.convert("RGB")
+        for quality in (92, 85, 75, 60, 40):
+            out = io.BytesIO()
+            rgb.save(out, "JPEG", quality=quality, subsampling=0)
+            if out.tell() <= 524288:
+                return base64.b64encode(out.getvalue()).decode()
+    raise ValueError("Screenshot exceeds input budget")
+
+
+def command(msg):
+    """The actor can request one screen-level input, never a command string."""
+    verb = msg.get("action")
+    args = {k:v for k,v in msg.items() if k != "action"}
+    if verb in ("DONE", "WAIT", "FAIL") and not args:
+        return verb
+    if verb in ("CLICK", "DOUBLE_CLICK", "RIGHT_CLICK", "MOVE_TO", "DRAG_TO"):
+        if set(args) != {"x", "y"} or not all(type(v) is int for v in args.values()) or not (
+                0 <= args["x"] < 1920 and 0 <= args["y"] < 1080):
+            raise ValueError("Invalid coordinates")
+    elif verb == "SCROLL":
+        if set(args) != {"dy"} or type(args["dy"]) is not int or not 1 <= abs(args["dy"]) <= 12:
+            raise ValueError("Invalid scroll")
+    elif verb == "TYPING":
+        if set(args) != {"text"} or not isinstance(args["text"], str) or not re.fullmatch(
+                r"[ -~]{1,256}", args["text"]):
+            raise ValueError("Invalid text")
+    elif verb in ("PRESS", "HOTKEY"):
+        keys = [args.get("key")] if verb == "PRESS" else args.get("keys")
+        if (set(args) != ({"key"} if verb == "PRESS" else {"keys"}) or
+                not isinstance(keys, list) or not 1 <= len(keys) <= 3 or
+                any(not isinstance(k,str) for k in keys) or
+                not set(keys[:-1]) <= {"ctrl", "shift", "alt"} or
+                not re.fullmatch(r"[a-z0-9]|left|right|up|down|enter|space|backspace|tab|esc|delete|home|end|"
+                                 r"pageup|pagedown|f[1-9]|f1[01]", keys[-1]) or
+                {"ctrl", "alt"} <= set(keys) or ("alt" in keys and keys[-1] == "f2")):
+            raise ValueError("Invalid key")
+    else:
+        raise ValueError("Unsupported input")
+    return {"action_type":verb, "parameters":args}
+
+
+def episode(env, spec, send, incoming):
+    observation = env.reset(task_config=spec)
+    steps = 0
+    while steps < 30:
+        image = observation["screenshot"]
+        message = dict(type="observation", step=steps, jpeg=screenshot(image))
+        if not steps:
+            message["instruction"] = spec["instruction"]
+        send(message)
+        raw = incoming.readline(4096)
+        if not raw:
+            raise EOFError("Actor disconnected")
+        proposal = json.loads(raw)
+        if proposal.get("step") != steps or type(proposal["step"]) is not int:
+            raise ValueError("Out of order")
+        if proposal.get("stop") is True:
+            return dict(reward=0, steps=steps, status="timeout")
+        observation, _, done, _ = env.step(command(proposal["input"]))
+        steps += 1
+        if done:
+            break
+    send(dict(type="ended", step=steps))
+    # No actor round-trip after evaluation. Never synthesize FAIL on exhaustion.
+    return dict(reward=float(env.evaluate()), steps=steps, status="evaluated")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("disk", type=Path)
+    parser.add_argument("--ram", choices=["2560M", "3G", "4G"], default="4G")
+    run = parser.add_mutually_exclusive_group(required=True)
+    run.add_argument("--probe", action="store_true")
+    run.add_argument("--case", help="Operator-selected domain/uuid")
+    parser.add_argument("--full", action="store_true")
+    parser.add_argument("--probe-output", type=Path)
+    args = parser.parse_args()
+    if args.probe_output and not args.probe:
+        parser.error("Only --probe can save a startup image")
+    output = sys.stdout
+
+    def send(message):
+        print(json.dumps(message), file=output, flush=True)
+
+    spec = None
+    if args.case:
+        import desktop_env
+        root = Path(desktop_env.__file__).resolve().parents[1]
+        cases = cohort(root)
+        if not args.full:
+            cases = pilot(cases)
+        domain, uid = args.case.split("/")
+        if uid not in cases[domain]:
+            raise ValueError("Unassigned case")
+        spec = json.loads((root/"evaluation_examples"/"examples"/domain/(uid+".json")).read_bytes())
+    with contextlib.redirect_stdout(sys.stderr), desktop(args.disk, args.ram) as session:
+        image = ready_screen(session.controller)
+        if spec:
+            result = episode(session, spec, send, sys.stdin)
+            result.update(domain=domain, id=uid)
+        else:
+            if args.probe_output:
+                fd = os.open(args.probe_output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "wb") as capture:
+                    capture.write(image)
+            result = dict(probe=True, screen=[1920,1080], image_bytes=len(image))
+    result["ram"] = args.ram
+    send(result)
+
+
+if __name__ == "__main__":
+    main()

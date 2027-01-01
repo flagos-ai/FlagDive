@@ -1,0 +1,78 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {EventEmitter}=require('node:events');
+const {session,command,decide,declarations}=require('../benchmarks/verified.cjs');
+const {model}=require('../FlagDive/solo/realtime.cjs');
+
+test('Screenshot inputs use native display extents and the restricted keyboard',()=>{
+  assert.deepEqual(command('click',{point:'[1000, 1000]'}),{action:'CLICK',x:1919,y:1079});
+  assert.deepEqual(command('move',{point:'500,500'}),{action:'MOVE_TO',x:960,y:540});
+  assert.deepEqual(command('key',{key:'Ctrl+s'}),{action:'HOTKEY',keys:['ctrl','s']});
+  assert.deepEqual(command('scroll',{dy:'-2'}),{action:'SCROLL',dy:-2});
+  for(const [name,args] of [['type',{text:'a\n'}],['key',{key:'alt+f2'}],
+    ['key',{key:'ctrl+alt+t'}],['exec',{}],['scroll',{dy:'0'}],['move',{point:'1001,0'}]])
+    assert.throws(()=>command(name,args));
+});
+
+test('one screenshot gets one candidate, no speech actions, and a sealed receipt unit',async()=>{
+  const sock=new EventEmitter(),wire=[];
+  Object.assign(sock,{readyState:1,bufferedAmount:0,terminate(){},
+    send:raw=>wire.push(JSON.parse(raw)),close:()=>sock.emit('close')});
+  const event=(type,data={})=>sock.emit('message',JSON.stringify({type,...data}),false);
+  const call=id=>event('response.function_call_arguments.done',{name:'wait',call_id:id,arguments:'{}'});
+  const frame=index=>{
+    event('sglang.input_image.accepted');
+    for(let i=index*50;i<index*50+50;i++)event('sglang.input_audio.accepted',{seq:i,accepted_end_ms:20*(i+1)});
+    event('sglang.unit.done',{unit_id:'unit_'+index,sglang:{media_time:{t_start_ms:index*1000,duration_ms:1000}}});
+  };
+  const notes=[];
+  const client=session('Observe.',ev=>notes.push(ev),new AbortController(),()=>sock);
+  const connection=client.connect();
+  event('session.created',{session:{model}});
+  const cfg=wire[0].session;
+  assert.equal(cfg.sglang.stack_frames,1);
+  const granted={input_image_format:{max_bytes:524288,types:['image/jpeg'],max_frames_per_unit:1,max_stack_frames:1},
+    native_full_duplex:true,native_unit_ms:1000,tool_result_receipts:true,supports_text_injection:true,
+    sampling_parameters:['force_listen_count']};
+  event('session.updated',{session:{...cfg,model,sglang:{...cfg.sglang,granted},
+    audio:{input:{format:{rate:16000}},output:{format:{rate:24000}}}}});
+  await connection;
+  const prediction=client.snapshot('/9j/AA==');
+  event('response.output_audio_transcript.delta',{delta:'wait()'});
+  call('a');
+  call('b');
+  frame(0);
+  assert.deepEqual(await prediction,{id:'a',name:'wait',args:{}});
+  client.reply('a',{posted:true});
+  const finished=client.finish('/9j/AA==');
+  for(const id of ['b','a']){
+    const item={type:'function_call_output',call_id:id,status:'completed'};
+    event('conversation.item.added',{item});
+    event('conversation.item.done',{item,sglang:{unit_id:'unit_1'}});
+  }
+  call('c');
+  frame(1);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(wire.at(-1).type,'sglang.input_audio.end');
+  event('sglang.input_audio.drained',{consumed_ms:2000,accepted_end_ms:2000});
+  event('session.closed');
+  assert.equal((await finished).errors,0);
+  assert.equal(wire.filter(e=>e.item?.role==='user').length,1);
+  assert.equal(wire.filter(e=>e.item?.type==='function_call_output').length,2);
+  assert.equal(notes.filter(s=>s==='tool.retired').length,1);
+  assert.equal(new Set(wire.map(e=>e.event_id)).size,wire.length);
+});
+
+test('Pi does not replay uncertain inputs or send a dummy FAIL when idle',async()=>{
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>declarations}]});
+  const inputs=[],replies=[];
+  const queue=[null,{id:'1',name:'click',args:{point:'invalid'}},{id:'2',name:'wait',args:{}}];
+  const options={runtime,observation:{jpeg:'jpeg',step:0},signal:new AbortController().signal,note(){},
+    actor:{snapshot:()=>queue.shift(),reply:(id,r)=>replies.push([id,r.posted])},
+    step:input=>{inputs.push(input);throw Error('uncertain')}};
+  await assert.rejects(decide(options),/uncertain/);
+  assert.deepEqual(replies,[['1',false]]);
+  assert.equal(await decide(options),null);
+  assert.deepEqual(inputs,[{action:'WAIT'}]);
+});

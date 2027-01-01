@@ -11,3 +11,4 @@ b1-09,solo,upstream,none,30,0,0,0,0,0,0,0,0,0,0,0,description_limit
 b1-10,solo,upstream,tool-descriptions,25,0,3,0,0,0,0,0,0,0,0,0,image_size
 b1-11,solo,upstream,tool-descriptions,26,26,260,260,1,0,0,0,0,0,0,0,idle
 b1-12,solo,patched,input_text,26,26,260,260,9,0,51,49,1,3,50,0,alternating_loop_drain
+b1-13,solo,patched,input_text,26,27,270,270,4,0,58,4,1,54,58,0,loop_guard_no_progress

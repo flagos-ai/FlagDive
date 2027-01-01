@@ -1,0 +1,73 @@
+# OSWorld screenshot pilot
+
+This [Goal 1](README.md) runner targets the 50 frozen assignments. Treat
+bring-up runs as diagnostics. Do not substitute them for predeclared pilot
+trials. The separate complete cohort is still pending.
+
+## Boundary
+
+The Linux operator owns the upstream VM, original task configuration,
+`DesktopEnv.reset`, `step` (default pause) and `evaluate`. The clean boot gate
+checks size and color variation before setup. The actor gets the instruction
+once and the current 1920×1080 screenshot as JPEG. Only the operator sees
+evaluator inputs, task setup, screenshots before reset or final reward. The
+operator validates one `computer_13` command per step including WAIT, DONE and
+FAIL. It accepts no scripts. This interface is a restricted subset, including
+printable ASCII text up to 256 characters and common keyboard shortcuts.
+Never use a personal desktop or credentials. Review assignments and limit
+egress before starting the VM. Filtering shortcuts cannot sandbox GUI input.
+
+The patched MiniCPM-o 5.5 server uses one image per 1,000 ms silent PCM unit
+on a private WebSocket. This is a step-based screenshot test, distinct from
+10 FPS Arena. A unit is a media timebase, not a wall-clock guarantee. No
+microphone, system audio, GUI-Owl, AX, DOM, terminal observation or secondary
+planner is involved. Pi validates the first complete proposal. The actor
+rejects competing calls and waits for a fresh observation. It can resubmit
+an unchanged observation up to twice when no usable action arrives. Missing
+acknowledgment of a submitted step stops the run. Explicit FAIL comes only
+from the model. Thirty steps exhaust the budget and trigger normal evaluation.
+A silent timeout has no reward. Inputs are sealed before the optional last
+receipt unit. Report service errors separately from the official task reward.
+
+## Isolated Linux operator
+
+Use a dedicated Linux x86-64 host with nested KVM and Docker. Keep the base
+disk read-only. Use the [pinned checkout](README.md) under
+`~/goal1/osworld/upstream` and copy `benchmarks/{osworld,verified}.py` to
+`~/goal1/osworld/`. Install the upstream Python dependencies required by
+DesktopEnv and its evaluators into `env/` there. The lab used Python 3.12
+and CPU-only Torch for evaluator imports. No policy model runs on this host.
+The operator restricts published Docker ports to loopback, uses user networking
+and disables optional secret mounts. Its RAM override of 2560M is specific
+to the constrained runner. Report resource-related failures separately.
+
+From that directory, prepare the original Ubuntu artifact from the
+[upstream provider](https://github.com/xlang-ai/OSWorld/blob/d8fa07996d58e6d0b88932502716d91b6feb3f6a/desktop_env/providers/docker/manager.py).
+Check the SHA-256 of the archive before extracting it. Use a new directory
+for setup. Private captures are optional and will never overwrite an existing file.
+
+```sh
+echo 'b795b6cd4c69b252c1b4f10150a347795555032501b60fd031751ed09b896712  Ubuntu.qcow2.zip' | sha256sum -c - &&
+  unzip -n Ubuntu.qcow2.zip Ubuntu.qcow2 &&
+  chmod 400 Ubuntu.qcow2 &&
+  qemu-img check Ubuntu.qcow2
+docker pull happysixd/osworld-docker@sha256:0e6497a9295647cf05bf2b2af522fdd79bdeba2737595259cab310a3bcf6baa9
+PYTHONPATH=upstream env/bin/python -Bu verified.py Ubuntu.qcow2 --ram 2560M --probe
+```
+
+## Mac controller
+
+Set FD_GUEST to an absolute, trusted SSH launcher for the dedicated operator
+that accepts a single command and preserves stdin and stdout. Set up a private
+loopback-only forward to the patched service on local port 51284. From the repo
+root use a new ignored output directory, one instance at a time.
+
+```sh
+node benchmarks/verified.cjs os/$(node -p 'require("./benchmarks/pilot50.json").os[0]') experiments/runs/osworld-example
+```
+
+The raw event log records positions, step numbers, timing and transport
+evidence. Keep logs and operator stderr private. Collect exactly one
+`outcome.json` per assignment as JSONL for the [cohort scorer](README.md).
+Retain errors and blocked cases. Only a valid upstream reward of 1 counts
+as strict success.

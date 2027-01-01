@@ -2,9 +2,6 @@
 // The actor never receives selectors, scores, DOM state or a binding to a game.
 function tools(owl=false){
   const point='x,y normalized over the full image, 0,0 at top left and 1000,1000 at bottom right.';
-  const tool=(name,description,fields={})=>({name,description,parameters:{type:'object',additionalProperties:false,
-    properties:Object.fromEntries(Object.entries(fields).map(([key,description])=>[key,{type:'string',description}])),
-    required:Object.keys(fields)}});
   return [
     owl?tool('click','Click once on a visible target.',{target:'Short description of the intended control, exact label and relative position. No actions.'}):
       tool('click','Click once at a visible point.',{point}),
@@ -14,12 +11,12 @@ function tools(owl=false){
     tool('finish','Stop only at the final results.')
   ];
 }
-function point(value){
+function point(value,width=1280,height=800){
   const text=typeof value==='string'?value.trim():'';
   const input=text.startsWith('[')&&text.endsWith(']')?text.slice(1,-1):text;
   const pair=/^([0-9]{1,4}), ?([0-9]{1,4})$/.exec(input);
   if(!pair||+pair[1]>1000||+pair[2]>1000)throw Error('invalid point');
-  return [Math.round(pair[1]*1279/1000),Math.round(pair[2]*799/1000)];
+  return [Math.round(pair[1]*(width-1)/1000),Math.round(pair[2]*(height-1)/1000)];
 }
 function action(name,args){
   if(name==='click'||name==='move')return {action:name,at:point(args.point)};
@@ -55,4 +52,8 @@ function retirePending(voice,issued,pendingId){
         {posted:false,status:uncertain?'posting_unknown':'cancelled'});
     }
 }
-module.exports={tools,action,InputGuard,retirePending};
+
+const tool=(name,description,fields={})=>({name,description,parameters:{type:'object',additionalProperties:false,
+    properties:Object.fromEntries(Object.entries(fields).map(([key,description])=>[key,{type:'string',description}])),
+    required:Object.keys(fields)}});
+module.exports={tools,action,InputGuard,retirePending,point,tool};

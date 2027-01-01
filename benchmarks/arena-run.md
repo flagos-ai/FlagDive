@@ -83,7 +83,7 @@ with a full ladder. Keep raw events and exports private.
 
 ## Initial integration diagnostics
 
-[All 12 B1 probes](arena-diagnostics.csv) include startup failures. None of
+[All 13 B1 probes](arena-diagnostics.csv) include startup failures. None of
 these produced a complete ladder. No Arena aggregate or pass rate is implied.
 The time limits, instructions, localization profile and implementation changed
 during bring-up. Use the rows for diagnosis only. The rejected column counts
@@ -110,3 +110,9 @@ events, so an aborted review can overlap a posted input on an earlier build.
   Subsequent builds retain six recent no-effect actions and separate posted,
   pending and cancelled inputs during cutoff. A single optional receipt unit
   runs with browser control revoked. This grace period cannot add actions.
+- Row 13 repeated the 26-second patched solo diagnostic on cc4a257. The
+  client dispatched four inputs on unchanged pixels, refused 54 proposals
+  and applied 58/58 receipts. The 27th unit ran after revocation, four late
+  proposals were retired and the session closed with no outstanding tools.
+  The actor still missed Start. Preventing repeated input did not repair
+  its understanding of the screen.

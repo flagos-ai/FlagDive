@@ -1,0 +1,189 @@
+#!/usr/bin/env node
+'use strict';
+// The operator owns setup, step and judge. The session sees only a task
+// and the screenshot at each step. No live feed, evaluator hints or ASR.
+const fs=require('node:fs'),path=require('node:path');
+const {spawn}=require('node:child_process');
+const {createInterface}=require('node:readline');
+const {WebSocket}=require('ws');
+const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
+const {tool,point}=require('./actions.cjs');
+const target={point:'x,y normalized from 0,0 (top left) to 1000,1000 (bottom right).'};
+const mouse={click:'CLICK',double_click:'DOUBLE_CLICK',right_click:'RIGHT_CLICK',move:'MOVE_TO',drag_to:'DRAG_TO'};
+const declarations=[
+  tool('click','Single left click.',target),
+  tool('double_click','Double click.',target),
+  tool('right_click','Open a context menu.',target),
+  tool('move','Move pointer without clicking.',target),
+  tool('drag_to','Drag from the current pointer to this point.',target),
+  tool('key','Press a key or shortcut.',{key:'Key name, e.g. enter, tab, esc, down, or ctrl+s.'}),
+  tool('type','Type printable ASCII, max 256 characters.',{text:'Literal text.'}),
+  tool('scroll','Scroll at pointer.',{dy:'Signed number of ticks from -12 to 12. Positive means up.'}),
+  tool('wait','Wait for the screen to update.'),
+  tool('finish','Stop after checking the result.'),
+  tool('fail','Stop if the task is impossible.')
+];
+function command(name,args){
+  if(Object.hasOwn(mouse,name)){
+    const [x,y]=point(args.point,1920,1080);
+    return {action:mouse[name],x,y};
+  }
+  if(name==='key'){
+    const keys=args.key.toLowerCase().split('+');
+    if(/^(?:(?:ctrl|shift|alt)\+){0,2}(?:[a-z0-9]|left|right|up|down|enter|space|backspace|tab|esc|delete|home|end|pageup|pagedown|f[1-9]|f1[01])$/.test(keys.join('+'))&&
+      !(keys.includes('alt')&&(keys.includes('ctrl')||keys.includes('f2'))))
+      return keys.length===1?{action:'PRESS',key:keys[0]}:{action:'HOTKEY',keys};
+  }
+  if(name==='type'&&/^[ -~]{1,256}$/.test(args.text))return {action:'TYPING',text:args.text};
+  if(name==='scroll'&&/^[+-]?(?:[1-9]|1[012])$/.test(args.dy))return {action:'SCROLL',dy:Number(args.dy)};
+  if(['finish','fail','wait'].includes(name))return {action:name==='finish'?'DONE':name.toUpperCase()};
+  throw Error('invalid input');
+}
+
+function session(instruction,note,cancel,transport){
+  let next=Promise.withResolvers(),candidate,summary;
+  const closed=Promise.withResolvers();
+  const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:declarations,transport,
+    hz:1,quiet:true,omni:true,
+    emit(type,data){
+      if(!['wire','text'].includes(type))note(type,type==='tool_call'?{id:data.id,name:data.name}:data);
+      if(type==='ready'||type==='unit.done')next.resolve();
+    },
+    onCall(id,name,args){
+      if(candidate)voice.respond(id,{posted:false,status:'one_action_per_step'});
+      else candidate={id,name,args};
+    },
+    onClose(stats){
+      summary=stats;
+      note('closed',stats);
+      if(stats.errors)cancel.abort(Error('model connection ended'));
+      next.resolve();
+      closed.resolve(stats);
+    }
+  });
+  cancel.signal.addEventListener('abort',()=>voice.close('cancelled'),{once:true});
+  async function snapshot(jpeg){
+    cancel.signal.throwIfAborted();
+    next=Promise.withResolvers();
+    candidate=null;
+    voice.screenshot(jpeg);
+    await next.promise;
+    cancel.signal.throwIfAborted();
+    return candidate;
+  }
+  return {
+    async connect(){
+      voice.connect();
+      await next.promise;
+      cancel.signal.throwIfAborted();
+      if(!voice.receipts)throw Error('explicit tool receipts required');
+    },
+    snapshot,
+    reply:(id,facts)=>voice.respond(id,facts),
+    async finish(jpeg){
+      if(!summary){
+        voice.sealInputs();
+        if([...voice.calls.values()].some(v=>v!=='applied'))await snapshot(jpeg);
+        voice.end();
+      }
+      return closed.promise;
+    }
+  };
+}
+
+async function decide({actor,runtime,signal,observation,step,note}){
+  for(let attempt=1;attempt<=3;attempt++){
+    const proposal=await actor.snapshot(observation.jpeg);
+    if(!proposal){note('no_call',{step:observation.step,attempt});continue}
+    let posted=false,next;
+    try{
+      const facts=await runtime.dispatch({...proposal,signal,model,execute:async args=>{
+        const input=command(proposal.name,args);
+        signal.throwIfAborted();
+        posted=true;
+        next=await step(input);
+        return {action:proposal.name,posted:true,status:'stepped'};
+      }});
+      actor.reply(proposal.id,facts);
+      return next;
+    }catch(err){
+      if(posted||signal.aborted)throw err; // unknown side effects must never be replayed
+      actor.reply(proposal.id,{posted:false,status:'invalid_input'});
+    }
+  }
+  return null;
+}
+
+async function main(){
+  const [key,dir,...rest]=process.argv.slice(2),guest=process.env.FD_GUEST;
+  const [domain,id]=String(key).split('/');
+  if(!dir||rest.length||!path.isAbsolute(guest||'')||key!==domain+'/'+id||
+    !/^[a-z_]+$/.test(domain)||!require('./pilot50.json')[domain]?.includes(id))
+    throw Error('Set FD_GUEST and supply an assigned domain/uuid and a fresh directory');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  fs.mkdirSync(dir,{mode:0o700});
+  const log=fs.openSync(path.join(dir,'events.jsonl'),'wx',0o600);
+  const start=performance.now();
+  function note(type,data={}){fs.writeSync(log,JSON.stringify({...data,type,ms:Math.round(performance.now()-start)})+'\n')}
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>declarations}],note});
+  const cancel=new AbortController(),{signal}=cancel;
+  const cmd='cd ~/goal1/osworld && PYTHONPATH=upstream env/bin/python -Bu verified.py Ubuntu.qcow2 --ram 2560M --case '+key;
+  const child=spawn(guest,[cmd],{stdio:['pipe','pipe',fs.openSync(path.join(dir,'operator.log'),'wx',0o600)]});
+  const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  const stop=()=>cancel.abort(Error('interrupted'));
+  child.on('error',stop);
+  child.stdin.on('error',stop);
+  signal.addEventListener('abort',()=>child.stdin.end(),{once:true});
+  process.once('SIGINT',stop);
+  process.once('SIGTERM',stop);
+  const timer=setTimeout(stop,600000);
+  async function read(){
+    const {done,value}=await lines.next();
+    if(done||value.length>800000)throw Error('operator unavailable');
+    return JSON.parse(value);
+  }
+  let steps=0,actor;
+  let outcome={domain,id,reward:0,steps,status:'error'};
+  try{
+    note('boot',{domain,id,model,service:'patched',track:'solo'});
+    let obs=await read();
+    signal.throwIfAborted();
+    if(obs.type!=='observation'||obs.step!==0)throw Error('invalid initial state');
+    note('desktop');
+    actor=session(obs.instruction,note,cancel,()=>new WebSocket(
+      'ws://127.0.0.1:51284/v1/realtime?model='+model,
+      {perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152}));
+    await actor.connect();
+    while(true){
+      const next=await decide({actor,runtime,signal,observation:obs,note,step:async input=>{
+        note('post',{step:steps,action:input.action,x:input.x,y:input.y});
+        child.stdin.write(JSON.stringify({step:steps,input})+'\n');
+        const reply=await read();
+        if(reply.step!==steps+1||!['observation','ended'].includes(reply.type))throw Error('unknown action outcome');
+        steps++;
+        note('stepped',{step:steps,changed:reply.jpeg?reply.jpeg!==obs.jpeg:undefined});
+        return reply;
+      }});
+      if(!next)child.stdin.write(JSON.stringify({step:steps,stop:true})+'\n');
+      if(!next||next.type==='ended')break;
+      obs=next;
+    }
+    child.stdin.end();
+    const stats=await actor.finish(obs.jpeg);
+    const result=await read();
+    if(result.domain!==domain||result.id!==id||result.steps!==steps||!['evaluated','timeout'].includes(result.status))
+      throw Error('invalid operator outcome');
+    outcome=result;
+    if(stats.errors)throw Error('incomplete drain');
+  }finally{
+    clearTimeout(timer);
+    if(!child.stdin.writableEnded)child.stdin.end();
+    if(outcome.status==='error')stop();
+    outcome.steps=steps;
+    note('result',outcome);
+    fs.writeFileSync(path.join(dir,'outcome.json'),JSON.stringify(outcome)+'\n',{flag:'wx',mode:0o600});
+    console.log(JSON.stringify(outcome));
+  }
+}
+if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
+module.exports={command,declarations,session,decide};
