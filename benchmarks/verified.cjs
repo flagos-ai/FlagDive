@@ -161,7 +161,9 @@ async function main(){
   if(!['baseline','slots'].includes(screenshotPolicy))throw Error('Invalid screenshot policy');
   const ram=process.env.FD_OSWORLD_RAM??'2560M';
   if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
-  const profile={ram,model,service:'patched',track:'solo',screenshotSlices,screenshotPolicy,writeFence:true};
+  const operatorHash=require('node:crypto').createHash('sha256')
+    .update(fs.readFileSync(path.join(__dirname,'verified.py'))).digest('hex');
+  const profile={ram,model,service:'patched',track:'solo',screenshotSlices,screenshotPolicy,writeFence:true,operatorHash};
   const [domain,id]=String(key).split('/');
   if(!dir||rest.length||(slices!==undefined&&!['1','4','9'].includes(slices))||
     !path.isAbsolute(guest||'')||key!==domain+'/'+id||
@@ -179,7 +181,8 @@ async function main(){
   }
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>declarations}],note});
   const cancel=new AbortController(),{signal}=cancel;
-  const cmd='cd ~/goal1/osworld && PYTHONPATH=upstream env/bin/python -Bu verified.py Ubuntu.qcow2 --ram '+ram+' --case '+key;
+  const cmd='cd ~/goal1/osworld && echo "'+operatorHash+'  verified.py" | sha256sum --check --status && '+
+    'PYTHONPATH=upstream env/bin/python -Bu verified.py Ubuntu.qcow2 --ram '+ram+' --case '+key;
   const child=spawn(guest,[cmd],{stdio:['pipe','pipe',fs.openSync(path.join(dir,'operator.log'),'wx',0o600)]});
   const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
   const stop=()=>cancel.abort(Error('interrupted'));
@@ -210,7 +213,8 @@ async function main(){
     const guard=new InputGuard(),writes=new WriteFence();
     while(true){
       const next=await decide({actor,runtime,signal,observation:obs,note,guard,writes,step:async input=>{
-        note('post',{step:steps,action:input.action,x:input.x,y:input.y});
+        note('post',{step:steps,action:input.action,x:input.x,y:input.y,
+          shortcut:process.env.FD_OSWORLD_AUDIT==='1'?input.keys?.join('+'):undefined});
         child.stdin.write(JSON.stringify({step:steps,input})+'\n');
         const reply=await read();
         if(reply.step!==steps+1||!['observation','ended'].includes(reply.type))throw Error('unknown action outcome');

@@ -119,7 +119,11 @@ def command(msg):
 
 
 def episode(env, spec, send, incoming):
-    observation = env.reset(task_config=spec)
+    # Match lib_run_single.run_single_example at the pinned OSWorld revision.
+    # The observation returned by reset may predate the first application paint.
+    env.reset(task_config=spec)
+    time.sleep(60)
+    observation = env._get_obs()
     steps = 0
     while steps < 30:
         image = observation["screenshot"]
@@ -135,12 +139,13 @@ def episode(env, spec, send, incoming):
             raise ValueError("Out of order")
         if proposal.get("stop") is True:
             return dict(reward=0, steps=steps, status="timeout")
-        observation, _, done, _ = env.step(command(proposal["input"]))
+        observation, _, done, _ = env.step(command(proposal["input"]), 2)
         steps += 1
         if done:
             break
     send(dict(type="ended", step=steps))
     # No actor round-trip after evaluation. Never synthesize FAIL on exhaustion.
+    time.sleep(20)
     return dict(reward=float(env.evaluate()), steps=steps, status="evaluated")
 
 

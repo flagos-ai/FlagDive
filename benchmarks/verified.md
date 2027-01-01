@@ -8,7 +8,14 @@ trials. The separate complete cohort is still pending.
 
 The Linux operator owns the upstream VM, original task configuration,
 `DesktopEnv.reset`, `step` (default pause) and `evaluate`. The clean boot gate
-checks size and color variation before setup. The actor gets the instruction
+checks size and color variation before setup. After reset we follow the
+[pinned reference loop](https://github.com/xlang-ai/OSWorld/blob/d8fa07996d58e6d0b88932502716d91b6feb3f6a/lib_run_single.py#L15-L65)
+and wait 60 seconds before a fresh observation. The reset image may show
+the launcher while an application is starting. We seal actor input before
+the 20-second pre-evaluation wait. Neither wait consumes an action or a
+model unit. We retain the 2-second step pause of the original diagnostic
+runs, explicitly overriding the upstream CLI default of zero. We do not
+use the reference loop's optional recording or arbitrary Python actions. The actor gets the instruction
 once and the current 1920×1080 screenshot as JPEG. Only the operator sees
 evaluator inputs, task setup, screenshots before reset or final reward. The
 operator validates one `computer_13` command per step including WAIT, DONE and
@@ -66,8 +73,11 @@ root use a new ignored output directory, one instance at a time.
 node benchmarks/verified.cjs os/$(node -p 'require("./benchmarks/pilot50.json").os[0]') experiments/runs/osworld-example
 ```
 
-The raw event log records positions, step numbers, timing and transport
-evidence. Keep logs and operator stderr private. Collect exactly one
+The controller checks the remote operator SHA-256 before launching a guest.
+Keep both copies of verified.py in sync. The raw event log records positions,
+step numbers, timing and transport evidence. FD_OSWORLD_AUDIT=1 also stores
+screenshots and modifier combinations in a private trial directory.
+The controller does not log typing payloads. Operator logs can include them. Keep logs and operator stderr private. Collect exactly one
 `outcome.json` per assignment as JSONL for the [cohort scorer](README.md).
 Retain errors and blocked cases. Only a valid upstream reward of 1 counts
 as strict success.
@@ -81,6 +91,11 @@ An unchanged wait between clicks preserves this budget. A visible transition
 resets it. The actor receives no alternate coordinates or task hints.
 
 ## Integration failures
+
+The original os-01 through os-06 and code-01 through code-02 runs used the
+immediate reset observation and evaluated without the 20-second wait. They
+predate the operator hash check. Do not pool them with the corrected runs.
+
 
 - os-01, bc46f76, first frozen OS assignment, default one slice and 2560M.
   Reward 0 after 30 steps. The actor clicked the same point 21 times. Of
