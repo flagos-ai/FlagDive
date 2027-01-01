@@ -21,6 +21,8 @@ case "${1:-original}" in
   checkpoint) tasks=(revise); recover=once; ready=yes; checkpoint=yes; prefix=checkpoint- ;;
   ready-pause) tasks=(pause); mode=typed; recover=once; ready=yes; prefix=ready- ;;
   ready-revise) tasks=(revise); ready=yes; prefix=ready- ;;
+  aligned|guard-aligned) tasks=(backchannel interrupt); mode=typed; route=yes; clock=browser; native=aligned; prefix="$1-"
+    if [[ "$1" = guard-aligned ]];then contrast=yes;fi ;;
   native|guard-native) tasks=(backchannel interrupt); mode=typed; route=yes; clock=browser; native=yes; prefix="$1-"
     if [[ "$1" = guard-native ]];then contrast=yes;fi ;;
   guard-clock|guard-context) tasks=(backchannel interrupt); mode=typed; route=yes; clock=browser; contrast=yes; prefix="$1-"

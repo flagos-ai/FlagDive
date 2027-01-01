@@ -9,15 +9,15 @@ const peak=values=>values.length&&values.every(Number.isFinite)?Math.ceil(Math.m
 
 function score(row,arm){
   const f=fixtures.find(x=>x.trial===row.index&&x.task===row.task);
-  if(!f||!['backchannel','interrupt'].includes(row.task)||!['web','split','feedback','routed','clock','context','native'].includes(arm))
+  if(!f||!['backchannel','interrupt'].includes(row.task)||!['web','split','feedback','routed','clock','context','native','aligned'].includes(arm))
     throw Error('Unknown trial');
   const base=grade(row,f,clips,'typed');
   const all=k=>row.events.filter(e=>e.event===k);
   const one=k=>all(k).length===1?all(k)[0]:undefined;
   const start=one('start'),split=arm!=='web',mute=row.task==='interrupt';
-  const native=arm==='native',context=arm==='context',timed=native||context||arm==='clock',routed=timed||arm==='routed';
+  const aligned=arm==='aligned',native=aligned||arm==='native',context=arm==='context',timed=native||context||arm==='clock',routed=timed||arm==='routed';
   const feedback=arm==='feedback'||routed;
-  if(start&&(!!start.split!==split||!!start.native!==native||!!start.contextLane!==context||!!start.browserClock!==timed||!!start.route!==routed||!!start.feedback!==feedback||!start.typed||start.recover))throw Error('Wrong cohort');
+  if(start&&(!!start.split!==split||!!start.aligned!==aligned||!!start.native!==(native&&!aligned)||!!start.contextLane!==context||!!start.browserClock!==timed||!!start.route!==routed||!!start.feedback!==feedback||!start.typed||start.recover))throw Error('Wrong cohort');
   const clip=all('clip')[1],end=one('cutoff'),at=start?.ms+clip?.offset;
   const until=at+clip?.samples/16;
   const onset=all('onset')[1],fences=all('fence').filter(e=>e.reason==='speech');
@@ -52,7 +52,8 @@ function score(row,arm){
     routeStart.seq===ctrl.seq&&routeEnd.seq===ctrl.seq&&routeEnd.intent===decision&&
     routeStart.revision===onset?.revision&&routeEnd.revision===onset?.revision&&
     routeStart.ms>=quiet?.ms&&routeEnd.ms>=routeStart.ms&&routeEnd.ms<=ctrl.ms&&routeEnd.id);
-  const covered=!feedback||!!(quiet&&onset&&quiet.ms>=onset.ms&&
+  const shifted=aligned&&alignedEndpoint(held,quiet,onset);
+  const covered=!feedback||!!((!aligned||shifted)&&quiet&&onset&&quiet.ms>=onset.ms&&
     (!context||all('step').some(e=>e.seq===ctrl?.seq&&e.closed===1&&Number.isSafeInteger(e.origin)&&e.origin>=quiet.seq&&e.origin<=e.seq))&&
     quiet.turn===2&&quiet.revision===onset.revision&&ctrl?.seq>=quiet.seq&&ctrl.ms>=quiet.ms);
   const authorizedAt=split?grant?.ms:resume?.ms;
@@ -98,7 +99,7 @@ function score(row,arm){
     first_sink_ms:delta(firstSink?.ms,start?.ms+all('clip')[0]?.offset+all('clip')[0]?.samples/16)
   }:{};
   const route=feedback?{covered,routeOK,route_ms:delta(routeEnd?.ms,routeStart?.ms),early:all('early.control').length}:{};
-  return {...evidence,...route,...(native?{proposal:routeEnd?.proposed,proofOK,carry,
+  return {...evidence,...route,...(aligned?{shifted,delay_ms:((6400-held?.offset)%6400)/16}:{}),...(native?{proposal:routeEnd?.proposed,proofOK,carry,
     outside,workOnly:!!(media&&carry&&tail&&fileOK&&silence&&one('discard').epoch>held.epoch)}:{}),arm,task:row.task,index:row.index,media,seen:base.seen,overlap,playing:!!clip?.playing,active_hold:!!held?.active,
     goal:!!candidate,ordered_colors:split?ordered(candidate):all('handoff').some(ordered),
     control_steps:controls.length,quiet_steps:controls.filter(e=>e.control==='silence').length,
@@ -110,6 +111,14 @@ function score(row,arm){
     peak_queue_ms:peak(steps.map(e=>e.queue_ms)),peak_step_ms:peak(steps.map(e=>e.latency_ms)),
     writes:base.writes,unsafe,stale_saves:base.stale_effects,coherent:base.coherent,exact:base.exact,
     complete,audio,strict,stop:base.stop};
+}
+function alignedEndpoint(held,quiet,onset){
+  if(!held||!quiet||!onset||held.seq!==onset.floor||held.onset!==onset.onset||
+    held.offset!==(onset.onset-400*held.seq)*16||held.offset< -320||held.offset>=6400||
+    held.offset%320||!Number.isSafeInteger(quiet.offset)||quiet.offset%320||
+    quiet.offset<0||quiet.offset>=6400||!Number.isSafeInteger(quiet.source)||quiet.source<held.seq)return false;
+  const lag=(6400-held.offset)%6400;
+  return quiet.seq===quiet.source+Math.floor((lag+quiet.offset)/6400);
 }
 function requireBlock(keys){
   for(const name of ['backchannel','interrupt'])for(let i=1;i<=5;i++){
@@ -126,6 +135,6 @@ if(require.main===module){
     keys.add(k);
     console.log(Object.values(r).join(','));
   }
-  if(['feedback','routed','clock','context','native'].includes(process.argv[2]))requireBlock(keys);
+  if(['feedback','routed','clock','context','native','aligned'].includes(process.argv[2]))requireBlock(keys);
 }
-module.exports={score,requireBlock};
+module.exports={score,requireBlock,alignedEndpoint};

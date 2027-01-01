@@ -42,7 +42,8 @@ def main():
             b, rate = sf.read(str(path), dtype='int16')
             if rate==16000 and b.ndim==1:
                 shapes[hashlib.sha256(b.tobytes()).hexdigest()]=b
-    if len(cases)!=30 or any(c['sha'] not in shapes for c in cases):
+    sweep = Path('/lab/probe/phase-sweep').is_file()
+    if len(cases)!=(120 if sweep else 30) or any(c['sha'] not in shapes for c in cases):
         raise ValueError('Missing PCM')
     tok = load_tokenizer(root)
     model = load_model(root)
@@ -51,6 +52,9 @@ def main():
     resume = Path('/lab/probe/next-index')
     skip = int(resume.read_text()) if resume.exists() else 0
     position = 0
+    silent = set()
+    if sweep:
+        options = options[:2]
     for case in cases:
         data = shapes[case['sha']].astype('float32')/32768
         data = np.pad(data, (16*case['phase'], 15*6400))[6400*case['floor']:]
@@ -59,6 +63,11 @@ def main():
         assert end>=0 and len(data)>=(end+9)*6400
         for profile,prompt,hint in options:
             for muted in (False, True):
+                # With all-zero PCM and no prior context, only the endpoint and profile vary.
+                if sweep and muted:
+                    if (profile,end) in silent:
+                        continue
+                    silent.add((profile,end))
                 position += 1
                 if position <= skip:
                     continue

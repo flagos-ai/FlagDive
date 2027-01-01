@@ -41,6 +41,33 @@ class Model:
 
 
 class Tests(unittest.IsolatedAsyncioTestCase):
+    def test_rechunk_only_interruption_pcm_at_every_gate_position(self):
+        import array
+        class PCM(array.array):
+            def copy(self):
+                return PCM('i', self)
+            def __setitem__(self, key, value):
+                if value == 0:
+                    value = array.array('i', [0]*len(self[key]))
+                super().__setitem__(key,value)
+        from split_web import QUERY
+        data = PCM('i',range(6400*5))
+        for offset in range(-320,6400,320):
+            with Split(Model(),None,{},'gui',feedback=True,aligned=True) as s:
+                s.step(PCM('i',data[:6400]))
+                s.mark(1,offset)
+                s.quiet(2,3200)
+                for i in range(1,5):
+                    s.step(PCM('i',data[i*6400:(i+1)*6400]))
+                begin = 6400+offset
+                control = s.control.blocks
+                self.assertEqual([v for a,p in control for v in a],
+                                 list(data[begin:begin+6400*len(control)]))
+                self.assertEqual([v for a,p in s.voice.blocks for v in a],list(data))
+                index=(6400+3200-offset)//6400
+                self.assertEqual([i for i,(_,p) in enumerate(control) if p==QUERY],[index])
+                self.assertEqual(s.endpoint,index+1+int(offset>0))
+
     def test_native_endpoint_is_metadata_only(self):
         x = Samples([1]*6400)
         with Split(Model(), None, {}, 'gui', feedback=True, native=True) as s:

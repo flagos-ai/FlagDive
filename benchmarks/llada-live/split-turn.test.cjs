@@ -98,3 +98,18 @@ test('a verified work-only continuation never reopens speech or releases more th
   assert.deepEqual(t.take(false).goals,['original']);
   assert(t.muted&&!t.take(false));
 });
+
+test('aligned control cannot authorize until the shifted input covers quiet',()=>{
+  for(const offset of [-320,0,320,3200,6080]){
+    const s=new SplitTurn(()=>{},true,true,false,true);
+    s.boundary(1,offset);
+    assert.throws(()=>s.quiet(2));
+    assert.deepEqual(s.quiet(2,3200),{type:'quiet',seq:2,offset:3200});
+    assert.equal(s.endpoint,offset>0&&offset<=3200?3:2);
+    const call={state:'response',delegations:['附和'],protocol_errors:[]};
+    for(let i=0;i<s.endpoint;i++){
+      assert.equal(s.consume({seq:i,lanes:i===2?{control:call}:{}}),undefined);
+    }
+    assert(s.held);
+  }
+});

@@ -18,10 +18,13 @@ class SplitTurn {
   #issued=false;
   #endpoint;
   #context;
+  #aligned;
+  #shift=0;
   #feedback;
   #resolve;
   #pending;
-  constructor(emit,feedback=false,route=false,context=false){
+  constructor(emit,feedback=false,route=false,context=false,aligned=false){
+    this.#aligned=aligned;
     this.#context=context;
     this.#resolve=route&&feedback;
     this.#feedback=feedback;
@@ -33,18 +36,25 @@ class SplitTurn {
   current(ticket){return !this.#retired&&!this.held&&ticket===this.#permission}
   boundary(seq,offset){
     if(this.#boundary!==undefined||!Number.isSafeInteger(seq)||seq<=this.#last||
-        !Number.isInteger(offset)||offset<0||offset>=6400)throw Error('Unbound boundary');
+        !Number.isInteger(offset)||offset<(this.#aligned&&seq?-320:0)||offset>=6400||this.#aligned&&offset%320)throw Error('Unbound boundary');
+    if(this.#aligned)this.#shift=(6400-offset)%6400;
     this.#boundary=seq;
     this.#permission=null;
     this.#issued=false;
     return {type:'boundary',seq,offset};
   }
-  quiet(seq){
+  quiet(seq,offset){
     if(!this.#feedback||this.#endpoint!==undefined||this.#boundary===undefined||
       !Number.isSafeInteger(seq)||seq<this.#boundary||seq<=this.#last)throw Error('Stale endpoint');
+    if(this.#aligned){
+      if(!Number.isInteger(offset)||offset<0||offset>=6400||offset%320)throw Error('Invalid quiet sample');
+      this.#endpoint=seq+Math.floor((this.#shift+offset)/6400);
+      return {type:'quiet',seq,offset};
+    }
     this.#endpoint=seq;
     return {type:'quiet',seq};
   }
+  get endpoint(){return this.#endpoint}
   consume({seq,lanes}){
     if(seq!==this.#last+1||!lanes||typeof lanes!=='object')throw Error('Missing split channel');
     this.#last=seq;
@@ -70,7 +80,7 @@ class SplitTurn {
         }
         if(this.#intent||this.#pending)throw Error('Duplicate control');
         const label=r.goals[0].replace(/[。！! ]+$/u,'');
-        if(this.#resolve&&!names.has(label)){
+        if(this.#resolve&&(this.#aligned||!names.has(label))){
           this.#pending=Object.freeze({label,seq});
           return this.#pending;
         }

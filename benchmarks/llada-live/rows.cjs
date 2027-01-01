@@ -44,14 +44,14 @@ function resumeTask(history,goal,verified){
 async function drive({source,desk,emit,runtime}){
   const serial=process.env.LIVE_CHECKPOINT==='serial';
   const checkpoint=serial||process.env.LIVE_CHECKPOINT==='yes';
-  const native=process.env.LIVE_NATIVE==='yes';
+  const native=process.env.LIVE_NATIVE==='yes',aligned=process.env.LIVE_NATIVE==='aligned';
   const contextLane=process.env.LIVE_CONTEXT==='yes';
   const browserClock=process.env.LIVE_CLOCK==='browser';
   const route=process.env.LIVE_ROUTE==='yes';
-  const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit,process.env.LIVE_FEEDBACK==='yes',route,contextLane):null;
+  const split=process.env.LIVE_SPLIT==='yes'?new SplitTurn(emit,process.env.LIVE_FEEDBACK==='yes',route,contextLane,aligned):null;
   const feedback=split&&process.env.LIVE_FEEDBACK==='yes';
-  if(native&&(!feedback||!route||contextLane))throw Error('Invalid control profile');
-  const task_id=randomUUID(),wire=new LiveWire({browserClock}),prompt=native?'flagdive-split/native':contextLane?'flagdive-split/3':split?(feedback?'flagdive-split/2':PROFILE):source.overlap?undefined:await preset();
+  if((native||aligned)&&(!feedback||!route||contextLane))throw Error('Invalid control profile');
+  const task_id=randomUUID(),wire=new LiveWire({browserClock}),prompt=aligned?'flagdive-split/aligned':native?'flagdive-split/native':contextLane?'flagdive-split/3':split?(feedback?'flagdive-split/2':PROFILE):source.overlap?undefined:await preset();
   const ws=new WebSocket('ws://127.0.0.1:18884/api/conversation',{
     origin:'http://127.0.0.1:18884',perMessageDeflate:false,handshakeTimeout:6000,maxPayload:4194304});
   const send=msg=>ws.send(JSON.stringify(msg));
@@ -89,7 +89,7 @@ async function drive({source,desk,emit,runtime}){
       const active=speaking;
       fence('speech');
       if(split){
-        const offset=Math.max(0,Math.round((onset-sent*400)*16));
+        const offset=Math.max(aligned?-320:0,Math.round((onset-sent*400)*16));
         send(split.boundary(sent,offset));
         emit('held.audio',{turn,active,pending:wire.pendingSamples,epoch:wire.epoch,onset,seq:sent,offset});
       }else{
@@ -167,7 +167,7 @@ async function drive({source,desk,emit,runtime}){
     const {signal}=routing;
     emit('route.start',{revision,seq:ticket.seq});
     try{
-      const result=await interpret({goal:ticket.label,paused,signal,overlap:true,contextLane,proof:native,axes:native});
+      const result=await interpret({goal:ticket.label,paused,signal,overlap:true,contextLane,proof:native||aligned,axes:native||aligned});
       if(done||rev!==revision||signal.aborted)return;
       emit('route.end',{revision,seq:ticket.seq,...result});
       applyIntent(split.resolve(ticket,result.intent));
@@ -207,7 +207,7 @@ async function drive({source,desk,emit,runtime}){
       if(e.type==='ready'){
         if(e.system_prompt?.source!==(source.overlap&&!split?'default':'custom'))throw Error('Missing GUI prompt');
         started=performance.now();
-        emit('start',{task_id,browserClock,contextLane,native,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
+        emit('start',{task_id,browserClock,contextLane,native,aligned,checkpoint,serial,typed,scope,recover,route,feedback:!!feedback,split:!!split,preset:e.system_prompt.source});
       }
       if(e.type==='audio_packet'&&e.packet?.type==='audio'&&!first){
         first=true;emit('first.audio',{});
@@ -235,8 +235,9 @@ async function drive({source,desk,emit,runtime}){
       const listening=gate.listening;
       gate.input(chunk,n*20);
       if(feedback&&turn>1&&listening&&!gate.listening){
-        send(split.quiet(sent));
-        emit('quiet',{turn,seq:sent,revision:rev});
+        const offset=n%20*320;
+        send(split.quiet(sent,offset));
+        emit('quiet',{turn,seq:split.endpoint,source:sent,offset,revision:rev});
       }
       if(!gate.listening&&!gate.hot&&gate.quiet>=18)gate.armed=true;
       if(playing){
