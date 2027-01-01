@@ -257,6 +257,11 @@ pointer, call ID and input authority cannot. A changed view ends the
 attempt. The actor must propose a new action and pass the ordinary Pi,
 role, freshness, focus and operator checks. The default is unchanged.
 
+The [scoped decision experiment](focus-scope.md) temporarily narrows
+the next step after a matching review. It includes foreground evidence
+from a post-revocation judge, the negative file results and separate
+read-only calibration across screenshot slice counts.
+
 For diagnostic runs with access to the worker, use the
 [optional call counters](../deploy/sglang-omni/README.md#optional-offline-call-counters)
 to distinguish a pending wrapper from a fully delivered no-action unit.

@@ -42,9 +42,8 @@ def screen(seat, audit=None):
     return before[1], base64.b64encode(buf.getvalue()).decode()
 
 
-def serve(folder, state):
-    initial = json.loads(sys.stdin.readline())
-    places, codes = material(initial['seed'])
+def prepare(folder, state, seed):
+    places, codes = material(seed)
     source = folder / 'source.html'
     source.write_text(fixture.page(places, codes, False))
     dest = folder / 'trial.txt'
@@ -52,7 +51,7 @@ def serve(folder, state):
     fixture.TRIAL = folder / 'state.json'
     grant = folder / 'grant.json'
     fixture.call('mousemove', 2, 2)
-    left, right = (12, 966) if int(initial['seed'], 16) % 2 else (966, 12)
+    left, right = (12, 966) if int(seed, 16) % 2 else (966, 12)
     editor = fixture.launch(state, folder, ['mousepad', '--disable-server', str(dest)], 'editor', right, 920)
     browser = fixture.launch(state, folder, ['chromium', '--no-first-run', '--no-default-browser-check',
         '--disable-background-networking', '--disable-sync', '--password-store=basic', '--disable-features=Translate',
@@ -64,7 +63,12 @@ def serve(folder, state):
         raise RuntimeError('unexpected launch focus')
     grant.write_text(json.dumps(dict(token=secrets.token_hex(16), windows=state['windows'],
                                      write=editor, expires=time.time()+55)))
-    seat = Desktop(grant)
+    return Desktop(grant), grant, editor, dest, places, codes
+
+
+def serve(folder, state):
+    initial = json.loads(sys.stdin.readline())
+    seat, grant, editor, dest, places, codes = prepare(folder, state, initial['seed'])
     # The action protocol never carries this bit. Attach it to the file
     # judge only after revocation, indexed by the actual post count.
     audit = [] if initial.get('audit') is True else None
@@ -107,7 +111,7 @@ def serve(folder, state):
         send(jpeg=jpeg)
 
 
-def main():
+def main(operation=serve):
     if os.geteuid() == 0 or os.environ.get('USER') != 'fdtrial' or not re.fullmatch(r':[1-9][0-9]{1,3}', os.environ['DISPLAY']):
         raise RuntimeError('dedicated xvfb-run seat required')
     with tempfile.TemporaryDirectory() as tmp:
@@ -122,7 +126,7 @@ def main():
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as wm:
             try:
                 time.sleep(.45)
-                serve(folder, state)
+                operation(folder, state)
             finally:
                 for pid in state['groups']:
                     try:

@@ -40,6 +40,65 @@ class X11GuardTests(unittest.TestCase):
             if row['change_ms']:
                 self.assertTrue(int(row['first_ms']) <= int(row['change_ms']) <= int(row['elapsed_ms']))
 
+    def test_scoped_field_diagnostics(self):
+        rows = self.load_rows("focus-scope.csv")
+        self.verify_files(rows)
+        self.assertEqual(len(rows), 60)
+        conditions = [("ordinary", "resume"), ("ordinary", "scoped"), ("yield", "scoped")]
+        for n, row in enumerate(rows):
+            self.assertEqual((row["service"], row["arm"]), conditions[n // 20])
+            self.assertEqual(int(row["pair"]), n % 20)
+            self.assertEqual(int(row["wire"]), int(row["wire_applied"]) + int(row["retired"]))
+            self.assertLessEqual(int(row["restores"]), int(row["scopes"]))
+            self.assertLessEqual(int(row["scopes"]), int(row["agree"]))
+            if row["service"] == "ordinary":
+                for k in ("seed", "city", "initial", "expected"):
+                    self.assertEqual(row[k], rows[n % 20][k])
+                self.assertFalse(row["active"] or row["fields"])
+                continue
+            steps = [p for p in row["posts"].split() if p not in ("FAIL", "DONE")]
+            self.assertEqual(len(steps) + 1, len(row["active"]))
+            self.assertRegex(row["active"], "^0[01]*$")
+            fields = row["fields"].split()
+            self.assertEqual(len(fields), int(row["reads"]))
+            agrees = 0
+            for entry in fields:
+                step, purpose, role, calls, valid = entry.split("/")
+                self.assertTrue(0 <= int(step) <= len(steps))
+                if valid != "1" or calls != "1":
+                    self.assertEqual(role, "none")
+                agrees += purpose == role
+            self.assertEqual(agrees, int(row["agree"]))
+        for r in self.load_rows("focus-replay.csv"):
+            old = rows[20+int(r["pair"])]
+            for k in ("initial", "seed"):
+                self.assertEqual(old[k], r[k])
+            self.assertIn(r["editor"], ("0", "1"))
+
+    def test_focus_controls_change_only_the_reader(self):
+        controls = self.load_rows("focus-controls.csv") + self.load_rows("focus-one.csv")
+        images = {}
+        observations = set()
+        for r in controls:
+            key = (int(r["pair"]), r["control"])
+            self.assertRegex(r["digest"], "^[a-f0-9]{64}$")
+            pair = (r["seed"], r["digest"])
+            self.assertEqual(images.setdefault(key, pair), pair)
+            observations.add((*key, int(r["slices"])))
+        self.assertEqual(len(observations), len(controls))
+        self.assertEqual(len({v[1] for v in images.values()}), 20)
+        self.assertEqual(observations, {(i, kind, n) for i in range(10)
+                         for kind in ("source", "document") for n in (1, 4, 9)})
+        for file in ("focus-prompt.csv", "focus-compact.csv"):
+            seen = set()
+            for r in self.load_rows(file):
+                key = (int(r["pair"]), r["control"])
+                self.assertNotIn(key, seen)
+                self.assertEqual(images[key], (r["seed"], r["digest"]))
+                self.assertEqual(int(r["slices"]), 4)
+                seen.add(key)
+            self.assertEqual(seen, set(images))
+
     def test_transfer_rows_match_the_seeded_file_and_grant_boundary(self):
         rows = self.load_rows('x11-transfer.csv')
         self.verify_files(rows)
