@@ -644,10 +644,82 @@ without recording literal text.
 See [the editor and GIMP trials](focus-results.md) for per-attempt timings,
 field-check overhead, failures and independent file checks.
 
+### Paired pilot protocol
+
+The [trial totals](verified-starts.csv) and [receipt groups](verified-receipts.csv)
+use the frozen order in `verified_batch.py`. Match a solo row and an
+assisted row by their one-based suffix. This is a separate pilot from
+`aff8cbd`. It includes the previously reported prefixes at `377dbbe`.
+Do not add those prefixes to the denominator.
+
+Both tracks used MiniCPM-o 5.5 on the patched service, Pi, a new Ubuntu
+guest with 2 GB RAM per attempt, 1920×1080 screenshots, four slices, the
+bound policy, write checks and a live pointer check. The assisted track
+used GUI-Owl 4B for coordinates only. It ran first on odd pairs and
+second on even pairs. Each track had the same 41 internal and nine
+user-network assignments. Each received the original text request.
+The sessions had no audio prompts, semantic desktop access, extra
+decision model or cold recovery. These timings cannot measure speech
+or a continuous video feed.
+
+Reproduce the actor with the lab setup above at `377dbbe`. Use
+`FD_OSWORLD_RAM=2G FD_OSWORLD_POLICY=bound FD_OSWORLD_CHECK_POINTER=1`,
+`--slices 4` and the two documented tracks. Advance one assignment at a
+time with `--through`. After both reports close, use the read-only
+pair check above on a checkout containing that command. Check the
+original source independently. The first 12 hex digits of the actor
+fingerprints were `67698a1598bc` and `a899ade51e3b`, respectively.
+Both used operator `c073a20c164e`.
+
+### Paired pilot results
+
+**Solo passed 0/50. Coordinate assistance passed 1/50.** Each track
+reached the upstream evaluator 11 times, on just five of the same
+assignments. The only strict pass was assisted attempt 007. Its solo
+counterpart timed out without a post. The other 49 pairs had no strict
+pass in either arm. A single discordant pair cannot establish a reliable
+benefit. These are incomplete evaluations of a fixed sample. The separate
+360-assignment cohort remains unscored.
+
+| Track | Strict | Evaluated | Local timeout | Error | Any input | Typing posts | Applied / results |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Solo | 0/50 | 11 | 39 | 0 | 29/50 | 3 | 1324/1324 |
+| Coordinate-assisted | 1/50 | 11 | 37 | 2 | 30/50 | 5 | 1185/1188 |
+
+The runner retained every first attempt. Assisted 016 failed before
+desktop observation. Assisted 042 stopped after 21 steps with a realtime
+timeout and three missing receipt confirmations. Both count as zero.
+For internal and user networking respectively, evaluation coverage was
+9/41 and 2/9 solo, 11/41 and 0/9 assisted. The pass was internal.
+
+A local timeout means the actor stopped without a next step. The final
+markers include 11 solo and 13 assisted idle-only stops, 10 and seven
+view changes, and seven unconfirmed assisted targets. They describe the
+last decision window, not a unique root cause. No early or out-of-order
+results were observed. Successful delivery alone did not maintain progress.
+
+| Track | First input P50 / P95 (n) | First changed observation P50 / P95 (n) |
+| --- | ---: | ---: |
+| Solo | 1514 / 5738 (29) | 4751.5 / 9604 (28) |
+| Coordinate-assisted | 2340.5 / 8306 (30) | 5383 / 12187 (29) |
+
+Times are milliseconds from the initial desktop observation, conditional
+on the event occurring. P50 is the median and P95 uses nearest rank.
+Only 21 pairs had input in both arms. Eight had it only solo, nine only
+assisted and 12 in neither. The distributions cover different subsets.
+A changed observation can be unrelated to the goal.
+
+Across 150 waits sharing a unit with a refused input, the next unit
+offered another input in 142 cases. The next post was an input 105 times,
+another wait 39 times, and terminal or absent six times. The actor often
+proposed something after feedback. A proposal alone gave no assurance
+of an authorized action or a verified outcome. These counts do not
+authorize executing a previously refused action.
+
 ### Receipt-bearing units and first inputs
 
-[Attempt totals](verified-starts.csv) and [unit groups](verified-receipts.csv)
-cover the first 25 assignments on each frozen track at `377dbbe`.
+Filter [attempt totals](verified-starts.csv) and [unit groups](verified-receipts.csv)
+to suffixes 001 through 025 for this historical checkpoint at `377dbbe`.
 These overlap the 13- and 16-pair prefixes. Attempt 16 on the assisted
 track still counts as a setup error. This checkpoint cannot estimate
 the complete Verified score. No outcome was replaced.

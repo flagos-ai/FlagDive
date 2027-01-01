@@ -1,4 +1,5 @@
 import contextlib
+import csv
 import io
 import json
 from pathlib import Path
@@ -9,6 +10,37 @@ from benchmarks.verified_batch import audit_pair, decisions, order, run, write
 
 
 class Batch(unittest.TestCase):
+    def test_published_pair_retains_all_assignments_and_links_receipts(self):
+        import collections
+        base = Path(__file__).parents[1] / "benchmarks"
+        count = sum(map(len, json.loads((base / "pilot50.json").read_text()).values()))
+        expected = [f"{track}-{i:03d}" for track in ("solo", "owl4b") for i in range(1, count+1)]
+        with (base / "verified-receipts.csv").open() as stream:
+            applied = collections.Counter()
+            seen = set()
+            for row in csv.DictReader(stream):
+                key = (row["trial"], row["receipt"])
+                self.assertNotIn(key, seen)
+                seen.add(key)
+                self.assertEqual(row["revision"], "377dbbe")
+                applied[row["trial"]] += int(row["receipts"])
+                self.assertEqual(int(row["units"]), sum(int(row[k]) for k in ("proposed","retired","unmarked")))
+        with (base / "verified-starts.csv").open() as stream:
+            attempts = list(csv.DictReader(stream))
+        self.assertEqual([r["trial"] for r in attempts], expected)
+        self.assertEqual(set(applied), set(expected))
+        for row in attempts:
+            self.assertEqual(row["revision"], "377dbbe")
+            self.assertEqual(int(row["applied"]), applied[row["trial"]])
+            self.assertLessEqual(int(row["applied"]), int(row["results"]))
+            self.assertEqual(int(row["steps"]), sum(int(row[k]) for k in ("input_steps","waits","terminal_posts")))
+            self.assertEqual(bool(row["desktop_to_first_input_ms"]), int(row["input_steps"]) > 0)
+            self.assertLessEqual(int(row["typing_posts"]), int(row["input_steps"]))
+            if row["status"] != "evaluated":
+                self.assertEqual(float(row["reward"]), 0)
+        for a, b in zip(attempts[:count], attempts[count:]):
+            self.assertEqual(a["guest_network"], b["guest_network"])
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
