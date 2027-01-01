@@ -120,7 +120,7 @@ async function run(){
     return !signal.aborted&&!rtc.lagging&&shown&&performance.now()-shown.captured<600;
   }
   const inputGuard=new InputGuard(),denials=new DenialLoop(),decisions=new DecisionGuard();
-  let captureSerial=-1,review;
+  let captureSerial=-1,review,draining;
   function refuse(id,name,reason,generation=serial.generation){
     note('input.rejected',{id,name,reason});
     if(ended||terminal)return;
@@ -146,7 +146,8 @@ async function run(){
     // Freeze the model's horizon before Pi yields to a later media unit.
     if(name==='finish'&&review&&!review.covered(voice.units,voice.stack,voice.accepted))
       return refuse(id,name,'await_fresh_view');
-    serial.enqueue(id,name,args,voice.finishReview?.batch)?.catch(()=>stop('scheduler failed'));
+    const started=serial.enqueue(id,name,args,voice.finishReview?.batch);
+    if(started)draining=started.catch(()=>stop('scheduler failed'));
   }
   async function dispatch(id,name,args,generation,batch){
     try{
@@ -197,6 +198,12 @@ async function run(){
       }
     }catch(e){
       if(issued.has(id))note('review.retired',{id,name});
+      else if(pending?.id===id){
+        // The host may have received this request before disconnecting.
+        // Neither a negative ACK nor an automatic retry is justified.
+        note('input.unknown',{id,name,seq:pending.seq});
+        stop('input result unknown');
+      }
       else{
         if(voice.canRemind&&decisions.canRetry&&generation===serial.generation&&!ended&&!terminal)
           denials.rejected(id,name,args,e.message);
@@ -333,6 +340,8 @@ async function run(){
     }
     const [status]=await closed;
     if(!ended)stop('unexpected host exit');
+    // A terminal log row must follow Pi's final disposition, even on error.
+    await draining;
     const result={code,status,exported:!!done,summary,sound};
     note('result',result);
     console.log(JSON.stringify(result));

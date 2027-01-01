@@ -153,8 +153,12 @@ failure log ended in a font wait. Other renderer stalls remain possible.
   invalidates unsubmitted actions from that unit, even if a locator returns
   after the unit closes. The guard preserves input already sent and permits
   an owned release. It does not hold up an ordinary first input.
-  Operator stop never waits
-  for this check. After an accepted finish the operator can
+  Operator stop never waits for this check. A lost host with an input in
+  flight leaves delivery unknown. The client retires the queue and waits
+  for Pi cleanup before logging the terminal result. The audit counts
+  unresolved requests and trailing events separately, including older traces
+  where a late cancellation was logged as a refusal after the result.
+  After an accepted finish the operator can
   wait for autonomous game settlement up to the original time limit without
   streaming, calling the model or taking any more game actions.
   The client drains through the next complete media unit. The operator can

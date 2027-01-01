@@ -25,6 +25,7 @@ function configureOmni(session,overlap=false){
 // Forward only internal action facts. A posted key is not proof of a save.
 function receipt({action,posted,window_changed,point,local_change,status,verification}){
   if(verification==='pending')return {verification};
+  if(status==='posting_unknown')return {status};
   if(posted===false){
     const reason={listening:'语音未结束',stale:'旧操作已取消',focus_denied:'未取得输入焦点或权限',
       no_edit:'未输入，无法保存',unverified:'未确认操作生效'}[status];

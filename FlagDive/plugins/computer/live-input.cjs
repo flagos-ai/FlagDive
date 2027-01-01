@@ -123,7 +123,7 @@ function retirePending(voice,issued,pendingId){
     for(const [id,status] of voice.calls)if(status==='waiting'){
       const uncertain=pendingId===id;
       voice.respond(id,issued.has(id)?{posted:true,status:'effect_unknown'}:
-        {posted:false,status:uncertain?'posting_unknown':'cancelled'});
+        uncertain?{status:'posting_unknown'}:{posted:false,status:'cancelled'});
     }
 }
 

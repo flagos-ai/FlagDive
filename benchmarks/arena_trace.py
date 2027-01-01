@@ -61,7 +61,9 @@ def delivery(captures, frames):
 def metrics(events, entry=None):
     """Return allowlisted counts only. No action arguments or local paths."""
     grouped = collections.defaultdict(list)
-    for event in events:
+    for index, event in enumerate(events):
+        if event["type"] == "result":
+            result_at = index
         grouped[event["type"]].append(event)
     def last(name):
         return (grouped[name] or [{}])[-1]
@@ -85,6 +87,14 @@ def metrics(events, entry=None):
               else "budget" if finish else "operator" if last("revoked").get("reason") == "operator stop"
               else "failed")
     posts = {x["id"] for x in grouped["input.posted"]}
+    marked = {x["id"] for x in grouped["input.unknown"]}
+    requested = {x["id"] for x in grouped["input.request"]}
+    # Older clients could log a cancelled Pi callback after the terminal
+    # result. A late abort cannot establish whether the host received input.
+    refused = [x.get("id") for i, x in enumerate(events) if i < result_at and x["type"] == "input.rejected"]
+    unknown = requested - posts - set(refused)
+    require(marked <= unknown and len(marked) == len(grouped["input.unknown"]),
+            "Contradictory input disposition")
     kinds = collections.Counter(e["action"] for e in grouped["input.request"] if e["id"] in posts)
     require(len(posts) == len(grouped["input.posted"]) == sum(kinds.values()), "Unmatched browser post")
     # Treat simultaneous events using stream order rather than a rounded clock.
@@ -128,12 +138,13 @@ def metrics(events, entry=None):
     return dict(task=task, policy=policy, track=t["track"], service=t["service"], score=score,
                 export_status=status, rounds=rounds, conflicting_requests=len(submitted),
                 conflicting_posts=len(submitted & posts),
+                posting_unknown=len(unknown), events_after_result=len(events)-result_at-1,
                 ending=ending, media_drained=int(clean), units=len(grouped["unit.done"]),
                 sent=summary.get("frames"), frames=n, accepted=accepted, held=held, gap_events=len(grouped["rtc.gap"]),
                 recovered=len(grouped["rtc.caught_up"]), age_p50_ms=p50, age_p95_ms=p95,
                 nonzero_pcm=summary.get("sound"), generated_packets=summary.get("output_packets"),
                 calls=len(grouped["tool_call"]), applied=len(grouped["tool.applied"]),
-                refused=len(grouped["input.rejected"]), retired=len(grouped["tool.retired"]),
+                refused=len(refused), retired=len(grouped["tool.retired"]),
                 watches=len(grouped["observe.chosen"]), posted=len(posts), clicks=kinds["click"],
                 keys=kinds["key"], moves=kinds["move"], drags=kinds["drag"], typed=kinds["type"],
                 holds=kinds["hold"], releases=kinds["release"],

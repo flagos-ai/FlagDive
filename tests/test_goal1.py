@@ -113,6 +113,25 @@ class Verified(unittest.TestCase):
 
 
 class TraceAudit(unittest.TestCase):
+    def test_operator_loss_leaves_an_unknown_post_and_exposes_late_events(self):
+        from benchmarks.arena_trace import metrics
+        events = [dict(type="trial", code="C2", policy="uniform", track="solo", service="patched"),
+                  dict(type="input.request", id="a", action="key"),
+                  dict(type="revoked", reason="unexpected host exit"),
+                  dict(type="input.unknown", id="a"),
+                  dict(type="result", ms=20, exported=False)]
+        row = metrics(events)
+        self.assertEqual([row[x] for x in ("posting_unknown","posted","refused","events_after_result")], [1,0,0,0])
+        self.assertEqual(metrics(events+[dict(type="pi.after")])["events_after_result"], 1)
+        legacy = events[:3]+[events[-1], dict(type="pi.after"), dict(type="pi.outcome"),
+                             dict(type="input.rejected", id="a", reason="This operation was aborted")]
+        row = metrics(legacy)
+        self.assertEqual([row[x] for x in ("posting_unknown","posted","refused","events_after_result")], [1,0,0,3])
+        with self.assertRaisesRegex(ValueError, "Contradictory"):
+            metrics(events[:-1]+[dict(type="input.rejected", id="a"), events[-1]])
+        with self.assertRaisesRegex(ValueError, "Contradictory"):
+            metrics(events+[dict(type="input.posted", id="a")])
+
     def test_partial_download_is_retained_and_never_scores(self):
         from benchmarks.arena_trace import metrics
         config = dict(policy="uniform", track="solo", service="patched")

@@ -150,7 +150,29 @@ test('Revocation preserves a dispatched input when review was cut short',()=>{
     respond:(id,r)=>results.push([id,r])};
   retirePending(voice,new Set(['a']),'b');
   assert.deepEqual(results,[['a',{posted:true,status:'effect_unknown'}],
-    ['b',{posted:false,status:'posting_unknown'}],['c',{posted:false,status:'cancelled'}]]);
+    ['b',{status:'posting_unknown'}],['c',{posted:false,status:'cancelled'}]]);
+  const {receipt}=require('../FlagDive/solo/omni.cjs');
+  assert.deepEqual(receipt(results[1][1]),{status:'posting_unknown'});
+  assert.deepEqual(receipt(results[2][1]),{posted:false,status:'cancelled'});
+});
+
+test('Both live protocols preserve delivery uncertainty through the wire cutoff',t=>{
+  const {retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
+  for(const omni of [false,true]){
+    const sent=[];
+    const voice=new Realtime({scope:'live-input',taskPrompt:'Observe',hz:10,transport(){},
+      tools:tools(),omni,emit(){},onClose(){}});
+    t.after(()=>voice.close());
+    voice.ws={readyState:1,bufferedAmount:0,send:line=>sent.push(JSON.parse(line)),terminate(){}};
+    voice.state='ready';
+    voice.calls.set('a','waiting');
+    voice.sealInputs();
+    retirePending(voice,new Set(),'a');
+    assert.equal(voice.respond('a',{posted:false,status:'cancelled'}),false);
+    assert.equal(sent.length,1);
+    assert.equal(sent[0].item.call_id,'a');
+    assert.deepEqual(JSON.parse(sent[0].item.output),{status:'posting_unknown'});
+  }
 });
 
 test('Changing the user instruction cannot change the live actor or its permissions',t=>{
