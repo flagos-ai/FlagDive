@@ -1,0 +1,319 @@
+'use strict';
+
+const {before, test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+
+const INITIAL = 'ORDER | RED | BLUE | ACTUAL RED | ACTUAL BLUE\nR17 | B | A | - | -\nR28 | C | B | C | B\nR42 | A | B | - | -\n';
+let template, fulfill;
+before(async () => {
+  ({template, fulfill} = await import('../scripts/rua/ledger.mjs'));
+});
+
+function expected(order) {
+  return template
+    .replace(`${order.id} | ${order.red} | ${order.blue} | - | -`,
+      `${order.id} | ${order.red} | ${order.blue} | C | ${order.blue}`);
+}
+
+async function fixtureFor(t) {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'flagdive-ledger-'));
+  t.after(() => fsp.rm(root, {recursive: true, force: true}));
+  const source = path.join(root, 'orders.txt');
+  const draft = path.join(root, 'orders.draft');
+  await fsp.writeFile(source, template, 'utf8');
+  return {root, source, draft};
+}
+
+function desktopFor(fx, hook = {}) {
+  let reads = 0, stages = 0;
+  return {
+    get reads() { return reads; },
+    get stages() { return stages; },
+    read() {
+      reads++;
+      return fs.readFileSync(fx.source, 'utf8');
+    },
+    stage(text) {
+      stages++;
+      assert.equal(fs.readFileSync(fx.draft, 'utf8'), '', 'draft must exist and be empty');
+      fs.writeFileSync(fx.draft, text, 'utf8');
+      hook.stage?.(text);
+      return fs.readFileSync(fx.draft, 'utf8');
+    }
+  };
+}
+
+function selectFor(calls) {
+  return ({text, id}) => {
+    calls.push({text, id});
+    const line = text.split('\n').find(row => row.startsWith(`${id} | `));
+    if (!line) throw new Error(`Order ${id} not found`);
+    const [orderId, red, blue] = line.split(' | ');
+    return {id: orderId, red, blue};
+  };
+}
+
+function evidence(order, patch = {}) {
+  return {
+    colors: ['red', 'blue'],
+    lifts: [0, 1],
+    releases: [0, 1],
+    bins: ['C', order.blue],
+    held: null,
+    intent: 'C',
+    settled: ['C', order.blue],
+    ...patch
+  };
+}
+
+function sortFor(calls, make = order => evidence(order)) {
+  return order => {
+    calls.push({...order});
+    return make(order);
+  };
+}
+
+test('template is exact UTF-8 document text', () => {
+  assert.equal(template, INITIAL);
+});
+
+test('updates only selected actual bins for both valid rows', async t => {
+  for (const order of [
+    {id: 'R17', red: 'B', blue: 'A'},
+    {id: 'R42', red: 'A', blue: 'B'}
+  ]) {
+    await t.test(order.id, async t => {
+      const fx = await fixtureFor(t);
+      const selectCalls = [], sortCalls = [];
+      const desktop = desktopFor(fx);
+      const result = await fulfill({
+        fixture: fx,
+        id: order.id,
+        desktop,
+        select: selectFor(selectCalls),
+        sort: sortFor(sortCalls)
+      });
+      const want = expected(order);
+      assert.equal(result, want);
+      assert.equal(await fsp.readFile(fx.source, 'utf8'), want);
+      assert.deepEqual(selectCalls, [{text: template, id: order.id}]);
+      assert.deepEqual(sortCalls, [order]);
+      assert.equal(desktop.stages, 1);
+      assert.equal(fs.existsSync(fx.draft), false);
+    });
+  }
+});
+
+test('rejects a wrong selected order before sorting', async t => {
+  const fx = await fixtureFor(t);
+  const sortCalls = [];
+  const desktop = desktopFor(fx);
+  await assert.rejects(fulfill({
+    fixture: fx,
+    id: 'R17',
+    desktop,
+    select: () => ({id: 'R42', red: 'A', blue: 'B'}),
+    sort: sortFor(sortCalls)
+  }));
+  assert.equal(sortCalls.length, 0);
+  assert.equal(desktop.stages, 0);
+  assert.equal(await fsp.readFile(fx.source, 'utf8'), template);
+});
+
+test('rejects an already completed target', async t => {
+  const fx = await fixtureFor(t);
+  const sortCalls = [];
+  const desktop = desktopFor(fx);
+  await assert.rejects(fulfill({
+    fixture: fx,
+    id: 'R28',
+    desktop,
+    select: selectFor([]),
+    sort: sortFor(sortCalls)
+  }));
+  assert.equal(sortCalls.length, 0);
+  assert.equal(desktop.stages, 0);
+  assert.equal(await fsp.readFile(fx.source, 'utf8'), template);
+});
+
+test('rejects invalid evidence without staging', async t => {
+  const bad = [
+    ['missing settlement', () => ({settled: ['C', null]})],
+    ['short settlement', () => ({settled: ['C']})],
+    ['duplicate release', () => ({releases: [0, 1, 1]})],
+    ['blue follows another order', order => {
+      const wrong = order.blue === 'A' ? 'B' : 'A';
+      return {bins: ['C', wrong], settled: ['C', wrong]};
+    }]
+  ];
+  for (const [name, patch] of bad) {
+    await t.test(name, async t => {
+      const fx = await fixtureFor(t);
+      const sortCalls = [];
+      const desktop = desktopFor(fx);
+      await assert.rejects(fulfill({
+        fixture: fx,
+        id: 'R17',
+        desktop,
+        select: selectFor([]),
+        sort: sortFor(sortCalls, order => evidence(order, patch(order)))
+      }));
+      assert.equal(sortCalls.length, 1);
+      assert.equal(desktop.stages, 0);
+      assert.equal(await fsp.readFile(fx.source, 'utf8'), template);
+    });
+  }
+});
+
+test('rejects and preserves an unexpected source change', async t => {
+  for (const when of ['during sort', 'during staging']) {
+    await t.test(when, async t => {
+      const fx = await fixtureFor(t);
+      const external = expected({id: 'R42', red: 'A', blue: 'B'});
+      const sortCalls = [];
+      let changed = false;
+      const desktop = desktopFor(fx, {
+        stage() {
+          if (when === 'during staging') {
+            fs.writeFileSync(fx.source, external, 'utf8');
+            changed = true;
+          }
+        }
+      });
+      const sort = sortFor(sortCalls, order => {
+        if (when === 'during sort') {
+          fs.writeFileSync(fx.source, external, 'utf8');
+          changed = true;
+        }
+        return evidence(order);
+      });
+      await assert.rejects(fulfill({
+        fixture: fx,
+        id: 'R17',
+        desktop,
+        select: selectFor([]),
+        sort
+      }));
+      assert.equal(changed, true);
+      assert.equal(await fsp.readFile(fx.source, 'utf8'), external);
+    });
+  }
+});
+
+test('serializes or rejects concurrent writers without losing an update', async t => {
+  const fx = await fixtureFor(t);
+  const orders = [
+    {id: 'R17', red: 'B', blue: 'A'},
+    {id: 'R42', red: 'A', blue: 'B'}
+  ];
+  const pending = orders.map(order => fulfill({
+    fixture: fx,
+    id: order.id,
+    desktop: desktopFor(fx),
+    select: selectFor([]),
+    sort: sortFor([])
+  }));
+  const settled = await Promise.allSettled(pending);
+  const fulfilled = settled.filter(row => row.status === 'fulfilled').map(row => row.value);
+  const final = await fsp.readFile(fx.source, 'utf8');
+  const r17 = expected(orders[0]);
+  const r42 = expected(orders[1]);
+  const both = template
+    .replace('R17 | B | A | - | -', 'R17 | B | A | C | A')
+    .replace('R42 | A | B | - | -', 'R42 | A | B | C | B');
+  assert.ok(fulfilled.length >= 1);
+  assert.ok([r17, r42, both].includes(final));
+  assert.ok(fulfilled.every(value => [r17, r42, both].includes(value)));
+  if (fulfilled.length === 2) assert.equal(final, both);
+  else assert.equal(final, fulfilled[0]);
+});
+
+test('rejects retry after ambiguous placement without sorting again', async t => {
+  const fx = await fixtureFor(t);
+  const sortCalls = [];
+  const desktop = desktopFor(fx);
+  const args = {
+    fixture: fx,
+    id: 'R17',
+    desktop,
+    select: selectFor([]),
+    sort: sortFor(sortCalls, order => evidence(order, {
+      releases: [0],
+      held: 1,
+      settled: ['C', null]
+    }))
+  };
+  await assert.rejects(fulfill(args));
+  assert.equal(sortCalls.length, 1);
+  assert.equal(desktop.stages, 0);
+  assert.equal(await fsp.readFile(fx.source, 'utf8'), template);
+  await assert.rejects(fulfill(args));
+  assert.equal(sortCalls.length, 1);
+  assert.equal(desktop.stages, 0);
+  assert.equal(await fsp.readFile(fx.source, 'utf8'), template);
+});
+
+test('recovers interrupted staging and lost ack without repeating work', async t => {
+  const order = {id: 'R17', red: 'B', blue: 'A'};
+  const want = expected(order);
+  for (const fault of ['interrupted', 'lost_ack']) {
+    await t.test(fault, async t => {
+      const fx = await fixtureFor(t);
+      const selectCalls = [], sortCalls = [];
+      const desktop = desktopFor(fx);
+      const args = {
+        fixture: fx,
+        id: order.id,
+        desktop,
+        select: selectFor(selectCalls),
+        sort: sortFor(sortCalls)
+      };
+      await assert.rejects(fulfill({...args, fault}));
+      assert.equal(selectCalls.length, 1);
+      assert.equal(sortCalls.length, 1);
+      assert.equal(desktop.stages, 1);
+      assert.equal(
+        await fsp.readFile(fx.source, 'utf8'),
+        fault === 'interrupted' ? template : want
+      );
+      const recovered = await fulfill(args);
+      assert.equal(recovered, want);
+      assert.equal(await fsp.readFile(fx.source, 'utf8'), want);
+      assert.equal(selectCalls.length, 1);
+      assert.equal(sortCalls.length, 1);
+      assert.equal(desktop.stages, 1);
+      assert.equal(fs.existsSync(fx.draft), false);
+    });
+  }
+});
+
+test('refuses a changed draft during recovery without replaying the arm', async t => {
+  const fx = await fixtureFor(t);
+  const calls = [];
+  const desktop = desktopFor(fx);
+  const args = {fixture: fx, id: 'R17', desktop, select: selectFor([]), sort: sortFor(calls)};
+  await assert.rejects(fulfill({...args, fault: 'interrupted'}), /Interrupted write/);
+  await fsp.writeFile(fx.draft, 'partial');
+  await assert.rejects(fulfill(args), /Draft mismatch/);
+  assert.equal(await fsp.readFile(fx.source, 'utf8'), template);
+  assert.equal(calls.length, 1);
+  assert.equal(desktop.stages, 1);
+});
+
+test('a stale desktop reopen cannot confirm a successful disk write', async t => {
+  const fx = await fixtureFor(t);
+  const trace = {}, calls = [];
+  const desktop = desktopFor(fx);
+  const args = {fixture: fx, id: 'R17', trace, desktop, select: selectFor([]), sort: sortFor(calls)};
+  const stale = {read: () => template, stage: desktop.stage};
+  await assert.rejects(fulfill({...args, desktop: stale}), /Reopen mismatch/);
+  assert.deepEqual(trace, {read: true, placement: true, write: true, reopen: false});
+  assert.equal(await fulfill(args), expected(calls[0]));
+  assert.equal(trace.reopen, true);
+  assert.equal(calls.length, 1);
+  assert.equal(desktop.stages, 1);
+});

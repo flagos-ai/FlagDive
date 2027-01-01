@@ -1,0 +1,166 @@
+'use strict';
+const {EventEmitter}=require('node:events');
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
+
+test('robot camera cannot acquire desktop or actuator tools',()=>{
+  const options={scope:'robot',omni:true,quiet:true,taskPrompt:'test',transport(){}};
+  for(const name of ['robot_move','robot_grip','click','field']){
+    assert.throws(()=>new Realtime({...options,tools:[{name}]}),/invalid policy/);
+  }
+  const tools=[{name:'robot_point'}];
+  assert.throws(()=>new Realtime({...options,tools,scope:'verified'}),/invalid policy/);
+  assert.throws(()=>new Realtime({...options,tools,screenshotPolicy:'inspect'}),/invalid screenshot policy/);
+});
+
+test('overhead calibration preserves axis directions and rejects extrapolation',async()=>{
+  const {project}=await import('../scripts/rua/camera.mjs');
+  assert.deepEqual(project({x:500,y:500}),{x:0,y:-50});
+  assert.deepEqual(project({x:250,y:750}),{x:-320,y:-210});
+  for(const x of [-1,1001,NaN,1.7,'2'])assert.throws(()=>project({x,y:0}),/Invalid camera point/);
+});
+
+const input={jpeg:'/9j/AA==',color:'blue',items:'privileged',held:'privileged'};
+
+test('order selection is isolated from camera, speech and write tools',async()=>{
+  const {selectOrder}=await import('../scripts/rua/point.mjs');
+  const order={id:'R42',red:'A',blue:'B'};
+  const mock=service({unitMs:200,name:'select_order',args:order});
+  const request={jpeg:input.jpeg,id:order.id,text:'R42 | A | B | - | -',privatePath:'/private/not-sent'};
+  assert.deepEqual(await selectOrder(request,mock.transport),order);
+  assert.deepEqual(mock.wire[0].session.tools.map(t=>t.name),['select_order']);
+  assert.doesNotMatch(JSON.stringify(mock.wire),/not-sent/);
+  for(const name of ['robot_point','robot_instruction','robot_move','stage_result','save']){
+    assert.throws(()=>new Realtime({scope:'sorting-order',transport(){},taskPrompt:'read',
+      quiet:true,omni:true,tools:[{name}]}),/invalid policy/);
+  }
+  const invalid=service({unitMs:200,name:'select_order',args:{...order,blue:'D'}});
+  await assert.rejects(selectOrder(request,invalid.transport),/validation|permission/);
+});
+function service({args={x:250,y:500},receipts=true,drop=false,name='robot_point',unitMs=1000,proposals}={}){
+  const wire=[];
+  function transport(){
+    const ws=new EventEmitter();
+    const emit=(type,data)=>queueMicrotask(()=>ws.emit('message',JSON.stringify({type,...data}),false));
+    let packets=0;
+    const receiptsDue=[];
+    Object.assign(ws,{readyState:1,bufferedAmount:0,terminate(){},close(){ws.emit('close')},
+      send(raw){
+        const e=JSON.parse(raw);
+        wire.push(e);
+        if(e.type==='session.update'){
+          const granted={native_full_duplex:true,native_unit_ms:unitMs,tool_result_receipts:receipts,
+            sampling_parameters:['force_listen_count'],supports_text_injection:true,
+            input_image_format:{types:['image/jpeg'],max_bytes:524288,max_frames_per_unit:1,max_stack_frames:1}};
+          emit('session.updated',{session:{...e.session,model,sglang:{...e.session.sglang,granted},
+            audio:{input:{format:{rate:16000}},output:{format:{rate:24000}}}}});
+        }
+        if(e.item?.call_id)receiptsDue.push(e.item.call_id);
+        if(e.type==='sglang.input_image.append')emit('sglang.input_image.accepted');
+        if(e.type==='input_audio_buffer.append'){
+          const seq=packets++;
+          emit('sglang.input_audio.accepted',{seq,accepted_end_ms:packets*20});
+          if(packets%(unitMs/20))return;
+          const unit=packets*20/unitMs-1,unit_id='unit_'+unit;
+          for(const call_id of drop?[]:receiptsDue.splice(0)){
+            const item={call_id,type:'function_call_output',status:'completed'};
+            emit('conversation.item.added',{item});
+            emit('conversation.item.done',{item,sglang:{unit_id}});
+          }
+          const proposal=proposals?proposals[unit]:args&&(unit?{x:999,y:999}:args);
+          if(proposal)emit('response.function_call_arguments.done',{call_id:unit?'late'+unit:'first',
+            name,arguments:JSON.stringify(proposal)});
+          emit('sglang.unit.done',{unit_id,sglang:{media_time:{t_start_ms:unit*unitMs,duration_ms:unitMs}}});
+        }
+        if(e.type==='sglang.input_audio.end')emit('sglang.input_audio.drained',
+          {consumed_ms:packets*20,accepted_end_ms:packets*20});
+        if(e.type==='session.close')emit('session.closed');
+      }});
+    emit('session.created',{session:{model}});
+    return ws;
+  }
+  return {wire,transport};
+}
+
+test('only the acknowledged point survives drain and the camera has no judge context',async()=>{
+  const {locate}=await import('../scripts/rua/point.mjs');
+  const {wire,transport}=service();
+  assert.deepEqual(await locate(input,transport),{point:{x:250,y:500},frames:2});
+  assert.deepEqual(wire[0].session.tools.map(t=>t.name),['robot_point']);
+  assert.match(wire[1].item.content[0].text,/blue/);
+  assert.doesNotMatch(JSON.stringify(wire),/privileged|robot_move|robot_grip/);
+  assert.deepEqual(wire.filter(e=>e.item?.call_id).map(e=>e.item.call_id),['first']);
+  assert.deepEqual(wire.filter(e=>e.image).map(e=>e.image),[input.jpeg,input.jpeg]);
+});
+
+test('camera refuses unconfirmed, missing, unrelated and ill-typed proposals',async()=>{
+  const {locate}=await import('../scripts/rua/point.mjs');
+  for(const [options,reason] of [
+    [{receipts:false},/receipts required/],[{drop:true},/unapplied tools/],
+    [{name:'robot_move'},/undeclared tool/],[{args:null},/No camera point/],
+    [{args:{x:1001,y:500}},/validation/],[{args:{x:'250',y:500}},/validation/],
+    [{args:{x:250,y:500,z:0}},/validation/]
+  ])await assert.rejects(locate(input,service(options).transport),reason);
+});
+
+test('scoring requires the requested lift, retention through opening and final settlement',async()=>{
+  const {scoreTransfer}=await import('../scripts/rua/transfer.mjs');
+  const lift={type:'lift',item:0},release={type:'release',item:0},open={type:'grip',closed:false};
+  const game={items:[{color:'blue'},{color:'red'}],events:[lift,open,release],settled:['A','A'],held:null};
+  const score=(patch={},color='blue')=>scoreTransfer({...game,...patch},color,{});
+  assert.equal(score(),true);
+  assert.equal(score({},'red'),false);
+  assert.equal(score({events:[open,release]}),false);
+  assert.equal(score({events:[lift,release,open]}),false);
+  assert.equal(score({held:0}),false);
+  assert.equal(score({settled:[null,'A']}),false);
+  assert.equal(score({settled:['C','A']}),false);
+});
+
+test('short robot units require an explicit grant and keep image and audio clocks aligned',async()=>{
+  const {locate}=await import('../scripts/rua/point.mjs');
+  const {wire,transport}=service({unitMs:200});
+  await locate(input,transport,200);
+  assert.equal(wire[0].session.sglang.timebase.native_unit_ms,200);
+  assert.deepEqual(wire.filter(e=>e.image).map(e=>e.sglang.t_ms),[0,200]);
+  assert.equal(wire.filter(e=>e.audio).length,20);
+  await assert.rejects(locate(input,service().transport,200),/incompatible/);
+  await assert.rejects(locate(input,service({unitMs:200}).transport),/incompatible/);
+  assert.throws(()=>new Realtime({scope:'verified',hz:5,unitMs:200,transport(){},
+    tools:[{name:'click'}],taskPrompt:'test',quiet:true,omni:true}),/invalid benchmark session/);
+});
+
+test('spoken corrections use the complete PCM once and discard premature or late decisions',async()=>{
+  const {listen}=await import('../scripts/rua/listen.mjs');
+  const {transport,wire}=service({unitMs:200,name:'robot_instruction',proposals:[
+    {intent:'B'},{intent:'C'},{intent:'resume'}
+  ]});
+  const pcm=Buffer.alloc(7000,17);
+  const heard=await listen({...input,pcm,start:performance.now()-1000},transport);
+  assert.deepEqual(heard,{intent:'C',early:1,reviews:0,frames:3});
+  const audio=Buffer.concat(wire.filter(e=>e.audio).map(e=>Buffer.from(e.audio,'base64')));
+  assert.deepEqual(audio,Buffer.concat([pcm,Buffer.alloc(19200-pcm.length)]));
+  assert.deepEqual(wire[0].session.tools.map(t=>t.name),['robot_instruction']);
+  const replies=wire.filter(e=>e.item?.call_id).map(e=>JSON.parse(e.item.output));
+  assert.equal(replies[0].posted,false);
+  assert.equal(replies[1].posted,true);
+  assert.doesNotMatch(JSON.stringify(wire),/privileged|blue|robot_point/);
+});
+
+test('speech review stays bounded and requires valid acknowledged intent',async()=>{
+  const {listen}=await import('../scripts/rua/listen.mjs');
+  const audio={...input,pcm:Buffer.alloc(6400,7),start:performance.now()-1000};
+  for(const [options,error] of [
+    [{proposals:[]},/No spoken instruction/],
+    [{proposals:[{intent:'C',item:1}]},/validation/],
+    [{proposals:[{intent:'cancel'}]},/validation/],
+    [{proposals:[{intent:'B'}],drop:true},/unapplied tools/]
+  ]){
+    const {transport,wire}=service({name:'robot_instruction',unitMs:200,...options});
+    await assert.rejects(listen(audio,transport),error);
+    assert(wire.filter(e=>e.image).length<=9);
+  }
+  const {transport}=service({name:'robot_instruction',unitMs:200,proposals:{5:{intent:'pause'}}});
+  assert.equal((await listen(audio,transport)).reviews,2);
+});

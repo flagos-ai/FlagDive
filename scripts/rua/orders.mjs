@@ -1,0 +1,101 @@
+// Synthetic-only pilot. Every invocation creates new, private workspaces.
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {mkdir,mkdtemp,readFile,realpath,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {parseArgs} from 'node:util';
+import {textEdit} from './textedit.mjs';
+import {fulfill,template} from './ledger.mjs';
+import {runPair} from './pair.mjs';
+import {localService,selectOrder} from './point.mjs';
+import {render} from './camera.mjs';
+import {loadE4} from './e4.mjs';
+import {prepare} from './transfer.mjs';
+
+const {values}=parseArgs({options:{
+  root:{type:'string',default:'experiments/runs/goal1/MiniSkydive'},
+  python:{type:'string',default:'python3'},port:{type:'string',default:'51281'},
+  desktop:{type:'boolean'},tts:{type:'string'},suite:{type:'boolean'}
+}});
+if(!/^\d{1,5}$/.test(values.port)||+values.port<1||+values.port>65535)throw Error('Invalid port');
+if(values.tts&&!values.desktop)throw Error('Speech pilot requires --desktop');
+const base='experiments/rua/orders';
+await mkdir(base,{recursive:true});
+const create=await loadE4(values.root);
+const transport=localService(+values.port);
+const track=values.tts?'textedit-speech':values.desktop?'textedit-events':'file-events';
+const fixtures={R17:{red:'B',blue:'A'},R42:{red:'A',blue:'B'}};
+
+async function trial(id,fault){
+  const root=await mkdtemp(join(await realpath(base),'run-'));
+  const tag=randomBytes(5).toString('hex'),sample='Sample-6110.txt';
+  const folder=join(root,'Inputs-'+tag);
+  await mkdir(folder);
+  const source=join(folder,sample),draft=join(root,'Draft-'+tag+'.txt');
+  const fixture={root,source,draft,tag,sample};
+  await writeFile(source,template,{flag:'wx'});
+  const desktop=values.desktop?textEdit(fixture):{
+    read:()=>readFile(source,'utf8'),
+    async stage(text){await writeFile(draft,text);return readFile(draft,'utf8')}
+  };
+  const trace={},robot={};
+  let runs=0,writes=0,reads=0;
+  const attempt=problem=>fulfill({fixture,id,fault:problem,trace,
+    desktop:{read:desktop.read,stage:text=>{writes++;return desktop.stage(text)}},
+    async select({text,id}){
+      reads++;
+      if(!values.tts){
+        const [,red,blue]=text.split('\n').find(s=>s.startsWith(id+' | ')).split(' | ');
+        return {id,red,blue};
+      }
+      const game=await create({level:1,seed:17});
+      try{
+        prepare(game,2000,true,true);
+        const jpeg=await render(values.python,create.cameraInput(game));
+        return await selectOrder({text,id,jpeg},transport);
+      }finally{game.dispose()}
+    },
+    async sort(order){
+      runs++;
+      assert.deepEqual(order,{id,...fixtures[id]});
+      return runPair({create,transport,python:values.python,dir:values.tts,when:'transit',
+        destinations:[order.red,order.blue],unconfirmed:fault==='unconfirmed',row:robot});
+    }
+  });
+  const row={track,id,fault,trace};
+  try{
+    if(fault==='unconfirmed'){
+      await assert.rejects(attempt('none'),/Unconfirmed placement/);
+      assert.equal(await desktop.read(),template);
+      assert.equal(writes,0);
+      row.outcome='withheld';
+    }else{
+      if(fault!=='none'){
+        await assert.rejects(attempt(fault),fault==='interrupted'?/Interrupted write/:/Lost receipt/);
+        if(fault==='interrupted')assert.equal(await readFile(source,'utf8'),template);
+      }
+      const final=await attempt('none');
+      const {red,blue}=fixtures[id];
+      const expected=template.replace(id+' | '+red+' | '+blue+' | - | -',
+        id+' | '+red+' | '+blue+' | C | '+blue);
+      assert.equal(final,expected);
+      assert.equal(await readFile(source,'utf8'),expected);
+      assert.equal(writes,1);
+      row.outcome=fault==='none'?'completed':'recovered';
+    }
+    assert.equal(reads,1);
+    assert.equal(runs,1);
+    row.ok=true;
+  }catch(e){
+    row.ok=false;
+    row.error=e.message.slice(0,180);
+    process.exitCode=1;
+  }
+  console.log(JSON.stringify({...row,reads,runs,writes,bins:robot.bins,decision:robot.decisions?.[0]?.intent}));
+}
+
+await trial('R17','none');
+if(values.suite){
+  await trial('R42','none');
+  for(const fault of ['unconfirmed','interrupted','lost_ack'])await trial('R17',fault);
+}

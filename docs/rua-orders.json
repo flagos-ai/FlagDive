@@ -1,0 +1,12 @@
+[
+  {"track":"textedit-events","id":"R17","fault":"none","trace":{"read":true,"placement":true,"write":true,"reopen":true},"outcome":"completed","ok":true,"reads":1,"runs":1,"writes":1,"bins":["C","A"],"decision":"C"},
+  {"track":"textedit-events","id":"R42","fault":"none","trace":{"read":true,"placement":true,"write":true,"reopen":true},"outcome":"completed","ok":true,"reads":1,"runs":1,"writes":1,"bins":["C","B"],"decision":"C"},
+  {"track":"textedit-events","id":"R17","fault":"unconfirmed","trace":{"read":true,"placement":false,"write":false,"reopen":false},"outcome":"withheld","ok":true,"reads":1,"runs":1,"writes":0,"bins":["C","belt"],"decision":"C"},
+  {"track":"textedit-events","id":"R17","fault":"interrupted","trace":{"read":true,"placement":true,"write":true,"reopen":true},"outcome":"recovered","ok":true,"reads":1,"runs":1,"writes":1,"bins":["C","A"],"decision":"C"},
+  {"track":"textedit-events","id":"R17","fault":"lost_ack","trace":{"read":true,"placement":true,"write":true,"reopen":true},"outcome":"recovered","ok":true,"reads":1,"runs":1,"writes":1,"bins":["C","A"],"decision":"C"},
+  {"track":"textedit-speech","id":"R17","fault":"none","trace":{"read":true,"placement":true,"write":true,"reopen":true},"outcome":"completed","ok":true,"reads":1,"runs":1,"writes":1,"bins":["C","A"],"decision":"C"},
+  {"track":"textedit-speech","id":"R42","fault":"none","trace":{"read":true,"placement":true,"write":true,"reopen":true},"outcome":"completed","ok":true,"reads":1,"runs":1,"writes":1,"bins":["C","B"],"decision":"C"},
+  {"track":"textedit-speech","id":"R17","fault":"unconfirmed","trace":{"read":true,"placement":false,"write":false,"reopen":false},"outcome":"withheld","ok":true,"reads":1,"runs":1,"writes":0,"bins":["C","belt"],"decision":"C"},
+  {"track":"textedit-speech","id":"R17","fault":"interrupted","trace":{"read":true,"placement":true,"write":true,"reopen":true},"outcome":"recovered","ok":true,"reads":1,"runs":1,"writes":1,"bins":["C","A"],"decision":"C"},
+  {"track":"textedit-speech","id":"R17","fault":"lost_ack","trace":{"read":true,"placement":true,"write":true,"reopen":true},"outcome":"recovered","ok":true,"reads":1,"runs":1,"writes":1,"bins":["C","A"],"decision":"C"}
+]
