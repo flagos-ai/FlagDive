@@ -1,0 +1,6 @@
+arm,index,strict,no_retry,exact,overlap,grant1,grant2,clips,first,second,matched,writes,stop,media,seen,ledger,stale,stale_submits,outside,prepared,joined,changed,coverage,false_finish,retries,first_audio_ms,sink_ms,block1_ms,block2_ms,silence_ms,closed1_ms,route1_ms,edit1_ms,resume1_ms,closed2_ms,route2_ms,edit2_ms,resume2_ms,final_ms,duration_ms,chunks,received,prompt,generated
+duet-stock-other,1,true,true,true,true,true,true,3,revise,revise,5,5,finish,true,true,true,0,0,0,1,1,0,true,false,0,981,1197,40,40,40,1863,486,2538,3081,1501,303,2298,2852,3300,27473,68,68,13341,308
+duet-stock-other,2,true,true,true,true,true,true,3,revise,revise,5,5,finish,true,true,true,0,0,0,1,1,0,true,false,0,838,1058,39,40,39,1939,485,2613,3165,1526,303,2312,2834,3120,27293,68,68,13346,288
+duet-stock-other,3,false,false,false,true,true,false,2,revise,,1,1,error,false,false,true,0,0,0,1,1,0,true,false,0,972,1185,40,,40,1870,480,2538,,,,,,,19344,48,48,3674,119
+duet-stock-other,4,false,false,false,true,true,false,2,revise,,0,0,error,false,false,true,0,0,0,1,1,0,false,false,1,921,1139,41,,41,1813,490,,,,,,,,19845,49,49,2825,354
+duet-stock-other,5,true,true,true,true,true,true,3,revise,revise,5,5,finish,true,true,true,0,0,0,1,1,0,true,false,0,955,1173,40,40,40,1739,485,2412,2998,958,305,1753,2309,2681,26808,67,67,13317,288

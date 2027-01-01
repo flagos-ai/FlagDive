@@ -22,7 +22,8 @@ only after independently reading the result?
 | D | LLaDA3.0-Live | MiniCPM-o 5.5 | [Independent Live + MiniCPM-o trials](HYBRID.md) |
 | E | Realtime-Venus-Omni-1.5 | Native synchronized video and optional external planner | Separate pa and omni probes, no desktop dispatch |
 
-See [revising an active task during speech](DUET.md) for the latest C-X trials.
+See [dictation fidelity and position tracking](LITERAL.md) for the latest C-X trials.
+See [revising an active task during speech](DUET.md) for the original overlap and amendment study.
 See [speech onset and matched routing](PHASE.md) for the alignment study.
 See [Live delegation fidelity and event-driven editing](LANE.md) for the previous desktop trials.
 See [buffered playout and stop controls](OVERLAP.md) for their playback baseline.
