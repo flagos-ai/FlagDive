@@ -371,3 +371,21 @@ test('unproductive shortcuts on recurring scenes survive waits but leave new tar
   guard.check(key,'first');
   assert.equal(JSON.stringify(guard).includes('private'),false);
 });
+
+test('incomplete shortcuts and mouse requests receive distinct non-executing feedback',async()=>{
+  const {toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+  const requests=[['pointer',{point:'10,80'}],['key',{key:'ctrl'}],['key',{key:'private request'}]];
+  const replies=[];
+  const actor={snapshot:()=>{
+    const [name,args]=requests.shift();
+    return {name,args,id:'p'+requests.length};
+  },reply:(_,data)=>replies.push(data)};
+  const next=await decide({actor,runtime,signal:new AbortController().signal,observation:{step:0,jpeg:'image'},
+    step:()=>assert.fail('no implicit click or key'),note(){},bound:true});
+  assert.equal(next,null);
+  assert.deepEqual(replies.map(r=>r.status),['pointer_requires_kind_and_point',
+    'modifier_only_send_complete_shortcut_in_one_key_call','unsupported_key_choose_another_control']);
+  assert.equal(JSON.stringify(replies).includes('private request'),false);
+});

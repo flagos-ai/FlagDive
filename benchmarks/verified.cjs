@@ -69,6 +69,24 @@ function command(name,args){
   throw Error('invalid input');
 }
 
+function refusal(proposal,error){
+  const {name,args}=proposal;
+  // Never include rejected text or arbitrary exception strings in feedback.
+  if(['repeated_without_change','duplicate_input_check_focus','field_mismatch_refocus',
+      'previous_shortcut_already_sent'].includes(error.message))return error.message;
+  if(name==='pointer'){
+    if(typeof args?.kind!=='string'||!Object.hasOwn(mouse,args.kind))
+      return 'pointer_requires_kind_and_point';
+    return 'use_one_normalized_x_y_point';
+  }
+  if(name==='key'){
+    if(typeof args?.key==='string'&&/^(?:(?:ctrl|control|shift|alt)\+?)+$/i.test(args.key))
+      return 'modifier_only_send_complete_shortcut_in_one_key_call';
+    return 'unsupported_key_choose_another_control';
+  }
+  return 'invalid_input';
+}
+
 // Keep a bounded history of write attempts inside this task only. A tooltip,
 // a new notification or another click at the same point is not a new field.
 // This prevents retries. It cannot identify the foreground app from pixels.
@@ -274,9 +292,8 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         note('focus.read',{step:observation.step,role:focus,ms_read:Math.round(performance.now()-start)});
         continue;
       }
-      const status=['repeated_without_change','duplicate_input_check_focus','field_mismatch_refocus',
-        'previous_shortcut_already_sent'].includes(err.message)?err.message:'invalid_input';
-      note('refused',{step:observation.step,status,attempt});
+      const status=refusal(proposal,err);
+      note('refused',{step:observation.step,status,attempt,action:proposal.name});
       actor.reply(proposal.id,{posted:false,status});
     }
   }
