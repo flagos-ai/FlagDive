@@ -30,5 +30,5 @@ driver-owned lease. Nothing rewrites the history of an already posted input.
 
 Two small adaptations in [stream.cjs](stream.cjs) keep the provider's native function-call boundaries.
 
-- [Valen-Skydive, observeAfterInput](https://github.com/Valen-Team/Valen-Skydive/blob/8a688622415578dbceab9693b37a0c119ae222e1/src/session.mjs#L642-L689), Apache-2.0. The bounded observation loop now uses Node's cancellable timers and a caller-supplied native evidence predicate. It returns no sample on exhaustion. No host or planner dependency.
+- [Valen-Skydive, observeAfterInput](https://github.com/Valen-Team/Valen-Skydive/blob/8a688622415578dbceab9693b37a0c119ae222e1/src/session.mjs#L642-L689), Apache-2.0. The bounded observation loop uses Node's cancellable timers, a caller-supplied native evidence predicate and an optional polling schedule for passive waits. It returns no sample on exhaustion. No host or planner dependency.
 - [Walid Freefall, _same_actions](https://github.com/walidboulanouar/freefall/blob/fa158a33c32015ba89e0bc81e23e38678ca09824/src/freefall/brain/recover.py#L184-L188), [MIT](FREEFALL-LICENSE). The Python turn comparison now takes single canonical action keys. FlagDive tracks confirmed non-progress only and clears history on verified change.

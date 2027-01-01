@@ -5,8 +5,8 @@ const {setTimeout:delay}=require('node:timers/promises');
 
 // Valen-Skydive, session.mjs observeAfterInput (Apache-2.0). Use the
 // existing native observer. Never replay an input to obtain evidence.
-async function observeAfterInput(signal,capture,sufficient){
-  for(const pause of [0,50,150]){
+async function observeAfterInput(signal,capture,sufficient,pauses=[0,50,150]){
+  for(const pause of pauses){
     if(pause)await delay(pause,undefined,{signal});
     signal.throwIfAborted();
     const sample=await capture();

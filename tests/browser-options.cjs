@@ -180,6 +180,17 @@ async function trial(page,instruction,options,createRuntime,row){
           if(row.fixture==='loading')(row.postTimes??=[]).push(Math.round(performance.now()-start));
           if(['DONE','FAIL'].includes(input.action))return {type:'ended'};
           if(input.action!=='WAIT')row.first_input_ms??=Math.round(performance.now()-start);
+          if(input.action==='WAIT'&&row.observeWait){
+            const {observeWait}=require('../FlagDive/plugins/computer/guards.cjs');
+            const epoch=page.mainFrame(),started=performance.now();
+            const {frame,samples,settled}=await observeWait(cancel.signal,{stamp:observation.jpeg,epoch},async()=>{
+              const next=await image(page,posts.length);
+              return {epoch:page.mainFrame(),stamp:next.jpeg,next};
+            });
+            (row.waitSamples??=[]).push({step:posts.length,samples,settled,ms:Math.round(performance.now()-started)});
+            if(row.fixture==='loading')(row.frames??=[]).push(hash(frame.stamp));
+            return frame.next;
+          }
           await post(page,input);
           const next=await image(page,posts.length);
           if(row.fixture==='loading')(row.frames??=[]).push(hash(next.jpeg));
@@ -249,7 +260,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   assert.match(rotation,/^(?:[0-3]|grouped)$/);
   assert.ok(['6','12'].includes(limit));
   assert.ok(['1','4','9'].includes(slices));
-  assert.ok(['off','review','outcome','followup','separate','mixed','nav','waitFeedback'].includes(effects));
+  assert.ok(['off','review','outcome','followup','separate','mixed','nav','waitFeedback','observeWait'].includes(effects));
   assert.ok(['solo','owl4b'].includes(track));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const {chromium}=require(resolve(folder));
@@ -263,7 +274,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
       const context=await browser.newContext({viewport:{width:1920,height:1080},offline:true,
         serviceWorkers:'block',acceptDownloads:false,permissions:[]});
       const row={seed,arm,track,fixture,audit,limit:Number(limit),navigation:effects==='nav',separateWait:effects==='separate',reviewMixed:effects==='mixed',reviewWait:effects==='waitFeedback',
-        slices:Number(slices),reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
+        slices:Number(slices),observeWait:effects==='observeWait',reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       try{
         const page=await context.newPage();

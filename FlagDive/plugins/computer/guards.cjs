@@ -151,4 +151,22 @@ class OutcomeReview {
     }
   }
 }
-module.exports={barriers,DecisionGuard,ScreenReview,OutcomeReview};
+// An explicit passive wait, only for sources that allow fresh observations.
+// The capture provider owns scope checks and must return a new sample on
+// each read. Matching pixels do not establish readiness or task success.
+async function observeWait(signal,before,capture){
+  if(!before?.stamp||before.epoch==null)throw Error('missing_wait_origin');
+  const {observeAfterInput}=require('../../../third_party/desktop-feedback/stream.cjs');
+  const started=performance.now();
+  let last,samples=0,settled=false;
+  await observeAfterInput(signal,capture,frame=>{
+    if(!frame?.stamp||frame.epoch!==before.epoch)throw Error('scene_changed');
+    samples++;
+    settled=frame.stamp!==before.stamp&&last?.stamp===frame.stamp;
+    last=frame;
+    return settled||performance.now()-started>=1500;
+  },Array(15).fill(100));
+  signal.throwIfAborted();
+  return {frame:last,samples,settled};
+}
+module.exports={barriers,DecisionGuard,ScreenReview,OutcomeReview,observeWait};

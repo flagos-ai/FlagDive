@@ -2,7 +2,33 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {resolve}=require('../third_party/desktop-feedback/guard.cjs');
-const {barriers,DecisionGuard,ScreenReview,OutcomeReview}=require('../FlagDive/plugins/computer/guards.cjs');
+const {barriers,DecisionGuard,ScreenReview,OutcomeReview,observeWait}=require('../FlagDive/plugins/computer/guards.cjs');
+
+test('a passive wait distinguishes a stable transition from a transient change',async()=>{
+  const {signal}=new AbortController(),epoch={};
+  const stamps=['initial','transient','initial','changed','changed'];
+  const result=await observeWait(signal,{stamp:'initial',epoch},async()=>({stamp:stamps.shift(),epoch}));
+  assert.equal(result.settled,true);
+  assert.equal(result.samples,5);
+  assert.equal(result.frame.stamp,'changed');
+});
+
+test('a passive wait cannot outlive its scope, cancellation or polling budget',async()=>{
+  const ctrl=new AbortController(),before={stamp:'initial',epoch:1};
+  const [bounded]=await Promise.all([
+    observeWait(new AbortController().signal,before,()=>before),
+    assert.rejects(observeWait(ctrl.signal,before,()=>({...before,epoch:2})),/scene_changed/),
+    assert.rejects(observeWait(new AbortController().signal,before,()=>undefined),/scene_changed/),
+    assert.rejects(observeWait(new AbortController().signal,{},()=>before),/missing_wait_origin/)
+  ]);
+  assert.ok(bounded.samples<=15&&bounded.samples>=1);
+  assert.equal(bounded.settled,false);
+  assert.equal(bounded.frame,before);
+  let calls=0;
+  await assert.rejects(observeWait(ctrl.signal,before,()=>{calls++;ctrl.abort();return before}),{name:'AbortError'});
+  await assert.rejects(observeWait(ctrl.signal,before,()=>{calls++;return before}),{name:'AbortError'});
+  assert.equal(calls,1);
+});
 
 test('uncertain and malformed outcome reports stop without granting any input or terminal authority',()=>{
   for(const state of ['uncertain','unavailable','invalid',true,undefined]){
