@@ -32,6 +32,7 @@ async function run(){
   const policyHash=createHash('sha256').update(JSON.stringify(controls));
   for(const src of [__filename,require.resolve('../FlagDive/solo/realtime.cjs'),
       require.resolve('../FlagDive/solo/omni.cjs'),require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
+      require.resolve('../FlagDive/plugins/computer/key-name.cjs'),
       require.resolve('../FlagDive/plugins/computer/serial.cjs'),require.resolve('../FlagDive/pi/runtime.mjs'),
       path.join(__dirname,'host.py')])policyHash.update(fs.readFileSync(src));
   const actor_sha256=policyHash.digest('hex');

@@ -1,4 +1,5 @@
 'use strict';
+const {keyName}=require('./key-name.cjs');
 // Public input surface. This module accepts no task text, environment name,
 // evaluation state or expected result. The operator selects localization.
 const instructions=[
@@ -30,6 +31,7 @@ function point(value,width=1280,height=800){
   if(!pair||+pair[1]>1000||+pair[2]>1000)throw Error('invalid point');
   return [Math.round(pair[1]*(width-1)/1000),Math.round(pair[2]*(height-1)/1000)];
 }
+const specialKeys=['Space','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Shift','Enter','Backspace','Tab','Escape'];
 function action(name,args){
   if(name==='click'||name==='move')return {action:name,at:point(args.point)};
   if(name==='drag')return {action:name,at:point(args.start),end:point(args.end)};
@@ -38,8 +40,10 @@ function action(name,args){
   if(name==='hold'&&typeof args.control==='string')
     return /^[a-zA-Z0-9]$/.test(args.control)?{action:name,key:args.control}:{action:name,at:point(args.control)};
   if(name==='release')return {action:name};
-  if(name==='key'&&typeof args.key==='string'&&/^(?:[a-zA-Z0-9]|Space|Arrow(?:Left|Right|Up|Down)|Shift|Enter|Backspace|Tab|Escape)$/.test(args.key))
-    return {action:name,key:args.key};
+  if(name==='key'){
+    const key=typeof args.key==='string'&&/^[a-zA-Z0-9]$/.test(args.key)?args.key:keyName(args.key,specialKeys);
+    if(key)return {action:name,key};
+  }
   throw Error('invalid input');
 }
 // Repeated non-progress on identical pixels is a reason to reconsider, not

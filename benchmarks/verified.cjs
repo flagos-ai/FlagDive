@@ -331,6 +331,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
 function fingerprint(policy){
   const digest=require('node:crypto').createHash('sha256').update(JSON.stringify(toolsFor(policy)));
   for(const source of [__filename,require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
+      require.resolve('../FlagDive/plugins/computer/key-name.cjs'),
       require.resolve('../FlagDive/solo/realtime.cjs'),require.resolve('../FlagDive/solo/omni.cjs'),
       require.resolve('../FlagDive/pi/runtime.mjs')])digest.update(fs.readFileSync(source));
   return digest.digest('hex');

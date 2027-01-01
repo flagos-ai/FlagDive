@@ -1,4 +1,5 @@
 'use strict';
+const {keyName}=require('./key-name.cjs');
 // Model-facing data is restricted to media and action receipts. Window
 // identity travels locally between the SCK filter and the event guard.
 const {execFile}=require('node:child_process');
@@ -29,6 +30,7 @@ function declarations(){
 }
 // Do not clamp coordinates or substitute a target. Return a bound only,
 // so the next action still has to come from the model.
+const keyTokens=['cmd+a','backspace','cmd+z','cmd+tab','cmd+tab+tab','cmd+backtick'];
 function refusal(name,data){
   if(data.note!==undefined&&(typeof data.note!=='string'||data.note.length>64||/\p{Cc}/u.test(data.note)))
     return '未切换。笔记仅限64字以内的单行文字，可省略。';
@@ -41,12 +43,13 @@ function refusal(name,data){
     return '未输入。只允许 1 到 64 个 UTF-16 单元，不含控制字符。';
   if(name==='switch_app'&&data.steps!==undefined&&![1,2].includes(data.steps))
     return '未切换。steps 只接受整数 1 或 2。';
-  if(name==='key'&&!['cmd+a','backspace','cmd+z','cmd+tab','cmd+tab+tab','cmd+backtick'].includes(data.key))
+  if(name==='key'&&!keyName(data.key,keyTokens))
     return '没有按键。仅支持全选 cmd+a、删除 backspace、撤销 cmd+z 和切换应用或文稿。';
 }
 function lowLevel(name,data){
   const reason=refusal(name,data);
   if(reason)throw Error(reason);
+  if(name==='key')return {...data,action:name,key:keyName(data.key,keyTokens)};
   if(name==='next_window')return {action:'key',key:'cmd+backtick'};
   if(name==='switch_app'){
     return {action:'key',key:data.steps===2?'cmd+tab+tab':'cmd+tab'};

@@ -111,3 +111,23 @@ test('a local click change returns evidence without narration or a completion cl
     action:'click',posted:true,window_changed:false,point:'100,200',local_change:true});
   assert.match(clickReceipt(c,{effect:'none'}).request,/未|没有/);
 });
+
+test('Named keys have case-independent spelling without permission changes across adapters',()=>{
+  const {action}=require('../FlagDive/plugins/computer/live-input.cjs');
+  for(const name of ['ArrowUp','ArrowLeft','ArrowDown','ArrowRight','Tab','Space','Shift','Enter','Backspace','Escape']){
+    for(const key of [name,name.toLowerCase(),name.toUpperCase()]){
+      assert.equal(action('key',{key}).key,name);
+    }
+  }
+  for(const key of ['a','A','Z','z','0'])assert.equal(action('key',{key}).key,key);
+  assert.equal(lowLevel('key',{key:'Cmd+Tab'}).key,'cmd+tab');
+  assert.equal(command('key',{key:'CTRL+Z'}).key,'ctrl+z');
+  for(const fn of [action,lowLevel,command]){
+    for(const key of ['CTRL+V','CMD+Q','Alt+F2','Enter\r',' Enter','Tab ','Backſpace','CTRL +Z',null,[],{}])
+      assert.throws(()=>fn('key',{key}));
+    assert.equal(fn('type',{text:'Mixed Case 92'}).text,'Mixed Case 92');
+  }
+  assert.throws(()=>command('key',{key:'Cmd+Tab'}));
+  assert.throws(()=>lowLevel('key',{key:'Ctrl+S'}));
+  assert.throws(()=>action('key',{key:'Ctrl+A'}));
+});

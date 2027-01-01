@@ -1,4 +1,5 @@
 'use strict';
+const {keyName}=require('./key-name.cjs');
 const keys=['ctrl+a','ctrl+z','ctrl+s','backspace'];
 // All native actions have zero or one required argument. No task text,
 // application identity or target coordinates in the tool definitions.
@@ -24,7 +25,10 @@ function command(name,data,grounding=false){
       return {action:name,x:+point[1],y:+point[2],...(grounding?{verify:true}:{})};
   }
   if(name==='switch_app')return {action:'key',key:'alt+tab'};
-  if(name==='key'&&keys.includes(data.key))return {action:name,key:data.key};
+  if(name==='key'){
+    const key=keyName(data.key,keys);
+    if(key)return {action:name,key};
+  }
   if(name==='type'&&typeof data.text==='string'&&/^[A-Za-z0-9 .,;:_+\-/]{1,64}$/.test(data.text))
     return {action:name,text:data.text};
   throw Error('Unsupported X11 input');
