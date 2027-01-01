@@ -1,8 +1,9 @@
 # OSWorld screenshot pilot
 
-This [Goal 1](README.md) runner targets the 50 frozen assignments. Treat
-bring-up runs as diagnostics. Do not substitute them for predeclared pilot
-trials. The separate complete cohort is still pending.
+This [Goal 1](README.md) runner supports the frozen 50-assignment pilot and
+the separate 360-assignment cohort. Treat bring-up runs as diagnostics.
+Do not substitute them for predeclared trials or reuse pilot outcomes in
+the full run.
 
 ## Boundary
 
@@ -82,6 +83,38 @@ The controller does not log typing payloads. Operator logs can include them. Kee
 `outcome.json` per assignment as JSONL for the [cohort scorer](README.md).
 Retain errors and blocked cases. Only a valid upstream reward of 1 counts
 as strict success.
+
+### Reproducible batch operation
+
+Use a frozen checkout and one dedicated model slot. The controller uses
+the pinned manifest and prints a review sheet in a stable hash order.
+Review the upstream configs on the operator side before starting. Replace
+every `pending` with `run` or an actual obstacle (`account`, `network`,
+`external_action`, `missing_fixture`, `permission`). No other value is
+accepted. A blocked assignment stays in the denominator at zero and
+prevents a claim of full evaluation. The sheet never reaches the model.
+
+```sh
+lab=experiments/runs/goal1
+python3 benchmarks/verified_batch.py "$lab/OSWorld" > "$lab/pilot.tsv"
+# Review the assignments before the next command.
+FD_OSWORLD_POLICY=bound FD_OSWORLD_RAM=2G python3 benchmarks/verified_batch.py \
+  "$lab/OSWorld" --slices 4 --review "$lab/pilot.tsv" --out "$lab/pilot-run"
+python3 benchmarks/osworld.py "$lab/OSWorld" --score "$lab/pilot-run/outcomes.jsonl"
+```
+
+Use a fresh directory. The plan pins the profile, exact order, review and
+task spec digest. To stop between assignments, create `stop` inside the
+batch directory. Remove it and repeat the same run command to resume.
+An interrupted controller stops dispatch. Existing outcomes must match
+their final event, including failures. An unresolved trial prevents a
+restart. Never delete it or silently replace a failure. The final JSONL is
+written only after checking all assigned rows. Recheck it with the
+independent scorer above. The batch runner never invokes a judge itself.
+
+After the pilot, use `--full` on the sheet, batch and scoring commands
+with new paths for the independent cohort. The guest checks full membership
+before boot. Keep the same authority and safety checks for both cohorts.
 
 The optional third argument requests a maximum slice count (1, 4 or 9). The
 operator logs the negotiated value and fails on a mismatch. FD_OSWORLD_RAM

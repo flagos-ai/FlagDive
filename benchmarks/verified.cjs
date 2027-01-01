@@ -338,22 +338,41 @@ function fingerprint(policy){
   return digest.digest('hex');
 }
 
-async function main(){
-  const [key,dir,slices,...rest]=process.argv.slice(2),guest=process.env.FD_GUEST;
-  const screenshotSlices=Number(slices??'1');
+function profileFor(slices='1'){
+  if(!['1','4','9'].includes(slices))throw Error('Invalid screenshot slice count');
+  const screenshotSlices=Number(slices);
   const screenshotPolicy=process.env.FD_OSWORLD_POLICY??'baseline';
   if(!['baseline','slots','focus','bound'].includes(screenshotPolicy))throw Error('Invalid screenshot policy');
   const ram=process.env.FD_OSWORLD_RAM??'2560M';
   if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
   const operatorHash=require('node:crypto').createHash('sha256')
     .update(fs.readFileSync(path.join(__dirname,'verified.py'))).digest('hex');
-  const profile={ram,model,service:'patched',track:'solo',screenshotSlices,screenshotPolicy,writeFence:true,operatorHash,
+  return {ram,model,service:'patched',track:'solo',screenshotSlices,screenshotPolicy,writeFence:true,operatorHash,
     actorHash:fingerprint(screenshotPolicy)};
+}
+
+function assignment(key,full){
+  if(!/^[a-z_]+\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(key))return false;
   const [domain,id]=String(key).split('/');
-  if(!dir||rest.length||(slices!==undefined&&!['1','4','9'].includes(slices))||
-    !path.isAbsolute(guest||'')||key!==domain+'/'+id||
-    !/^[a-z_]+$/.test(domain)||!require('./pilot50.json')[domain]?.includes(id))
+  // Full membership is checked against the pinned manifest on the VM
+  // before creating the guest. The pilot has a second local check.
+  return full||require('./pilot50.json')[domain]?.includes(id)===true;
+}
+
+async function main(){
+  const argv=process.argv.slice(2),guest=process.env.FD_GUEST;
+  if(argv[0]==='--profile'&&argv.length<=2){
+    console.log(JSON.stringify(profileFor(argv[1])));
+    return;
+  }
+  const full=argv[0]==='--full';
+  if(full)argv.shift();
+  const [key,dir,slices,...rest]=argv;
+  const profile=profileFor(slices);
+  const {ram,operatorHash,screenshotSlices,screenshotPolicy}=profile;
+  if(!dir||rest.length||!path.isAbsolute(guest||'')||!assignment(key,full))
     throw Error('Set FD_GUEST and supply an assigned domain/uuid and a fresh directory');
+  const [domain,id]=key.split('/');
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   fs.mkdirSync(dir,{mode:0o700});
   const log=fs.openSync(path.join(dir,'events.jsonl'),'wx',0o600);
@@ -367,7 +386,7 @@ async function main(){
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor(screenshotPolicy)}],note});
   const cancel=new AbortController(),{signal}=cancel;
   const cmd='cd ~/goal1/osworld && echo "'+operatorHash+'  verified.py" | sha256sum --check --status && '+
-    'PYTHONPATH=upstream env/bin/python -Bu verified.py Ubuntu.qcow2 --ram '+ram+' --case '+key;
+    'PYTHONPATH=upstream env/bin/python -Bu verified.py Ubuntu.qcow2 --ram '+ram+(full?' --full':'')+' --case '+key;
   const child=spawn(guest,[cmd],{stdio:['pipe','pipe',fs.openSync(path.join(dir,'operator.log'),'wx',0o600)]});
   const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
   const stop=()=>cancel.abort(Error('interrupted'));
@@ -422,8 +441,8 @@ async function main(){
     const result=await read();
     if(result.domain!==domain||result.id!==id||result.steps!==steps||!['evaluated','timeout'].includes(result.status))
       throw Error('invalid operator outcome');
-    outcome=result;
     if(stats.errors)throw Error('incomplete drain');
+    outcome=result;
   }finally{
     clearTimeout(timer);
     if(!child.stdin.writableEnded)child.stdin.end();
@@ -436,4 +455,4 @@ async function main(){
   }
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={fingerprint,command,declarations,session,decide,WriteFence,toolsFor,inspectField,reviewedSession};
+module.exports={profileFor,assignment,fingerprint,command,declarations,session,decide,WriteFence,toolsFor,inspectField,reviewedSession};

@@ -4,6 +4,22 @@ const {EventEmitter}=require('node:events');
 const {session,command,decide,declarations}=require('../benchmarks/verified.cjs');
 const {model}=require('../FlagDive/solo/realtime.cjs');
 
+test('batch boundaries do not change the screenshot actor or accept command fragments',()=>{
+  const {assignment,profileFor}=require('../benchmarks/verified.cjs');
+  const uid=require('../benchmarks/pilot50.json').os[0];
+  assert.ok(assignment('os/'+uid,false));
+  assert.ok(assignment('os/'+uid,true));
+  for(const key of ['../../os/'+uid,'os/'+uid+';env','os/--full','os/'+uid+' extra','os/'+uid+'\n']){
+    assert.equal(assignment(key,true),false);
+    assert.equal(assignment(key,false),false);
+  }
+  const p=profileFor('4');
+  assert.equal(p.screenshotSlices,4);
+  assert.match(p.actorHash,/^[a-f0-9]{64}$/);
+  assert.deepEqual(p,profileFor('4'));
+  assert.throws(()=>profileFor('2'));
+});
+
 test('Screenshot inputs use native display extents and the restricted keyboard',()=>{
   assert.deepEqual(command('click',{point:'[1000, 1000]'}),{action:'CLICK',x:1919,y:1079});
   assert.deepEqual(command('move',{point:'500,500'}),{action:'MOVE_TO',x:960,y:540});
