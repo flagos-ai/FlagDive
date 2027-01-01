@@ -116,10 +116,15 @@ test('profile freezes view checks, grounding authority and argument surface sepa
   const profiles=[fingerprint('bound'),fingerprint('bound','solo',true),fingerprint('bound','owl4b',true)];
   assert.equal(new Set(profiles).size,3);
   const script=require.resolve('../benchmarks/verified.cjs');
-  const run=(track,policy='bound',layout='grouped')=>require('node:child_process').spawnSync(
+  const run=(track,policy='bound',layout='grouped',followup='0')=>require('node:child_process').spawnSync(
     process.execPath,[script,'--profile','4'],{encoding:'utf8',
       env:{...process.env,FD_OSWORLD_TRACK:track,FD_OSWORLD_POLICY:policy,FD_OSWORLD_CHECK_POINTER:'0',
-        FD_OSWORLD_INTERFACE:layout}});
+        FD_OSWORLD_INTERFACE:layout,FD_OSWORLD_FOLLOWUP:followup}});
+  assert.notEqual(run('solo','bound','grouped','1').status,0);
+  assert.notEqual(run('owl4b','bound','grouped','anything').status,0);
+  const extra=JSON.parse(run('owl4b','bound','grouped','1').stdout);
+  assert.equal(extra.followup,true);
+  assert.notEqual(extra.actorHash,profiles[2]);
   assert.equal(JSON.parse(run('solo').stdout).checkPointer,false);
   assert.equal(JSON.parse(run('owl4b').stdout).actorHash,profiles[2]);
   assert.notEqual(run('unknown').status,0);
@@ -590,6 +595,94 @@ function serialTransport(streams,script,textInput=true){
   }
   return {transport,isActive:()=>active};
 }
+
+test('late feedback grants at most one fresh, live-checked decision in the same connection',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const mode of ['idle','malformed','changed','lateChange','cancel','disabled','silent','unknown','noHint']){
+    const streams=[],posts=[],notes=[],cancel=new AbortController();
+    const note=(type,data)=>notes.push({type,...data});
+    const {transport,isActive}=serialTransport(streams,(_,unit)=>{
+      if(unit===2&&mode==='malformed')return ['pointer',{point:'1,2'}];
+      if(unit===3&&mode!=='silent')return ['key',{key:'tab'}];
+      return null;
+    },mode!=='noHint');
+    let reads=0;
+    const actor=reviewedSession('private task',note,cancel,transport,4,{
+      followup:mode!=='disabled',matchView(){
+        reads++;
+        if(mode==='cancel')cancel.abort(Error('cancelled'));
+        return mode!=='changed'&&!(mode==='lateChange'&&reads===2);
+      }
+    });
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+    if(mode==='noHint'){
+      await assert.rejects(actor.connect(),/model connection ended/);
+      assert.equal(isActive(),false);
+      assert.equal(reads,0);
+      continue;
+    }
+    await actor.connect();
+    const jpeg='/9j/AA==';
+    const once=step=>decide({actor,runtime,note,signal:cancel.signal,bound:true,observation:{step,jpeg},
+      step(input){
+        posts.push(input.action);
+        if(mode==='unknown')throw Error('uncertain');
+        return {type:'observation',step:step+1,jpeg};
+      }});
+    if(mode==='cancel')await assert.rejects(once(0),/cancelled/);
+    else if(mode==='unknown'){
+      await assert.rejects(once(0),/uncertain/);
+      cancel.abort(Error('unknown input outcome'));
+      assert.equal(streams[0].some(e=>e.item?.type==='function_call_output'),false);
+    }else{
+      if(await once(0))assert.equal(await once(1),null);
+      await actor.finish(jpeg);
+    }
+    assert.equal(isActive(),false);
+    assert.equal(streams.length,1);
+    assert.deepEqual(posts,['idle','malformed','unknown'].includes(mode)?['PRESS']:[]);
+    const grants=notes.filter(e=>e.type==='decision.followup');
+    assert.equal(grants.length,['cancel','disabled'].includes(mode)?0:1);
+    if(mode==='malformed'){
+      assert.equal(grants[0].reason,'pointer_requires_kind_and_point');
+      assert.equal(notes.filter(e=>e.type==='tool.applied').length,2);
+    }
+    if(mode==='lateChange')assert.equal(notes.at(-1).type,'closed');
+    assert.equal(JSON.stringify(grants).includes('private'),false);
+  }
+});
+
+test('the last unit can drain a refusal but cannot be borrowed for another decision',async()=>{
+  const {session}=require('../benchmarks/verified.cjs');
+  const streams=[],cancel=new AbortController(),jpeg='/9j/AA==';
+  const {transport,isActive}=serialTransport(streams,(_,unit)=>
+    unit===89?['pointer',{point:'1,2'}]:null);
+  const actor=session('private task',()=>{},cancel,transport,4,'bound');
+  await actor.connect();
+  for(let i=0;i<89;i++)assert.equal(await actor.snapshot(jpeg),null);
+  const proposal=await actor.snapshot(jpeg);
+  actor.reply(proposal.id,{posted:false,status:'pointer_requires_kind_and_point'});
+  assert.equal(actor.opportunity(),undefined);
+  assert.equal(await actor.snapshot(jpeg),null);
+  const stats=await actor.finish(jpeg);
+  assert.equal(isActive(),false);
+  assert.equal(stats.units,91);
+  assert.equal(stats.errors,0);
+  assert.equal(streams.length,1);
+});
+
+test('an unsettled result cannot authorize a fourth proposal',async()=>{
+  let attempts=0;
+  const receipts=[];
+  const actor={snapshot:()=>++attempts===4?{id:'new',name:'key',args:{key:'tab'}}:null,
+    matchView:()=>true,opportunity:()=>({reason:'idle.review',settled:()=>false}),
+    reply:(id,facts)=>receipts.push([id,facts])};
+  const next=await decide({actor,observation:{step:0,jpeg:'old'},runtime:{dispatch:assert.fail},
+    bound:true,note(){},signal:new AbortController().signal,step:assert.fail});
+  assert.equal(next,null);
+  assert.deepEqual(receipts,[['new',{posted:false,status:'receipt_pending'}]]);
+});
 
 test('outcome inspection gets no action history and makes no desktop proposal',async()=>{
   const {inspectOutcome}=require('../benchmarks/verified.cjs');

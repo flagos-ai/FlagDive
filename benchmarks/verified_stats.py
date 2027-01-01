@@ -82,8 +82,53 @@ def phase_times(by, result):
     return times
 
 
-def summarize(events, flow=False):
-    if flow:
+def stop_evidence(events):
+    """Inspect decision markers, excluding proposals retired during drain."""
+    tail = []
+    extension = None
+    submitted = False
+    for e in events:
+        kind = e["type"]
+        if kind == "post":
+            if extension and extension.get("step") == e["step"]:
+                if extension.get("same") is not True or submitted:
+                    raise ValueError("Invalid follow-up post")
+                submitted = True
+            tail.clear()
+        elif kind == "decision.followup":
+            if extension or type(e.get("same")) is not bool:
+                raise ValueError("Invalid follow-up budget")
+            extension = e
+            tail.append("fresh_check" if e["same"] else "view_mismatch")
+        elif kind == "refused":
+            reason = e.get("status")
+            # Fixed categories only. Never export argument values or messages.
+            if reason in ("pointer_requires_kind_and_point", "use_one_normalized_x_y_point",
+                          "pointer_requires_kind_and_target", "describe_one_visible_target"):
+                tail.append("pointer_format")
+            elif reason in ("modifier_only_send_complete_shortcut_in_one_key_call",
+                            "unsupported_key_choose_another_control"):
+                tail.append("key_format")
+            elif reason in ("scene_changed", "target_unconfirmed", "locator_unavailable",
+                            "repeated_without_change", "duplicate_input_check_focus"):
+                tail.append(reason)
+            else:
+                tail.append("other_refusal")
+        elif kind in ("idle.review", "no_call", "focus.read", "decision.unsettled",
+                      "outcome.read", "followup.exhausted"):
+            tail.append(kind)
+    ending = tail[-1] if tail else "no_marker"
+    if tail[-2:] == ["idle.review", "no_call"]:
+        ending = "reminder_at_close"
+    elif ending == "no_call" and set(tail) <= {"no_call", "idle.review"}:
+        ending = "idle_only"
+    return dict(stop_marker=ending, followup_checked=int(extension is not None),
+                followup_matched=int(bool(extension and extension["same"])),
+                followup_posted=int(submitted))
+
+
+def summarize(events, flow=False, stops=False):
+    if flow or stops:
         events = list(events)
     by = defaultdict(list)
     batch, pending = [], {}
@@ -135,6 +180,9 @@ def summarize(events, flow=False):
 
     last = result["steps"]
     timed_out = result["status"] == "timeout"
+    evidence = stop_evidence(events) if stops else {}
+    if stops and not timed_out:
+        evidence["stop_marker"] = None
     return dict(
         policy=result["profile"]["screenshotPolicy"], status=result["status"],
         reward=float(result["reward"]), steps=int(result["steps"]),
@@ -161,12 +209,14 @@ def summarize(events, flow=False):
         elapsed_ms=int(result["ms"]), output_packets=sum(c["output_packets"] for c in closed) if closed else None,
         actor_contexts=len(by["closed"]), read_contexts=len(by["inspect.closed"]),
         **(decision_flow(events) if flow else {}),
+        **evidence,
         **(phase_times(by, result) if flow else {}))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--flow", action="store_true", help="Include unit-level receipt and pointer diagnostics")
+    parser.add_argument("--stops", action="store_true", help="Include final decision markers and follow-up checks")
     parser.add_argument("--run", nargs=3, action="append", required=True, metavar=("LABEL", "REVISION", "DIR"))
     writer = None
     args = parser.parse_args()
@@ -174,7 +224,7 @@ def main():
         if not re.fullmatch("[a-z][a-z0-9-]{0,35}", label) or not re.fullmatch("[0-9a-f]{7,40}", revision):
             parser.error("Use a neutral label and Git revision")
         with (Path(folder) / "events.jsonl").open() as f:
-            data = dict(trial=label, revision=revision, **summarize(map(json.loads, f), args.flow))
+            data = dict(trial=label, revision=revision, **summarize(map(json.loads, f), args.flow, args.stops))
         if writer is None:
             writer = csv.DictWriter(sys.stdout, fieldnames=list(data), lineterminator="\n")
             writer.writeheader()

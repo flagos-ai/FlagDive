@@ -80,6 +80,8 @@ async function trial(page,instruction,options,createRuntime,row){
   const cancel=new AbortController(),start=performance.now();
   const counts=row.events={},calls=row.calls=[],posts=row.posts=[];
   function note(type,data){
+    if(type==='decision.followup')row.extension={step:data.step,reason:data.reason,same:data.same};
+    if(type==='decision.unsettled')counts[type]=(counts[type]||0)+1;
     if(type==='outcome.read')row.outcome={state:data.state,ms:data.ms_read,step:data.step};
     if(type==='evidence.tool_call'||type==='evidence.tool.applied')counts[type]=(counts[type]||0)+1;
     if(type==='locator.result'){
@@ -101,7 +103,7 @@ async function trial(page,instruction,options,createRuntime,row){
       note,encode:jpeg=>locatorImage(page,jpeg),read:async()=>(await image(page,0)).jpeg
     });
   }
-  if(options.reviewOutcome)options.matchView=async jpeg=>jpeg===(await image(page,0)).jpeg;
+  if(options.reviewOutcome||options.followup)options.matchView=async jpeg=>jpeg===(await image(page,0)).jpeg;
   const actor=reviewedSession(instruction,note,cancel,transport,row.slices,options);
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
   const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
@@ -138,7 +140,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo'){
   assert.match(seed,/^[a-f0-9]{16}$/);
   assert.match(rotation,/^[0-3]$/);
   assert.ok(['1','4','9'].includes(slices));
-  assert.ok(['off','review','outcome'].includes(effects));
+  assert.ok(['off','review','outcome','followup'].includes(effects));
   assert.ok(['solo','owl4b'].includes(track));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const {chromium}=require(resolve(folder));
@@ -152,7 +154,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo'){
       const context=await browser.newContext({viewport:{width:1920,height:1080},offline:true,
         serviceWorkers:'block',acceptDownloads:false,permissions:[]});
       const row={seed,arm,track,slices:Number(slices),reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
-        splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
+        followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       try{
         const page=await context.newPage();
         await page.setContent(content);
@@ -166,7 +168,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo'){
           for(const name of ['paste','copy','cut'])document.addEventListener(name,e=>e.preventDefault());
         });
         await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,
-          reviewEffects:row.reviewEffects,reviewOutcome:row.reviewOutcome},createRuntime,row);
+          reviewEffects:row.reviewEffects,reviewOutcome:row.reviewOutcome,followup:row.followup},createRuntime,row);
         initial??=row.initial;
         assert.equal(row.initial,initial);
         const [checked,changes,hits]=await page.evaluate(()=>[

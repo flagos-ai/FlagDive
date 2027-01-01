@@ -161,6 +161,7 @@ class WriteFence {
 function session(instruction,note,cancel,transport,screenshotSlices,screenshotPolicy,options){
   const review=screenshotPolicy==='bound'&&options?.reviewEffects===true?new ScreenReview():null;
   let next=Promise.withResolvers(),candidate,summary,idle=0,reminders=0;
+  let reminderAt=-Infinity,repair;
   const closed=Promise.withResolvers();
   const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:toolsFor(screenshotPolicy,options),transport,
     hz:1,quiet:true,omni:true,screenshotSlices,
@@ -187,6 +188,9 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
   cancel.signal.addEventListener('abort',onAbort,{once:true});
   async function snapshot(jpeg){
     cancel.signal.throwIfAborted();
+    repair=undefined;
+    // Keep one unit available to drain the final receipt.
+    if(!voice.inputSeal&&voice.units>=90)return null;
     next=Promise.withResolvers();
     candidate=null;
     voice.screenshot(jpeg);
@@ -194,10 +198,12 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     cancel.signal.throwIfAborted();
     if(screenshotPolicy==='bound'&&!voice.inputSeal){
       idle=candidate?0:idle+1;
+      if(candidate)reminderAt=-Infinity;
       if(idle===2&&reminders<2&&voice.canRemind&&voice.state==='ready'&&
           [...voice.calls.values()].every(status=>status==='applied')){
         voice.post({type:'conversation.item.create',item:{type:'message',role:'system',
           content:[{type:'input_text',text:'Review the latest screen and the original goal. Choose a fresh action, wait if needed, or finish if verified. Do not repeat a completed change.'}]}});
+        reminderAt=voice.units;
         note('idle.review',{count:++reminders,unit:voice.units});
       }
     }
@@ -214,6 +220,15 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
         item:{type:'message',role:'system',content:[{type:'input_text',text:context}]}});
     },
     snapshot,
+    opportunity(){
+      if(summary||voice.state!=='ready'||voice.inputSeal||voice.units>=90)return;
+      const reason=repair??(voice.units-reminderAt<=1?'idle.review':undefined);
+      if(!reason)return;
+      // A new proposal cannot retire an old receipt. Capture its IDs
+      // before the next unit so the new call itself does not block it.
+      const ids=[...voice.calls.keys()];
+      return {reason,settled:()=>ids.every(id=>voice.calls.get(id)==='applied')};
+    },
     check(input){
       if(input.action==='DONE'&&review?.reviewFinish()){
         note('finish.review',{unit:voice.units});
@@ -224,6 +239,9 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       if(voice.calls.get(id)!=='waiting')return false;
       const hint=review?.sent(id,facts);
       const sent=voice.respond(id,hint?{...facts,review:hint}:facts);
+      if(sent&&facts.posted===false&&['pointer_requires_kind_and_point',
+          'use_one_normalized_x_y_point','modifier_only_send_complete_shortcut_in_one_key_call',
+          'unsupported_key_choose_another_control'].includes(facts.status))repair=facts.status;
       if(sent&&hint)note('wait.review',{unit:voice.units});
       if(sent&&screenshotPolicy==='bound'&&facts.posted&&facts.action==='type'&&
           facts.status==='field_pending'){
@@ -289,7 +307,8 @@ async function inspectOutcome(instruction,jpeg,transport,slices,signal,note=()=>
 
 function reviewedSession(instruction,note,cancel,transport,slices,options){
   const outcome=options?.reviewOutcome?new OutcomeReview():null;
-  if(outcome&&typeof options.matchView!=='function')throw Error('outcome review needs a live view check');
+  let followup=options?.followup===true;
+  if((outcome||followup)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
   const open=()=>session(instruction,note,cancel,transport,slices,'bound',options);
   let current=open();
   const recent=[];
@@ -299,6 +318,12 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     checkPointer:options?.checkPointer,
     outcome,
     matchView:options?.matchView,
+    opportunity(){
+      if(!followup||outcome?.needsView)return;
+      const ticket=current.opportunity();
+      if(ticket)followup=false;
+      return ticket;
+    },
     connect:()=>current.connect(),
     snapshot:jpeg=>current.snapshot(jpeg),
     reply:(id,result)=>current.reply(id,result),
@@ -372,9 +397,24 @@ async function resolveInput(actor,proposal,args,jpeg,signal,authorize){
 }
 
 async function decide({actor,runtime,signal,observation,step,note,guard,writes,shortcuts,bound=false}){
-  let focus,reviewed=false;
-  for(let attempt=1;attempt<=3+Number(!!focus)+Number(reviewed);attempt++){
+  let focus,reviewed=false,extra;
+  for(let attempt=1;;attempt++){
+    if(attempt>3+Number(!!focus)+Number(reviewed)+Number(!!extra)){
+      if(extra||!bound)return null;
+      extra=actor.opportunity?.();
+      if(!extra)return null;
+      signal.throwIfAborted();
+      const same=await actor.matchView(observation.jpeg);
+      signal.throwIfAborted();
+      note('decision.followup',{step:observation.step,attempt,reason:extra.reason,same});
+      if(same!==true)return null;
+    }
     const proposal=await actor.snapshot(observation.jpeg);
+    if(extra&&!extra.settled()){
+      if(proposal)actor.reply(proposal.id,{posted:false,status:'receipt_pending'});
+      note('decision.unsettled',{step:observation.step,attempt});
+      return null;
+    }
     if(!proposal){note('no_call',{step:observation.step,attempt});continue}
     let posted=false,next;
     try{
@@ -400,8 +440,8 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         const before={stamp:observation.jpeg};
         shortcuts?.check(input,before.stamp);
         if(guarded)guard?.check(input,before);
-        if(actor.outcome?.needsView){
-          if(!await actor.matchView(observation.jpeg))throw Error('scene_changed');
+        if(extra||actor.outcome?.needsView){
+          if((await actor.matchView(observation.jpeg))!==true)throw Error('scene_changed');
           authorize();
         }
         signal.throwIfAborted();
@@ -452,7 +492,6 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
       if(status==='scene_changed')return null; // no further decisions on this stale observation
     }
   }
-  return null;
 }
 
 // A connection uses one immutable tool vocabulary. Apply it identically to
@@ -464,9 +503,9 @@ function interfaceFor(layout='grouped',locate=false){
 }
 
 // No assignment, image, task text or expected result belongs in this identity.
-function fingerprint(policy,track='solo',checkPointer=false,layout='grouped'){
+function fingerprint(policy,track='solo',checkPointer=false,layout='grouped',followup=false){
   const digest=require('node:crypto').createHash('sha256').update(JSON.stringify({
-    tools:toolsFor(policy,interfaceFor(layout,track==='owl4b')),track,checkPointer,layout}));
+    tools:toolsFor(policy,interfaceFor(layout,track==='owl4b')),track,checkPointer,layout,followup}));
   if(track==='owl4b')digest.update(fs.readFileSync(require.resolve('../scripts/x11/owl/locate.cjs')));
   for(const source of [__filename,require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
       require.resolve('../FlagDive/plugins/computer/guards.cjs'),
@@ -487,12 +526,15 @@ function profileFor(slices='1'){
   const layout=process.env.FD_OSWORLD_INTERFACE??'grouped';
   const checkPointer=track==='owl4b'||layout==='discrete'||process.env.FD_OSWORLD_CHECK_POINTER==='1';
   if(!['solo','owl4b'].includes(track)||checkPointer&&screenshotPolicy!=='bound')throw Error('Invalid pointer profile');
+  const followup=process.env.FD_OSWORLD_FOLLOWUP==='1';
+  if(!['0','1'].includes(process.env.FD_OSWORLD_FOLLOWUP??'0')||followup&&!checkPointer)
+    throw Error('Follow-up requires the bound profile with live checks');
   const ram=process.env.FD_OSWORLD_RAM??'2560M';
   if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
   const operatorHash=require('node:crypto').createHash('sha256')
     .update(fs.readFileSync(path.join(__dirname,'verified.py'))).digest('hex');
   return {ram,model,service:'patched',track,layout,checkPointer,screenshotSlices,screenshotPolicy,writeFence:true,operatorHash,
-    actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout)};
+    followup,actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout,followup)};
 }
 
 function assignment(key,full){
@@ -566,9 +608,11 @@ async function main(){
       'ws://127.0.0.1:51284/v1/realtime?model='+model,
       {perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152});
     const options=interfaceFor(profile.layout);
+    let viewReads=0;
     if(profile.checkPointer){
       async function view(kind){
         signal.throwIfAborted();
+        viewReads++;
         child.stdin.write(JSON.stringify({step:steps,view:kind})+'\n');
         const reply=await read(kind==='png'?4000000:256);
         if(reply.step!==steps||reply.type!==kind)throw Error('Out of order view check');
@@ -578,6 +622,22 @@ async function main(){
         const same=jpeg===obs.jpeg&&(await view('match')).same===true;
         note('pointer.checked',{step:steps,same});
         return same;
+      }
+      if(profile.followup){
+        options.followup=true;
+        let first=true;
+        options.matchView=async jpeg=>{
+          // Preserve the guest's existing ceiling of eight read-only
+          // requests. Reserve both checks plus any locator conversion.
+          if(viewReads>(first?4:7)){
+            note('followup.exhausted',{step:steps});
+            return false;
+          }
+          first=false;
+          const same=jpeg===obs.jpeg&&(await view('match')).same===true;
+          note('followup.checked',{step:steps,same});
+          return same;
+        };
       }
       if(assisted)options.locate=require('../scripts/x11/owl/locate.cjs').screenshotLocator({
         note,
@@ -595,6 +655,7 @@ async function main(){
     const guard=new InputGuard(),writes=new WriteFence(),bound=screenshotPolicy==='bound';
     const shortcuts=bound?new ShortcutGuard():null;
     while(true){
+      viewReads=0;
       const next=await decide({actor,runtime,signal,observation:obs,note,guard,writes,bound,shortcuts,
         step:async input=>{
         note('post',{step:steps,action:input.action,x:input.x,y:input.y,

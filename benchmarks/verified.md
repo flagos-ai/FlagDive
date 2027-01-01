@@ -213,6 +213,24 @@ interface for the entire cohort. Never choose a tool set from an assignment
 or switch it after seeing the result. Start a new batch for a new profile.
 These interface controls have no OSWorld completion result yet.
 
+### Bounded opportunity after feedback
+
+Set `FD_OSWORLD_FOLLOWUP=1` only with the bound policy and live view
+checks. Leave it unset for the reference. The option is pinned in the
+profile and actor hash. It allows at most one additional decision unit
+per episode, on the current model connection, if a step ran out of
+attempts just after an idle reminder or a correctable pointer or key
+format refusal. It never resubmits a prior action. No additional user
+text, tool, permission or guest step is granted.
+
+The operator must match the live screenshot before asking again. All
+prior receipts must be applied before admitting a new proposal. Pi
+still enforces permissions, focus checks and the existing input guards.
+It rechecks the view before dispatch. A changed view stops the step.
+The guest's eight read limit remains in effect. One unit is reserved
+for the final receipt drain. There is no added decision after an input
+with an unknown outcome. The opt-in profile has no OSWorld score yet.
+
 On a named pointer proposal the operator converts only the current JPEG
 to a 1600×900 PNG. The point service receives this and the short target
 description. The model retains the decision to click, move or drag.
@@ -454,6 +472,29 @@ its independent timing. For the primary actor, count completed units with
 multiple admitted calls, results before the unit boundary, and results sent
 ahead of an earlier outstanding call. Malformed arguments also need replies.
 These counts can overlap. Call IDs are used only within a connection.
+
+Add `--stops` to separate the last decision marker from the operator's
+`timeout` status. The wrapper records that status when the actor stops
+without a next action. It does not prove a network timeout. The marker
+resets after each post and ignores final receipt drain events. A
+`reminder_at_close` means that the actor logged an idle reminder on the
+last candidate-free decision. `idle_only` means the step contained only
+candidate-free decision markers and optional reminders. These are
+observable events, not a diagnosis of model internals. Follow-up checks,
+matching views and subsequent posts are counted separately from reward.
+
+The [first 13 complete pairs](verified-early-stops.csv) of the ongoing
+377dbbe run are a development checkpoint. Both tracks use four slices,
+the bound policy, grouped tools and pre-pointer checks. The source
+operator is frozen without the extra decision. Solo had 0/13 positive
+rewards and nine local stops. The coordinate-assisted track had 1/13
+and eight stops. Of 17 stops, seven ended with idle markers alone,
+three with a reminder on the final decision and three with invalid
+pointer or key formats. Two stopped on a changed scene, one on an
+unconfirmed target and one on repetition without a visible effect.
+Eight solo and six assisted attempts stopped before the first post.
+All 29 tool calls in that subset had applied receipts. This includes
+refusals and discarded proposals. The prefix is not a cohort score.
 
 Add `--flow` to classify every `no_call` marker. [The first pilot](verified-pilot-01-flow.csv)
 had 68 such markers across 50 attempts. The columns partition these

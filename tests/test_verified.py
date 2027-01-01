@@ -160,6 +160,29 @@ class Operator(unittest.TestCase):
 
 
 class Diagnostics(unittest.TestCase):
+    def test_last_decision_distinguishes_refusal_reminder_and_drain(self):
+        from benchmarks.verified_stats import stop_evidence
+        idle = dict(type="no_call")
+        tail = [idle, dict(type="idle.review"), idle]
+        self.assertEqual(stop_evidence(tail)["stop_marker"], "reminder_at_close")
+        self.assertEqual(stop_evidence(tail+[idle])["stop_marker"], "idle_only")
+        tail.extend([dict(type="refused", status="pointer_requires_kind_and_point"),
+                     dict(type="tool.applied"), dict(type="tool.retired"), dict(type="closed")])
+        self.assertEqual(stop_evidence(tail)["stop_marker"], "pointer_format")
+        tail.append(dict(type="refused", status="private contents"))
+        self.assertEqual(stop_evidence(tail)["stop_marker"], "other_refusal")
+
+    def test_followup_budget_matches_the_observation_and_stale_stops(self):
+        from benchmarks.verified_stats import stop_evidence
+        check = dict(type="decision.followup", same=True, step=0)
+        post = dict(type="post", step=0)
+        event = stop_evidence([check, post, dict(type="refused", status="scene_changed")])
+        self.assertEqual(event, dict(followup_checked=1, followup_matched=1, followup_posted=1,
+                                     stop_marker="scene_changed"))
+        for bad in [[check, check], [dict(check, same=False), post], [check, post, post]]:
+            with self.assertRaises(ValueError):
+                stop_evidence(bad)
+
     def test_slow_evaluation_is_separate_from_the_action_clock(self):
         from benchmarks.verified import OperatorClock
         from benchmarks.verified_stats import summarize
