@@ -15,7 +15,8 @@ test('The denial loop sees only confirmed negative results in different units',(
   reject('d');loop.consumed('d',3);
   reject('e');
   assert.equal(loop.stalled,false);
-  loop.consumed('e',4);
+  assert.equal(loop.consumed('e',4),true);
+  assert.equal(loop.consumed('unrelated',5),undefined);
   assert.equal(loop.stalled,true);
   assert.equal(JSON.stringify(loop),'{}');
   loop.reset();

@@ -1,5 +1,6 @@
 'use strict';
 const {keyName}=require('./key-name.cjs');
+const {barriers}=require('./guards.cjs');
 // Model-facing data is restricted to media and action receipts. Window
 // identity travels locally between the SCK filter and the event guard.
 const {execFile}=require('node:child_process');
@@ -428,10 +429,12 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
               awaitingWrite={id,revision:true};
             return reply(result);
           }
-          const result=await runtime.dispatch({id,name,args,model,signal:active,execute:async data=>{
-            if(!prior||!aligned()||prior.stamp!==frame.stamp||prior.epoch!==frame.epoch)
-              throw Error('Stale observation');
-            if(serial&&generation!==serial.generation)throw Error('Retired action');
+          const preflight=()=>barriers({
+            closed:stop||done||verification||voice.state!=='ready',
+            retired:interruption?.holding||revision!==viewRevision||(serial&&generation!==serial.generation),
+            fresh:prior&&aligned()&&prior.stamp===frame.stamp&&prior.epoch===frame.epoch
+          });
+          const result=await runtime.dispatch({id,name,args,model,signal:active,preflight,execute:async(data,_,authorize)=>{
             if(name==='finish'){
               if(!serial){done=true;return {ok:true}}
               serial.check({action:name},frame);
@@ -442,9 +445,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             const located=locate&&name==='click'?
               await locate({target:data.target,stamp:prior.stamp,id,signal:active}):null;
             if(locate&&name==='click'){
-              active.throwIfAborted();
-              if(stop||done||voice.state!=='ready'||generation!==serial.generation||revision!==viewRevision||!aligned()||
-                 prior.stamp!==frame.stamp||prior.epoch!==frame.epoch)throw Error('Stale localization');
+              authorize();
               if(!located||!/^[a-f0-9]{64}$/.test(located.frame))throw Error('No visual target');
             }
             const command=linux?linux.command(name,located||data,!!review):lowLevel(name,data);
@@ -467,9 +468,7 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             // only the authorized foreground view, then recheck the grant.
             if(observe&&switching&&!memory.observations.has(prior.stamp)){
               const source=await visible(prior,id);
-              active.throwIfAborted();
-              if(!aligned()||prior.stamp!==frame.stamp||prior.epoch!==frame.epoch)
-                throw Error('Stale observation');
+              authorize();
               memory.observe(prior.stamp,source);
             }
             note('input.submit',{id,name,frame_id:frame.id,serial:frame.serial,scope:frame.app,

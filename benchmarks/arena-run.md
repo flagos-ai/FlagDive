@@ -83,6 +83,15 @@ with a full ladder. Keep raw events and exports private.
   gap clears the evidence. A request needs a fresh frame, an idle writer,
   explicit consumed receipts and a negotiated text channel. It cannot
   authorize input or replay the prior action or audio.
+- [Guard resolution](../third_party/desktop-feedback/README.md#guard-resolution)
+  runs on local lifecycle facts only. A new request also requires a sampled
+  post-input image inside a completed model unit when a previous write exists.
+  A refused proposal cannot spend a new generation's retry budget. Permission
+  is rechecked after waiting for coordinates. An unknown outcome never
+  authorizes an automatic repeat. To exercise the same Pi gate offline, run
+  `node tests/guard-navigation.cjs /absolute/path/to/playwright` with the
+  Playwright JS module directory. This checks a two-tab switch and return
+  with identical final pixels, without running a decision model.
 - The operator watches only for the final log download control. Its appearance
   irrevocably blocks browser inputs. No score or hint is sent to the actor.
   A model finish must stand alone in its native unit, with prior tool results

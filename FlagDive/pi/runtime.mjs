@@ -2,6 +2,7 @@
 // Realtime session owns inference, media timing and exactly one wire reply.
 import {runToolCall} from '@earendil-works/pi-agent-core';
 import {isDeepStrictEqual} from 'node:util';
+import guards from '../../third_party/desktop-feedback/guard.cjs';
 
 const available=new Map([['keynote',()=>import('../plugins/keynote/index.cjs')]]);
 export async function loadPlugin(id){
@@ -20,7 +21,7 @@ export function createRuntime({plugins=[],brief='',note=()=>{}}={}){
   }
   const declarations=[...allowed.values()].map(entry=>entry.tool);
   let busy=false;
-  async function dispatch({id,name,args,signal,model,execute}){
+  async function dispatch({id,name,args,signal,model,execute,preflight}){
     const target=allowed.get(name);
     if(!target)throw Error('Tool disabled');
     if(busy)throw Error('Tool already in progress');
@@ -31,12 +32,24 @@ export function createRuntime({plugins=[],brief='',note=()=>{}}={}){
     // or secondary inference call. Do not invent a transcript or usage.
     const assistantMessage={role:'assistant',model,content:[call],timestamp:Date.now(),stopReason:'toolUse'};
     let localError;
+    // Recheck the same trusted gates after async observation or localization.
+    // A verdict only applies before submission. Never turn a late cancellation
+    // into a claim that the OS didn't receive the input.
+    function authorize(){
+      signal.throwIfAborted();
+      if(!preflight)return;
+      const {action,owner,reason}=guards.resolve(preflight());
+      if(action==='allow')return;
+      if(action==='inject')throw Error('Unexpected preflight hint');
+      note('guard.denied',{id,action,owner,reason});
+      throw Error(reason);
+    }
     const tool={...target.tool,label:target.plugin.label,
       async execute(callId,validated,abort,onUpdate){
         try{
           if(callId!==id||abort!==signal)throw Error('Tool identity changed');
-          abort.throwIfAborted();
-          const details=await execute(validated,progress=>onUpdate?.({content:[],details:progress}));
+          authorize();
+          const details=await execute(validated,progress=>onUpdate?.({content:[],details:progress}),authorize);
           return {content:[{type:'text',text:JSON.stringify(details)}],details};
         }catch(error){localError=error;throw error}
       }};

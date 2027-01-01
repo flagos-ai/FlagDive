@@ -20,3 +20,7 @@ Adaptations for FlagDive are documented in README.md.
 Valen-Team/Valen-Skydive, src/session.mjs, Apache-2.0.
 Walid Boulanouar's Freefall, src/freefall/brain/recover.py, MIT.
 Copyright (c) 2026 Freefall contributors. See FREEFALL-LICENSE.
+
+FlagScale-Agent, flagscale_agent/react/guard/__init__.py, Apache-2.0.
+Copyright 2026 FlagOS Contributors
+Modified guard resolution for FlagDive. See guard.cjs and README.md.

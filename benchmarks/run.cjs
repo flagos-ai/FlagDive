@@ -9,6 +9,7 @@ const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {RTCTransport}=require('../FlagDive/rtc/transport.cjs');
 const {tools,action,EffectReview,InputGuard,retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
 const {SerialActions,DenialLoop}=require('../FlagDive/plugins/computer/serial.cjs');
+const {barriers,DecisionGuard}=require('../FlagDive/plugins/computer/guards.cjs');
 const revision='55382bfa4b0734debf00c2dde039a44ac342f878';
 const content='93a2986d845071e4d61031bb8e1a06905b27562c019f58ae7f82bffb7b06ff24';
 
@@ -35,6 +36,8 @@ async function run(){
       require.resolve('./relay.cjs'),
       require.resolve('../third_party/desktop-feedback/history.cjs'),
       require.resolve('../third_party/desktop-feedback/stream.cjs'),
+      require.resolve('../third_party/desktop-feedback/guard.cjs'),
+      require.resolve('../FlagDive/plugins/computer/guards.cjs'),
       require.resolve('../FlagDive/solo/omni.cjs'),require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
       require.resolve('../FlagDive/plugins/computer/key-name.cjs'),
       require.resolve('../FlagDive/plugins/computer/serial.cjs'),require.resolve('../FlagDive/pi/runtime.mjs'),
@@ -75,7 +78,7 @@ async function run(){
   const locate=owl?require('../scripts/x11/owl/locate.cjs').createLocator('4b-sglang',null,note,capture):null;
   let terminal=false,cutoff;
   const issued=new Set();
-  let settle,guard,lastCall=0,lastAck=0,reminded=false,refused=false,retried=false;
+  let settle,guard,lastCall=0,lastAck=0;
   function closeHost(){
     clearInterval(settle);
     if(host.stdin.writableEnded)return;
@@ -116,13 +119,16 @@ async function run(){
   function fresh(){
     return !signal.aborted&&!rtc.lagging&&shown&&performance.now()-shown.captured<600;
   }
-  const inputGuard=new InputGuard(),denials=new DenialLoop();
+  const inputGuard=new InputGuard(),denials=new DenialLoop(),decisions=new DecisionGuard();
   let captureSerial=-1,review;
-  function refuse(id,name,reason){
+  function refuse(id,name,reason,generation=serial.generation){
     note('input.rejected',{id,name,reason});
-    if(!ended&&!terminal)refused=voice.respond(id,{posted:false,status:['repeated_without_change',
+    if(ended||terminal)return;
+    const status=['repeated_without_change',
       'pointer_already_there','release_required','nothing_held','target_changed','expired_target',
-      'scene_changed','await_fresh_view'].includes(reason)?reason:'rejected'});
+      'scene_changed','await_fresh_view'].includes(reason)?reason:'rejected';
+    if(voice.respond(id,{posted:false,status})&&generation===serial.generation)
+      decisions.rejected(generation);
   }
   const serial=new SerialActions({signal,live:true,note,refuse,execute:dispatch,
     snapshot:()=>fresh()?shown:null});
@@ -130,6 +136,10 @@ async function run(){
     denials.reset();
     serial.invalidate();
     release();
+  }
+  function state(generation){
+    return {closed:ended||terminal||signal.aborted||finish||voice.state!=='ready',
+      retired:generation!==serial.generation,pending:!!pending,fresh:fresh()};
   }
   function onCall(id,name,args){
     lastCall=voice.units;
@@ -140,8 +150,8 @@ async function run(){
   }
   async function dispatch(id,name,args,generation){
     try{
-      const result=await runtime.dispatch({id,name,args,model,signal,execute:async data=>{
-        if(!fresh()||finish||pending)throw Error('inactive or stale');
+      const preflight=()=>barriers(state(generation));
+      const result=await runtime.dispatch({id,name,args,model,signal,preflight,execute:async(data,_,authorize)=>{
         if(name==='finish'){
           release();
           finish=id;
@@ -151,13 +161,13 @@ async function run(){
         if(name==='click'&&locate){
           const ref=shown;
           const found=await locate({target:data.target,stamp:ref.stamp,id,signal});
-          if(!found||!fresh())throw Error('unconfirmed target');
+          authorize();
+          if(!found)throw Error('unconfirmed target');
           if(performance.now()-ref.captured>1200)throw Error('expired_target');
           reference=ref.stamp;
           proposed=found;
         }
         const cmd=action(name,proposed),before=shown;
-        if(generation!==serial.generation||!fresh())throw Error('stale action');
         inputGuard.check(cmd,before);
         const n=++seq;
         note('input.request',{id,seq:n,frame:shown.id,...cmd});
@@ -182,15 +192,15 @@ async function run(){
           changed?'screen_changed':'effect_unknown'};
       }});
       if(!ended&&!terminal){
-        refused=false;
+        if(generation===serial.generation)decisions.posted();
         voice.respond(id,result);
       }
     }catch(e){
       if(issued.has(id))note('review.retired',{id,name});
       else{
-        if(voice.canRemind&&!retried&&generation===serial.generation&&!ended&&!terminal)
+        if(voice.canRemind&&decisions.canRetry&&generation===serial.generation&&!ended&&!terminal)
           denials.rejected(id,name,args,e.message);
-        refuse(id,name,e.message);
+        refuse(id,name,e.message,generation);
       }
     }
   }
@@ -208,22 +218,28 @@ async function run(){
         }}),
       emit(type,data){
         note(type,data);
-        if(type==='input.rejected'){lastCall=voice.units;refused=true}
+        if(type==='input.rejected'){
+          lastCall=voice.units;
+          if(data.reason!=='stale')decisions.rejected(serial.generation);
+        }
         if(type==='wire'&&data.kind==='response.done'&&data.status==='cancelled')invalidate();
+        let cycle=false;
         if(type==='tool.applied'){
           lastAck=voice.units;
-          denials.consumed(data.id,voice.units);
+          cycle=denials.consumed(data.id,voice.units)===true;
         }
-        const retry=refused&&!retried;
-        const cycle=type==='tool.applied'&&retry&&denials.stalled;
         const idle=type==='unit.done'&&voice.units-Math.max(lastCall,lastAck)>=4;
-        if((cycle||idle)&&voice.canRemind&&voice.state==='ready'&&(!reminded||retry)&&!serial.running&&!pending&&!finish&&fresh()&&
-            [...voice.calls.values()].every(v=>v==='applied')){
-          if(retry)retried=true;
-          else reminded=true;
-          lastCall=voice.units;
-          voice.post({type:retry?'rtc.retry':'rtc.remind'});
-          note('decision.request',{unit:voice.units,retry,cycle});
+        if((cycle||idle)&&voice.canRemind){
+          const hint=decisions.request(serial.generation,{idle,cycle},()=>({
+            ...state(serial.generation),
+            pending:!!pending||serial.running||[...voice.calls.values()].some(v=>v!=='applied'),
+            unseen:review&&!review.covered(voice.units-1,voice.stack,voice.accepted)
+          }));
+          if(hint){
+            lastCall=voice.units;
+            voice.post({type:hint.type});
+            note('decision.request',{unit:voice.units,retry:hint.retry,cycle,owner:hint.owner});
+          }
         }
         if(type==='ready')post({type:'listen'});
         if(type==='tool.applied'&&data.id===finish)voice.sealFinish(finish);

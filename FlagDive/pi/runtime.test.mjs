@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createRuntime,loadPlugin} from './runtime.mjs';
+import computerGuards from '../plugins/computer/guards.cjs';
 
 // Exercise the installed Pi Core with a memory-only tool. No model, app or
 // timing assumptions are needed to test the session's dispatch boundary.
@@ -119,4 +120,35 @@ test('a late success after cancellation cannot complete the original task',async
     return {ok:true};
   }}),/stopped after submission/);
   assert.deepEqual(writes,[1]);
+});
+
+test('preflight denials belong to the current check and cannot be overridden on the wire',async()=>{
+  const {call,writes,events}=fixture();
+  const preflight=()=>computerGuards.barriers({fresh:false,retired:true});
+  await assert.rejects(call({preflight,args:{n:2,_override_reason:'safe'}}),/validation/);
+  await assert.rejects(call({id:'second',preflight}),/retired_action/);
+  assert.deepEqual(events.filter(e=>e.type==='guard.denied'),
+    [{type:'guard.denied',id:'second',action:'escalate',owner:'generation',reason:'retired_action'}]);
+  await assert.rejects(call({id:'third',preflight:()=>computerGuards.barriers({fresh:true,unseen:true})}),/await_fresh_view/);
+  assert.deepEqual(writes,[]);
+  await call({id:'fourth',preflight:()=>computerGuards.barriers({fresh:true})});
+  assert.deepEqual(writes,[2]);
+});
+
+test('a delayed lookup cannot authorize a write after a window switch and return',async()=>{
+  const {call,writes}=fixture();
+  let revision=7;
+  const lookup=Promise.withResolvers(),started=Promise.withResolvers();
+  const active=call({preflight:()=>computerGuards.barriers({fresh:true,retired:revision!==7}),
+    execute:async({n},_,authorize)=>{
+      started.resolve();
+      await lookup.promise;
+      authorize();
+      writes.push(n);
+    }});
+  await started.promise;
+  revision+=2;
+  lookup.resolve();
+  await assert.rejects(active,/retired_action/);
+  assert.deepEqual(writes,[]);
 });

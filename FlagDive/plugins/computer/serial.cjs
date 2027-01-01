@@ -67,7 +67,7 @@ class SerialActions {
           const allowed=valid&&(name==='release'||(frame.id>origin.id&&origin.stamp===frame.stamp&&
             ['click','move','drag','key'].includes(name)));
           if(!allowed){
-            this.refuse(id,name,'Stale dependent action');
+            this.refuse(id,name,'Stale dependent action',generation);
             continue;
           }
           this.note('input.resumed',{id,name,wait_ms:Math.round(age)});
@@ -121,6 +121,7 @@ class DenialLoop {
     this.#unit=unit;
     this.#recent.push(key);
     if(this.#recent.length>4)this.#recent.shift();
+    return this.stalled;
   }
   get stalled(){
     return require('../../../third_party/desktop-feedback/stream.cjs').sameActions(this.#recent);
