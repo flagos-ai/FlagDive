@@ -3,7 +3,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {TaskState}=require('../FlagDive/solo/task-state.cjs');
 
-async function fixture(){
+async function fixture(guard){
   const {createRobot}=await import('../FlagDive/plugins/robot/index.mjs');
   const task=new TaskState({plan:[{kind:'deposit',bin:'A'}]});
   const writes=[],events=[];
@@ -20,7 +20,7 @@ async function fixture(){
       now+=10;
     }
   };
-  const robot=createRobot({driver,note:type=>events.push(type)});
+  const robot=createRobot({driver,guard,note:type=>events.push(type)});
   const run=(execute,extra={})=>robot.run({task,generation:0,index:0,model:'scripted',
     execute:(_,api)=>execute(api),verify:()=>true,...extra});
   return {task,robot,driver,writes,events,run};
@@ -71,6 +71,15 @@ test('host must explicitly authorize opening using a fresh read of the arm',asyn
     allowRelease:(step,state)=>step.bin==='A'&&state.closed&&state.tip_mm[2]===100
   });
   assert.deepEqual(writes,[{name:'robot_grip',args:{closed:false}}]);
+});
+
+test('a parent revoked during the release check blocks the gripper command',async()=>{
+  let valid=true;
+  const {run,writes}=await fixture(()=>{if(!valid)throw Error('Order revoked')});
+  await assert.rejects(run(({capture,dispatch})=>dispatch(open(capture().frame)),{
+    allowRelease(){valid=false;return true}
+  }),/Order revoked/);
+  assert.deepEqual(writes,[]);
 });
 
 test('superseded, stale, previously consumed frames and duplicate ids are rejected',async()=>{

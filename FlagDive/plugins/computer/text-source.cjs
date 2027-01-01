@@ -7,7 +7,7 @@ const {setTimeout:delay}=require('node:timers/promises');
 
 // A granted AXRow may open a small, local .txt document. Only the OS
 // reads its contents for the model. Never forward paths or source handles.
-async function openText({base,root,filename,signal,invoke,launch=exec}){
+async function openText({base,root,filename,signal,invoke,launch=exec,guard=()=>{}}){
   const app='com.apple.TextEdit';
   if(path.basename(filename)!==filename||filename.startsWith('.')||!filename.endsWith('.txt'))
     throw Error('Invalid source');
@@ -17,10 +17,12 @@ async function openText({base,root,filename,signal,invoke,launch=exec}){
   const stamp=await fs.lstat(file);
   if(!stamp.isFile()||stamp.nlink!==1||stamp.size>4096)throw Error('Unsupported source');
   signal.throwIfAborted();
+  guard();
   await launch('/usr/bin/open',['-b',app,file],{timeout:3500,signal});
   let previous;
   for(let i=0;i<8;i++){
     await delay(140,undefined,{signal});
+    guard();
     let row;
     try{row=await invoke(root,{app,path:file,action:'readback'},signal)}
     catch(e){
