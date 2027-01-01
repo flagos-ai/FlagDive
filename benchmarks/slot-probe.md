@@ -291,3 +291,36 @@ coordinates. Pi retains the only input path. A successful lookup merely
 returned a point. Use post-session pointer events and the final checked
 set to assess execution. This opt-in test does not enable a second model
 in the OSWorld operator.
+
+### Paired localization results
+
+[All 64 sessions at 25bef0d](browser-grounding.csv) used eight fresh
+layouts × four arms, independent of the earlier review and slice controls.
+Each pair used the same request, initial JPEG hash, tool grouping, instruction
+policy, four-slice cap, review off, and a six-step budget. Run the command
+above twice with the seed and block rotation from each group. The CSV's
+zero-based order identifies which track ran first. Each led four blocks.
+
+| Track | First requested / other / outside | Exact | Wrong DONE | First input P50 / P95 (ms) | Session P50 / P95 (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Direct points | 6 / 10 / 16 | 5/32 | 5 | 847 / 895 | 2712 / 4490 |
+| Descriptions + GUI-Owl 4B | 32 / 0 / 0 | 23/32 | 1 | 1237.5 / 1382 | 3401.5 / 7073 |
+
+Five pairs succeeded on both tracks, 18 on the assisted track only and
+nine on neither. The assisted track improved the exact set count on all
+eight layouts. Across arms 0–3 the direct counts were 3, 0, 1, 1 and the
+assisted counts were 8, 1, 8, 6 out of eight each. There were 75 location
+requests, all with a returned point, P50 / P95 lookup time 348 / 407 ms.
+Independent pointer events placed all 75 presses on one of the two requested
+controls. The judge deliberately counts a repeat as a target hit, even when
+it reverses a successful change. Five failed assisted sessions changed the
+selection five times and exhausted the six steps. Four made only one change.
+The direct track recovered one of 26 first misses. The assisted track had
+no first misses, so its recovery rate is unknown.
+
+Switching from points to descriptions changes what MiniCPM-o has to
+generate. This measures the whole assisted interface. It does not isolate
+the locator's standalone accuracy. Repeated arms are correlated, and a
+static form with large visible labels cannot predict results on arbitrary
+desktops, video, small icons or animated controls. Keep the assisted and
+solo results separate.
