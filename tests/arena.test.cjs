@@ -168,6 +168,76 @@ test('Alternating ineffective actions exhaust the same-scene budget',()=>{
   guard.check(a,{...frame,stamp:'updated'});
 });
 
+test('sustained repetitions need unchanged observations and exact command history',()=>{
+  const {InputGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
+  const serial={stamp:'still',epoch:0},other={stamp:'other',epoch:0};
+  const seq=[...'acbfge'].map(key=>action('key',{key}));
+  for(const mode of ['off','on','changed','gap','epoch','intermediate','unknown','evict']){
+    const guard=new InputGuard({sustained:mode!=='off'});
+    for(let i=0;i<4;i++){
+      for(const c of seq){
+        guard.check(c,serial);
+        guard.record(c,serial,serial,false);
+      }
+    }
+    if(mode==='gap')guard.resetSeries();
+    if(mode==='changed')guard.record({action:'move',at:[3,4]},serial,serial,true);
+    if(mode==='intermediate'){guard.observe(other);guard.observe(serial)}
+    if(mode==='epoch')guard.observe({...serial,epoch:1});
+    if(mode==='unknown')guard.record(seq[0],serial,null);
+    if(mode==='evict')for(let i=0;i<32;i++)guard.record({action:'move',at:[i,0]},serial,serial,false);
+    if(mode==='on'){
+      for(const c of seq)assert.throws(()=>guard.check(c,serial),/repeated_without_change/);
+      guard.check({action:'release'},serial);
+      guard.check(seq[0],other);
+      guard.check({action:'key',key:'h'},serial);
+    }else guard.check(seq[0],serial);
+    assert.ok(!JSON.stringify(guard).includes('"key"'));
+  }
+});
+
+test('replay stops at the first additional possible veto and requires a closed trace',()=>{
+  const {sustained}=require('./replay-reviews.cjs');
+  const events=[{type:'capture',id:0,stamp:'scene',epoch:1},{type:'frame',capture_id:0}];
+  for(let id=0;id<28;id++){
+    events.push({type:'input.request',id,frame:0,action:'key',key:'asdfgh'[id%6],ms:25*id},
+      {type:'input.posted',id},{type:'input.review',id,changed:false});
+  }
+  assert.throws(()=>sustained(events),/Incomplete trace/);
+  events.push({type:'result'});
+  assert.deepEqual(sustained(events),{prior:24,ms:600,action:'key'});
+  events.splice(62,0,{type:'rtc.gap'});
+  assert.equal(sustained(events),null);
+});
+
+test('recovery replay separates a result hint from a subsequent finish claim',()=>{
+  const {recovery}=require('./replay-reviews.cjs');
+  const events=[];
+  for(let index=0;index<7;index++){
+    const unit_id='unit_'+index;
+    if(index>0&&index<=5)events.push({type:'tool.applied',id:'call'+(index-1),unit_id});
+    if(index<=4){
+      const id='call'+index,name='key';
+      events.push({type:'tool_call',id,name,args:{key:'r'}},
+        {type:'input.rejected',id,name,reason:'repeated_without_change'},
+        {type:'tool_result',id,result:{posted:false,status:'repeated_without_change',
+          ...(index===2?{review:'check_goal'}:{})}});
+      if(index===2)events.push({type:'decision.review',id});
+    }
+    events.push({type:'unit.done',unit_id,index});
+  }
+  events.push({type:'pi.dispatch',name:'finish',id:'end'},
+    {type:'tool_result',id:'end',result:{posted:true,action:'finish'}});
+  assert.throws(()=>recovery(events),/Incomplete trace/);
+  events.push({type:'result'});
+  assert.deepEqual(recovery(events),{inline:2,confirmed:3,boundary:3,terminal:7});
+  for(const type of ['rtc.gap','operator.cutoff','input.posted','finish.review']){
+    assert.equal(recovery([...events.slice(0,-3),{type},...events.slice(-3)]).terminal,null,type);
+  }
+  assert.equal(recovery(events.filter(e=>e.type!=='tool.applied')).terminal,null);
+  assert.equal(recovery(events.filter(e=>e.type!=='tool_result'||e.id!=='end')).terminal,null);
+});
+
 test('Revocation preserves a dispatched input when review was cut short',()=>{
   const {retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
   const results=[];

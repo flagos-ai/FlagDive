@@ -104,13 +104,15 @@ class DenialLoop {
   #recent=[];
   #unit;
   #receipt;
+  #deferred=false;
   reset(){
     this.#waiting.clear();
     this.#recent=[];
     this.#unit=undefined;
     this.#receipt=undefined;
+    this.#deferred=false;
   }
-  rejected(id,name,args,reason,unit){
+  rejected(id,name,args,reason,unit,next){
     if(!recoverableDenial(reason))return;
     const fields=Object.keys(args).sort().map(k=>[k,args[k]]);
     const digest=require('node:crypto').createHash('sha256').update(JSON.stringify([name,fields,reason])).digest('hex');
@@ -118,11 +120,33 @@ class DenialLoop {
     if(this.#waiting.size>8)this.#waiting.delete(this.#waiting.keys().next().value);
     // This proposal does not count as another consumed refusal. A changed
     // strategy must not inherit a hint from an unrelated earlier cycle.
-    return Number.isSafeInteger(unit)&&unit>=this.#unit&&unit-this.#unit<=4&&
+    const due=Number.isSafeInteger(unit)&&unit>=this.#unit&&unit-this.#unit<=4&&
       this.stalled&&this.#recent.slice(-2).includes(digest);
+    // Never delay a result. If an identical proposal is already queued,
+    // let the next eligible refusal carry the advisory. Skip at most once
+    // before progress or invalidation, even if the queue stays busy.
+    if(due&&!this.#deferred&&next?.name===name&&require('node:util').isDeepStrictEqual(next.args,args)){
+      this.#deferred=true;
+      return false;
+    }
+    return due;
   }
   atBoundary(unit,receipt){
     return unit===this.#unit&&receipt===this.#receipt&&this.stalled;
+  }
+  // A pending server ACK for an already refused duplicate cannot turn
+  // into a desktop write. Everything else, including a changed strategy,
+  // still blocks the request. Never clear the actual receipt ledger.
+  onlyDeniedRepeats(unit,receipt,calls){
+    if(receipt!=='unit_'+unit||!this.atBoundary(unit,receipt))return false;
+    let matching=false;
+    const cycle=this.#recent.slice(-2);
+    for(const [id,state] of calls){
+      if(state==='applied')continue;
+      if((state!=='sent'&&state!=='received')||!cycle.includes(this.#waiting.get(id)))return false;
+      matching=true;
+    }
+    return matching;
   }
   consumed(id,unit,receipt=unit){
     const key=this.#waiting.get(id);
