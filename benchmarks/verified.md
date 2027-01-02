@@ -97,7 +97,7 @@ model unit. We retain the 2-second step pause of the original diagnostic
 runs, explicitly overriding the upstream CLI default of zero. We do not
 use the reference loop's optional recording or arbitrary Python actions.
 
-The actor gets the instruction once and the current 1920×1080 screenshot as JPEG. Only the operator sees
+The actor gets the instruction once per connection and the current 1920×1080 screenshot as JPEG. Only the operator sees
 evaluator inputs, task setup, screenshots before reset or final reward. The
 operator validates one `computer_13` command per step including WAIT, DONE and
 FAIL. It accepts no scripts. This interface is a restricted subset, including
@@ -111,7 +111,9 @@ on a private WebSocket. This is a step-based screenshot test, distinct from
 microphone, system audio, GUI-Owl, AX, DOM, terminal observation or secondary
 planner is involved. Pi validates the first complete proposal. The actor
 rejects competing calls and waits for a fresh observation. It can resubmit
-an unchanged observation up to twice when no usable action arrives. Missing
+an unchanged observation up to twice when no usable action arrives by default.
+The opt-in adaptive interface may request one further decision in a new
+context before the first post. This does not increase the step budget. Missing
 acknowledgment of a submitted step stops the run. Explicit FAIL comes only
 from the model. Thirty steps exhaust the budget and trigger normal evaluation.
 A silent timeout has no reward. Inputs are sealed before the optional last
@@ -155,6 +157,10 @@ Host-side fixture retrieval and evaluation are separate. This mode does
 not attest to an offline model deployment.
 
 ## Mac controller
+
+The optional [first-decision recovery experiment](opening.md) keeps
+the default grouped interface until a task stalls before its first
+step. It requires the bound policy and cannot stack with follow-up mode.
 
 Set FD_GUEST to an absolute, trusted SSH launcher for the dedicated operator
 that accepts a single command and preserves stdin and stdout. Set up a private
