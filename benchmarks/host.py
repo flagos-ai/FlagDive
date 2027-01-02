@@ -383,6 +383,17 @@ def dispatch_current(held, cmd, cache, count, verified=None, during=None):
     return during(lambda: held.dispatch(cmd)) if during else held.dispatch(cmd)
 
 
+def snapshot_payload(raw, source_jpeg):
+    """Use only the cached observation. Never take another screenshot here."""
+    if source_jpeg:
+        return dict(jpeg=base64.b64encode(raw).decode())
+    from PIL import Image
+    buf = io.BytesIO()
+    with Image.open(io.BytesIO(raw)) as image:
+        image.save(buf, "PNG", compress_level=1)
+    return dict(png=base64.b64encode(buf.getvalue()).decode())
+
+
 def check_target(cache, reference, at, now):
     """Compare the existing actor frames only. Never move or infer the target."""
     prior = next((frame for frame in reversed(cache) if frame[0] == reference), None)
@@ -564,15 +575,10 @@ def operate(code, path, browser, page, audio, view):
                 held.release()
                 send("terminal")
         elif kind == "snapshot":
-            from PIL import Image
             frame = msg["frame"]
             raw = next((raw for digest, raw, _ in reversed(cache) if digest == frame), None)
-            if raw:
-                buf = io.BytesIO()
-                Image.open(io.BytesIO(raw)).save(buf, "PNG", compress_level=1)
-                send("snapshot", frame=frame, png=base64.b64encode(buf.getvalue()).decode())
-            else:
-                send("snapshot", frame=frame)
+            payload = snapshot_payload(raw, msg.get("sourceJPEG") is True) if raw else {}
+            send("snapshot", frame=frame, **payload)
         elif kind == "listen":
             audio.set()
         elif kind == "input":
