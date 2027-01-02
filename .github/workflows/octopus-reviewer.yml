@@ -1,0 +1,73 @@
+name: Octopus Reviewer
+on:
+  workflow_run:
+    workflows: ["Offline checks"]
+    types: [completed]
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      test_model:
+        description: Send a synthetic patch to Octopus only
+        type: boolean
+        default: false
+      verify_only:
+        description: Run offline tests without credentials
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flagdive-octopus-reviewer
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: >-
+      github.repository == 'flagos-ai/FlagDive' &&
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && (inputs.verify_only || inputs.test_model)) ||
+       (vars.OCTOPUS_ENABLED_SINCE != '' &&
+        (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+         (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request') ||
+         (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+          github.event.comment.user.id == 12846585 && startsWith(github.event.comment.body, '/')))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment: octopus-reviewer
+    defaults:
+      run:
+        working-directory: .github/octopus
+    steps:
+      # Never check out a PR, consume its artifacts or restore shared caches.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          sparse-checkout: .github/octopus
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - name: Test model connectivity
+        if: github.event_name == 'workflow_dispatch' && inputs.test_model
+        env:
+          OCTOPUS_API_KEY: ${{ secrets.OCTOPUS_API_KEY }}
+          OCTOPUS_URL: ${{ vars.OCTOPUS_URL }}
+        run: node smoke.js
+      - name: Review and reconcile open PRs
+        if: github.event_name != 'workflow_dispatch' || (!inputs.verify_only && !inputs.test_model)
+        env:
+          APP_ID: ${{ vars.OCTOPUS_APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.OCTOPUS_APP_PRIVATE_KEY }}
+          OCTOPUS_API_KEY: ${{ secrets.OCTOPUS_API_KEY }}
+          OCTOPUS_URL: ${{ vars.OCTOPUS_URL }}
+          ENABLED_SINCE: ${{ vars.OCTOPUS_ENABLED_SINCE }}
+        run: node main.js

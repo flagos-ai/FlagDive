@@ -9,6 +9,7 @@ import {visualAim} from './tracking.mjs';
 import {locate,proposeAction} from './point.mjs';
 import {instruction} from './autonomy.mjs';
 import {listen} from './listen.mjs';
+import {innata,innataModel,beltMode} from './innata-client.mjs';
 import {sortPair,cases} from './sorting.mjs';
 import {orderScopes,queueCases,queueColors} from './redirects.mjs';
 
@@ -23,8 +24,10 @@ export async function requestQueuePlace(propose,order,row){
   }
 }
 
-export async function runPair({create,transport,python,dir,when,row,destinations=['A','A'],unconfirmed=false,
-  skills=false,seed=17,ticks=2000,sequence,scoped=false,queued=false}){
+export async function runPair({create,transport,python,dir,when,row,parent,destinations=['A','A'],unconfirmed=false,
+  skills=false,seed=17,ticks=2000,sequence,scoped=false,queued=false,beltAdapter}){
+  if(beltAdapter!==undefined&&(!beltAdapter||!dir||skills||queued||!parent))
+    throw Error('Belt adapter requires a live two-parcel order');
   if(queued)destinations=['A','A','C'];
   const size=destinations.length,fixtures=queued?queueCases:orderScopes;
   const colors=queued?queueColors(seed):['red','blue'];
@@ -57,7 +60,16 @@ export async function runPair({create,transport,python,dir,when,row,destinations
       };
       const view={item};
       (row.picks??=[]).push(view);
-      return visualAim({clock,camera:capture,initial,predict:input=>locate(input,transport,200),
+      const predict=async input=>{
+        if(!beltAdapter)return locate(input,transport,200);
+        parent.guard();
+        const prediction=await innata(beltAdapter,input,true);
+        parent.guard();
+        Object.assign(view,{model:innataModel,mode:beltMode,color:input.color,
+          beltPoint:prediction.beltPoint,request_ms:prediction.request_ms});
+        return prediction;
+      };
+      return visualAim({clock,camera:capture,initial,predict,
         color:colors[item],row:view,
         async center(jpeg,point){
           try{return await center(python,jpeg,point)}
@@ -103,7 +115,7 @@ export async function runPair({create,transport,python,dir,when,row,destinations
       const result=await clock.during(async()=>listen({jpeg:await capture(),pcm:clip,start,scoped,orderNumbers},transport));
       return {...result,pcm_sha256:createHash('sha256').update(clip).digest('hex')};
     }
-    await sortPair({game,clock,when,pcm:clips[0],followup:clips[1],expected,interpret,aim,row,destinations,unconfirmed,
+    await sortPair({game,clock,when,parent,pcm:clips[0],followup:clips[1],expected,interpret,aim,row,destinations,unconfirmed,
       scopeCase:scoped?fixtures[sequence[0]]:undefined,queued,
       proposeSkill:skills?proposeSkill:undefined});
     row.ok=true;
