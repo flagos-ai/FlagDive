@@ -4,6 +4,58 @@ const {EventEmitter}=require('node:events');
 const {session,command,decide,declarations}=require('../benchmarks/verified.cjs');
 const {model}=require('../FlagDive/solo/realtime.cjs');
 
+test('only isolated audit mode defers the timeout signal until a clean drain',async()=>{
+  const {closeEpisode}=require('../benchmarks/verified.cjs');
+  for(const mode of ['default','evaluated','audit','cancel','drain-error']){
+    const events=[],ctl=new AbortController(),pipe={end:msg=>events.push(msg?JSON.parse(msg):'eof')};
+    const actor={async finish(jpeg){
+      events.push(jpeg);
+      if(mode==='cancel')ctl.abort();
+      return {errors:Number(mode==='drain-error')};
+    }};
+    const closing=closeEpisode(actor,'drain',pipe,ctl.signal,mode!=='evaluated',2,mode!=='default');
+    if(['cancel','drain-error'].includes(mode)){
+      await assert.rejects(closing,/abort|incomplete drain/i);
+      assert.deepEqual(events,['drain']);
+    }else{
+      await closing;
+      const stop={step:2,stop:true};
+      assert.deepEqual(events,mode==='default'?[stop,'drain']:mode==='audit'?['drain',stop]:['eof','drain']);
+    }
+  }
+});
+
+test('late terminal checks cannot commit after cancellation',async()=>{
+  const {terminalResult}=require('../benchmarks/verified.cjs');
+  const {getEventListeners}=require('node:events');
+  const ctl=new AbortController(),ok=new AbortController();
+  const row={status:'timeout',reward:0,timeout_check:1};
+  let finish;
+  const pending=terminalResult(()=>new Promise(resolve=>{finish=resolve}),ctl.signal);
+  ctl.abort(Error('cancelled during settlement'));
+  await assert.rejects(pending,/cancelled during settlement/);
+  finish(row);
+  await assert.rejects(terminalResult(()=>assert.fail('already aborted'),ctl.signal),/cancelled/);
+  assert.deepEqual(await terminalResult(async()=>row,ok.signal),row);
+  assert.equal(getEventListeners(ok.signal,'abort').length,0);
+});
+
+test('timeout diagnostics require a separate explicit profile',()=>{
+  const {profileFor}=require('../benchmarks/verified.cjs');
+  const key='FD_OSWORLD_TIMEOUT_AUDIT',before=process.env[key];
+  try{
+    delete process.env[key];
+    assert.equal(profileFor().timeoutAudit,false);
+    process.env[key]='1';
+    assert.equal(profileFor().timeoutAudit,true);
+    process.env[key]='yes';
+    assert.throws(()=>profileFor(),/Invalid timeout audit/);
+  }finally{
+    if(before===undefined)delete process.env[key];
+    else process.env[key]=before;
+  }
+});
+
 test('diagnostic pointer shapes carry no argument values or executable guesses',()=>{
   const {proposalInfo}=require('../benchmarks/verified.cjs');
   for(const [args,shape] of [
@@ -894,6 +946,75 @@ test('an unchanged click can hand over only after draining, with a new point voc
     assert.equal(messages.filter(m=>m.role==='system').length,i);
     const replies=wire.filter(e=>e.item?.type==='function_call_output').map(e=>JSON.parse(e.item.output));
     assert.deepEqual(replies.map(r=>r.posted),i?[false,false,true]:[true,false]);
+  }
+});
+
+test('only a fresh, separately validated proposal can leave a stalled opening',async()=>{
+  const {toolsFor,reviewedSession}=require('../benchmarks/verified.cjs');
+  const {OpeningDecision}=require('../FlagDive/plugins/computer/opening.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const mode of ['refusal','idle','permission','stale','late','cancel','invalid','typed','unknown']){
+    const streams=[],seen=[],posted=[],cancel=new AbortController();
+    const signal=cancel.signal;
+    const observation={type:'observation',step:0,jpeg:'/9j/AA=='};
+    const {transport,isActive}=serialTransport(streams,(i,u)=>{
+      if(!i){
+        if(mode==='idle')return;
+        if(u===2)return ['pointer',{point:'250,500'}];
+        if(u===3)return ['key',{key:'a'}]; // old drain
+      }
+      if(i===1&&!u){
+        if(mode==='invalid')return ['click',{point:'750,500',kind:'click'}];
+        if(mode==='typed')return ['type',{text:'draft',field:'content',purpose:'content'}];
+        return ['click',{point:'750,500'}];
+      }
+      if(mode==='typed'&&i===2&&!u)return ['field',{role:'none if unclear'}];
+    });
+    let actor,runtime,reads=0;
+    const note=(name,event)=>seen.push([name,event]);
+    const connect=async splitPointer=>{
+      assert.equal(isActive(),false);
+      const options={splitPointer,matchView:async()=>mode!=='late',checkPointer:async()=>true};
+      actor=reviewedSession('request',note,cancel,transport,4,options);
+      runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
+      await actor.connect();
+      return {actor,runtime};
+    };
+    const opening=new OpeningDecision({signal,note,replace:()=>connect(true),match:async()=>{
+      reads++;
+      if(reads===2&&mode==='cancel')cancel.abort(Error('takeover'));
+      return mode!=='stale'||reads!==2;
+    }});
+    await connect(false);
+    if(mode==='permission')opening.rejected('operator_veto',true);
+    const pending=decide({actor,runtime,opening,bound:true,signal,note,observation,
+      step:async input=>{
+        posted.push(input);
+        if(mode==='unknown')throw Error('unknown effect');
+        return {...observation,step:1};
+      }});
+    if(mode==='cancel'||mode==='unknown'){
+      await assert.rejects(pending,mode==='cancel'?/takeover/:/unknown effect/);
+      cancel.abort();
+    }else{
+      const outcome=await pending;
+      assert.equal(outcome?.step,['refusal','idle'].includes(mode)?1:undefined);
+      assert.equal((await actor.finish(observation.jpeg)).errors,0);
+    }
+    if(mode==='typed')assert.ok(seen.some(([type])=>type==='focus.read'));
+    assert.equal(posted.length,['refusal','idle','unknown'].includes(mode)?1:0);
+    if(posted.length)assert.deepEqual(posted[0],{action:'CLICK',x:1439,y:540});
+    assert.equal(seen.filter(([type])=>type==='opening.ready').length,
+      ['permission','stale','cancel'].includes(mode)?0:1);
+    if(streams.length>1){
+      const declared=i=>streams[i][0].session.tools.map(t=>t.name);
+      assert.ok(declared(0).includes('pointer')&&!declared(0).includes('click'));
+      assert.ok(!declared(1).includes('pointer')&&declared(1).includes('click'));
+      assert.deepEqual(streams[1].filter(m=>m.item?.type==='message').map(m=>m.item.content[0].text),['request']);
+      if(mode!=='idle')assert.ok(seen.some(([t])=>t==='tool.retired'));
+    }
+    assert.equal(isActive(),false);
+    assert.equal(await opening.renew(actor,observation),undefined);
   }
 });
 

@@ -1,9 +1,49 @@
+import csv
 import hashlib
 import json
 from pathlib import Path
+import random
 import unittest
 
 from benchmarks import arena, osworld
+
+
+class WrapperYieldEvidence(unittest.TestCase):
+    def test_paired_files_and_unit_counts(self):
+        # Offline integrity check only. No imports from this test in the actor.
+        path = Path(__file__).resolve().parents[1] / "benchmarks" / "wrapper-yield.csv"
+        with path.open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        pairs = {}
+        arms = ("base", "yield", "resume")
+        self.assertEqual(len(rows), 60)
+        for i, row in enumerate(rows):
+            self.assertEqual((row["arm"], int(row["pair"])), (arms[i // 20], i % 20))
+            material = (row["seed"], row["city"], row["initial"])
+            self.assertEqual(pairs.setdefault(i % 20, material), material)
+            rng = random.Random(row["seed"])
+            cities = rng.sample(("成都", "广州", "杭州", "上海", "深圳"), 5)
+            number = rng.sample(range(10000, 100000), 5)[cities.index(row["city"])]
+            wanted = str(number).encode()
+            self.assertEqual(row["expected"], hashlib.sha256(wanted).hexdigest())
+            self.assertRegex(row["final"], r"^[0-9a-f]{64}$")
+            size = int(row["size"])
+            if not size:
+                self.assertEqual(row["final"], hashlib.sha256(b"").hexdigest())
+            matches = [len(b) for b in (wanted, wanted + b"\n")
+                       if hashlib.sha256(b).hexdigest() == row["final"]]
+            self.assertEqual(int(row["exact"]), int(bool(matches)))
+            if matches:
+                self.assertEqual(size, matches[0])
+            self.assertLessEqual(len(row["posts"].split()), 8)
+            self.assertEqual(int(row["reserved"]), sum(int(v) for k, v in row.items()
+                                                      if k.startswith("reserve_")))
+            self.assertLessEqual(int(row["reserved"]), int(row["challenges"]))
+            self.assertLessEqual(int(row["partial_after_call"]), int(row["partial"]))
+            self.assertLessEqual(int(row["multi"]), int(row["units"]))
+            if not int(row["wire_mismatch"]):
+                self.assertEqual(row["parsed"], row["wire"])
+        self.assertEqual(len({m[0] for m in pairs.values()}), 20)
 
 
 def fixture(code):
@@ -26,6 +66,116 @@ class Arena(unittest.TestCase):
                       policy="uniform", actor_sha256="a"*64, hz=10, unit_ms=1000, seconds=600,
                       service="upstream", model="MiniCPM-o-5_5", input="screen+audio", actions="mouse+keyboard")
         self.rows = [dict(config=config.copy(), task=k, report=fixture(k)) for k in arena.TASKS]
+
+    def test_full_batch_holds_back_score_for_missing_reports_unknown_posts_or_bad_clocks(self):
+        import tempfile
+        from benchmarks import arena_batch as batch
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            cfg = self.rows[0]["config"]
+            batch.write(root/"plan.json", dict(order=list(arena.TASKS), config=cfg, content="f"*64,
+                                               lobbies={k:"b"*64 for k in arena.TASKS}))
+
+            def trace(code):
+                rows = [dict(type="trial", code=code, content="f"*64, **cfg),
+                        dict(type="lobby", prompt_sha256="b"*64),
+                        dict(type="ready", input_hz=16000, video_hz=10, unit_ms=1000, model=cfg["model"])]
+                for i in range(10):
+                    rows.extend([dict(type="source.image", serial=i, ready_us=i*100000),
+                                 dict(type="source.pcm", index=i, read_us=i*100000),
+                                 dict(type="capture", id=i, ms=i*100, capture_ms=10, serial=i),
+                                 dict(type="frame", index=i, t_ms=i*100, held=False, age_ms=2,
+                                      capture_id=i, slot_rtt_ms=1, received=i+1),
+                                 dict(type="image.accepted", index=i)])
+                return rows + [dict(type="unit.done"), dict(type="input.end", terminal=True),
+                               dict(type="drained"), dict(type="session.done", samples=16000, unapplied=0),
+                               dict(type="closed", frames=10, accepted=10, errors=0),
+                               dict(type="export"), dict(type="result", ms=1100, code=code, exported=True, status=0)]
+
+            def log(code, records):
+                (root/code/"events.jsonl").write_text("".join(json.dumps(e)+"\n" for e in records))
+
+            for entry in self.rows:
+                code = entry["task"]
+                (root/code).mkdir()
+                batch.write(root/(code+".exit"), 0)
+                batch.write(root/code/"entry.json", entry)
+                log(code, trace(code))
+            self.assertEqual(batch.audit(root)["score"], arena.aggregate(self.rows))
+            for change in ("clock", "drain", "unknown", "late", "exit"):
+                rows = trace(code)
+                if change == "clock":
+                    rows[-4]["samples"] -= 1
+                elif change == "drain":
+                    del rows[-5]
+                elif change == "unknown":
+                    rows.insert(2, dict(type="input.request", id="x", action="key"))
+                elif change == "late":
+                    rows[-2:-2] = [dict(type="input.request", id="x", action="key"),
+                                   dict(type="input.posted", id="x")]
+                else:
+                    rows[-1]["status"] = 1
+                log(code, rows)
+                self.assertIsNone(batch.audit(root)["score"], change)
+            rows = trace(code)
+            rows[1]["prompt_sha256"] = "0"*64
+            log(code, rows)
+            with self.assertRaisesRegex(ValueError, "Prompt differs"):
+                batch.audit(root)
+            rows[0]["actor_sha256"] = "0"*64
+            log(code, rows)
+            with self.assertRaisesRegex(ValueError, "actor_sha256"):
+                batch.audit(root)
+            (root/code/"entry.json").unlink()
+            rows = trace(code)
+            del rows[-2]
+            rows[-1]["exported"] = False
+            log(code, rows)
+            report = batch.audit(root)
+            self.assertIsNone(report["score"])
+            self.assertEqual(report["attempts"][-1]["export"], "missing")
+
+    def test_arena_preflight_requires_each_lobby_once_and_never_forwards_digests(self):
+        import tempfile
+        from unittest.mock import patch
+        from benchmarks import arena_batch as batch
+        profile = dict(config=self.rows[0]["config"], content="c"*64)
+        lines = [f"{key} {name} {'a'*64}" for key, name in arena.TASKS.items()]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(batch.subprocess, "check_output",
+                                                               return_value=json.dumps(profile)) as actor:
+            prompts = Path(tmp)/"lobbies"
+            for invalid in (lines[1:], lines + lines[:1], [lines[0][:-1], *lines[1:]]):
+                prompts.write_text("\n".join(invalid))
+                with self.assertRaises(ValueError):
+                    batch.plan("upstream", "solo", prompts)
+            actor.assert_not_called()
+            prompts.write_text("\n".join(reversed(lines)))
+            plan = batch.plan("upstream", "solo", prompts)
+            actor.assert_called_once_with(["node", batch.ACTOR, "--profile", "upstream", "solo"])
+            self.assertEqual(plan["order"], list(arena.TASKS))
+            self.assertEqual(plan["lobbies"], dict.fromkeys(arena.TASKS, "a"*64))
+
+    def test_arena_batch_stops_without_launching_or_reusing_a_second_guest(self):
+        import tempfile
+        from unittest.mock import patch
+        from benchmarks import arena_batch as batch
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)/"cohort"
+            config = self.rows[0]["config"]
+            spec = dict(order=list(arena.TASKS), config=config)
+            def stop(args, **kwargs):
+                self.assertEqual(args[-3:], ["upstream", "600", "solo"])
+                self.assertEqual(kwargs["env"]["FD_ARENA_ACTOR"], config["actor_sha256"])
+                (out/"stop").touch()
+                return batch.subprocess.CompletedProcess(args, 1)
+            with patch.dict(batch.os.environ, FD_GUEST="/bin/sh"), patch.object(batch, "plan", return_value=spec), \
+                    patch.object(batch.subprocess, "run", side_effect=stop) as actor:
+                self.assertIsNone(batch.launch(out, "upstream", "solo", Path("prompts")))
+                with self.assertRaises(FileExistsError):
+                    batch.launch(out, "upstream", "solo", Path("prompts"))
+                actor.assert_called_once()
+            self.assertTrue((out/"A1.exit").is_file())
+            self.assertFalse((out/"audit.json").exists())
 
     def test_task_average(self):
         score = arena.aggregate(self.rows)

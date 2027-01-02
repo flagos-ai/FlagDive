@@ -249,6 +249,78 @@ test('standard upstream waits for item.done without an extension-specific receip
   assert.deepEqual(actions,[['a','key'],['b','finish']]);
 });
 
+for(const scope of ['verified','live-input']){
+  test(scope+' repeated terminal claims keep every negative receipt and send one bounded correction',t=>{
+    const {voice,call,unit,actions,events,sent,ack}=session(t,scope);
+    voice.canRemind=true;
+    const start=()=>{
+      if(scope==='verified'){voice.maxBytes=524288;voice.screenshot('/9j/AA==')}
+    };
+    const outputs=()=>sent.filter(e=>e.item?.type==='function_call_output')
+      .map(e=>({id:e.item.call_id,...JSON.parse(e.item.output)}));
+    const ids=[];
+    for(const count of [2,5,3]){
+      start();
+      for(let i=0;i<count;i++){
+        const id='id-'+ids.length;
+        ids.push(id);call(id,'finish');
+      }
+      unit();
+      for(const id of ids.slice(-count)){ack(id,false);ack(id,true)}
+      assert.equal(actions.length,0);
+    }
+    assert.equal(outputs().length,ids.length);
+    assert.deepEqual(new Set(outputs().map(r=>r.id)),new Set(ids));
+    assert.ok(outputs().every(r=>r.status==='conflicting_actions'&&r.posted===false));
+    assert.deepEqual(outputs().filter(r=>r.review).map(r=>r.review),['recheck_goal_one_call_only']);
+    assert.deepEqual(events.filter(e=>e.type==='finish.repeat').map(e=>[e.count,e.hint]),
+      [[2,true],[5,false],[3,false]]);
+    assert.ok(!sent.some(e=>e.item?.type==='message'));
+    start();call('fresh','key','{"key":"g"}');unit();
+    assert.deepEqual(actions,[['fresh','key']]);
+    voice.respond('fresh',{posted:true});ack('fresh',false);ack('fresh',true);
+    start();call('single','finish');unit();
+    assert.deepEqual(actions,[['fresh','key'],['single','finish']]);
+  });
+}
+
+test('no duplicate correction on mixed, stale, pending, malformed or unsupported requests',t=>{
+  for(const mode of ['mixed','typed','broken','array','hidden','gap','cancel','pending','legacy','unavailable']){
+    let visible=true;
+    const {voice,call,unit,sent,actions,ack}=session(t,'live-input',mode!=='legacy',()=>visible);
+    voice.canRemind=mode!=='unavailable';
+    if(mode==='pending'){call('old','key','{"key":"g"}');unit();voice.respond('old',{posted:true})}
+    call('first','finish');
+    if(mode==='hidden')visible=false;
+    call('second','finish',mode==='typed'?'{"field":"private"}':mode==='array'?'[]':'{}');
+    if(mode==='gap')voice.finishReview.invalidate();
+    if(mode==='cancel')voice.event({type:'response.done',response:{status:'cancelled'}});
+    if(mode==='mixed')call('action','key','{"key":"g"}');
+    if(mode==='broken')call('invalid','finish','[');
+    if(mode==='pending'){ack('old',false);ack('old',true)}
+    unit();
+    assert.deepEqual(actions,mode==='pending'?[['old','key']]:[],mode);
+    assert.equal(sent.some(e=>e.item?.output&&JSON.parse(e.item.output).review),false,mode);
+    assert.equal(sent.some(e=>e.item?.output?.includes('private')),false,mode);
+  }
+});
+
+test('offline repeat counts keep pending, mixed and unfinished proposals separate',async()=>{
+  const {audit}=require('../benchmarks/finish-audit.cjs');
+  const call=(id,args={})=>({type:'tool_call',name:'finish',id,args});
+  const unit=index=>({type:'unit.done',index});
+  const ack=id=>({type:'tool.applied',id});
+  assert.deepEqual(await audit([
+    call('a'),call('b'),{type:'finish.repeat',hint:true},unit(0),
+    call('c'),ack('a'),ack('b'),call('d'),unit(1),ack('c'),ack('d'),
+    call('e'),{type:'argument.rejected',id:'f'},unit(2),ack('e'),ack('f'),
+    call('g'),call('h',{field:'other'}),unit(3),call('i'),unit(4),call('j')
+  ]),{units:5,finish:8,single:1,mixed:1,repeated:3,repeatedCalls:6,
+    longest:2,possible:1,hints:1,unfinishedCalls:1,unfinishedFinish:1});
+  await assert.rejects(audit([unit(1)]),/unordered/);
+  await assert.rejects(audit([ack('unknown')]),/unmatched/);
+});
+
 test('no pending finish survives cancellation, cutoff, malformed or duplicate proposals',t=>{
   for(const mode of ['cancel','stop','malformed','duplicate','gap']){
     const {voice,call,unit,actions,sent}=session(t);

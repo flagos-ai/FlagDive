@@ -1,0 +1,13 @@
+{
+  "name": "octopus-reviewer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "start": "node main.js"
+  },
+  "dependencies": {
+    "@octokit/app": "^16.1.5",
+    "zod": "^4.6.7"
+  }
+}
