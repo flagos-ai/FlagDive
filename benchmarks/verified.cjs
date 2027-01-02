@@ -332,6 +332,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
   }
   return {
     async connect(context){
+      context??=options?.clickReview?.reminder;
       cancel.signal.throwIfAborted();
       voice.connect();
       await next.promise;
@@ -384,7 +385,10 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       }
     },
     reply(id,facts){
-      if(voice.calls.get(id)!=='waiting')return false;
+      if(voice.calls.get(id)!=='waiting'){
+        if(options?.clickReview&&facts.posted)throw Error('unverified_receipt');
+        return false;
+      }
       const waited=id===waitConflict&&facts.posted===true&&facts.action==='wait'&&
         ['screen_changed','screen_unchanged'].includes(facts.status);
       const reminder=review?.sent(id,facts);
@@ -394,6 +398,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       const hint=prompt?'same_key_twice_no_visible_change_reassess':
         waited?'wait_only_no_input_sent_choose_one_on_current_screen':reminder;
       const sent=voice.respond(id,hint?{...facts,review:hint}:facts);
+      if(options?.clickReview&&facts.posted&&!sent)throw Error('unverified_receipt');
       if(sent&&effect)note('key.effect',{...effect,unit:voice.units,prompt});
       if(navigation&&(!sent||!facts.posted||facts.status!=='screen_changed'))declineTail();
       if(sent&&id===conflictId&&facts.posted===true&&facts.action!=='wait'&&
@@ -562,6 +567,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     recovery:options?.recovery,
     passive:jpeg=>current.passive(jpeg),
     locate:options?.locate,
+    clickReview:options?.clickReview,
     checkPointer:options?.checkPointer,
     keyDenial:options?.checkGrant&&options.keyDenial,
     reserveReview:!!denied&&options.reserveReview===true,
@@ -704,6 +710,10 @@ async function resolveInput(actor,proposal,args,jpeg,signal,authorize){
     const grouped=proposal.name==='pointer';
     if(grouped&&(typeof args.kind!=='string'||!Object.hasOwn(mouse,args.kind)))throw Error('invalid pointer kind');
     let point;
+    if(actor.clickReview){
+      await actor.clickReview.fresh(jpeg);
+      authorize();
+    }
     try{
       point=await actor.locate({jpeg,target:args.target,id:proposal.id,signal});
     }catch(err){
@@ -716,6 +726,11 @@ async function resolveInput(actor,proposal,args,jpeg,signal,authorize){
     args=grouped?{kind:args.kind,point}:{point};
   }
   const input=command(proposal.name,args);
+  if(actor.clickReview){
+    await actor.clickReview.fresh(jpeg);
+    authorize();
+    actor.clickReview.check(input,jpeg);
+  }
   if(actor.checkPointer&&(proposal.name==='pointer'||Object.hasOwn(mouse,proposal.name))){
     if(!await actor.checkPointer(jpeg))throw Error('scene_changed');
     authorize();
