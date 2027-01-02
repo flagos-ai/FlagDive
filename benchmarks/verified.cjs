@@ -432,6 +432,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     outcome,
     history,
     matchView:options?.matchView,
+    pointerView:options?.pointerView,
     atLimit:()=>current.atLimit(),
     receiptFence(){
       const owner=current,settled=owner.receiptFence();
@@ -547,7 +548,12 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
     // A focus or outcome review drains the old session and opens a new
     // one. Capture the live connection on each attempt, even after review.
     const settled=extra&&actor.receiptFence();
-    const proposal=await actor.snapshot(observation.jpeg);
+    // The model alone may see a one-shot derivative. Keep original pixels
+    // for geometry, guards, locator, readback, terminal audit and retry.
+    const project=actor.pointerView?.take(observation);
+    const jpeg=project?await project():observation.jpeg;
+    if(project)signal.throwIfAborted();
+    const proposal=await actor.snapshot(jpeg);
     const ready=!extra||settled();
     if(!ready){
       if(ready===false&&proposal)actor.reply(proposal.id,{posted:false,status:'receipt_pending'});
@@ -588,8 +594,8 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         const before={stamp:observation.jpeg};
         shortcuts?.check(input,before.stamp);
         if(guarded)guard?.check(input,before);
-        if(extra||actor.outcome?.needsView||proposal.heldUntil!==undefined){
-          if((await actor.matchView(observation.jpeg))!==true)throw Error('scene_changed');
+        if(extra||actor.outcome?.needsView||proposal.heldUntil!==undefined||actor.pointerView){
+          if((await actor.matchView?.(observation.jpeg))!==true)throw Error('scene_changed');
           authorize();
           if(proposal.heldUntil!==undefined&&!(performance.now()<proposal.heldUntil))throw Error('expired_input');
           if(extra&&!settled())throw Error('receipt_pending');
@@ -604,6 +610,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
           return {posted:false,status:next.status};
         }
         actor.record?.(input);
+        actor.pointerView?.posted(input,next);
         const seen=next.type==='observation';
         const changed=seen&&next.jpeg!==before.stamp;
         if(actor.history&&next.type!=='ended'){
