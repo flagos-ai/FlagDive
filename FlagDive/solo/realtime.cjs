@@ -74,9 +74,13 @@ class Realtime {
      scope==='computer'?['observe','focus','readback','click','type','replace','open_text','request_plan']:
      scope==='live-presentation'?[...presentation,'edit_keynote','add_slide','replace_text']:null;
    ensure(allowed&&(transport?[1,5,10]:[1,5]).includes(hz)&&Array.isArray(tools)&&tools.every(t=>allowed.includes(t.name)),'invalid policy');
-   ensure(!omni||verified||((scope==='pixels'||overlap||liveInput)&&transport&&hz===10),'invalid Omni profile');
+   // An explicitly selected, bounded structured Computer session. Unlike
+   // pixel control, its allowlisted data receipts must survive round trips.
+   this.quietComputer=scope==='computer'&&omni&&quiet&&unitMs===1000&&hz===10&&!!transport;
+   if(this.quietComputer)this.batchReplies=new Map();
+   ensure(!omni||verified||this.quietComputer||((scope==='pixels'||overlap||liveInput)&&transport&&hz===10),'invalid Omni profile');
    ensure(!overlap||(omni&&unitMs===1000),'invalid overlap profile');
-   ensure(!quiet||overlap||verified||(liveInput&&omni),'quiet mode requires a bounded overlap session or patched live input');
+   ensure(!quiet||overlap||verified||this.quietComputer||(liveInput&&omni),'quiet mode requires a bounded overlap session or patched live input');
    this.listenUnits=liveInput?601:quietUnits;
    this.quiet=quiet;
    this.overlap=overlap;
@@ -195,7 +199,7 @@ class Realtime {
      ensure(s.tools.length===this.tools.length&&this.tools.every(x=>s.tools.some(y=>y.name===x.name)),'tool mismatch');
      if(this.slices)ensure(fmt.max_slice_nums>=this.slices&&s.sglang.max_slice_nums===this.slices,'unconfirmed screenshot slices');
      this.receipts=this.omni&&g.tool_result_receipts===true;
-     ensure(!this.overlap||this.receipts,'missing explicit result receipts');
+     ensure(!(this.overlap||this.quietComputer)||this.receipts,'missing explicit result receipts');
      if(this.quiet)ensure(g.sampling_parameters?.includes('force_listen_count')&&
        s.sglang.sampling?.force_listen_count===this.listenUnits&&s.sglang.finish_mode==='input_end',
        'missing action-only sampling grant');
@@ -416,7 +420,7 @@ class Realtime {
        result.task_status='pending';
      }
    }
-   else if(this.omni)result=require('./omni.cjs').receipt(result);
+   else if(this.omni&&!this.quietComputer)result=require('./omni.cjs').receipt(result);
    if(this.batchReplies){
      ensure(this.batchReplies.has(id),'unknown tool result');
      this.batchReplies.set(id,result);
@@ -445,9 +449,10 @@ class Realtime {
    if(this.omni&&this.receipts&&this.state==='ready'&&this.calls.get(id)==='applied')
      this.sealedFinish=id;
  }
- sealInputs(){
-   ensure(this.taskPrompt&&this.state==='ready','invalid input cutoff');
-   this.inputSeal??={retired:new Set()};
+ sealInputs(write){
+   const afterEdit=this.quietComputer&&this.receipts&&write&&this.calls.get(write)==='applied';
+   ensure((this.taskPrompt||afterEdit)&&this.state==='ready','invalid input cutoff');
+   this.inputSeal??={retired:new Set(),write};
  }
  sealDocument(task){
    const write=task.writeId;
@@ -461,6 +466,10 @@ class Realtime {
    if(this.state!=='ready')return;
    if(this.verified)ensure(!this.batchReplies?.size,'pending screenshot result');
    if(this.taskPrompt)this.sealInputs();
+   // A stalled attempt may have no accepted edit. Its last unit can still
+   // propose new actions. Retire those IDs without touching admitted work,
+   // the stop reason, the existing ACK ledger or the retry policy.
+   if(this.quietComputer)this.inputSeal??={retired:new Set()};
    for(const [id,status] of this.calls)if(status==='waiting'){
      // Direct shutdown may bypass the operator's more precise retirement.
      // Only a proposal never handed to the writer is certainly unposted.

@@ -91,7 +91,20 @@ def outcome(events, row, path):
     count = result.get("plannerRequests", done.get("plannerRequests"))
     if by_type["computer.done"] and all(type(e.get("plannerRequests")) is int for e in by_type["computer.done"]):
         count = sum(e["plannerRequests"] for e in by_type["computer.done"])
-    if type(count) is int and count >= 0:
+    if group.startswith("octopus-"):
+        # Count starts as well as completed attempts. The reviewer may be
+        # interrupted between the old session and the next input.
+        requests = by_type["planner.request"]
+        row["planner_requests"] = len(requests)
+        row["planner_submissions"] = len(by_type["planner.submitted"])
+        row["planner_outcomes"] = Counter(e["outcome"] for e in by_type["planner.result"])
+        if all(e["model"] == group.removeprefix("octopus-") for e in requests) and (
+                type(count) is not int or len(requests) >= count):
+            row.update(m4_requests=sum(e["model"] == "minimax-m4" for e in requests),
+                       m4_evidence="planner.request")
+        else:
+            row.update(m4_requests=UNKNOWN, m4_evidence=UNKNOWN, planner_requests=UNKNOWN)
+    elif type(count) is int and count >= 0:
         row.update(m4_requests=count, m4_evidence="plannerRequests")
     elif group == "local-m4":
         # A legacy bridge cannot measure requests sent directly to a planner.
@@ -238,7 +251,7 @@ def outcome(events, row, path):
     row.update(status=status, reason=reason or None,
                first_pass=status == "verified" and len(attempts) <= 1,
                retry_pass=status == "verified" and len(attempts) == 2,
-               self_recovered=recovered and status == "verified" and row["m4_requests"] == 0,
+               self_recovered=recovered and status == "verified" and row.get("planner_requests", row["m4_requests"]) == 0,
                recovered_after_error=recovered and status == "verified")
 
 
@@ -270,6 +283,7 @@ def summary(rows):
                       and (field not in ("end_to_result_ms", "end_to_write_ms") or r["status"] == "verified")]
             timings[field] = dict(samples=len(values), mean=round(mean(values), 2) if values else None)
         counts = [r["m4_requests"] for r in items if r["m4_requests"] != UNKNOWN]
+        delegated = [r.get("planner_requests", r["m4_requests"]) for r in items]
         totals = {field: sum(r.get(field, 0) for r in items)
                   for field in ("calls", "failed_calls", "unanswered_calls", "rejected_actions",
                                 "self_recovered", "recovered_after_error", "ax_readback",
@@ -279,7 +293,8 @@ def summary(rows):
                     disk_matches=sum(r.get("disk_match_at_scoring") is True for r in items),
                     m4_requests=sum(counts) if len(counts) == len(items) else UNKNOWN,
                     m4_unknown=len(items)-len(counts),
-                    delegated_trials=sum(n > 0 for n in counts))
+                    planner_requests=sum(delegated) if UNKNOWN not in delegated else UNKNOWN,
+                    delegated_trials=sum(n != UNKNOWN and n > 0 for n in delegated))
     groups = defaultdict(list)
     for r in rows:
         groups[(r["mode"], r["group"], r["task"])].append(r)

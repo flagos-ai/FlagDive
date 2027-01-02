@@ -10,9 +10,13 @@ const {randomInt}=require('node:crypto');
 const {setTimeout:wait}=require('node:timers/promises');
 const {createComputer}=require('../FlagDive/plugins/computer/index.cjs');
 
-async function main(){
-  const {values:{out,browser,wav,brief,excerpt,replace}}=parseArgs({options:{out:{type:'string'},browser:{type:'boolean'},
+async function main(review=false){
+  const {values:{out,browser,wav,brief,excerpt,replace,planner:model,'plan-brief':synopsis,'action-only':actionOnly,'stall-only':stallOnly}}=parseArgs({options:{out:{type:'string'},browser:{type:'boolean'},
+    ...(review?{planner:{type:'string'},'plan-brief':{type:'string'},'action-only':{type:'boolean'},'stall-only':{type:'boolean'}}:{}),
     wav:{type:'string'},brief:{type:'string'},excerpt:{type:'boolean'},replace:{type:'boolean'}}});
+  if(review){
+    if(!model||!synopsis||!wav)throw Error('--planner requires --plan-brief and a speech task');
+  }
   if(replace&&(!wav||excerpt))throw Error('--replace requires --wav and --brief and excludes --excerpt');
   if(excerpt&&(browser||!wav))throw Error('--excerpt requires --wav and no --browser');
   if(Boolean(wav)!==Boolean(brief))throw Error('Supply both --wav and --brief, or neither');
@@ -54,15 +58,19 @@ async function main(){
     JSON.stringify({type,...data,ms:Math.round(performance.now()-now)})+'\n');
   if(excerpt)note('fixture.excerpt',{});
   if(replace)note('fixture.replace',{});
+  const planner=model?require('../FlagDive/solo/plan-review.cjs').createPlanReview({
+    model,stallOnly,brief:synopsis,targets:Object.keys(targets),note}):undefined;
   const started=process.cpuUsage();
+  // Never forward provider credentials to native helpers or the RTC subprocess.
+  delete process.env.FLAGDIVE_PLANNER_KEY;
   const sessionAX=require('../FlagDive/plugins/computer/native-session.cjs').nativeSession(root);
   try{
-    const pc=await createComputer({root,targets,note,invoke:sessionAX.invoke});
-    await run({pc,root,targets,note,now,started,browser,wav,brief,excerpt,replace,initial,token,filename,code});
+    const pc=await createComputer({root,targets,note,planner,invoke:sessionAX.invoke});
+    await run({pc,root,targets,note,planner,actionOnly,now,started,browser,wav,brief,excerpt,replace,initial,token,filename,code});
   }finally{sessionAX.close()}
 }
 
-async function run({pc,root,targets,note,now,started,browser,wav,brief,excerpt,replace,initial,token,filename,code}){
+async function run({pc,root,targets,note,planner,actionOnly,now,started,browser,wav,brief,excerpt,replace,initial,token,filename,code}){
   let serial=0;
   async function call(name,target,extra={}){
     const args={target,...extra},id=String(++serial);
@@ -96,7 +104,7 @@ async function run({pc,root,targets,note,now,started,browser,wav,brief,excerpt,r
       const labels={inbox:'访达',draft:excerpt?'文本编辑空白文稿':'文本编辑'};
       if(replace){delete labels.inbox;labels.draft='文本编辑'}
       if(browser)labels.page='Safari';
-      const session=await runComputer({pc,brief,wav:fs.readFileSync(wav),targets:labels,signal:controller.signal,note,recover:true});
+      const session=await runComputer({pc,planner,actionOnly,brief,wav:fs.readFileSync(wav),targets:labels,signal:controller.signal,note,recover:true});
       controller.signal.throwIfAborted();
       const after=await call('readback','draft');
       controller.signal.throwIfAborted();
@@ -104,7 +112,7 @@ async function run({pc,root,targets,note,now,started,browser,wav,brief,excerpt,r
         excerpt?code:browser?filename+' '+token:filename;
       const verified=after.front&&after.text===expected;
       const result={verified,source:'AX',harness:'pi',model:'MiniCPM-o-5_5',browser:!!browser,excerpt:!!excerpt,replace:!!replace,
-        group:'solo',plannerRequests:0,attempts:session.attempts,
+        group:planner?.group??'solo',plannerRequests:planner?.requests??0,attempts:session.attempts,
         host_cpu_us:process.cpuUsage(started),host_max_rss_kib:process.resourceUsage().maxRSS,
         calls:session.calls,ms:Math.round(performance.now()-now)};
       note('result',result);
@@ -135,4 +143,5 @@ async function run({pc,root,targets,note,now,started,browser,wav,brief,excerpt,r
   note('result',result);
   console.log(JSON.stringify(result));
 }
-main().catch(e=>{console.error(e.message);process.exitCode=1});
+if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
+module.exports={main};

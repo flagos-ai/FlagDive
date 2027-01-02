@@ -1,0 +1,16 @@
+case,group,action_only,stall_only,audio_end,first_proposal_offset_ms,switch_offset_ms,first,final,fresh_final,attempts,tool_calls,refused,requests,triggered,review,review_ms,submitted,retained,stops,retired,applied,exact_text,read_sources,fresh_sources,writes,receipt,switch_ms,write_ms,episode_ms,audio_packets,frames,accepted,errors
+1,solo,1,0,packet,858,1931,1,1,1,1,7,0,0,,,,0,0,verified,0,7,1,2,2,1,1,17802,19693,21692,0,190,190,0
+1,minimax-m4,1,1,packet,914,1908,1,1,1,1,7,0,0,,,,0,0,verified,0,7,1,2,2,1,1,17226,19105,21149,0,190,190,0
+1,deepseek-v4.1-flash,1,1,packet,882,1909,1,1,1,1,7,0,0,,,,0,0,verified,0,7,1,2,2,1,1,17132,19041,21066,0,190,190,0
+2,minimax-m4,1,1,packet,881,1928,1,1,1,1,10,2,0,,,,0,0,verified,1,10,1,2,2,1,1,17845,22789,24746,0,220,220,0
+2,deepseek-v4.1-flash,1,1,packet,862,1905,0,1,1,2,13,2,1,no_progress,validated,2776,1,2,no_progress|verified,0,13,1,2,2,1,1,17134,59542,61534,0,540,540,0
+2,solo,1,0,packet,859,1942,0,1,1,2,13,2,0,,,,0,0,no_progress|verified,1,13,1,2,2,1,1,17250,57353,59315,0,550,550,0
+3,deepseek-v4.1-flash,1,1,packet,881,1907,1,1,1,1,7,0,0,,,,0,0,verified,0,7,1,2,2,1,1,17688,19543,21623,0,190,190,0
+3,solo,1,0,packet,861,1941,1,1,1,1,7,0,0,,,,0,0,verified,0,7,1,2,2,1,1,17159,18979,21054,0,190,190,0
+3,minimax-m4,1,1,packet,723,1748,0,0,0,2,4,0,1,no_progress,validated,5081,1,2,no_progress|no_progress,0,4,0,2,2,0,0,17135,,71997,0,620,620,0
+4,solo,1,0,packet,884,1906,1,1,1,1,7,0,0,,,,0,0,verified,0,7,1,2,2,1,1,17162,19023,21092,0,190,190,0
+4,minimax-m4,1,1,packet,756,1750,0,0,0,2,4,0,1,no_progress,validated,6092,1,2,no_progress|no_progress,0,4,0,2,2,0,0,16979,,71854,0,610,610,0
+4,deepseek-v4.1-flash,1,1,packet,860,1906,1,1,1,1,7,0,0,,,,0,0,verified,0,7,1,2,2,1,1,17321,19180,21261,0,190,190,0
+5,minimax-m4,1,1,packet,913,1902,0,0,0,1,7,0,0,,,,0,0,verified,0,7,0,2,2,1,1,17171,19092,21110,0,190,190,0
+5,deepseek-v4.1-flash,1,1,packet,725,1783,0,0,0,2,4,0,1,no_progress,validated,3463,1,2,no_progress|no_progress,0,4,0,2,2,0,0,17654,,70336,0,620,620,0
+5,solo,1,0,packet,916,1937,0,0,0,1,7,0,0,,,,0,0,verified,0,7,0,2,2,1,1,17805,19653,21731,0,190,190,0

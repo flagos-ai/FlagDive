@@ -1,0 +1,6 @@
+case,group,action_only,stall_only,audio_end,first_proposal_offset_ms,switch_offset_ms,first,final,fresh_final,attempts,tool_calls,refused,requests,triggered,review,review_ms,submitted,retained,stops,retired,applied,exact_text,read_sources,fresh_sources,writes,receipt,switch_ms,write_ms,episode_ms,audio_packets,frames,accepted,errors
+1,solo,1,,nominal,712,1751,0,1,1,2,11,1,0,,,,0,0,no_progress|verified,0,11,1,2,2,1,1,17205,53961,55940,0,510,510,0
+2,solo,1,,nominal,871,1943,1,1,1,1,11,2,0,,,,0,0,verified,0,11,1,2,2,1,1,17270,22199,24166,0,220,220,0
+3,solo,1,,nominal,906,1929,1,1,1,1,7,0,0,,,,0,0,verified,0,7,1,2,2,1,1,17242,19070,21130,0,190,190,0
+4,solo,1,,nominal,720,2761,0,0,0,2,6,0,0,,,,0,0,no_progress|late_drain,0,6,1,2,2,1,0,18568,56890,58645,0,540,540,1
+5,solo,1,,nominal,878,1894,0,0,0,1,7,0,0,,,,0,0,verified,0,7,0,2,2,1,1,17203,19089,21138,0,190,190,0

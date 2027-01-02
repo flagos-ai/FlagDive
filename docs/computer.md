@@ -30,6 +30,30 @@ To add Safari, supply `--browser` with a recording and matching brief requesting
 
 This test sends the provided speech and text and the returned test elements to MiniCPM-o. WebRTC carries a neutral test plane at 10 FPS for protocol timing. It measures AX-driven control, **not visual grounding**. No screen pixels, microphone input or M4 requests are needed. Model replies remain silent. Stop with Ctrl+C or create the file `stop` in the run directory. Local logs include the sample task data.
 
+## Optional planning experiment
+
+The [separate review command](../scripts/review-computer.cjs) runs the same fixture with an **explicitly authorized, potentially hosted** HTTPS planner. Keep the original command as the independent control. This experiment does not change the installed panel, the Mac voice demo or upstream OSWorld runs.
+
+Use a trusted Octopus chat-completions origin with no path or credentials in the URL. Configure `FLAGDIVE_PLANNER_ORIGIN` and a scoped `FLAGDIVE_PLANNER_KEY` in the launcher environment. Keep keys out of arguments, shell history, files in this repository and published logs. The CLI removes the key from its environment before starting helpers. No endpoint discovery, automatic provider fallback or SDK is involved.
+
+```sh
+node scripts/review-computer.cjs --out "$RUN" --browser \
+  --wav "$WAV" --brief "$TRANSCRIPT" \
+  --planner minimax-m4 --plan-brief "$APPROVED_SUMMARY"
+```
+
+Use a new directory for each run. Select exactly one planner, `minimax-m4` or `deepseek-v4.1-flash`. The host must approve the short synopsis separately. Only use non-sensitive test cases. It is sent verbatim along with granted target aliases, a reason and up to five action names, target aliases and success flags. The reviewer never receives the original transcript automatically, returned text, media, a tool list, filesystem paths or raw errors. An alias or synopsis can itself reveal information.
+
+The optional `--action-only` flag on the review command selects the enhanced RTC route. Use it only with the patched gateway and model service. It requires explicit tool receipt and action-only sampling grants. Missing grants stop the trial before audio input. This bounded profile runs at 10 Hz with 1000 ms units, preserves structured receipts in proposal order, and suppresses spoken replies. Omit the flag to use the standard service. It has no effect on the separate interactive voice or robot clients.
+
+Use `--stall-only` to keep the planner tool out of the initial capability list and limit consultation to one host-confirmed safe restart. This diagnostic option disables model-initiated planning. See [matched trial results](../bench/plan-review/README.md).
+
+By default in the review command, MiniCPM-o can request a complex plan or report a block. A safe no-progress or loop restart can also ask for a review. One complex request and one blocked request are allowed per task, including retries. Each has a 12-second deadline. The reply can only order up to four verbatim goal fragments with a granted alias and an enumerated method. The planner has no execution handle. Pi still checks each MiniCPM-o action. A missing or malformed plan falls back to normal operation. Stop and takeover invalidate outstanding replies. Unknown writes cannot be replayed.
+
+On recovery, the client can recheck up to three previously observed read-only windows. A changed identity or mismatched text stops recovery. Only MiniCPM-o receives the rechecked data. Hidden or oversized fragments are omitted. Each FC description stays within 512 UTF-8 bytes. This variant can change both task context and planning, so a gain over the baseline alone would not isolate the effect of a second model.
+
+Score with the existing command below. `planner.request` counts attempts, `planner.result` reports validation, cancellation, timeout or error, and `planner.submitted` records local submission to the MiniCPM-o session. Only the final independent draft check measures task success. Report retries, model selection and provider failures even when the task is unsuccessful.
+
 ## Boundaries
 
 - The host grants aliases for specific paths. Paths, AX handles and process identities stay local. Safari is read-only. Writes require a granted text area and replace its contents.

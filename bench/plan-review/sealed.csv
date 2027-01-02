@@ -1,0 +1,16 @@
+case,group,action_only,stall_only,audio_end,first_proposal_offset_ms,switch_offset_ms,first,final,fresh_final,attempts,tool_calls,refused,requests,triggered,review,review_ms,submitted,retained,stops,retired,applied,exact_text,read_sources,fresh_sources,writes,receipt,switch_ms,write_ms,episode_ms,audio_packets,frames,accepted,errors
+1,solo,1,,nominal,757,1800,0,1,1,2,6,0,0,,,,0,0,no_progress|verified,0,6,1,2,2,1,1,17175,55786,57916,0,530,530,0
+1,minimax-m4,1,,nominal,-11972,26491,0,0,0,2,9,4,1,loop,validated,6486,1,1,loop|no_progress,2,9,0,2,2,0,0,41679,,57813,0,470,470,0
+1,deepseek-v4.1-flash,1,,nominal,-11966,22720,0,0,0,2,9,4,1,loop,validated,2585,1,1,loop|no_progress,2,9,0,2,2,0,0,38602,,54706,0,470,470,0
+2,minimax-m4,1,,nominal,-12026,25846,0,0,0,2,9,4,1,loop,validated,5104,1,1,loop|no_progress,2,9,0,2,2,0,0,40995,,56084,0,460,460,0
+2,deepseek-v4.1-flash,1,,nominal,-12045,2947,0,0,0,1,11,4,0,,,,0,0,verified,1,11,0,2,2,1,1,18104,20084,22033,0,200,200,0
+2,solo,1,,nominal,756,1758,0,1,1,2,6,0,0,,,,0,0,no_progress|verified,1,6,1,2,2,1,1,17157,54934,56946,0,520,520,0
+3,deepseek-v4.1-flash,1,,nominal,-11977,2946,0,0,0,1,12,4,0,,,,0,0,call_limit,0,12,0,2,2,1,1,18236,20169,21158,0,190,190,0
+3,solo,1,,nominal,917,1903,1,1,1,1,7,0,0,,,,0,0,verified,0,7,1,2,2,1,1,17248,19103,21177,0,190,190,0
+3,minimax-m4,1,,nominal,-12044,3899,0,0,0,2,11,4,1,no_progress,timeout,12003,0,2,no_progress|no_progress,0,11,0,2,2,0,0,19652,,81765,0,650,650,0
+4,solo,1,,nominal,873,1898,1,1,1,1,10,2,0,,,,0,0,verified,1,10,1,2,2,1,1,17671,21685,23590,0,210,210,0
+4,minimax-m4,1,,nominal,-12046,2945,0,0,0,1,11,4,0,,,,0,0,verified,1,11,0,2,2,1,1,18131,20108,22015,0,200,200,0
+4,deepseek-v4.1-flash,1,,nominal,-12025,11835,0,1,1,2,12,5,1,no_progress,timeout,12002,0,1,no_progress|verified,0,12,1,2,2,1,1,27064,77628,79592,0,630,630,0
+5,minimax-m4,1,,nominal,-12026,33106,0,0,0,2,9,4,1,loop,timeout,12002,0,1,loop|no_progress,2,9,0,2,2,0,0,48306,,63399,0,470,470,0
+5,deepseek-v4.1-flash,1,,nominal,-12026,46118,0,0,0,2,7,4,1,no_progress,timeout,12003,0,1,no_progress|no_progress,0,7,0,2,2,0,0,61880,,77996,0,610,610,0
+5,solo,1,,nominal,753,1758,0,1,1,2,6,0,0,,,,0,0,no_progress|verified,0,6,1,2,2,1,1,17512,56474,58651,0,540,540,0

@@ -47,9 +47,11 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner,
   if([...grants.values()].some(g=>g.click))add('click','点击上次观察中可操作的控件。',['target','id']);
   if([...grants.values()].some(g=>g.write))add('type','将指定可编辑文本框的内容替换为新文字。',['target','id','text']);
   if([...grants.values()].some(g=>g.replace))add('replace','仅替换目标文本框里唯一的一处文字。find 是原文片段，text 是替换后的新片段。不要重写全文。',['target','id','find','text'],['prefix','suffix']);
-  if(planner)tools.push(structuredClone(planner.declaration));
+  if(planner&&!planner.stallOnly)tools.push(structuredClone(planner.declaration));
   const runtime=createRuntime({plugins:[{id:'computer',label:'Computer',tools:()=>profile?.tools??tools},...(profile?.plugins??[])],note});
   const turns=new Generations(),seen=new Map(),ids=new Set();
+  // Keep a short-lived identity pin, never a second set of actionable IDs.
+  const pins=new Map();
   let active,front,sourcePin,uncertain=false;
   async function call(action,target,extra,signal){
     const {app,path:file}=grants.get(target);
@@ -65,8 +67,34 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner,
     const snapshot={pid:row.pid,window:row.window,elements:structuredClone(row.elements)};
     seen.set(target,snapshot);
     if(row.front)front={target,...snapshot};
+    const grant=grants.get(target);
+    if(planner?.advise&&row.front&&!grant.write&&!grant.replace){
+      pins.delete(target);
+      pins.set(target,{pid:row.pid,window:row.window,text:visible(row)});
+      if(pins.size>3)pins.delete(pins.keys().next().value);
+    }
     // Omit native identifiers and host paths from the model-facing receipt.
     return {target,front:row.front,elements:row.elements,text:row.text};
+  }
+  function visible(row){
+    return row.elements.filter(e=>e.editable||e.pressable||e.text).slice(0,16)
+      .filter(e=>e.text&&!e.editable).map(e=>e.text).join('\n').slice(0,480);
+  }
+  async function recheckReads(generation,targets,signal){
+    turns.guard(generation);
+    if(uncertain||active)throw Error('Unsettled action');
+    const views=[];
+    const current=AbortSignal.any([signal,turns.current.signal]);
+    for(const [target,{pid,window,text}] of pins){
+      if(!text||!targets.includes(target))continue;
+      let row;
+      try{row=await call('observe',target,{pid,window},current)}
+      catch(error){if(error.message==='AX hidden')continue;throw error}
+      current.throwIfAborted();
+      if(visible(row)!==text)throw Error('Source changed');
+      views.push({target,text});
+    }
+    return views;
   }
   async function checkSource(generation){
     turns.guard(generation);
@@ -106,7 +134,7 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner,
   }
   async function apply(name,data,signal){
     if(name==='request_plan'){
-      if(!planner||planner.requests||uncertain||Object.keys(data).length!==1||
+      if(!planner||uncertain||(planner.available?!planner.available(data.reason):planner.requests)||Object.keys(data).length!==1||
         !['complex','blocked'].includes(data.reason))throw Error('Planning unavailable');
       return {reason:data.reason};
     }
@@ -207,14 +235,14 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner,
     }finally{active=null}
   }
   return {
-    declarations:runtime.declarations,checkFront,
+    declarations:runtime.declarations,checkFront,recheckReads,
     get sourceObservation(){return sourcePin?.text},
     retire(generation){
       turns.guard(generation);
       if(uncertain||active)throw Error('Unsettled action');
       seen.clear();turns.next('replan');
     },
-    takeover(){sourcePin=undefined;front=undefined;seen.clear();if(active)active.takeover();else turns.next('takeover')},
+    takeover(){pins.clear();sourcePin=undefined;front=undefined;seen.clear();if(active)active.takeover();else turns.next('takeover')},
     get generation(){return turns.id},
     get signal(){return turns.current.signal},
     dispatch({id,name,args,model,generation}){
