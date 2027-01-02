@@ -209,7 +209,7 @@ def receive_step(env, message, send, incoming, check_pointer, locator, check_typ
             same = None if reads >= 8 else screenshot(env.controller.get_screenshot()) == message["jpeg"]
             send(dict(type="typing.checked", step=message["step"], same=same))
             if same is not True:
-                return dict(step=message["step"], stop=True)
+                return None  # Writer refusal, never an actor-authorized stop.
         return proposal
     raise ValueError("View budget exhausted")
 
@@ -226,13 +226,15 @@ class OperatorClock:
         self.previous = now
 
 
-def episode(env, spec, send, incoming, check_pointer=False, locator=False, mark=lambda _: None, check_typing=False):
+def episode(env, spec, send, incoming, check_pointer=False, locator=False, mark=lambda _: None, check_typing=False, *,
+            timeout_audit=False):
     # Match lib_run_single.run_single_example at the pinned OSWorld revision.
     # The observation returned by reset may predate the first application paint.
     env.reset(task_config=spec)
     time.sleep(60)
     observation = env._get_obs()
     steps = 0
+    acted = False
     while steps < 30:
         image = observation["screenshot"]
         message = dict(type="observation", step=steps, jpeg=screenshot(image))
@@ -241,10 +243,30 @@ def episode(env, spec, send, incoming, check_pointer=False, locator=False, mark=
             mark("setup")
         send(message)
         proposal = receive_step(env, message, send, incoming, check_pointer, locator, check_typing)
-        if proposal.get("stop") is True:
+        if proposal is None:
             mark("interaction")
             return dict(reward=0, steps=steps, status="timeout")
+        if proposal.get("stop") is True:
+            if set(proposal) != {"step", "stop"}:
+                raise ValueError("Ambiguous stop request")
+            mark("interaction")
+            result = dict(reward=0, steps=steps, status="timeout")
+            if timeout_audit and acted:
+                if incoming.read(1):
+                    raise ValueError("Trailing data after stop")
+                # An upstream evaluator may run postconfig. Never return to
+                # the actor, synthesize a step or credit this as completion.
+                time.sleep(20)
+                mark("settlement")
+                try:
+                    value = float(env.evaluate())
+                    result["timeout_check"] = value if 0 <= value <= 1 else "error"
+                except Exception:
+                    result["timeout_check"] = "error"
+                mark("evaluation")
+            return result
         observation, _, done, _ = env.step(command(proposal["input"]), 2)
+        acted |= proposal["input"]["action"] not in ("WAIT", "DONE", "FAIL")
         steps += 1
         if done:
             break
@@ -270,8 +292,11 @@ def main():
     parser.add_argument("--check-pointer", action="store_true")
     parser.add_argument("--check-typing", action="store_true")
     parser.add_argument("--locator", action="store_true")
+    parser.add_argument("--timeout-audit", action="store_true")
     parser.add_argument("--probe-output", type=Path)
     args = parser.parse_args()
+    if args.timeout_audit and not (args.case and args.isolated):
+        parser.error("Timeout audit requires an isolated assignment")
     if args.locator and not args.check_pointer:
         parser.error("Point localization requires a view check")
     if args.probe_output and not args.probe:
@@ -297,7 +322,8 @@ def main():
         image = ready_screen(session.controller)
         if spec:
             result = episode(session, spec, send, sys.stdin, args.check_pointer, args.locator, clock.end,
-                             check_typing=args.check_typing)
+                             check_typing=args.check_typing,
+                             timeout_audit=args.timeout_audit)
             result.update(domain=domain, id=uid)
         else:
             if args.probe_output:

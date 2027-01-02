@@ -1,0 +1,108 @@
+# An independent video source during browser stalls
+
+A blocked page can also block its screenshot. On an isolated Linux guest,
+a 1,350 ms busy interval outlasted an ordinary 1,200 ms screenshot deadline.
+The underlying window could still be sampled. This experiment measures
+whether that path keeps the video stream moving and whether any change
+carries over to interaction.
+
+## Run on the disposable guest
+
+Follow the [runner setup](arena-run.md). The default `browser` source keeps
+the headless Chromium path. For the optional `display` source add Xvfb,
+xauth, python-xlib and Pillow with XCB support to the guest. Put
+`private_view.py` next to `host.py`. Copy the matching operator from the
+same revision as the controller. Set `FD_BROWSER_CAPTURE=display` on the
+controller for every assignment in a separate run. The launcher starts
+one isolated, offline, sandboxed Chromium under a fresh Xvfb session.
+Never point it at a personal desktop. The guest command and the source
+fingerprint change with this option. An unknown source or a mismatched
+operator fails closed.
+
+Before loading the task the guest checks a black and white calibration
+rectangle on a blank page. Only a 1:1 crop covering the complete 1280×800
+viewport is accepted. A second visible X window or geometry drift fails
+the capture. Navigation, another page, a crash or closure permanently
+invalidates the scope. Neither the calibration page nor the browser chrome
+is an input to the model. In four preflight lobbies the same crop matched
+the browser screenshot within 0.86–0.93 mean absolute RGB levels out of
+255. Shifting a reference three pixels on either axis gave 5.23–7.16.
+
+The operator thread still owns every Playwright call and input. A worker
+answers outstanding image requests during synchronous input and terminal
+checks. It joins before the operator acknowledges the command. The
+intermediate frames clear the input cache. They cannot renew an action
+lease or serve as evidence of a completed operation. Capture can reread
+a frozen surface. A new sample does not prove that Chromium rendered a
+change. A blocked Playwright call can still delay interruption and receipt
+delivery. This experiment changes both windowing and image acquisition.
+
+## Controlled pressure check
+
+Run from a checkout on the isolated guest as the unprivileged operator.
+
+```sh
+PYTHONPATH=. xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" \
+  python3 -Bu tests/browser_display.py
+```
+
+The offline page checks trusted pointer events at opposite corners. The
+test then blocks the renderer during a read while a 10 Hz requester allows
+at most one outstanding frame. It decodes all 17 H.264 images, checks
+the color change after the stall, rejects a stale click and, in display
+mode, rejects the intermediate serial and an additional window. No model,
+upstream assets, gateway or scoring loop participate.
+
+[Six alternating runs](display-pressure.csv) on the same guest at
+`79b35e1` used the order browser, display, display, browser, browser,
+display. The blocking reads lasted 1,338–1,368 ms. The browser path
+produced zero images during each block. Its three longest gaps were
+1,439, 1,442 and 1,441 ms. The display path delivered 14, 13 and 13
+images with longest gaps of 258, 185 and 154 ms. Each run registered
+only the two intended pointer events. An earlier test driver incorrectly
+waited on an already queued request and slept after each response.
+It was corrected before measuring these intervals.
+
+## Live probes
+
+[Per-attempt audit](display-probes.csv) from two previously problematic
+environments. These are diagnostic 40-second caps on a single operator,
+not a full cohort. A receipt grace unit can add ten 100 ms slots. The
+model is MiniCPM-o 5.5 on the patched service, using Pi, browser audio
+and pixels only. No locator, AX, task-specific controls, additional
+decision model or task prompt beyond the unmodified upstream instructions.
+Chromium 156.0.8078.159 runs in a fresh offline context each time.
+
+The preliminary batch `pilot1` included three short probes. During the
+fourth startup a controller change no longer matched the guest. The
+operator hash gate rejected that attempt before any model input. Keep
+it separate from the subsequent four fresh runs at one revision.
+
+For `fixed1`, use revision `79b35e1` and the standard launcher. Run
+`node benchmarks/run.cjs CODE FRESH_DIRECTORY patched 40 solo` in the CSV
+order, with `FD_BROWSER_CAPTURE` set to the source column. Each source
+has a single actor hash across both tasks. Tool declaration hashes match
+across modes, and the upstream instruction hashes match within each pair.
+Use `benchmarks/arena_trace.py` for the counts. Source gaps are differences
+between successive guest JPEG readiness timestamps in `source.image`.
+The controller's `age_ms` measures elapsed time between local capture
+notification and receipt of the corresponding RTC slot. It omits earlier
+guest work and does not measure inference latency. A held slot reuses a
+capture ID. Two different IDs can still show identical pixels. A post
+confirms dispatch. A pixel change alone cannot confirm the intended effect.
+
+| Fixed run | Source gap P95 (ms) | Held / accepted | Controller age P95 (ms) | Posts / calls | Changes after posts |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| E2 display | 105.2 | 1 / 410 | 141 | 5 / 92 | 0 |
+| E2 browser | 116.9 | 1 / 410 | 98 | 6 / 91 | 0 |
+| E4 browser | 155.8 | 17 / 410 | 138 | 11 / 108 | 1 |
+| E4 display | 104.0 | 2 / 410 | 56 | 10 / 92 | 1 |
+
+All four drained, with zero post-cutoff requests and zero unresolved
+posts. All four reached the input budget without a detailed export and
+exited nonzero. Neither source produced a score. The live runs did not
+reproduce the 1.35 s stall. Source spacing improved on both pairs but
+controller age worsened on E2. The display source still had 76 and 70
+refusals for repeated actions without a visual change. Faster reads
+alone gave no evidence of better recovery. Leave the option off by
+default. Do not use these short runs to estimate completion rate.

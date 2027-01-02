@@ -4,6 +4,11 @@ This is a research runner. A prepared lobby, a completed media stream and a
 scored ladder are three separate outcomes. Read the [protocol](README.md) first.
 The live desktop app is unaffected.
 
+For the opt-in [private display experiment](display-capture.md), a
+disposable Linux guest separates the video source from Chromium's main
+thread. Protocol 5 remains the default. Keep the capture mode fixed for
+a whole cohort.
+
 ## First uniform cohort
 
 [Per-attempt counters and export digests](arena-uniform-01.csv) from
@@ -102,6 +107,63 @@ ties. A later send cannot convert a queued proposal into a fresh call.
   the probability of continuation or success. Keep all assignments in the
   trial ledger, including missing and incomplete reports.
 
+### Did the actor get another decision unit?
+
+The [continuation ledger](arena-continuation.csv) rechecks the same archived
+attempts. No action was dispatched. Export hashes, task IDs, available
+scores and input counts were checked against the original trial tables.
+Keep these cohorts separate. A local call can arrive just after an ACK
+in the same decoder unit. That delay is not a new inference time.
+
+| Revision | Adjacent posts | After ACK without interruption | Same unit | Later unit | Later with new capture |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1af243d | 577 | 336 | 267 | 69 | 69 |
+| 09b24c3 | 1247 | 702 | 649 | 53 | 53 |
+| a115244 | 1269 | 734 | 660 | 74 | 74 |
+| 353354d | 1337 | 850 | 802 | 48 | 48 |
+| 019b894 | 1210 | 817 | 771 | 46 | 46 |
+
+The last column requires a distinct source report and non-held frame
+between acknowledgment and proposal, accepted within the proposal's
+media horizon. A late frame report cannot fill that gap. The later-unit
+P50 and P95 columns are conditional on a later call. The traces cannot
+show whether the model reasoned about the new image or used a result.
+
+Adjacent pairs exclude attempts with no second post. To include those,
+start a second count at the last qualifying positive acknowledgment
+in each decoder unit. Count a positive only after a confirmed input,
+outgoing positive result, receipt and explicit consumption in the same
+generation. For units with only qualifying negative acknowledgments,
+use the last refusal. A mixed unit contributes once to the positive group.
+
+| Revision | Result group | Units | First call in same unit | First call later | No call through three later units | Cut short | Any new call posted |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1af243d | Positive | 407 | 394 | 0 | 0 | 13 | 364 |
+| 1af243d | Refused | 656 | 621 | 0 | 0 | 35 | 144 |
+| 09b24c3 | Positive | 976 | 899 | 0 | 0 | 77 | 831 |
+| 09b24c3 | Refused | 291 | 286 | 0 | 0 | 5 | 123 |
+| a115244 | Positive | 934 | 896 | 1 | 0 | 37 | 847 |
+| a115244 | Refused | 356 | 339 | 0 | 0 | 17 | 188 |
+| 353354d | Positive | 1059 | 1004 | 0 | 2 | 53 | 987 |
+| 353354d | Refused | 238 | 233 | 0 | 0 | 5 | 209 |
+| 019b894 | Positive | 963 | 931 | 0 | 0 | 32 | 906 |
+| 019b894 | Refused | 716 | 682 | 0 | 0 | 34 | 115 |
+
+Windows cover the remainder of the receiving unit and up to three
+subsequent units. A call here means a parsed proposal, including a
+terminal proposal. A cutoff, cancellation, gap or short trace before
+the observation window closes without a proposal is inconclusive.
+The last column counts windows in which at least one new proposal
+was eventually posted in the same generation. It excludes queued calls
+made before the ACK. Windows can overlap. They are diagnostic counts,
+not independent trials or proof of task success.
+
+These recordings frequently show calls after a refusal. Investigate
+which proposals were admissible and what effect they had before
+attributing stalls to silence. Recompute with `arena_trace.py --run`
+using the private attempt directories and the revisions above. The
+reporter is never imported by the actor.
+
 ## Third uniform cohort
 
 [All 13 attempts at a115244](arena-uniform-03.csv) used one actor
@@ -160,6 +222,35 @@ remained and no requests followed local cutoff. These counters concern
 delivery only. In B1, 119 of 141 posted inputs showed no visible change.
 No task-specific prompting, action policy or recovery rule was applied.
 
+## Fifth uniform cohort
+
+[All 13 assignments](arena-uniform-05.csv) ran once with the frozen
+`019b894` controller, patched MiniCPM-o 5.5, 1,000 ms units, 10 video
+slots/s and browser sound. GUI-Owl 4B could supply a point for a click.
+Pi was the sole dispatcher. No AX, additional decision model, microphone,
+prompt substitution or retry. The operator audit and a separate read
+of the saved traces and exports agreed.
+
+**No overall or audio-visual score.** Ten exports validated, including
+five zero scores. Eleven streams drained. Missing reports remain missing.
+
+| Assignment | Observed outcome |
+| --- | --- |
+| D2 | The model requested finish after 12 inputs. All 251 calls received applied receipts. The browser still had no report at the end of the wait. Only three of the 119 proposed clicks posted. The operator rejected 95 for a changed target. |
+| E2 | The image channel closed after 34 accepted slots. The browser also timed out on a screenshot retry. Four of six calls had applied receipts. |
+| E4 | The receiver reported a video stall and the channel closed after 46 accepted slots. There is no proof that the same component caused both interruptions. |
+
+Across 19,516 submitted slots, 19,500 were accepted, including 2,862
+held slots. There were 4,882 applied results for 4,887 parsed calls and
+1,223 confirmed posts for 1,408 host requests. No confirmed input conflicted
+with a finish. No posting outcome was unknown and no request followed
+cutoff. The C2 session alone contained 1,467 finish calls in 327 units
+containing multiple finishes and no other proposal. The longest such
+streak was 97 units. A proposal after a refusal may itself be another
+completion claim. Only 115 of 716 refusal-only windows contained a new
+proposal that posted. No later changes to completion feedback or image
+transfer were active in this run.
+
 ## Setup
 
 Use an isolated Linux guest with a disposable account named `fdtrial`. The
@@ -196,6 +287,40 @@ node benchmarks/run.cjs B1 experiments/runs/arena-003 patched 600 owl4b
 Press Ctrl-C or create `stop` in the trial directory to cancel. The time limit
 is a ceiling in seconds. A shorter probe is ineligible for direct comparison
 with a full ladder. Keep raw events and exports private.
+
+### A single attempt per environment
+
+Use a clean checkout and an isolated guest as above. Redirect the lobby
+preflight to a private file. It opens all 13 original lobbies offline,
+without starting any tasks. The operator uses those prompt digests for
+post-run checks only. They do not select a policy or generate model input.
+
+```sh
+python3 -B benchmarks/arena.py --preflight "$MINISKYDIVE" > "$LAB/prompts.tsv"
+node benchmarks/run.cjs --profile patched owl4b
+python3 -B benchmarks/arena_batch.py "$LAB/run-01" --prompts "$LAB/prompts.tsv" --service patched --track owl4b
+python3 -B benchmarks/arena_batch.py "$LAB/run-01" --audit
+```
+
+The profile command has no guest or inference side effects. Choose
+`upstream` or `patched` explicitly and use `solo` for unassisted pointing.
+Each new directory has one service, track and actor fingerprint. The
+fingerprint now covers the locator client when used, the dependency lock,
+the gateway and duplex helpers, and the lobby implementation. Record
+remote service and environment versions separately. The operator runs
+the fixed registry order with a 600 second ceiling per attempt.
+There is no automatic retry or resume. Creating `stop` at the run root
+or inside the current attempt cancels the run. Preserve interrupted runs.
+
+Keep the console, events and downloads private. The offline audit
+compares each attempt with the plan, validates detailed reports and
+checks the media clock and actuator dispositions. A missing report,
+incomplete media drain, unknown input result, conflicting post or late
+request withholds both aggregate scores. A corrupt log or changed
+profile aborts the batch. An exit code of zero requires a complete
+cohort. Audit source provenance and permissions separately before
+making any comparison. Output from `arena.py --score` alone checks
+report arithmetic without the operational evidence.
 
 ### Live capture prerequisite
 
@@ -376,7 +501,13 @@ change and did not involve model decisions.
   to reminders. An owned release remains possible after transport recovery.
   On a service with explicit feedback, a standalone model finish following
   a consumed negative input receipt can use the remaining retry
-  allowance. The actor reports `verify_after_rejected_input` and requires
+  allowance. If an inline advisory already spent it, one terminal check
+  is still possible after the service explicitly consumed the advisory,
+  a later unit proposed another input that was denied and a still later
+  unit consumed that refusal. Both unit receipts must match the local
+  clock. A successful post or a change of generation clears this extra
+  evidence. This exception never renews the action retry allowance.
+  The actor reports `verify_after_rejected_input` and requires
   a later capture inside the next decision's media horizon. Unchanged pixels
   are acceptable. There is no forced alternative or automatic retry of the
   input. When only the model response ends within the same live task, the
@@ -390,16 +521,30 @@ change and did not involve model decisions.
   identical changed-screen result may carry `review: "check_goal"`.
   This uses the existing idle reminder allowance. It adds no action,
   rejection, extra message or model call. It requires the negotiated
-  feedback channel. A different posted input, a media interruption,
-  an inconclusive or unchanged review, or over four units of inactivity
-  clears the evidence. Only a command digest and at most four pending
-  IDs are retained for this comparison.
+  feedback channel. The same budget covers periodic actions on animated
+  screens. Three successive blocks of two, three or four inputs must
+  match using the existing Freefall comparison. The newly confirmed
+  input must also match the start of the next block. A media interruption,
+  an inconclusive or unchanged review, a missing or mismatched receipt,
+  or a gap over four units clears the evidence. Only the latest twelve
+  command digests and their unit numbers, plus one pending digest and
+  receipt ID, are needed. An advisory does not establish that the task
+  has stalled. Deliberate repetitive work can produce the same pattern.
+  On static screens, compare a hash of the view and its epoch instead of
+  the action. Four consumed results on the same unchanged view can add
+  `no_visible_progress_reassess` to the next unchanged receipt. This
+  shares the same one-shot budget. A changed image, unknown effect,
+  missing confirmation or generation reset breaks this sequence.
   To exercise the same Pi gate offline, run
   `node tests/guard-navigation.cjs /absolute/path/to/playwright` with the
   Playwright JS module directory. This checks a two-tab switch and return
   with identical final pixels, without running a decision model. An
   independent range control also verifies that twelve intentional identical
   key presses all advance the slider with one advisory on the fifth post.
+  Twelve intentional alternating key presses also reached their expected
+  positions with a single advisory on the seventh post.
+  Ten distinct pointer moves over blank content all reached Chromium,
+  with a single advisory on the fifth post despite unchanged screenshots.
   At the limit the control remains unchanged for two posts. The next nine
   repeats are refused, one annotated. A new direction still works. The
   test simulates acknowledgment timing and reads actual browser state.
@@ -412,6 +557,133 @@ change and did not involve model decisions.
   These are repeated checks on one page, without speech, inference,
   network transport, playback or an in-flight desktop write. They cannot
   establish the end-to-end interruption target.
+- [Offline cycle replay](action-cycles.csv) uses only historical events
+  through the first terminal result. To reproduce, run
+  `node tests/replay-reviews.cjs path/to/events.jsonl` on each private
+  trace for the cycle-only column. Add `--views` before the paths for
+  the full candidate, including capture identifiers and the latest
+  delivered frame. For the reference, copy only the script to a checkout of
+  `3226871`. The replay respects earlier idle reminders and resets. It
+  assumes the feedback channel is enabled and never sends a receipt or
+  executes a command. Ordinals follow sorted directory names in each
+  cohort. Blank fields mean no advisory. Times are relative to runner start.
+  Among five earlier coordinate-assisted cohorts of 13 attempts each,
+  the reference and candidate would both flag 11 traces. The candidate
+  alone would flag nine more (1, 1, 0, 4 and 3 by cohort). These are
+  repeated environments across different controller versions. Keep the
+  counts separate from strict scores and from live model outcomes.
+  Neither version of the new check has a live model result. No further
+  advisories appeared on those 65 traces with the static check enabled.
+  A separate frozen solo trace had 479 posted inputs with 479 changed
+  observations and no exported result. The candidate would annotate
+  post 20 at 33,624 ms. The reference would issue no such advisory.
+  A second solo trace had 696 posts and only one changed observation.
+  Both the reference and cycle-only check stayed silent. The static
+  check would annotate post 10 at 15,741 ms. These two traces motivated
+  the changes. Neither produced an export. Replay cannot measure recovery or
+  determine whether a repeated action was intentional.
+- A repeated refusal can spend the single recovery advisory while a
+  duplicate is already waiting for Pi. If both the tool name and the
+  arguments match that queued proposal, the guard now skips **one**
+  opportunity. Receipts are still sent immediately. The next refusal
+  must qualify independently. A successful post clears the series.
+  Nothing moves between receipts, and no extra call or message is sent.
+  Later proposals are unknowable, so this cannot guarantee the last slot.
+  The permitted deferral can also leave the advisory unused.
+
+  Replay with `node tests/replay-reviews.cjs --denials path/to/events.jsonl`.
+  The output compares the logged advisory with the first eligible
+  refusal under the new queue check. It reports elapsed milliseconds
+  and the number of later results consumed in that same server unit.
+  The replay uses the recorded ledger and cannot simulate changed
+  actions or preflight decisions. Of the six traces with negative
+  reviews available for this diagnosis, five earlier assisted traces
+  kept the same receipt position. One frozen solo trace moved from two
+  subsequent results to zero within the same millisecond. The actual
+  actor in that trace had 1,418 consumed results but just five confirmed
+  posts and no visible change after those posts. The 1,404 refusals
+  after the advisory are retained. Deferring on **any** backlog in a
+  preliminary replay delayed eligibility by about 56 seconds on one
+  assisted trace. That variant is excluded. No live benefit is established.
+
+### After an acknowledged refusal
+
+The default `FD_LIVE_RECOVERY=inline` puts one review in a negative
+tool result. The optional `boundary` mode uses the existing one-shot
+`rtc.retry` system request instead. The actor hash includes the mode.
+Both require negotiated feedback and text injection. No new tool, model,
+or task-specific prompt is involved.
+
+At a matching consumed refusal cycle's unit boundary, pending ACKs normally
+block a retry. In boundary mode a pending result is exempt only if it
+was sent or received, the action was definitively refused and its digest
+matches the repeating cycle. A changed strategy, pending delivery,
+unresolved proposal, running writer or missing fresh view still blocks
+the request. The ledger still requires the actual ACKs. No inputs are
+replayed. A session may end without an eligible boundary.
+
+Use `node tests/replay-reviews.cjs --recovery path/to/events.jsonl` on
+closed traces. The fields are zero-based unit indices for the actual
+advisory, its explicit consumption, the first matching blocked boundary
+and the extra terminal review candidate. Null means no matching evidence.
+This replay cannot reconstruct async writer state or predict a new action.
+
+The first eight closed solo display trials on frozen actor `960b080`
+had no export. Five contained an inline refusal advisory. The table counts
+all input rejections and posts strictly after that ACK in event order.
+The same unit can contain proposals already generated before the ACK.
+
+| Trial | Inline | Applied | Later refusals | Later posts | Boundary candidate | Terminal candidate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| B1 | 5 | 6 | 1404 | 0 | 6 | — |
+| B2 | 4 | 5 | 1407 | 0 | 5 | — |
+| C1 | 4 | 5 | 1407 | 0 | 7 | — |
+| C2 | 5 | 6 | 208 | 0 | — | 107 |
+| D1 | 11 | 12 | 1056 | 0 | 12 | — |
+
+C2 closed its media session at 118.2 s. The operator waited for a report
+until 606.9 s. That wait is outside model decision time. Across five
+earlier archives (13 traces each), 47 had a report file, but only two
+of those also had both the inline cue and a posted finish. Neither
+triggered the extra terminal check. Three report-bearing traces had a
+boundary candidate. These are different actor revisions. The small
+overlap cannot rule out regressions.
+
+The offline Chromium slider test in `tests/guard-navigation.cjs` runs
+the two signal paths against the same real effects with simulated receipt
+timing. Nine repetitions were refused at the limit. A single boundary
+request was eligible at attempt six. The inline path challenged one
+later finish and the scripted change of direction worked. This diagnostic
+cannot establish live recovery or score improvement.
+
+### Negative control for long periods of unchanged pixels
+
+The short guard remembers six actions. Interleaving several different
+commands can evade it. The optional `FD_LIVE_REPEAT_GUARD=1` controller
+profile requires at least 12 unchanged, reviewed posts and at least four
+occurrences of the proposed command in the last 32. The history holds
+hashes only. An observed screen or epoch change, revocation, transport
+gap or inconclusive review clears that additional evidence. Owned release
+remains available. The controller hash binds this setting. Use one setting
+for a whole cohort, and retain the default (off) for ordinary use.
+
+Run `node tests/replay-reviews.cjs --sustained path/to/events.jsonl` on
+closed live traces. This compares the recorded admissions with the short
+and extended guards and stops comparing at the first additional veto.
+On the same five assisted cohorts above, 0/65 traces had a new veto.
+On the first five frozen solo traces, two did. Eligibility first differed
+after 30 posts at 32,366 ms and after 20 posts at 18,597 ms. The latter
+trace had 1,197 confirmed deliveries with no confirmed visual change.
+The traces motivated this experiment. They cannot establish the number
+of future posts avoided or whether any refusals were justified.
+
+The offline `tests/guard-navigation.cjs` control uses the same sequence
+of 36 intentional keyboard presses with a real Chromium event handler,
+either displaying or hiding a counter. The judge reads the counter after
+input ends. The short guard delivered 36/36 in both cases. The extended
+guard delivered 36/36 with visible updates but only 24/36 with hidden
+updates. **All 12 extra refusals in that control were false positives.**
+The longer history is experimental. Screens alone can miss real progress.
 - The operator watches only for the final log download control. Its appearance
   irrevocably blocks browser inputs. No score or hint is sent to the actor.
   A model finish must stand alone in its native unit, with prior tool results
@@ -609,6 +881,66 @@ repeat counted them directly. Each decoded 100 frames, yet the sampling
 clock occasionally reused a frame. Receiver age is measured since the
 last decoded frame arrived. It excludes any time spent reaching the
 receiver. These controls measure video continuity and input delivery only.
+
+### Which image supplied the coordinates?
+
+The model and writer run on different clocks. While the model decodes
+unit 0, the receiver may have already accepted slots 10–15. Those slots
+cannot have informed the decision for unit 0. The live controller now
+binds the last eligible slot at proposal time, capped by the image
+acknowledgments and the end of the producing unit. This upper bound
+cannot tell which image the model attended to. A transport break clears
+the index. Neither the Pi queue nor a delayed result advances that bound.
+
+The browser now receives two source serials for direct contacts.
+`observed` still expires after 600 ms from the live admission image.
+`basis` identifies the earlier accepted sample. Both must still be in
+the contiguous cache. The writer compares the basis to its latest cached
+image using the same local region and scene checks as an assisted click.
+The basis expires at 1,200 ms even on identical pixels. Direct clicks,
+mouse presses, moves with a button held and both ends of a drag require
+this comparison. An owned release needs neither image. Ordinary keys
+and plain pointer motion have no contact check. Locator clicks retain
+their independent comparison against the image supplied to the locator.
+A changed target can only be refused, never corrected by the operator.
+Large animations can withhold otherwise valid actions. No check can
+detect a change after the last capture.
+
+Use `node tests/decision-coverage.cjs DIR/*/events.jsonl` separately for
+each cohort. The audit compares the source JPEG digests at the model
+boundary and admission. It excludes releases and counts one row per
+confirmed post. Times are local milliseconds from capture notification
+to proposal, including time before the corresponding slot was sampled.
+
+| Frozen revision | Attempts | Posts | Newer admission | Different digest | Direct contacts with different digest | Age P50 / P95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 353354d | 13 | 1228 | 1228 | 1127 | 265 / 303 | 708 / 818 |
+| 019b894 | 13 | 1107 | 1107 | 1013 | 214 / 224 | 727 / 840 |
+
+These two prior runs used GUI-Owl for click coordinates. The direct
+contact column covers coordinate presses and drags here. Digest changes
+can reflect unrelated animation. The traces cannot establish a wrong
+target, reconstruct missing pixels, or predict the new score.
+
+Run `PYTHONPATH=. python3 tests/browser_decision.py` with Chromium,
+Playwright, PyAV and Pillow. The offline driver generates 20 paired
+layouts and alternates arm order. An input uses a point from frame 0
+after eight 100 ms intervals. The control assigns frame 8 to both
+clocks. The bound arm retains frame 0. Both use the same writer. A page
+listener checks actual pointer events after dispatch. An initial fixture
+attempt caught a white pre-paint surface and stopped. The reported runs
+wait for paint and check the initial button in the fixture only.
+
+| Change | Basis | Wrong clicks | Withheld | Correct clicks | Local dispatch P50 / P95 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Controls swap | Admission | 20/20 | 0 | 0 | 1.87 / 3.51 |
+| Controls swap | Original | 0/20 | 20 | 0 | 3.20 / 3.83 |
+| Distant indicator | Admission | 0/20 | 0 | 20 | 1.88 / 2.95 |
+| Distant indicator | Original | 0/20 | 0 | 20 | 6.76 / 8.48 |
+
+This is a scripted race test. No model, benchmark content or user
+desktop enters it. Correct re-localization after refusal and live
+completion rates remain unverified.
 
 ## Independent input check
 

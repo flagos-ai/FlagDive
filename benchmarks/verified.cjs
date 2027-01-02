@@ -668,10 +668,13 @@ function profileFor(slices='1'){
   if(!['0','1'].includes(process.env.FD_OSWORLD_FOLLOWUP??'0')||followup&&!checkPointer)
     throw Error('Follow-up requires the bound profile with live checks');
   const ram=process.env.FD_OSWORLD_RAM??'2560M';
+  const timeoutAudit=process.env.FD_OSWORLD_TIMEOUT_AUDIT??'0';
+  if(!['0','1'].includes(timeoutAudit))throw Error('Invalid timeout audit setting');
   if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
   const operatorHash=require('node:crypto').createHash('sha256')
     .update(fs.readFileSync(path.join(__dirname,'verified.py'))).digest('hex');
   return {ram,model,service:'patched',track,layout,checkPointer,screenshotSlices,screenshotPolicy,writeFence:true,operatorHash,
+    timeoutAudit:timeoutAudit==='1',
     followup,actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout,followup)};
 }
 
@@ -692,6 +695,36 @@ function typingCheck(reply,step){
   return {type:'withheld',step,status:reply.same===null?'view_limit':'scene_changed'};
 }
 
+// In audit mode a local stop must wait for a clean actor drain.
+// Cancellation or drain failure closes the pipe without authorization.
+async function closeEpisode(actor,jpeg,pipe,signal,exhausted,steps,audit=false){
+  const stop=exhausted?JSON.stringify({step:steps,stop:true})+'\n':undefined;
+  const defer=exhausted&&audit;
+  if(!defer)pipe.end(stop);
+  const stats=await actor.finish(jpeg);
+  signal.throwIfAborted();
+  if(stats.errors)throw Error('incomplete drain');
+  if(defer)pipe.end(stop);
+}
+
+// The isolated guest may still need to unwind its evaluator and delete
+// disposable state. Retire the result without killing its cleanup process.
+async function terminalResult(read,signal){
+  signal.throwIfAborted();
+  let cancel;
+  const aborted=new Promise((_,reject)=>{
+    cancel=()=>reject(signal.reason);
+    signal.addEventListener('abort',cancel,{once:true});
+  });
+  try{
+    const result=await Promise.race([read(),aborted]);
+    signal.throwIfAborted();
+    return result;
+  }finally{
+    signal.removeEventListener('abort',cancel);
+  }
+}
+
 async function main(){
   const argv=process.argv.slice(2),guest=process.env.FD_GUEST;
   if(argv[0]==='--profile'&&argv.length<=2){
@@ -705,6 +738,7 @@ async function main(){
   const guest_network=isolated?'internal':'user';
   const [key,dir,slices,...rest]=argv;
   const profile=profileFor(slices);
+  if(profile.timeoutAudit&&!isolated)throw Error('Timeout audit requires --isolated');
   const {ram,operatorHash,screenshotSlices,screenshotPolicy}=profile;
   const checkTyping=screenshotPolicy==='bound';
   if(!dir||rest.length||!path.isAbsolute(guest||'')||!assignment(key,full))
@@ -728,7 +762,7 @@ async function main(){
     'if [ ! -f "$op" ]; then op=verified.py; fi && echo "'+operatorHash+'  $op" | sha256sum --check --status && '+
     'PYTHONPATH=upstream env/bin/python -Bu "$op" Ubuntu.qcow2 --ram '+ram+(full?' --full':'')+
     (profile.checkPointer?' --check-pointer':'')+(checkTyping?' --check-typing':'')+(assisted?' --locator':'')+
-    (isolated?' --isolated':'')+' --case '+key;
+    (isolated?' --isolated':'')+(isolated&&profile.timeoutAudit?' --timeout-audit':'')+' --case '+key;
   const child=spawn(guest,[cmd],{stdio:['pipe','pipe',fs.openSync(path.join(dir,'operator.log'),'wx',0o600)]});
   const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
   const stop=()=>cancel.abort(Error('interrupted'));
@@ -803,6 +837,7 @@ async function main(){
     await actor.connect();
     const guard=new InputGuard(),writes=new WriteFence(),bound=screenshotPolicy==='bound';
     const shortcuts=bound?new ShortcutGuard():null;
+    let exhausted=false;
     while(true){
       viewReads=0;
       const next=await decide({actor,runtime,signal,observation:obs,note,guard,writes,bound,shortcuts,
@@ -825,18 +860,19 @@ async function main(){
         note('stepped',{step:steps,changed:reply.jpeg?reply.jpeg!==obs.jpeg:undefined});
         return reply;
       }});
-      if(!next)child.stdin.write(JSON.stringify({step:steps,stop:true})+'\n');
-      if(!next||next.type==='ended'||next.type==='withheld')break;
+      if(!next){exhausted=true;break}
+      if(next.type==='ended'||next.type==='withheld')break;
       obs=next;
     }
-    child.stdin.end();
-    const stats=await actor.finish(obs.jpeg);
-    const result=await read();
+    await closeEpisode(actor,obs.jpeg,child.stdin,signal,exhausted,steps,profile.timeoutAudit);
+    const result=await terminalResult(read,signal);
+    signal.throwIfAborted();
     if(result.domain!==domain||result.id!==id||result.steps!==steps||result.guest_network!==guest_network||
         !['evaluated','timeout'].includes(result.status)||
         (withheldWrite&&(result.status!=='timeout'||result.reward!==0)))
       throw Error('invalid operator outcome');
-    if(stats.errors)throw Error('incomplete drain');
+    if((exhausted||withheldWrite)!==(result.status==='timeout')||('timeout_check' in result&&
+        (!exhausted||!isolated||!profile.timeoutAudit||result.reward!==0)))throw Error('unexpected timeout outcome');
     outcome=result;
   }finally{
     clearTimeout(timer);
@@ -850,4 +886,4 @@ async function main(){
   }
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,inspectOutcome,inspectFinish,inspectValues,reviewedSession,proposalInfo,typingCheck};
+module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,inspectOutcome,inspectFinish,inspectValues,reviewedSession,proposalInfo,typingCheck,closeEpisode,terminalResult};

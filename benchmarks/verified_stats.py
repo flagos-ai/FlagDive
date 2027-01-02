@@ -111,6 +111,48 @@ def decision_flow(events):
             "locator_replies": totals["located"], "locator_no_point": totals["missing"]}
 
 
+def finish_feedback(events):
+    """Count decision units consuming a conflicting finish, including truncated windows."""
+    refused, applied = set(), set()
+    history = []
+    proposal = False
+    for event in events:
+        kind = event["type"]
+        if kind == "input.rejected" and event.get("name") == "finish" and event.get("reason") == "conflicting_actions":
+            refused.add(event["id"])
+        elif kind == "tool.applied" and event["id"] in refused:
+            refused.remove(event["id"])
+            applied.add(event["unit_id"])
+        elif kind in ("tool_call", "argument.rejected"):
+            proposal = True
+        elif kind == "unit.done":
+            unit = event.get("unit_id")
+            history.append([unit in applied, "proposal" if proposal else "unknown"])
+            applied.discard(unit)
+            proposal = False
+        elif kind == "no_call" and history and history[-1][1] == "unknown":
+            history[-1][1] = "idle"
+        elif kind == "closed":
+            refused.clear()
+            applied.clear()
+            proposal = False
+            history.append([False, "unknown"])
+    # Require the driver's explicit no_call marker. Empty drain units,
+    # shortened decision budgets and context switches are not silence.
+    counts = Counter()
+    for i, (received, _) in enumerate(history):
+        if received:
+            counts["units"] += 1
+            for _, state in history[i:i+3]:
+                if state != "idle":
+                    counts[state] += 1
+                    break
+            else:
+                counts["idle" if i+3 <= len(history) else "unknown"] += 1
+    return dict(finish_conflict_units=counts["units"], finish_next_proposal=counts["proposal"],
+                finish_three_idle=counts["idle"], finish_incomplete=counts["unknown"])
+
+
 def batch_evidence(events):
     """Trace waits with unexecuted input proposals, without retaining arguments."""
     inputs = {"key", "pointer", "type", "scroll", "click", "double_click", "right_click", "move", "drag_to"}
@@ -170,7 +212,7 @@ def phase_times(by, result):
     # subtract a timestamp from one machine from a timestamp on the other.
     phases = result.get("operator_ms", {})
     expected = {"setup", "interaction", "cleanup"}
-    if result["status"] == "evaluated":
+    if result["status"] == "evaluated" or "timeout_check" in result:
         expected.update(("settlement", "evaluation"))
     if "operator_ms" in result and (not isinstance(phases, dict) or set(phases) != expected or
                                     any(type(v) is not int or v < 0 for v in phases.values())):
@@ -357,6 +399,7 @@ def summarize(events, flow=False, stops=False, batches=False):
         actor_contexts=len(by["closed"]), read_contexts=len(by["inspect.closed"]),
         **(decision_flow(events) if flow else {}),
         **(batch_evidence(events) if batches else {}),
+        **(finish_feedback(events) if batches else {}),
         **evidence,
         **(phase_times(by, result) if flow else {}))
 

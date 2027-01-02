@@ -20,6 +20,86 @@ Build the helpers and configure the private gateway as in [setup](setup.md). The
 
 The fixture creator opens new documents, pins WindowServer IDs and owners, and stores exact title digests in a private manifest. The source document may be opened later by the model. Its title must match the host's grant. ScreenCaptureKit includes a single permitted foreground window on the main display and clips it to fixed margins. Those margins are specific to the tested layout. The model never receives the manifest or an annotated screenshot. A transition to an unrecognized window is masked. Continued masking closes the session. Only a new isolated draft accepts text. `next_window` emits Command–backtick. `switch_app` emits Command–Tab with one Tab press by default. The model can request two Tab presses to skip the most recent app. Neither takes a window name. The crop is mapped to normalized coordinates from 0 to 1000 on each axis. Pointer actions check the actual hit window with AppKit and use a [DSH-derived event factory](../third_party/deepseek-harness/README.md). Global shortcuts may switch foreground apps. Subsequent input still requires an authorized window. This is a test harness, not an unrestricted desktop agent.
 
+### macOS input ownership
+
+The B and C low-level writer pins a digest of Quartz HID event counters
+when the host binds each numbered window. The helper checks every binding
+before it posts, between chord members or clicks, and at the end. A new
+frame, elapsed quiet period or title-only source grant cannot rearm a
+retired task. Generate new grants with the same build of `SurfaceRTC`.
+Existing manifests without input stamps cannot authorize an input.
+
+The writer posts its own events at the session tap. On the test Mac,
+posting shortcuts at the HID tap incremented the very counters used to
+detect takeover. No event monitor, typed text, pointer coordinates or
+individual counter values are needed to compute the local digest. It
+does not enter the video or model prompt.
+
+The controller stops on `inputChanged`, `modifierHeld` or
+`missingBinding`. An intervening event may have happened after part of
+a chord. Finish balancing pressed keys, close the session and leave the
+outcome unverified. A held modifier at startup belongs to the operator.
+The writer does not try to clear it.
+
+This only detects changes visible to the selected HID counters. A remote
+client posting at a higher tap, a programmatic focus change and key
+autorepeat may be invisible. The check and the event post are not atomic.
+The scoped B+ AX path uses a different writer.
+
+### Reproduce the isolated input check
+
+Use an idle test desktop. This opt-in check changes foreground windows
+and writes random markers in new TextEdit documents. Build the reference
+helper at `3226871` in another checkout and the current helpers here.
+
+```sh
+scripts/build-media.sh
+python3 tests/mac_input.py --reference "$BASE/.build/SurfaceRTC" \
+  --out "$NEW_PRIVATE_DIRECTORY" --pairs 20
+```
+
+The runner alternates order. Each arm binds a fresh window, obtains a
+stamp from ScreenCaptureKit, types a marker, selects all and replaces
+the marker. The reference helper sends a separate Command-A at the HID
+tap. After 700 ms of quiet the driver attempts the stale replacement.
+AX independently checks the field and saves only the recognized test
+text for cleanup. The save is not credited to the driver. A cleanup
+failure stops the run before another window opens.
+
+On a Mac mini, the [40 per-window results](../benchmarks/mac-input.csv)
+used fresh 12-digit markers. Both writers passed the initial entry and
+select-all replacement in 20/20 windows. After the simulated intervention,
+the reference replaced the text in 20/20 and the checked writer preserved
+it in 20/20. All 40 fixture windows closed. Nearest-rank P50/P95 from
+launching the final writer to its exit were 195/214 ms for execution and
+106/115 ms for refusal. Those intervals exclude the quiet period and
+measure different outcomes. They do not measure time to hear or block a
+human interruption.
+
+Keep the setup failures separate. A burst of capture requests failed
+to obtain a frame during warm-up. A lowercase hexadecimal probe triggered
+a TextEdit capitalization suggestion. AX reported 12 characters while
+the file was still empty and the extra windows prevented another key.
+The operator cleared the suggestion in that test document before cleanup.
+The numeric check deliberately isolates HID behavior. It does not resolve
+text-service popovers or verify model decisions.
+
+For a separate switching control, run
+`python3 tests/mac_input.py --switches 20 --out "$OTHER_PRIVATE_DIRECTORY"`.
+It opens one Finder window and one TextEdit document in randomized order.
+Before sending Command-Tab, it rejects the other window's stamp in a
+non-posting preflight and obtains a current stamp from the isolated
+capture helper. The original grants stay fixed.
+
+The [scripted sequence](../benchmarks/mac-switch.csv) had 20/20 correct
+foreground bindings and 20/20 rejected stale preflights. Nearest-rank
+P50/P95 from launching the switch to confirming the expected binding were
+861/886 ms, including the polling interval. This is one continuous run
+with no model, speech or network. A preliminary probe using initial
+geometry stopped at the second foreground preflight after one successful
+switch. The error detail was unavailable. A four-switch diagnostic and
+a separate 20-switch probe passed. Keep these outside the main sequence.
+
 ## Reproduction
 
 Record the same instruction once for both conditions. The two original Mandarin tasks are

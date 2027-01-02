@@ -59,6 +59,15 @@ def results(cases, rows):
             raise ValueError(f"Duplicate or unassigned trial {pair}")
         pending.remove(pair)
         value, steps = row["reward"], row["steps"]
+        if (current.get("timeoutAudit") and row["status"] != "blocked" and
+                row.get("guest_network") != "internal"):
+            raise ValueError("Timeout audit requires an isolated guest")
+        if "timeout_check" in row:
+            check = row["timeout_check"]
+            if (row["status"] != "timeout" or not steps or row.get("guest_network") != "internal" or
+                    current.get("timeoutAudit") is not True or
+                    not (check == "error" or type(check) in (int, float) and 0 <= check <= 1)):
+                raise ValueError("Invalid timeout audit")
         if type(steps) is not int or not 0 <= steps <= 30:
             raise ValueError("Invalid step count")
         if type(value) not in (float, int) or not math.isfinite(value) or not 0 <= value <= 1:
