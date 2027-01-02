@@ -21,6 +21,30 @@ on:
 permissions:
   contents: read
 
+env:
+  REVIEW_POLICY: >-
+    {
+      "repository": "flagos-ai/FlagDive",
+      "repositoryId": 1517757071,
+      "branch": "main",
+      "ownerId": 12846585,
+      "ownerLogin": "lvyufeng",
+      "workflowId": 474044114,
+      "check": "logic",
+      "model": "deepseek-v4.1-flash",
+      "focus": "Pay special attention to media timing, cancellation, permissions, privacy, experiment metrics, failure handling and tests.",
+      "manualPaths": [
+        "auth/",
+        "permissions/"
+      ],
+      "pauseLabels": [
+        "do-not-merge",
+        "needs-human",
+        "wip"
+      ],
+      "autoMerge": true
+    }
+
 jobs:
   verify:
     if: >-
@@ -29,29 +53,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     environment: octopus-reviewer
-    defaults:
-      run:
-        working-directory: .github/octopus
     steps:
-      # Never check out a PR, consume its artifacts or restore shared caches.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: lvyufeng/octopus-reviewer@bcb9e7c991119743a8d81e0a2e56d68a9007870f
         with:
-          ref: refs/heads/main
-          persist-credentials: false
-          sparse-checkout: .github/octopus
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '22'
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm test
-      - name: Test model connectivity
-        if: github.event_name == 'workflow_dispatch' && inputs.test_model
-        env:
-          OCTOPUS_API_KEY: ${{ secrets.OCTOPUS_API_KEY }}
-          OCTOPUS_URL: ${{ vars.OCTOPUS_URL }}
-        run: node smoke.js
+          mode: ${{ inputs.test_model && 'smoke' || 'test' }}
+          policy: ${{ env.REVIEW_POLICY }}
+          api-url: ${{ vars.OCTOPUS_URL }}
+          api-key: ${{ inputs.test_model && secrets.OCTOPUS_API_KEY || '' }}
 
   plan:
     if: >-
@@ -68,27 +76,14 @@ jobs:
       prs: ${{ steps.select.outputs.prs }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    defaults:
-      run:
-        working-directory: .github/octopus
     steps:
-      # Never check out a PR, consume its artifacts or restore shared caches.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: refs/heads/main
-          persist-credentials: false
-          sparse-checkout: .github/octopus
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '22'
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts --no-audit --no-fund
       - id: select
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ENABLED_SINCE: ${{ vars.OCTOPUS_ENABLED_SINCE }}
-        run: node plan.js
+        uses: lvyufeng/octopus-reviewer@bcb9e7c991119743a8d81e0a2e56d68a9007870f
+        with:
+          mode: plan
+          policy: ${{ env.REVIEW_POLICY }}
+          enabled-since: ${{ vars.OCTOPUS_ENABLED_SINCE }}
+          github-token: ${{ github.token }}
 
   review:
     needs: plan
@@ -104,34 +99,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     environment: octopus-reviewer
-    defaults:
-      run:
-        working-directory: .github/octopus
     steps:
-      # Never check out a PR, consume its artifacts or restore shared caches.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: lvyufeng/octopus-reviewer@bcb9e7c991119743a8d81e0a2e56d68a9007870f
         with:
-          ref: refs/heads/main
-          persist-credentials: false
-          sparse-checkout: .github/octopus
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '22'
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm test
-      - name: Review one PR
-        env:
-          PHASE: review
-          PR_NUMBERS: '[${{ matrix.pr }}]'
-          APP_ID: ${{ vars.OCTOPUS_APP_ID }}
-          APP_PRIVATE_KEY: ${{ secrets.OCTOPUS_APP_PRIVATE_KEY }}
-          OCTOPUS_API_KEY: ${{ secrets.OCTOPUS_API_KEY }}
-          OCTOPUS_URL: ${{ vars.OCTOPUS_URL }}
-          REVIEW_STATE_KEY: ${{ secrets.OCTOPUS_STATE_KEY }}
-          ENABLED_SINCE: ${{ vars.OCTOPUS_ENABLED_SINCE }}
-        run: node main.js
+          mode: review
+          policy: ${{ env.REVIEW_POLICY }}
+          enabled-since: ${{ vars.OCTOPUS_ENABLED_SINCE }}
+          pr-numbers: '[${{ matrix.pr }}]'
+          app-id: ${{ vars.OCTOPUS_APP_ID }}
+          app-private-key: ${{ secrets.OCTOPUS_APP_PRIVATE_KEY }}
+          state-key: ${{ secrets.OCTOPUS_STATE_KEY }}
+          api-url: ${{ vars.OCTOPUS_URL }}
+          api-key: ${{ secrets.OCTOPUS_API_KEY }}
 
   merge:
     needs: [plan, review]
@@ -144,28 +123,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     environment: octopus-reviewer
-    defaults:
-      run:
-        working-directory: .github/octopus
     steps:
-      # Never check out a PR, consume its artifacts or restore shared caches.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: lvyufeng/octopus-reviewer@bcb9e7c991119743a8d81e0a2e56d68a9007870f
         with:
-          ref: refs/heads/main
-          persist-credentials: false
-          sparse-checkout: .github/octopus
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '22'
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm test
-      - name: Recheck authorization and CI before squash
-        env:
-          PHASE: merge
-          PR_NUMBERS: ${{ needs.plan.outputs.prs }}
-          APP_ID: ${{ vars.OCTOPUS_APP_ID }}
-          APP_PRIVATE_KEY: ${{ secrets.OCTOPUS_APP_PRIVATE_KEY }}
-          ENABLED_SINCE: ${{ vars.OCTOPUS_ENABLED_SINCE }}
-        run: node main.js
+          mode: merge
+          policy: ${{ env.REVIEW_POLICY }}
+          enabled-since: ${{ vars.OCTOPUS_ENABLED_SINCE }}
+          pr-numbers: ${{ needs.plan.outputs.prs }}
+          app-id: ${{ vars.OCTOPUS_APP_ID }}
+          app-private-key: ${{ secrets.OCTOPUS_APP_PRIVATE_KEY }}
