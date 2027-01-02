@@ -38,7 +38,7 @@ jobs:
     timeout-minutes: 35
     environment: octopus-reviewer
     steps:
-      - uses: lvyufeng/octopus-reviewer@0973b28bfdd114c0ac6800f402177fdf8cee6e1b
+      - uses: lvyufeng/octopus-reviewer@a29752331ebdc135f3f90e6adbdb3a84755a16d3
         with:
           mode: ${{ inputs.replay_pr != '' && 'replay' || inputs.test_model && 'smoke' || 'test' }}
           replay-pr: ${{ inputs.replay_pr }}
@@ -65,7 +65,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - id: select
-        uses: lvyufeng/octopus-reviewer@0973b28bfdd114c0ac6800f402177fdf8cee6e1b
+        uses: lvyufeng/octopus-reviewer@a29752331ebdc135f3f90e6adbdb3a84755a16d3
         with:
           mode: plan
           policy-file: "true"
@@ -89,7 +89,7 @@ jobs:
     timeout-minutes: 35
     environment: octopus-reviewer
     steps:
-      - uses: lvyufeng/octopus-reviewer@0973b28bfdd114c0ac6800f402177fdf8cee6e1b
+      - uses: lvyufeng/octopus-reviewer@a29752331ebdc135f3f90e6adbdb3a84755a16d3
         id: evaluate
         with:
           mode: review
@@ -116,7 +116,7 @@ jobs:
     timeout-minutes: 35
     environment: octopus-reviewer
     steps:
-      - uses: lvyufeng/octopus-reviewer@0973b28bfdd114c0ac6800f402177fdf8cee6e1b
+      - uses: lvyufeng/octopus-reviewer@a29752331ebdc135f3f90e6adbdb3a84755a16d3
         with:
           mode: merge
           policy-file: "true"
