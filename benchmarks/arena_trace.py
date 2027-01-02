@@ -1,5 +1,6 @@
 """Post-run audit. Never import this module in the real-time actor."""
 import argparse
+from bisect import bisect_right
 import collections
 import csv
 import hashlib
@@ -115,11 +116,43 @@ def source_intervals(events):
                    median_ms=p50, p95_ms=p95, trailing_posts=len(tail) if key == "open" else 0)
 
 
+def continuation(calls, posts, anchors, closed):
+    """One window per qualifying receipt unit, including single-post tails."""
+    positions = [call[0] for call in calls.values()]
+    keys = list(calls)
+    same = later = posted = quiet = short = 0
+    for unit, (offset, epoch) in anchors.items():
+        at = bisect_right(positions, offset)
+        sent = proposed = False
+        while at < len(keys):
+            key = keys[at]
+            index, current, _, generation, _ = calls[key]
+            if generation != epoch or current > unit + 3:
+                break
+            if not proposed:
+                same += current == unit
+                later += current > unit
+                proposed = True
+            if key in posts and index < posts[key][0] and posts[key][2] == epoch:
+                sent = True
+                break
+            at += 1
+        posted += sent
+        if not proposed:
+            if closed.get(unit + 3) == epoch:
+                quiet += 1
+            else:
+                short += 1
+    return dict(ack_units=len(anchors), next_call_same=same, next_call_later=later,
+                next_call_posted=posted, no_call_three=quiet, cut_short=short)
+
+
 def followups(events):
     """Adjacent confirmed inputs. Never credit a proposal already in the queue."""
     calls, posts, source, slots, reviews = {}, {}, {}, {}, {}
-    order, fresh = {}, {}
-    results, received, applied = set(), set(), {}
+    order, fresh, closed = {}, {}, {}
+    results, received, consumed, applied = {}, set(), set(), {}
+    positive, negative = {}, {}
     session = None
     ready = explicit = False
     unit = accepted = epoch = 0
@@ -144,11 +177,12 @@ def followups(events):
         if t == "frame" and not e.get("retired") and e.get("app") != "Mask":
             slots.setdefault(e["capture_id"], (e["index"], i))
             if not e.get("held") and e["capture_id"] in order:
-                fresh[e["index"]] = order[e["capture_id"]]
+                fresh[e["index"]] = (order[e["capture_id"]], i)
         if t == "image.accepted":
             require(e["index"] == accepted, "Missing image receipt")
             accepted += 1
         if t == "unit.done":
+            closed[unit] = epoch
             unit += 1
         if t == "tool_call":
             require(key not in calls, "Duplicate call")
@@ -156,13 +190,21 @@ def followups(events):
         if t == "input.posted":
             require(key not in posts, "Duplicate post")
             posts[key] = (i, e.get("through"), epoch)
-        if t == "tool_result" and e["result"].get("posted") is True and key in posts:
-            results.add(key)
+        if t == "tool_result":
+            posted = e["result"].get("posted")
+            if type(posted) is bool and posted == (key in posts):
+                results[key] = posted
         if t == "tool.received" and key in results:
             received.add(key)
         if t == "tool.applied" and session and explicit and key in received and e.get("unit_id") == f"unit_{unit}":
-            require(key not in applied, "Duplicate consumption")
-            applied[key] = (i, unit, e["ms"], epoch)
+            require(key not in consumed, "Duplicate consumption")
+            consumed.add(key)
+            if results[key]:
+                applied[key] = (i, unit, e["ms"], epoch)
+                if key in calls and calls[key][0] < posts[key][0] and calls[key][3] == posts[key][2] == epoch:
+                    positive[unit] = (i, epoch)
+            elif key in calls and calls[key][3] == epoch:
+                negative[unit] = (i, epoch)
         if t == "input.review" and e.get("changed") is True and key in posts:
             # Cross-check the host's before/after hashes and the actual slot
             # carrying the changed image. An earlier unchanged slot is insufficient.
@@ -175,7 +217,8 @@ def followups(events):
                 reviews[key] = (slot, epoch, i)
     pairs = max(0, len(posts)-1)
     early = interrupted = new_capture = observed = visible = 0
-    delays = []
+    delays, later_delays = [], []
+    later_with_capture = 0
     # The explicit receipt may arrive even later than the following post.
     for previous, key in zip(posts, list(posts)[1:]):
         ack = applied.get(previous)
@@ -193,20 +236,36 @@ def followups(events):
         delays.append(ms - ack[2])
         # The result review may already precede the explicit ACK. Separately
         # require a new, non-held source report between ACK and next call.
-        new_capture += any(ack[0] < fresh.get(j, -1) < proposed for j in range(ack[1]*stack, limit))
+        captured = any(ack[0] < fresh[j][0] < fresh[j][1] < proposed
+                       for j in range(ack[1]*stack, limit) if j in fresh)
+        new_capture += captured
+        # A reply and a proposal can be delivered together. Event order
+        # alone does not establish another inference step or use of the reply.
+        if current > ack[1]:
+            later_delays.append(ms - ack[2])
+            later_with_capture += captured
         if previous in reviews:
             slot, gen, checked = reviews[previous]
             if checked < proposed and slot < limit and gen == generation == posts[key][2]:
                 observed += 1
                 visible += key in reviews
     p50, p95 = quantiles(delays)
+    later_p50, later_p95 = quantiles(later_delays)
     after = len(delays)
     if not any(through is not None for _, through, _ in posts.values()):
         observed = visible = None
+    # Mixed units are counted once, using the last qualifying positive ACK.
+    denied = {u: v for u, v in negative.items() if u not in positive}
+    refused = continuation(calls, posts, denied, closed)
     return dict(adjacent=pairs, pre_ack=early, interrupted_pair=interrupted, post_ack=after,
+                same_unit=after-len(later_delays), later_unit=len(later_delays),
+                later_with_capture=later_with_capture,
+                later_p50_ms=later_p50, later_p95_ms=later_p95,
                 unconfirmed_pair=pairs-early-after-interrupted, capture_after_ack=new_capture,
                 prior_change_in_view=observed, two_changes=visible,
-                ack_to_call_p50_ms=p50, ack_to_call_p95_ms=p95)
+                ack_to_call_p50_ms=p50, ack_to_call_p95_ms=p95,
+                **continuation(calls, posts, positive, closed),
+                **{"denied_" + key: value for key, value in refused.items()})
 
 
 def receipt_order(events):

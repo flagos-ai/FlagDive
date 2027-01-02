@@ -27,6 +27,116 @@ class Arena(unittest.TestCase):
                       service="upstream", model="MiniCPM-o-5_5", input="screen+audio", actions="mouse+keyboard")
         self.rows = [dict(config=config.copy(), task=k, report=fixture(k)) for k in arena.TASKS]
 
+    def test_full_batch_holds_back_score_for_missing_reports_unknown_posts_or_bad_clocks(self):
+        import tempfile
+        from benchmarks import arena_batch as batch
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            cfg = self.rows[0]["config"]
+            batch.write(root/"plan.json", dict(order=list(arena.TASKS), config=cfg, content="f"*64,
+                                               lobbies={k:"b"*64 for k in arena.TASKS}))
+
+            def trace(code):
+                rows = [dict(type="trial", code=code, content="f"*64, **cfg),
+                        dict(type="lobby", prompt_sha256="b"*64),
+                        dict(type="ready", input_hz=16000, video_hz=10, unit_ms=1000, model=cfg["model"])]
+                for i in range(10):
+                    rows.extend([dict(type="source.image", serial=i, ready_us=i*100000),
+                                 dict(type="source.pcm", index=i, read_us=i*100000),
+                                 dict(type="capture", id=i, ms=i*100, capture_ms=10, serial=i),
+                                 dict(type="frame", index=i, t_ms=i*100, held=False, age_ms=2,
+                                      capture_id=i, slot_rtt_ms=1, received=i+1),
+                                 dict(type="image.accepted", index=i)])
+                return rows + [dict(type="unit.done"), dict(type="input.end", terminal=True),
+                               dict(type="drained"), dict(type="session.done", samples=16000, unapplied=0),
+                               dict(type="closed", frames=10, accepted=10, errors=0),
+                               dict(type="export"), dict(type="result", ms=1100, code=code, exported=True, status=0)]
+
+            def log(code, records):
+                (root/code/"events.jsonl").write_text("".join(json.dumps(e)+"\n" for e in records))
+
+            for entry in self.rows:
+                code = entry["task"]
+                (root/code).mkdir()
+                batch.write(root/(code+".exit"), 0)
+                batch.write(root/code/"entry.json", entry)
+                log(code, trace(code))
+            self.assertEqual(batch.audit(root)["score"], arena.aggregate(self.rows))
+            for change in ("clock", "drain", "unknown", "late", "exit"):
+                rows = trace(code)
+                if change == "clock":
+                    rows[-4]["samples"] -= 1
+                elif change == "drain":
+                    del rows[-5]
+                elif change == "unknown":
+                    rows.insert(2, dict(type="input.request", id="x", action="key"))
+                elif change == "late":
+                    rows[-2:-2] = [dict(type="input.request", id="x", action="key"),
+                                   dict(type="input.posted", id="x")]
+                else:
+                    rows[-1]["status"] = 1
+                log(code, rows)
+                self.assertIsNone(batch.audit(root)["score"], change)
+            rows = trace(code)
+            rows[1]["prompt_sha256"] = "0"*64
+            log(code, rows)
+            with self.assertRaisesRegex(ValueError, "Prompt differs"):
+                batch.audit(root)
+            rows[0]["actor_sha256"] = "0"*64
+            log(code, rows)
+            with self.assertRaisesRegex(ValueError, "actor_sha256"):
+                batch.audit(root)
+            (root/code/"entry.json").unlink()
+            rows = trace(code)
+            del rows[-2]
+            rows[-1]["exported"] = False
+            log(code, rows)
+            report = batch.audit(root)
+            self.assertIsNone(report["score"])
+            self.assertEqual(report["attempts"][-1]["export"], "missing")
+
+    def test_arena_preflight_requires_each_lobby_once_and_never_forwards_digests(self):
+        import tempfile
+        from unittest.mock import patch
+        from benchmarks import arena_batch as batch
+        profile = dict(config=self.rows[0]["config"], content="c"*64)
+        lines = [f"{key} {name} {'a'*64}" for key, name in arena.TASKS.items()]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(batch.subprocess, "check_output",
+                                                               return_value=json.dumps(profile)) as actor:
+            prompts = Path(tmp)/"lobbies"
+            for invalid in (lines[1:], lines + lines[:1], [lines[0][:-1], *lines[1:]]):
+                prompts.write_text("\n".join(invalid))
+                with self.assertRaises(ValueError):
+                    batch.plan("upstream", "solo", prompts)
+            actor.assert_not_called()
+            prompts.write_text("\n".join(reversed(lines)))
+            plan = batch.plan("upstream", "solo", prompts)
+            actor.assert_called_once_with(["node", batch.ACTOR, "--profile", "upstream", "solo"])
+            self.assertEqual(plan["order"], list(arena.TASKS))
+            self.assertEqual(plan["lobbies"], dict.fromkeys(arena.TASKS, "a"*64))
+
+    def test_arena_batch_stops_without_launching_or_reusing_a_second_guest(self):
+        import tempfile
+        from unittest.mock import patch
+        from benchmarks import arena_batch as batch
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)/"cohort"
+            config = self.rows[0]["config"]
+            spec = dict(order=list(arena.TASKS), config=config)
+            def stop(args, **kwargs):
+                self.assertEqual(args[-3:], ["upstream", "600", "solo"])
+                self.assertEqual(kwargs["env"]["FD_ARENA_ACTOR"], config["actor_sha256"])
+                (out/"stop").touch()
+                return batch.subprocess.CompletedProcess(args, 1)
+            with patch.dict(batch.os.environ, FD_GUEST="/bin/sh"), patch.object(batch, "plan", return_value=spec), \
+                    patch.object(batch.subprocess, "run", side_effect=stop) as actor:
+                self.assertIsNone(batch.launch(out, "upstream", "solo", Path("prompts")))
+                with self.assertRaises(FileExistsError):
+                    batch.launch(out, "upstream", "solo", Path("prompts"))
+                actor.assert_called_once()
+            self.assertTrue((out/"A1.exit").is_file())
+            self.assertFalse((out/"audit.json").exists())
+
     def test_task_average(self):
         score = arena.aggregate(self.rows)
         self.assertEqual(score["overall"], 3600/13)

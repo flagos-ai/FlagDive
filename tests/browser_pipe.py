@@ -55,7 +55,7 @@ def exercise(browser, interrupt):
             frame, = video.decode(av.Packet(base64.b64decode(msg["data"])))
             assert (frame.width, frame.height) == (1280, 800)
             if msg["serial"] == 0:
-                post("input", action="drag", at=[100, 120], end=[900, 520], seq=1, observed=0)
+                post("input", action="drag", at=[100, 120], end=[900, 520], seq=1, observed=0, basis=0)
             post("end" if any(t == "posted" for t, _ in wire) else "frame")
 
     try:

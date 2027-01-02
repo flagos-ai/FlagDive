@@ -102,7 +102,7 @@ async def control(captures):
                 assert len(receipts) == len(ends) and rx.previous > max(receipts, default=-1)
                 ends.append([900, 200 + 40*len(ends)])
                 proc.stdin.write(peer.line(dict(type="input", seq=len(ends), action="drag",
-                    at=[100, 120], end=ends[-1], observed=rx.previous)))
+                    at=[100, 120], end=ends[-1], observed=rx.previous, basis=rx.previous)))
         for _ in range(100):
             if len(slots) >= 100:
                 break
