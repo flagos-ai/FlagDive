@@ -4,6 +4,11 @@ This is a research runner. A prepared lobby, a completed media stream and a
 scored ladder are three separate outcomes. Read the [protocol](README.md) first.
 The live desktop app is unaffected.
 
+For the opt-in [private display experiment](display-capture.md), a
+disposable Linux guest separates the video source from Chromium's main
+thread. Protocol 5 remains the default. Keep the capture mode fixed for
+a whole cohort.
+
 ## First uniform cohort
 
 [Per-attempt counters and export digests](arena-uniform-01.csv) from

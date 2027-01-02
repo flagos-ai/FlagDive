@@ -1,0 +1,9 @@
+batch,revision,task,source,actor_sha256,media_drained,accepted,held,units,age_p50_ms,age_p95_ms,capture_p50_ms,capture_p95_ms,source_hz,distinct_hz,gap_events,calls,applied,refused,posted,posting_unknown,screen_changed,screen_unchanged,effect_unknown,after_cutoff,ending,export_status,source_gap_p50_ms,source_gap_p95_ms,source_gap_max_ms,repeated_without_change
+pilot1,preflight,E2,display,d641e54c1348d548148bea51d7aad3150d85db869e5dc1526e79f66d35cf2207,1,410,0,41,103.0,110,38,48,10.002,10.0,0,92,92,87,5,0,0,5,0,0,budget,missing,99.9,103.8,113.8,74
+pilot1,preflight,E2,browser,5e79a71eef85c723490fc3f033c466ece82a3abfa1816d75dbfc47990bb19480,1,410,10,41,66.0,90,71.0,98,9.938,9.756,0,92,92,87,5,0,0,5,0,0,budget,missing,99.6,124.2,232.7,70
+pilot1,preflight,E4,browser,5e79a71eef85c723490fc3f033c466ece82a3abfa1816d75dbfc47990bb19480,1,410,2,41,120.0,134,70,102,9.972,9.951,0,95,95,84,11,0,1,10,0,0,budget,missing,99.8,130.4,191.6,34
+pilot1,preflight,E4,display,cff17af2ab158f3a4977046ce273df174606ac0bca05119aa67d115e39cf73a1,,,,,,,,,,,,,,,,,,,,,revision_mismatch,,,,,
+fixed1,79b35e1,E2,display,6ca7b9c3186c94301754999906a566323d6416195daa6969966316d4bca21a44,1,410,1,41,133.0,141,41,52,10.001,9.976,0,92,92,87,5,0,0,5,0,0,budget,missing,99.9,105.2,116.4,76
+fixed1,79b35e1,E2,browser,50a4c6cace4489b5e9599f6e1a1004506139087946baf9b3ac19d65e6f4026f1,1,410,1,41,89.0,98,72,92,10.02,9.976,0,91,91,85,6,0,0,6,0,0,budget,missing,99.9,116.9,167.7,70
+fixed1,79b35e1,E4,browser,50a4c6cace4489b5e9599f6e1a1004506139087946baf9b3ac19d65e6f4026f1,1,410,17,41,95.0,138,79.0,137,9.905,9.585,0,108,108,97,11,0,1,10,0,0,budget,missing,97.5,155.8,225.5,36
+fixed1,79b35e1,E4,display,6ca7b9c3186c94301754999906a566323d6416195daa6969966316d4bca21a44,1,410,2,41,52.0,56,39.0,48,9.999,9.951,0,92,92,82,10,0,1,9,0,0,budget,missing,99.8,104.0,159.0,70
