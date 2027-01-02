@@ -161,11 +161,11 @@ test('Both live protocols preserve delivery uncertainty through the wire cutoff'
   for(const omni of [false,true]){
     const sent=[];
     const voice=new Realtime({scope:'live-input',taskPrompt:'Observe',hz:10,transport(){},
-      tools:tools(),omni,emit(){},onClose(){}});
+      tools:tools(),omni,emit(){},onCall(){},onClose(){}});
     t.after(()=>voice.close());
     voice.ws={readyState:1,bufferedAmount:0,send:line=>sent.push(JSON.parse(line)),terminate(){}};
     voice.state='ready';
-    voice.calls.set('a','waiting');
+    voice.event({type:'response.function_call_arguments.done',call_id:'a',name:'click',arguments:'{}'});
     voice.sealInputs();
     retirePending(voice,new Set(),'a');
     assert.equal(voice.respond('a',{posted:false,status:'cancelled'}),false);

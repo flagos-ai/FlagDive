@@ -113,6 +113,24 @@ class Verified(unittest.TestCase):
 
 
 class TraceAudit(unittest.TestCase):
+    def test_result_and_consumption_order_follow_proposal_rank_even_on_same_ms(self):
+        from benchmarks.arena_trace import receipt_order
+        def rows(kind, keys, ms):
+            return [dict(type=kind, id=k, ms=ms, result=dict(
+                posted=False, status="repeated_without_change", review="check_goal")) for k in keys]
+        events = rows("tool_call", "abc", 50) + rows("tool_result", "cab", 75)
+        events += rows("tool.applied", "abc", 90)
+        audit = receipt_order(events)
+        self.assertEqual((audit["result_descents"], audit["applied_descents"]), (1, 0))
+        self.assertEqual((audit["reply_p50_ms"], audit["reply_p95_ms"]), (25, 25))
+        self.assertEqual((audit["no_effect_refusals"], audit["no_effect_reviews"]), (3, 3))
+        missing = receipt_order(events[:2] + events[3:6])
+        self.assertEqual((missing["ranked_results"], missing["unranked_results"]), (2, 1))
+        self.assertEqual(missing["ranked_applied"], 0)
+        for bad in [events + events[-1:], events + events[3:4], events[3:] + events[:3]]:
+            with self.assertRaises(ValueError):
+                receipt_order(bad)
+
     def test_source_intervals_preserve_empty_mixed_and_open_spans(self):
         from benchmarks.arena_trace import source_intervals
         def pair(n, serial):
