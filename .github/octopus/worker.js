@@ -1,3 +1,10 @@
+import {
+  annotate,
+  checkpoint,
+  contextFor,
+  restore,
+  statusHeader,
+} from "./evidence.js";
 import { diagnostic } from "./review.js";
 import {
   commands,
@@ -16,7 +23,16 @@ const plain = (s) =>
     .replaceAll("@", "＠")
     .replace(/[<>\[\]`]/g, " ")
     .replace(/\s+/g, " ");
-export async function processRepo({ gh, install, since, review, key }) {
+export async function processRepo({
+  gh,
+  install,
+  since,
+  review,
+  key,
+  numbers,
+  phase = "both",
+  stateKey,
+}) {
   const request = async (method, url, params = {}) =>
     (await gh.request(method + " " + root + url, params)).data;
   const get = (url, params) => request("GET", url, params);
@@ -29,30 +45,52 @@ export async function processRepo({ gh, install, since, review, key }) {
     }
     throw Error("pagination limit");
   };
-  const open = await list("/pulls", { base: "main", state: "open" });
+  const open = numbers
+    ? numbers.map((number) => ({ number }))
+    : await list("/pulls", { base: "main", state: "open" });
 
   let errors = 0;
   for (const item of open) {
     const n = item.number,
       pr = "/pulls/" + n,
       issue = "/issues/" + n + "/comments";
-    if (item.updated_at <= since) continue;
     try {
+      const current = numbers ? await get(pr) : item;
+      if (current.updated_at <= since || !eligible(current)) continue;
       const ownComments = await list(issue, { since: since });
-      if (!eligible(item)) continue;
+
       if (
-        item.created_at <= since &&
-        !commands(ownComments, since, "", item.user.id).retry
+        current.created_at <= since &&
+        !commands(ownComments, since, "", current.user.id).retry
       )
         continue;
-      const p = await get(pr);
+      const p = numbers ? current : await get(pr);
       if (!eligible(p)) continue;
       const sha = p.head.sha;
       const bot = install.app_slug + "[bot]";
       const retry = commands(ownComments, since, "", p.user.id).retry;
       const version = [sha, p.base.sha, retry, model].join(":");
-      const marker = "<!-- octopus:v1:" + version + ":";
-      const previous = (await list(pr + "/reviews"))
+      const marker = "<!-- octopus:v2:" + version + ":";
+      const scope = repo + "#" + n;
+      const statusComment = ownComments.find(
+        (c) =>
+          c.user?.type === "Bot" &&
+          c.user.login === bot &&
+          c.body?.startsWith(statusHeader + "\n"),
+      );
+      const prior = restore(statusComment?.body, stateKey, scope);
+      async function publish(text, state) {
+        if (!stateKey) return;
+        const body =
+          statusHeader + "\n" + text + checkpoint(state, stateKey, scope);
+        if (statusComment)
+          await request("PATCH", "/issues/comments/" + statusComment.id, {
+            body,
+          });
+        else await request("POST", issue, { body });
+      }
+      const history = await list(pr + "/reviews");
+      const previous = history
         .filter(
           (r) =>
             r.user?.type === "Bot" &&
@@ -62,6 +100,19 @@ export async function processRepo({ gh, install, since, review, key }) {
             r.body?.startsWith(marker),
         )
         .at(-1);
+      // Do not replay a completed V1 review during migration or grant it V2 merge rights.
+      if (
+        !previous &&
+        history.some(
+          (r) =>
+            r.user?.type === "Bot" &&
+            r.user.login === bot &&
+            r.commit_id === sha &&
+            r.state === "COMMENTED" &&
+            r.body?.startsWith("<!-- octopus:v1:" + version + ":"),
+        )
+      )
+        continue;
       const failed = previous?.body.startsWith(marker + "error -->");
       if (
         failed &&
@@ -83,17 +134,67 @@ export async function processRepo({ gh, install, since, review, key }) {
         q.head.sha === sha &&
         q.base.sha === p.base.sha &&
         q.user.id === p.user.id;
+      if (phase === "merge" && (!previous || !ok)) continue;
       if (!previous || failed) {
         const files = await list(pr + "/files");
         if (!same(await get(pr))) continue;
+        const command = ownComments.find((c) => c.id === retry)?.body.trim();
+        const force = command === "/review full" && prior.retry !== retry;
+        let reusable =
+          prior.base === p.base.sha && prior.model === model && !force;
+        if (reusable && prior.sha !== sha) {
+          try {
+            const comparison = await get(
+              "/compare/" + prior.sha + "..." + sha,
+              { per_page: 1 },
+            );
+            reusable =
+              comparison.status === "ahead" &&
+              comparison.merge_base_commit.sha === prior.sha;
+          } catch {
+            reusable = false;
+          }
+        }
+        const completed = {};
+        const oldIds = prior.ids ?? [];
+        const state = {
+          base: p.base.sha,
+          sha,
+          model,
+          retry,
+          cache: completed,
+          ids: oldIds,
+        };
         let r;
         try {
           validateFiles(p, files);
-          r = await review(files, key);
+          const context = await contextFor(files, get);
+          if (
+            files.some((f) =>
+              /(?:^|\/)(?:package(-lock)?\.json|.*\.d\.ts|.*\.proto|.*\.h|.*\.hpp)$/.test(
+                f.filename,
+              ),
+            )
+          )
+            reusable = false;
+          r = await review(files, key, {
+            context,
+            cache: reusable ? prior.cache : {},
+            completed,
+          });
         } catch (error) {
           errors++;
           console.error("PR", n, "review failed", diagnostic(error));
-          if (!failed && same(await get(pr))) {
+          if (!same(await get(pr))) continue;
+          await publish(
+            "### Octopus · Review incomplete\n\n" +
+              sha +
+              " · " +
+              Object.keys(completed).length +
+              " batches saved. Merge paused. Use `/review retry` to retry failed batches.",
+            state,
+          );
+          if (!failed) {
             await request("POST", pr + "/reviews", {
               event: "COMMENT",
               commit_id: sha,
@@ -106,6 +207,21 @@ export async function processRepo({ gh, install, since, review, key }) {
         }
         if (!same(await get(pr))) continue;
         const manual = sensitive(files);
+        r.findings = annotate(files, r.findings);
+        const ids = r.findings.map((f) => f.id);
+        const fresh = ids.filter((id) => !oldIds.includes(id)).length;
+        const gone = oldIds.filter((id) => !ids.includes(id)).length;
+        state.ids = ids;
+        const counts =
+          fresh +
+          " new · " +
+          (ids.length - fresh) +
+          " recurring · " +
+          gone +
+          " no longer reported";
+        const coverage =
+          (r.batches ?? 1) + " batches · " + (r.reused ?? 0) + " reused";
+
         ok = passes(r) && !manual;
         const body = [
           marker + (ok ? "pass" : "block") + " -->",
@@ -114,6 +230,7 @@ export async function processRepo({ gh, install, since, review, key }) {
             " · " +
             (passes(r) ? "Review passed" : "Merge paused"),
           sha,
+          counts + " · " + coverage,
           plain(r.summary).slice(0, 12000),
           !passes(r)
             ? "Resolve the blocking issues before requesting another review."
@@ -123,7 +240,9 @@ export async function processRepo({ gh, install, since, review, key }) {
                 ? "Octopus will squash and merge this PR once CI and all other checks pass."
                 : "Waiting for lvyufeng to authorize this commit by commenting `/automerge`.",
           ...(r.findings.length > 20
-            ? ["Showing the first 20 findings. The merge decision includes all findings."]
+            ? [
+                "Showing the first 20 findings. The merge decision includes all findings.",
+              ]
             : []),
           ...r.findings
             .slice(0, 20)
@@ -140,7 +259,7 @@ export async function processRepo({ gh, install, since, review, key }) {
             ),
         ].join("\n\n");
         const inline = r.findings
-          .filter((f) => files.some((x) => x.filename === f.path))
+          .filter((f) => f.inline && !oldIds.includes(f.id))
           .slice(0, 10)
           .map((f) => ({
             path: f.path,
@@ -148,6 +267,15 @@ export async function processRepo({ gh, install, since, review, key }) {
             side: "RIGHT",
             body: f.severity + " " + plain(f.body),
           }));
+        if (stateKey) {
+          const currentCommands = controls(await list(issue, { since }));
+          if (
+            currentCommands.hold ||
+            currentCommands.retry !== retry ||
+            !same(await get(pr))
+          )
+            continue;
+        }
         const payload = { event: "COMMENT", commit_id: sha, body };
         try {
           await request("POST", pr + "/reviews", {
@@ -158,8 +286,23 @@ export async function processRepo({ gh, install, since, review, key }) {
           if (e.status !== 422 || !inline.length) throw e;
           await request("POST", pr + "/reviews", payload);
         }
+        await publish(
+          [
+            "### Octopus · " +
+              (ok
+                ? "Review passed"
+                : manual && passes(r)
+                  ? "Manual merge required"
+                  : "Merge paused"),
+            sha,
+            counts,
+            coverage,
+            "See the latest review for details. Use `/review full` to recompute every batch.",
+          ].join("\n\n"),
+          state,
+        );
       }
-      if (!ok || !cmd.allowed) continue;
+      if (phase === "review" || !ok || !cmd.allowed) continue;
       const checks = await get("/commits/" + sha + "/check-runs", {
         per_page: 100,
       });
@@ -198,6 +341,19 @@ export async function processRepo({ gh, install, since, review, key }) {
       )
         continue;
       const reviews = await list(pr + "/reviews");
+      if (phase === "merge") {
+        const last = reviews
+          .filter(
+            (r) =>
+              r.user?.login === bot &&
+              r.user.type === "Bot" &&
+              r.commit_id === sha &&
+              r.body?.startsWith(marker),
+          )
+          .at(-1);
+        if (!last || last.id !== previous.id || last.state !== "COMMENTED")
+          continue;
+      }
       const decisions = new Map();
       for (const r of reviews)
         if (["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(r.state))

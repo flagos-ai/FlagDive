@@ -10,6 +10,10 @@ async function fixture({
   hold = false,
   cached = false,
   fake = false,
+  phase = "both",
+  targeted = false,
+  stateKey,
+  legacy = false,
   marker = "pass",
   submitted = "2024",
   fail = false,
@@ -86,7 +90,9 @@ async function fixture({
                 commit_id: "abc",
                 submitted_at: submitted,
                 body:
-                  "<!-- octopus:v1:abc:main:0:deepseek-v4.1-flash:" +
+                  "<!-- octopus:" +
+                  (legacy ? "v1" : "v2") +
+                  ":abc:main:0:deepseek-v4.1-flash:" +
                   marker +
                   " -->",
               },
@@ -115,6 +121,9 @@ async function fixture({
   };
   await processRepo({
     gh,
+    phase,
+    numbers: targeted ? [4] : undefined,
+    stateKey,
     install: { app_slug: "app" },
     since: "2020",
     review: fail
@@ -200,4 +209,26 @@ test("GitHub status and failure notices use English", async () => {
     assert.match(body, message);
     assert.doesNotMatch(body, /\p{Script=Han}/u);
   }
+});
+test("production review phase can publish but cannot merge", async () => {
+  const writes = await fixture({
+    phase: "review",
+    targeted: true,
+    stateKey: "state-key",
+  });
+  assert.deepEqual(
+    writes.map((x) => x[0]),
+    ["POST /pulls/4/reviews", "POST /issues/4/comments"],
+  );
+  assert.match(writes[1][1].body, /octopus:data:/);
+});
+test("production merge phase never starts a review or promotes a legacy review", async () => {
+  const opts = { phase: "merge", targeted: true };
+  assert.deepEqual(await fixture(opts), []);
+  assert.deepEqual(await fixture({ ...opts, cached: true, legacy: true }), []);
+  assert.deepEqual(await fixture({ ...opts, cached: true, author: 6 }), []);
+  assert.deepEqual(
+    (await fixture({ ...opts, cached: true })).map((w) => w[0]),
+    ["PUT /pulls/4/merge"],
+  );
 });
