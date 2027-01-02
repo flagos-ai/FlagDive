@@ -1,6 +1,6 @@
 # FlagDive PR review
 
-[Octopus Reviewer v2.2.2](https://github.com/lvyufeng/octopus-reviewer/tree/v2.2.2) runs through [the FlagDive workflow](../workflows/octopus-reviewer.yml). Keep repository policy in [octopus.yml](../octopus.yml) and credentials in the octopus-reviewer environment. The GitHub App installation must cover FlagDive alone.
+[Octopus Reviewer v2.2.3](https://github.com/lvyufeng/octopus-reviewer/tree/v2.2.3) runs through [the FlagDive workflow](../workflows/octopus-reviewer.yml). Keep repository policy in [octopus.yml](../octopus.yml) and credentials in the octopus-reviewer environment. The GitHub App installation must cover FlagDive alone.
 
 The owner can comment `/review` to request a review or `/hold` to pause merging. Other authors' PRs require owner authorization with `/automerge`. Sensitive paths require manual handling.
 
