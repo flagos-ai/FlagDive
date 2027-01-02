@@ -1,0 +1,11 @@
+seed,color,delay_ms,baseline_age_ms,baseline_result,initial_age_ms,renewed_age_ms,requests,renewed_result,simulation_ms,refresh_replay
+201,blue,0,1080,delivered,970,,1,delivered,7080,delivered
+201,red,850,1790,delivered,1840,,1,delivered,7660,delivered
+203,blue,300,1250,delivered,1230,,1,delivered,7450,delivered
+203,red,2300,3280,expired,3150,1010,2,delivered,9840,delivered
+204,blue,1200,2090,delivered,2120,,1,delivered,7850,delivered
+204,red,600,1540,delivered,1520,,1,delivered,7840,delivered
+205,blue,1800,2750,delivered,2750,,1,delivered,8400,delivered
+205,red,100,1040,delivered,1110,,1,delivered,7440,delivered
+206,blue,1500,2500,delivered,2450,,1,delivered,8980,delivered
+206,red,2600,3530,expired,3450,990,2,delivered,10150,delivered

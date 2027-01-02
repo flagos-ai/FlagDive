@@ -15,7 +15,7 @@ test('the passive clock advances in whole ticks and refuses large scheduling gap
   assert.equal(clock.elapsed(),130);
 });
 
-async function trial({latencies=[1000,100,100],points=[500,523,538],pauseAt,rate}={}){
+async function trial({latencies=[1000,100,100],points=[500,523,538],pauseAt,rate,reacquire,predictionMs=0}={}){
   const {visualAim}=await import('../scripts/rua/tracking.mjs');
   const {createRobot}=await import('../FlagDive/plugins/robot/index.mjs');
   const task=new TaskState({plan:[{kind:'transfer'}]});
@@ -27,7 +27,7 @@ async function trial({latencies=[1000,100,100],points=[500,523,538],pauseAt,rate
     async apply(name,args){writes.push(args);time+=500}
   };
   const robot=createRobot({driver});
-  const aim=visualAim({rate,color:'red',row,
+  const aim=visualAim({rate,color:'red',row,reacquire,
     clock:{async during(fn){
       const value=await fn();
       if(pauseAt===index)task.pause();
@@ -35,7 +35,7 @@ async function trial({latencies=[1000,100,100],points=[500,523,538],pauseAt,rate
       return value;
     }},
     camera:async()=>'jpeg-'+index,
-    predict:async input=>{inputs.push(input);return {point:{x:487,y:480},frames:2}},
+    predict:async input=>{inputs.push(input);time+=predictionMs;return {point:{x:487,y:480},frames:2}},
     center:async(jpeg,anchor)=>{
       anchors.push(anchor);
       assert.equal(jpeg,'jpeg-'+index);
@@ -59,6 +59,63 @@ test('one model choice and two fresh images drive staging and final intercept',a
   assert.deepEqual(row.views.map(v=>v.age),[1000,100,100]);
   assert.deepEqual(anchors,[{x:487,y:480},{x:523,y:500},{x:537,y:500}]);
   assert.deepEqual(writes,[{x:32,y:20,z:240},{x:103,y:-50,z:240}]);
+});
+
+test('one expired first fix is replaced before either motion, without resetting replay time',async()=>{
+  const {promise,row,writes,inputs}=await trial({reacquire:true,latencies:[3010,1000,100,100],points:[92,500,523,538]});
+  await promise;
+  assert.deepEqual(inputs.map(i=>i.jpeg),['jpeg-0','jpeg-1']);
+  assert.equal(row.expired.age,3010);
+  assert.ok(row.reacquired_frame>row.expired.frame);
+  assert.deepEqual(row.views.map(v=>v.time),[3010,4010,4610]);
+  assert.deepEqual(writes,[{x:32,y:20,z:240},{x:103,y:-50,z:240}]);
+});
+
+test('a replacement expiring during prediction or after centering leaves no accepted view',async()=>{
+  for(const predictionMs of [3010,0]){
+    const delay=3010-predictionMs;
+    const f=await trial({reacquire:true,predictionMs,latencies:[delay,delay]});
+    await assert.rejects(f.promise,/Track expired/);
+    assert.equal(f.inputs.length,2);
+    assert.equal(f.anchors.length,predictionMs?0:2);
+    assert.equal(f.row.expired.age,3010);
+    assert.equal(Object.hasOwn(f.row,'reacquired_frame'),false);
+    assert.deepEqual(f.row.views,[]);
+    assert.deepEqual(f.writes,[]);
+  }
+});
+
+test('no post-motion retry or renewal after cancellation',async()=>{
+  for(const [options,pattern,requests,moves] of [
+    [{latencies:[3010],pauseAt:0},/paused|Superseded|Inactive/,1,0],
+    [{latencies:[1000,100,3010]},/Track expired/,1,1],
+    [{points:[null]},/Lost parcel/,1,0]
+  ]){
+    const f=await trial({reacquire:true,...options});
+    await assert.rejects(f.promise,pattern);
+    assert.equal(f.inputs.length,requests);
+    assert.equal(f.writes.length,moves);
+  }
+});
+
+test('an expired supplied point cannot be recycled as the new fix',async()=>{
+  const {visualAim}=await import('../scripts/rua/tracking.mjs');
+  const initial={frame:{frame:4,captured_ms:0},jpeg:'first',prediction:{point:{x:10,y:10}}};
+  for(const frame of [{frame:4,captured_ms:3100},{frame:5,captured_ms:0},{frame:5,captured_ms:3100}]){
+    const calls=[];
+    const aim=visualAim({clock:{during:fn=>fn()},color:'red',row:{},initial,reacquire:true,
+      camera:async()=>'new',center:assert.fail,predict:async input=>{
+        calls.push(input);
+        throw Error('Model unavailable');
+      }});
+    const fresh=frame.frame===5&&frame.captured_ms===3100;
+    await assert.rejects(aim({capture:()=>frame,now:()=>3100,move:assert.fail}),
+      fresh?/Model unavailable/:/Missing fresh target frame/);
+    assert.deepEqual(calls,fresh?[{jpeg:'new',color:'red'}]:[]);
+  }
+  const boundary=await trial({reacquire:true,latencies:[3000,100,100],points:[500,570,584]});
+  await boundary.promise;
+  assert.equal(boundary.inputs.length,1);
 });
 
 test('a stale refresh never authorizes motion even after a successful model call',async()=>{

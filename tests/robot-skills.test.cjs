@@ -1,8 +1,9 @@
 'use strict';
 const {test,before}=require('node:test');
 const assert=require('node:assert/strict');
-let createRobot,createSkills,operate;
+let createRobot,createSkills,operate,PickTargetError;
 before(async()=>{
+  ({PickTargetError}=await import('../scripts/rua/camera.mjs'));
   ({createRobot}=await import('../FlagDive/plugins/robot/index.mjs'));
   ({createSkills}=await import('../scripts/rua/skills.mjs'));
   ({operate}=await import('../scripts/rua/autonomy.mjs'));
@@ -10,7 +11,7 @@ before(async()=>{
 
 const pick={name:'pick',args:{x:500,y:500}};
 const place={name:'place',args:{bin:'A'}};
-function fixture({moving=false,refine,drift=false,verified=true}={}){
+function fixture({moving=false,refine,drift=false,verified=true,planner=false,loseAt,gripView,slip}={}){
   const state={tip:[-150,20,300],closed:false,opening:40,captured_ms:0};
   const calls=[],row={},requests=[];
   const driver={
@@ -20,12 +21,14 @@ function fixture({moving=false,refine,drift=false,verified=true}={}){
       calls.push([name,args]);
       if(name==='robot_move')state.tip=[args.x,args.y,args.z];
       else state.closed=args.closed;
+      if(calls.length===loseAt)throw Error('Lost command receipt');
       if(drift&&calls.length===6)state.tip[0]=0;
+      if(slip&&calls.length===6)state.opening=0;
       state.captured_ms+=10;
     }
   };
   const skills=createSkills({moving,refine,now:driver.now,tick(){state.captured_ms+=10}});
-  const run=plan=>operate({arm:'skill',color:'red',moving,row,robot:createRobot({driver}),skills,
+  const run=plan=>operate({arm:'skill',color:'red',moving,row,robot:createRobot({driver}),skills,planner,gripView,
     camera:async()=>Buffer.from('camera'+driver.now()).toString('base64'),
     propose:async input=>{
       requests.push(input);
@@ -75,6 +78,135 @@ test('centering cannot renew a stale decision frame',async()=>{
   const f=fixture({refine:async(jpeg,point)=>{f.state.captured_ms+=201;return point}});
   await assert.rejects(f.run([pick]),/Stale robot frame/);
   assert.equal(f.calls.length,0);
+});
+
+test('planner observes without dispatch and replaces a stale pick with a fresh proposal',async()=>{
+  let first=true;
+  const f=fixture({planner:true,refine:async(jpeg,point)=>{
+    if(first){f.state.captured_ms+=201;first=false}
+    return point;
+  }});
+  await f.run([pick,{name:'pick',args:{x:550,y:500}},{name:'observe',args:{}},place]);
+  assert.deepEqual(f.requests.map(r=>r.tools.map(t=>t.name)),
+    [['pick','observe'],['pick','observe'],['place','observe'],['place']]);
+  assert.match(f.requests[1].taskPrompt,/stale robot frame/i);
+  assert.notEqual(f.requests[0].jpeg,f.requests[1].jpeg);
+  assert.equal(f.calls.length,7);
+  assert.equal(f.calls[0][1].x,64);
+  assert.equal(f.row.commands,2);
+  assert.equal(new Set(f.row.steps.map(s=>s.frame)).size,4);
+});
+
+test('a rejected point and explicit observation consume the same finite budget',async()=>{
+  const outside={name:'pick',args:{x:500,y:0}};
+  const f=fixture({planner:true});
+  await assert.rejects(f.run([outside,{name:'observe',args:{}},outside,pick]),/budget/);
+  assert.equal(f.requests.length,3);
+  assert.match(f.requests[1].taskPrompt,/outside pickup/);
+  assert.deepEqual(f.calls,[]);
+  const invalid=fixture({planner:true});
+  await assert.rejects(invalid.run([{name:'observe',args:{bin:'B'}}]),/Invalid observation/);
+  assert.equal(invalid.calls.length,0);
+});
+
+test('planner never retries after a lost close or release receipt',async()=>{
+  for(const loseAt of [3,7]){
+    const f=fixture({planner:true,loseAt});
+    await assert.rejects(f.run([pick,place,pick,place]),/Lost command receipt/);
+    assert.equal(f.requests.length,loseAt===3?1:2);
+    assert.equal(f.calls.length,loseAt);
+  }
+});
+
+test('one new front image after a pick permits only a scoped place or a hold',async()=>{
+  const front=Buffer.from('front').toString('base64');
+  const f=fixture({planner:true,gripView:async frame=>{
+    assert.equal(frame.closed,true);
+    assert.equal(frame.tip_mm[2],240);
+    return {jpeg:front,point:{x:500,y:500}};
+  }});
+  await f.run([pick,place]);
+  assert.equal(f.requests.length,2);
+  assert.equal(f.requests[1].jpeg,front);
+  assert.deepEqual(f.requests[1].tools.map(t=>t.name),['place','stop_transfer']);
+  assert.deepEqual(f.requests[1].tools[0].parameters.properties.bin.enum,['A']);
+  assert.equal(f.row.steps[1].view,'front');
+  assert.equal(f.calls.length,7);
+});
+
+test('a front miss refreshes only the observation after an acknowledged pick',async()=>{
+  const frames=[],jpeg=Buffer.from('fresh').toString('base64');
+  const f=fixture({planner:true,gripView:async frame=>{
+    frames.push(frame.frame);
+    if(frames.length===1)throw new PickTargetError('Missing parcel');
+    return {jpeg,point:{x:500,y:500}};
+  }});
+  await f.run([pick,place]);
+  assert.equal(frames.length,2);
+  assert.ok(frames[1]>frames[0]);
+  assert.equal(f.row.missedGripFrame,frames[0]);
+  assert.equal(f.row.steps[1].frame,frames[1]);
+  assert.deepEqual(f.row.steps.map(s=>s.name),['pick','place']);
+  assert.equal(f.requests[1].jpeg,jpeg);
+  assert.equal(f.calls.length,7);
+});
+
+test('front refresh is bounded, shares the capture budget and rechecks the grip',async()=>{
+  const miss=new PickTargetError('Missing parcel');
+  const outside={name:'pick',args:{x:500,y:0}};
+  for(const [prior,error,slip,pattern,expected] of [
+    [[],miss,false,/Missing parcel/,2],
+    [[outside,{name:'observe',args:{}}],miss,false,/budget/,1],
+    [[],Error('Camera transport'),false,/Camera transport/,1],
+    [[],miss,true,/Unconfirmed lifted grip/,1]
+  ]){
+    let reads=0;
+    const f=fixture({planner:true,gripView:async()=>{
+      reads++;
+      if(slip)f.state.opening=0;
+      throw error;
+    }});
+    await assert.rejects(f.run([...prior,pick,place]),pattern);
+    assert.equal(reads,expected);
+    assert.equal(f.requests.length,prior.length+1);
+    assert.equal(f.calls.length,4);
+    assert.equal(f.state.closed,true);
+  }
+});
+
+test('side view never supplies a missing place proposal or overrides slip, silence or refusal',async()=>{
+  const gripView=async()=>({jpeg:Buffer.from('front').toString('base64'),point:{x:500,y:500}});
+  for(const point of [null,{x:566,y:500},{x:500,y:NaN}]){
+    const bad=fixture({planner:true,gripView:async()=>({...await gripView(),point})});
+    await assert.rejects(bad.run([pick,place]),/outside gripper center/);
+    assert.equal(bad.requests.length,1);
+    assert.equal(bad.calls.length,4);
+  }
+  for(const [plan,pattern] of [
+    [[pick],/No next proposal/],
+    [[pick,{name:'stop_transfer',args:{}}],/Placement withheld/],
+    [[pick,{name:'observe',args:{}}],/Expected place or stop_transfer/],
+    [[pick,{name:'place',args:{bin:'B'}}],/Bin not authorized/]
+  ]){
+    const f=fixture({planner:true,gripView});
+    await assert.rejects(f.run(plan),pattern);
+    assert.equal(f.calls.length,4);
+    assert.equal(f.state.closed,true);
+  }
+  const empty=fixture({planner:true,gripView});
+  empty.state.opening=0;
+  await assert.rejects(empty.run([pick,place]),/Unconfirmed lifted grip/);
+  assert.equal(empty.requests.length,1);
+  const slip=fixture({planner:true,gripView,slip:true});
+  await assert.rejects(slip.run([pick,place]),/Release not authorized/);
+  assert.equal(slip.calls.length,6);
+  assert.equal(slip.state.closed,true);
+  const stale=fixture({planner:true,gripView:async()=>{
+    stale.state.captured_ms+=201;
+    return gripView();
+  }});
+  await assert.rejects(stale.run([pick,place]),/Stale robot frame/);
+  assert.equal(stale.calls.length,4);
 });
 
 test('place needs live authorization and independently verified retention',async()=>{

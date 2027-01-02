@@ -1,6 +1,6 @@
 import {TaskState} from '../../FlagDive/solo/task-state.cjs';
 import {createRobot} from '../../FlagDive/plugins/robot/index.mjs';
-import {project} from './camera.mjs';
+import {project,PickTargetError} from './camera.mjs';
 import {e4Driver} from './e4.mjs';
 
 // Fixed overhead camera, horizontal belt, known parcel height and speed.
@@ -38,7 +38,7 @@ export async function transfer({game,color,moving,camera,predict,row}){
 
 export async function acquire({capture,move,send,now,waitUntil},aim){
   const {frame,x,y}=await aim({capture,move,now,waitUntil});
-  if(Math.abs(x)>550||Math.abs(y+50)>55)throw Error('Point outside pickup area');
+  if(Math.abs(x)>550||Math.abs(y+50)>55)throw new PickTargetError('Point outside pickup area');
   const started=now();
   await move(x,y,240,frame);
   // 1 s to approach plus ~700 ms to make contact at 30 mm/s.
@@ -79,7 +79,7 @@ export async function runPick({game,color,row,clock,aim,driver=e4Driver(game,und
 
 // Resolve item identity and retention only after all motion has ended.
 // The E4 judge emits a release when finger contacts are lost for >150 ms.
-export function scoreTransfer(game,color,row){
+export function scoreTransfer(game,color,row,destination='A'){
   const items=game.items.slice(0,2);
   const target=items.findIndex(item=>item.color===color);
   if(items.length!==2||target<0||items[0].color===items[1].color)throw Error('Ambiguous fixture');
@@ -91,5 +91,5 @@ export function scoreTransfer(game,color,row){
   row.lift=lift>=0&&events[lift].item===target;
   row.retained=row.lift&&open>lift&&release>open&&events[release].item===target;
   row.settled=game.settled[target];
-  return row.retained&&game.held===null&&row.settled==='A';
+  return row.retained&&game.held===null&&row.settled===destination;
 }

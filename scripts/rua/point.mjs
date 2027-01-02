@@ -43,7 +43,7 @@ export async function locate({jpeg,color},transport,unitMs=1000){
 // A proposal receipt only acknowledges parsing. The arm dispatcher still
 // checks the original frame, task generation and release authority.
 export async function proposeAction({jpeg,arm,tools,taskPrompt},transport){
-  if(!['gui','native','skill'].includes(arm))throw Error('Unknown arm');
+  if(!['gui','native','skill','planner','orders'].includes(arm))throw Error('Unknown arm');
   const {name,result,frames}=await observe({jpeg,transport,unitMs:200,
     scope:'arm-'+arm,tools,taskPrompt});
   return {name,args:result,frames};

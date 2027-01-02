@@ -6,8 +6,8 @@ import numpy as np
 from PIL import Image
 
 
-def center(image, x, y, radius=96):
-    # No task color, class lookup, simulation state or global search.
+def center(image, x, y, radius=96, color=None):
+    # First require one complete local region, independent of the requested hue.
     width, height = image.size
     u, v = round(x * width / 1000), round(y * height / 1000)
     crop = np.asarray(image.crop((u-radius, v-radius, u+radius, v+radius)))
@@ -17,10 +17,16 @@ def center(image, x, y, radius=96):
     for axis in (rows, cols):
         if axis.min() == 0 or axis.max() == 2*radius-1 or not 26 <= np.ptp(axis) <= 50:
             return None
+    if color is not None:
+        # A veto only. Never discard competitors to make the crop pass.
+        rgb = np.median(crop[rows, cols], axis=0)
+        channel = {"red": 0, "blue": 2}[color]
+        if rgb[channel] - max(np.delete(rgb, channel)) <= 45:
+            return None
     return dict(x=round((u-radius+cols.mean()+.5)*1000/width),
                 y=round((v-radius+rows.mean()+.5)*1000/height))
 
 
 if __name__ == "__main__":
     with Image.open(sys.stdin.buffer) as rgb:
-        print(json.dumps(center(rgb, *map(int, sys.argv[1:]))))
+        print(json.dumps(center(rgb, *map(int, sys.argv[1:4]), color=sys.argv[4] if len(sys.argv) == 5 else None)))

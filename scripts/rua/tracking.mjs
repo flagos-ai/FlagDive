@@ -4,8 +4,9 @@ import {runPick,prepare} from './transfer.mjs';
 
 const speed=.03; // nominal mm/ms, fixed before the trial
 const contactMs=1700;
+const trackLifetimeMs=3000;
 export function advance(point,age,rate=speed){
-  if(!Number.isFinite(age)||age<0||age>3000)throw Error('Track expired');
+  if(!Number.isFinite(age)||age<0||age>trackLifetimeMs)throw Error('Track expired');
   const {x,y}=project(point);
   return {x:Math.round(x+rate*age),y};
 }
@@ -15,15 +16,17 @@ export function checkTrack(expected,point){
   if(Math.hypot(observed.x-expected.x,observed.y-expected.y)>25)throw Error('Track discontinuity');
 }
 
-// No simulator or judge handle. The model locates once. Two later crops
-// must independently reacquire a nearby parcel before approaching and picking.
-export function visualAim({clock,camera,predict,center,color,row,initial,rate=speed}){
+// Only the initial fix may be replaced. Both later RGB checks remain
+// mandatory, and there is no recovery loop around motion or dispatch.
+export function visualAim({clock,camera,predict,center,color,row,initial,rate=speed,reacquire=false}){
   return async({capture,move,now})=>{
     const origin=initial?.frame.captured_ms??now();
-    async function observe(prior){
+    async function observe(prior,replacing){
       return clock.during(async()=>{
-        const supplied=prior?null:initial;
+        const supplied=prior||replacing?null:initial;
         const frame=supplied?.frame??capture();
+        if(replacing&&!(frame.frame>replacing.frame&&frame.captured_ms>replacing.captured_ms))
+          throw Error('Missing fresh target frame');
         const time=frame.captured_ms-origin;
         const jpeg=supplied?.jpeg??await camera();
         let point;
@@ -33,6 +36,7 @@ export function visualAim({clock,camera,predict,center,color,row,initial,rate=sp
           row.raw=prediction.point;
           row.frames=prediction.frames;
           row.model_ms=now()-frame.captured_ms;
+          if(reacquire&&row.model_ms>trackLifetimeMs)return {frame,time};
           point=await center(jpeg,row.raw);
         }else{
           const expected=advance(prior.point,time-prior.time,rate);
@@ -46,12 +50,21 @@ export function visualAim({clock,camera,predict,center,color,row,initial,rate=sp
     function record(observation){
       const {frame,point,time}=observation;
       const age=now()-frame.captured_ms;
+      if(!point)throw Error('Track expired');
+      const current=advance(point,age,rate);
       row.views.push({time,age,point});
-      return advance(point,age,rate);
+      return current;
     }
     row.views=[];
-    const first=await observe();
+    let first=await observe();
+    const age=now()-first.frame.captured_ms;
+    const replacing=reacquire&&Number.isFinite(age)&&age>trackLifetimeMs;
+    if(replacing){
+      row.expired={age,time:first.time,frame:first.frame.frame,image:row.image,raw:row.raw,model_ms:row.model_ms};
+      first=await observe(null,first.frame);
+    }
     record(first);
+    if(replacing)row.reacquired_frame=first.frame.frame;
     const second=await observe(first);
     const staged=record(second);
     if(Math.abs(staged.x)>500||Math.abs(staged.y+50)>55)throw Error('Point outside staging area');

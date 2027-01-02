@@ -21,10 +21,21 @@ export async function render(python,scene){
   return jpeg.toString('base64');
 }
 
-export async function center(python,jpeg,{x,y},wide=false){
-  const output=await run(python,'./center.py',[String(x),String(y),wide?'160':'96'],Buffer.from(jpeg,'base64'));
+export async function beltView(python,jpeg){
+  const output=await run(python,'./camera.py',['--belt'],Buffer.from(jpeg,'base64'));
+  if(output.length<2||output.readUInt16BE(0)!==0xffd8)throw Error('Invalid belt image');
+  return output.toString('base64');
+}
+
+// A new observation may help. Transport and malformed input errors stay fatal.
+export class PickTargetError extends Error {}
+
+export async function center(python,jpeg,{x,y},wide=false,color){
+  const args=[String(x),String(y),wide?'160':'96'];
+  if(color!==undefined)args.push(color);
+  const output=await run(python,'./center.py',args,Buffer.from(jpeg,'base64'));
   const refined=JSON.parse(output);
-  if(!refined)throw Error('No isolated parcel near point');
+  if(refined===null)throw new PickTargetError('No isolated parcel near point');
   return refined;
 }
 
@@ -66,6 +77,7 @@ export async function openCamera(python,scene){
   await request({...scene,camera});
   return {
     capture:qpos=>request({qpos:Array.from(qpos)}),
+    gripView:(qpos,tip_mm)=>request({qpos:Array.from(qpos),tip_mm}),
     close(){closed=true;child.stdin.end()}
   };
 }

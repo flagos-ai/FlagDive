@@ -211,6 +211,79 @@ node scripts/rua/autonomous.mjs --python "$py" --skills --centered --replay
 node scripts/rua/skill-report.mjs
 ```
 
+### Replanning a single transfer
+
+Use `--skills --planner` to let MiniCPM-o 5.5 choose one action per camera session. The host sets the parcel color and authorizes a single destination (`--bin A`, B or C). An open gripper permits a pick. After an acknowledged pick the next motion can only be a placement in that bin. The model may instead request another observation. The host supplies the sequence constraints and the motor skills. This experiment does not plan arbitrary orders. Physics pauses during inference, so a fresh capture may contain identical pixels.
+
+An out-of-range pickup, expired pick frame or missing isolated target can trigger a new decision **before any motor command is attempted**. The next camera capture supplies a conveyor crop. The controller maps its coordinates back to the full image. With `--centered`, local RGB centering checks the requested hue after isolating a single candidate and expands from 192 to 320 pixels per side on crop proposals. A color mismatch vetoes motion. The new proposal and the image it came from still pass the original Pi and robot checks.
+
+Explicit observations, rejected picks and front-camera retries share two extra captures per transfer. A missing proposal, ambiguous command receipt, unauthorized release or failed final verification stops the trial. The controller never retries a dispatched command. Acknowledging a pick does not establish retention. The E4 judge checks retention, release and settlement independently after execution.
+
+| Camera fixtures | Policy | Delivered | Decision sessions | Deliveries after rejected picks |
+|---|---|---:|---:|---:|
+| Development, stationary and moving | Planner + centering | 10/12 | 37 | 2 of 3 |
+| Mixed shapes, moving | Planner + centering | 7/8 | 23 | 0 of 1 |
+| Mixed shapes, moving | Original centered skills | 7/8 | 16 | No retry path |
+
+[Trial summaries](rua-skill-planner.csv) cover the final version. Three earlier development iterations each delivered 9/12. The development scenes informed prompt and crop changes. The historical centered run above used the same starting images but was recorded separately. The new mixed comparison ran the planner first and then the original skills on matching initial images from four other seeds already used in conveyor work. The planner missed red on seed 37 before motion. The original skills stopped after picking blue on seed 33. Neither policy released into an incorrect bin or reported an unverified completion. The planner used seven extra calls on the mixed set with no net delivery gain, so it stays opt-in.
+
+Each suite emits JSONL and returns a nonzero status if any transfer fails. Run the commands separately with the same camera environment and local model service as the skill pilot. The CSV counts native motor commands separately from model calls, including sessions that ended without a proposal.
+
+```sh
+node scripts/rua/autonomous.mjs --python "$py" --skills --centered --planner --suite
+node scripts/rua/autonomous.mjs --python "$py" --skills --centered --planner --suite --holdout
+node scripts/rua/autonomous.mjs --python "$py" --skills --centered --suite --holdout
+```
+
+### Inspecting the gripper before placement
+
+In the paused pilot the arm can hide a lifted parcel in the overhead image. With `--grip-view`, a pick receipt leads to a new view from a fixed front camera. The local renderer crops 192 × 192 pixels around the measured tip using the same scale as the overhead camera. It does not use object positions to choose the crop.
+
+The host requires one isolated region of the requested hue within 65 normalized units of the crop center, a closed jaw command, a measured gap of 25–75 mm and a tip height of 220–260 mm. These are fixture-specific vetoes. The model sees the crop and readings, then chooses `place` for the authorized bin or `stop_transfer`. Silence and refusal keep the gripper closed. The controller checks the live gap again at release, in addition to its original destination and frame checks. Only the independent E4 judge can confirm delivery.
+
+If the front crop has no isolated target, the paused pilot may read the arm state and capture a new crop once within the shared budget. A second miss, an off-center target or a camera error stops placement. The results below predate this retry.
+
+| Matched start images | Overhead planner | Front inspection | Model calls, overhead → front |
+|---|---:|---:|---:|
+| Development | 10/12 | 11/12 | 37 → 26 |
+| Mixed shapes | 7/8 | 7/8 | 23 → 16 |
+
+[Trial summaries](rua-grip-view.csv) pair the earlier planner runs with the new runs by seed, warmup, color, speed condition and starting JPEG digest. A first iteration with a `hold` tool delivered 4/12. After clarifying the stop tool and describing the observed color, tip height and gap, two development runs each delivered 11/12. The table uses the last run. The front camera, local checks, tool choices and prompt changed together. The comparison cannot isolate a camera-only effect.
+
+All 18 lifted targets in the final two suites received an explicit placement decision and settled in the requested bin. The two other trials stopped before motion when the model gave no new pick proposal after a rejected target. There were no wrong releases or false completions. These results cover paused simulation only.
+
+```sh
+node scripts/rua/autonomous.mjs --python "$py" --skills --centered --planner --grip-view --suite
+node scripts/rua/autonomous.mjs --python "$py" --skills --centered --planner --grip-view --suite --holdout
+```
+
+### Real-time autonomous orders
+
+[Live orders](../scripts/rua/live-orders.mjs) combines the moving-belt tracker with the gripper inspection planner. A single MuJoCo world keeps ticking during image capture, model calls, speech interpretation and motion. The runner uses the local MiniCPM-o 5.5 service, the pinned E4 assets and the camera environment above. It does not open TextEdit, publish an order sheet or drive hardware.
+
+1. Supply one to three synthetic orders in parcel arrival order. Each needs a unique positive integer ID, a color matching the fixture and a destination A, B or C. The first two arrivals have distinct colors. E4 defers the third until the belt clears. The host presents eligible IDs in numerical order. The model sees the belt and chooses an ID, prioritizing the rightmost parcel. It cannot select a completed or deferred order.
+2. A new pick proposal starts RGB tracking. An expired initial point allows one new localization. Both subsequent RGB checks must pass. A missing isolated target may expand the initial crop and trigger bounded observation retries before motion. Once a command is attempted, a failure stops the batch.
+3. After lifting, a trusted correction can change the current or a pending destination by ID and revision. The CLI accepts one correction after the first lift, either a scripted edit or a prerecorded speech clip. Unclear speech stops the pilot. This checkpoint does not test mid-motion voice interruption.
+4. Inspect the grip from the front, request an explicit placement, then inspect again on a newer frame before moving. Reject inconsistent pose, jaw gap, color or a stale view. The robot still checks the live pose and grip at release.
+5. The independent simulator judge checks the ordered lift, opening and release events, empty gripper and settled bin for every delivered parcel. Only a verified result enables another selection. An unknown result preserves the verified prefix and ends the run. Each invocation creates a new world, with no cross-process resume.
+
+[Seven live trials](rua-live-orders.csv) used the real model service and simulated arm. Six batches verified all 17 requested deliveries in 53 model sessions with no duplicate releases. The ten-session delayed run discarded a 3,520 ms initial observation and requested a new one. With IDs 7 and 42 presented in that order the model chose 42 first. The speech run redirected only order 3 to B. In the seventh trial the judge withheld confirmation after one release. No order was credited and the second pick never started.
+
+Across the seven trials the two grip captures were 810–970 ms apart, well beyond the 200 ms robot frame limit. The second capture independently checked the held parcel before dispatch. The CSV counts decision sessions including speech and replacement localization. Elapsed time is the real-time simulation clock after warmup. These are single runs on three familiar seeds. Only the initial choice has two eligible parcels in this fixture.
+
+Run each condition separately. The fault injection intentionally returns a nonzero exit status. The voice example uses the synthetic clips from the numbered-order pilot.
+
+```sh
+run_orders() { node scripts/rua/live-orders.mjs --python "$py" "$@"; }
+run_orders
+run_orders --redirect 2:B
+run_orders --seed 53 --redirect 3:B --delay-ms 2600
+run_orders --seed 67 --orders '[{"id":42,"color":"red","bin":"B"},{"id":7,"color":"blue","bin":"A"}]' --redirect 42:C
+run_orders --voice "$queue_clips/order3B.wav"
+run_orders --redirect 3:A
+run_orders --unconfirmed
+```
+
 ## Real-time conveyor
 
 What happens when the belt keeps moving while MiniCPM-o thinks? The [live runner](../scripts/rua/live.mjs) uses the same four mixed-shape seeds as the paused experiment. These are repeat trials on familiar scenes. Only the first RGB image goes to the model. The controller has no item poses or feedback from the scorer. The overhead camera runs locally.
@@ -225,6 +298,19 @@ What happens when the belt keeps moving while MiniCPM-o thinks? The [live runner
 On seed 37 the arm obscured the blue parcel during the first refresh. Moving the arm clear allowed that pickup. In the new red trial the proposed point was too far off center for the first crop to contain the whole parcel. Both refusals occurred before approach and count as live failures. The pose change also changed the image and model response. The sample supports no overall advantage for either pose.
 
 The 14 deliveries finished within 5 ms of wall time on the simulation clock. Ten of 14 direct replays succeeded. Three timed out and one missed the lift. Both speed prediction and a fresh view delivered all 14 on this constant-speed belt. These counts do not establish a benefit from re-observation over accurate speed prediction.
+
+### Replacing an expired initial target
+
+The optional `--jitter` suite repeats the ten E5 delays from [the adaptive belt study](rua-adaptive.md). Both variants use a clear overhead view, a constant 30 mm/s belt, MiniCPM-o 5.5 with 200 ms units, local RGB centering and a hue veto. The simulator keeps moving during inference. Only the first model reply incurs the injected delay. A fixed controller handles the transfer after localization. This is separate from the paused skill planner.
+
+With `--reacquire`, an initial fix older than 3,000 ms is discarded before motion. A new capture must advance both frame ID and timestamp. One new model request starts a track at that image's timestamp. Both subsequent RGB checks remain mandatory. Cancellation, a second expiry, discontinuity or a missing receipt do not restart the action. The original clock continues through recovery and replay.
+
+[Matched results](rua-reacquire.csv) show 10/10 deliveries with renewal (12 locator calls) and 8/10 without (10 calls). The renewal suite ran first. At 2,300 and 2,600 ms of injected delay the discarded views were 3,150 and 3,450 ms old. Replacement views were 1,010 and 990 ms old. Every renewed-suite outcome matched the refresh replay. These timings include image processing and transport. Both recovered rows used a red target. The experiment does not cover changing belt speed or post-contact recovery.
+
+```sh
+node scripts/rua/live.mjs --python "$py" --port 51281 --wait --short --jitter --reacquire
+node scripts/rua/live.mjs --python "$py" --port 51281 --wait --short --jitter
+```
 
 ### Clock and feedback
 

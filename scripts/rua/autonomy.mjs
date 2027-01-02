@@ -3,6 +3,9 @@
 import {createHash} from 'node:crypto';
 import {TaskState} from '../../FlagDive/solo/task-state.cjs';
 import {model} from '../../FlagDive/solo/realtime.cjs';
+import {checkGripPoint,plausibleGap,skillPlanner} from './skill-planner.mjs';
+import {bins} from './skills.mjs';
+import {fullPoint} from './innata-client.mjs';
 
 export const limits={decisions:12,simulation_ms:15000,wall_ms:60000};
 export const digest=jpeg=>createHash('sha256').update(jpeg,'base64').digest('hex');
@@ -30,17 +33,21 @@ export function instruction(arm,color,moving,frame,steps){
   ].join('\n');
 }
 
-export function releaseAllowed(step,frame){
+export function releaseAllowed(step,frame,bin='A'){
   const [x,y,z]=frame.tip_mm;
-  return step.bin==='A'&&frame.closed&&Math.abs(x+270)<=65&&Math.abs(y+360)<=65&&z>=40&&z<=150;
+  return step.bin===bin&&frame.closed&&Math.abs(x-bins[bin])<=65&&Math.abs(y+360)<=65&&z>=40&&z<=150;
 }
 
 // The one-step session receives a proposal receipt only. Commit through the
 // task-bound Pi dispatcher with the ORIGINAL frame after the session drains.
 export async function operate({arm,color,moving,robot,skills,camera,propose,verify,settle,row,
-  now=()=>performance.now()}){
+  now=()=>performance.now(),planner=false,bin='A',beltView,gripView}){
   if((arm==='skill')!==Boolean(skills))throw Error('Mismatched skill capability');
-  const task=new TaskState({plan:[{kind:'transfer',bin:'A'}]});
+  if(planner&&!skills)throw Error('Planner requires skills');
+  if(gripView&&!planner)throw Error('Grip view requires planner');
+  if(typeof bin!=='string'||!Object.hasOwn(bins,bin)||(!planner&&bin!=='A'))throw Error('Invalid destination');
+  const policy=planner?skillPlanner({skills,color,bin,moving,front:!!gripView}):null;
+  const task=new TaskState({plan:[{kind:'transfer',bin}]});
   const start=now(),steps=row.steps=[];
   row.calls=0;
   row.commands=0;
@@ -48,24 +55,50 @@ export async function operate({arm,color,moving,robot,skills,camera,propose,veri
     if(now()-start>=limits.wall_ms)throw Error('Wall timeout');
   };
   async function execute(step,{capture,dispatch}){
-    for(let i=0;i<limits.decisions;i++){
+    while(steps.length<limits.decisions){
       deadline();
       const frame=capture();
-      const jpeg=await camera();
-      const taskPrompt=instruction(arm,color,moving,frame,steps);
+      const front=!!gripView&&frame.closed;
+      const cropped=Boolean(policy?.needsBelt&&beltView);
+      const {taskPrompt,tools}=policy?.request(frame,steps,cropped)??
+        {taskPrompt:instruction(arm,color,moving,frame,steps),tools:(skills??robot).declarations};
+      let jpeg;
+      if(front){
+        let grip;
+        try{grip=await gripView(frame)}
+        catch(error){
+          // Capture new arm state and pixels before proposing any action.
+          policy.retryGripView(error);
+          row.missedGripFrame=frame.frame;
+          continue;
+        }
+        const point=grip?.point;
+        checkGripPoint(point);
+        row.gripPoint=point;
+        jpeg=grip.jpeg;
+      }else jpeg=await camera();
+      const image=cropped?await beltView(jpeg):jpeg;
       const choice={image:digest(jpeg),at_ms:frame.captured_ms,tip:frame.tip_mm.map(mm),
         closed:frame.closed,gap:mm(frame.opening_mm)};
       steps.push(choice);
+      if(policy)choice.frame=frame.frame;
+      if(front)choice.view='front';
+      if(cropped)choice.beltImage=digest(image);
       deadline();
       row.calls++;
       const t=now();
-      const {name,args,frames}=await propose({jpeg,arm,tools:(skills??robot).declarations,taskPrompt});
+      const {name,args,frames}=await propose({jpeg:image,arm:policy?'planner':arm,tools,taskPrompt});
       Object.assign(choice,{name,args,frames,decision_ms:Math.round(now()-t)});
+      if(cropped&&name==='pick'){
+        choice.beltPoint=args;
+        choice.args={...args,...fullPoint(args)};
+      }
       deadline();
-      const id=String(i+1);
+      const id=String(steps.length);
       const receipt=skills?
-        await skills.invoke({id,choice,jpeg,model,frame,step,capture,dispatch,deadline}):
+        await (policy??skills).invoke({id,choice,jpeg,model,frame,step,capture,dispatch,deadline}):
         await dispatch({id,name,args,frame:frame.frame});
+      if(policy&&receipt===null)continue;
       choice.applied=true;
       row.commands++;
       if(frame.closed&&!receipt.observation.closed){
@@ -76,6 +109,7 @@ export async function operate({arm,color,moving,robot,skills,camera,propose,veri
     throw Error('Decision limit');
   }
   try{
-    await robot.run({task,generation:task.generation,index:0,model,execute,verify,allowRelease:releaseAllowed});
+    await robot.run({task,generation:task.generation,index:0,model,execute,verify,
+      allowRelease:(step,frame)=>releaseAllowed(step,frame,bin)&&(!gripView||plausibleGap(frame))});
   }finally{row.wall_ms=Math.round(now()-start)}
 }

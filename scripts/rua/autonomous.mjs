@@ -4,20 +4,29 @@ import {readFile} from 'node:fs/promises';
 import {strict as assert} from 'node:assert';
 import {model} from '../../FlagDive/solo/realtime.cjs';
 import {createRobot,createPanelRobot} from '../../FlagDive/plugins/robot/index.mjs';
-import {openCamera,center} from './camera.mjs';
+import {openCamera,center,beltView} from './camera.mjs';
 import {createSkills} from './skills.mjs';
 import {e4Driver,loadE4,revision} from './e4.mjs';
 import {openPanel} from './panel.mjs';
 import {localService,proposeAction} from './point.mjs';
-import {prepare,scoreTransfer} from './transfer.mjs';
+import {mixedScenes,prepare,scoreTransfer} from './transfer.mjs';
 import {digest,limits,operate} from './autonomy.mjs';
 
 const {values}=parseArgs({options:{
   root:{type:'string',default:'experiments/runs/goal1/MiniSkydive'},
   python:{type:'string',default:'python3'},port:{type:'string',default:'51281'},
   suite:{type:'boolean'},pilot:{type:'string'},replay:{type:'boolean'},block:{type:'string'},
-  diagnostic:{type:'boolean'},skills:{type:'boolean'},centered:{type:'boolean'}
+  diagnostic:{type:'boolean'},skills:{type:'boolean'},centered:{type:'boolean'},
+  planner:{type:'boolean'},bin:{type:'string'},holdout:{type:'boolean'},'grip-view':{type:'boolean'}
 }});
+if(values['grip-view']&&!values.planner)throw Error('Use --grip-view with --planner');
+if(values.holdout&&(!values.skills||!values.suite||values.diagnostic))
+  throw Error('Use --holdout with --skills --suite');
+if(values.planner&&(!values.skills||values.replay||values.diagnostic))
+  throw Error('Use --planner with live --skills only');
+if(values.bin!==undefined&&(!values.planner||!['A','B','C'].includes(values.bin)))
+  throw Error('Use --bin A, B or C with --planner');
+const bin=values.bin??'A';
 if(values.centered&&!values.skills)throw Error('Centering is a separate skill condition');
 if(values.skills&&(values.pilot||values.block))throw Error('Run skills separately');
 if(values.diagnostic){
@@ -82,10 +91,16 @@ async function trial(pair,arm,source){
     const robot=panel?createPanelRobot({driver,tools:gui.guiTools,note}):
       createRobot({driver,note});
     const skills=arm==='skill'?createSkills({moving,now:driver.now,tick:()=>game.tick(),
-      refine:values.centered?(jpeg,point)=>center(values.python,jpeg,point):null}):null;
-    const verify=()=>scoreTransfer(game,color,row)&&game.events.filter(e=>e.type==='release').length===1;
+      refine:values.centered?(jpeg,point,wide)=>center(values.python,jpeg,point,wide,values.planner?color:undefined):null}):null;
+    const verify=()=>scoreTransfer(game,color,row,bin)&&game.events.filter(e=>e.type==='release').length===1;
     try{
-      await operate({arm,color,moving,row,robot,skills,
+      await operate({arm,color,moving,row,robot,skills,planner:values.planner,bin,
+        gripView:values['grip-view']?async frame=>{
+          const jpeg=await camera.gripView(game.data.qpos,frame.tip_mm);
+          const point=await center(values.python,jpeg,{x:500,y:500},false,color);
+          return {jpeg,point};
+        }:undefined,
+        beltView:jpeg=>beltView(values.python,jpeg),
         async camera(){
           if(!row.steps.length)return first;
           const jpeg=await camera.capture(game.data.qpos);
@@ -111,7 +126,7 @@ async function trial(pair,arm,source){
     const verified=verify();
     const releases=game.events.filter(e=>e.type==='release');
     row.releases=releases.length;
-    row.wrong_release=releases.some(e=>game.items[e.item]?.color!==color||game.settled[e.item]!=='A');
+    row.wrong_release=releases.some(e=>game.items[e.item]?.color!==color||game.settled[e.item]!==bin);
     row.false_completion=row.ok&&!verified;
     row.timeout=/timeout|timed out/i.test(row.error??'');
     row.ok=row.ok&&verified;
@@ -137,10 +152,14 @@ try{
   console.error(JSON.stringify({model,revision,chrome:browser?.version,limits}));
   const scenes=values.suite?[[42,1800],[43,2100],[48,2300]]:[[17,2000]];
   if(values.skills){
-    const fixtures=saved??(values.suite?await records('autonomous'):[{seed:17,ticks:2000,color:'red',moving:false}]);
+    const fixtures=values.holdout?
+      mixedScenes.flatMap(([seed,ticks])=>['red','blue'].map(color=>({seed,ticks,color,moving:true}))):
+      saved??(values.suite?await records('autonomous'):[{seed:17,ticks:2000,color:'red',moving:false}]);
     for(const {seed,ticks,color,moving,image,skill} of fixtures){
       const policy=values.diagnostic?'scripted-skill-control':values.centered?'skill-centered':'skill';
       const pair={policy,seed,ticks,color,moving,image};
+      if(values.planner)Object.assign(pair,{policy:'skill-planner',bin,centered:!!values.centered});
+      if(values['grip-view'])pair.gripView=true;
       if(saved&&!skill)throw Error('Missing skill trace');
       await trial(pair,'skill',skill);
       console.log(JSON.stringify(saved?{seed,color,moving,ok:pair.skill.ok,matched:true}:pair));

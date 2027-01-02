@@ -1,0 +1,21 @@
+suite,seed,color,moving,overhead_delivered,overhead_calls,front_delivered,front_calls,front_checked,front_decision,commands,releases,wrong_release,false_completion,wall_ms,stop
+development,42,red,false,true,3,true,2,true,place,7,1,false,false,1987,
+development,42,blue,false,true,4,true,3,true,place,7,1,false,false,2960,
+development,43,red,false,true,3,true,2,true,place,7,1,false,false,1955,
+development,43,blue,false,true,3,true,2,true,place,7,1,false,false,1942,
+development,48,red,false,true,3,true,2,true,place,7,1,false,false,1909,
+development,48,blue,false,false,2,false,2,false,,0,0,false,false,3065,No action proposed
+development,42,red,true,true,3,true,2,true,place,7,1,false,false,1923,
+development,42,blue,true,true,3,true,2,true,place,7,1,false,false,2124,
+development,43,red,true,true,3,true,2,true,place,7,1,false,false,1880,
+development,43,blue,true,true,3,true,2,true,place,7,1,false,false,1969,
+development,48,red,true,false,3,true,2,true,place,7,1,false,false,1815,
+development,48,blue,true,true,4,true,3,true,place,7,1,false,false,3125,
+mixed,32,red,true,true,3,true,2,true,place,7,1,false,false,1999,
+mixed,32,blue,true,true,3,true,2,true,place,7,1,false,false,1975,
+mixed,33,red,true,true,3,true,2,true,place,7,1,false,false,1901,
+mixed,33,blue,true,true,3,true,2,true,place,7,1,false,false,1919,
+mixed,34,red,true,true,3,true,2,true,place,7,1,false,false,1997,
+mixed,34,blue,true,true,3,true,2,true,place,7,1,false,false,1991,
+mixed,37,red,true,false,2,false,2,false,,0,0,false,false,3098,No action proposed
+mixed,37,blue,true,true,3,true,2,true,place,7,1,false,false,1854,

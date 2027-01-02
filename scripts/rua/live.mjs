@@ -6,12 +6,15 @@ import {realClock} from './clock.mjs';
 import {mixedScenes,prepare,runPick} from './transfer.mjs';
 import {localService,locate} from './point.mjs';
 import {compare,visualAim} from './tracking.mjs';
+import {scenarios} from './adaptive.mjs';
 
 const {values}=parseArgs({options:{
   root:{type:'string',default:'experiments/runs/goal1/MiniSkydive'},
   python:{type:'string',default:'python3'},port:{type:'string',default:'51278'},
-  holdout:{type:'boolean'},wait:{type:'boolean'},short:{type:'boolean'},'clear-view':{type:'boolean'}
+  holdout:{type:'boolean'},wait:{type:'boolean'},short:{type:'boolean'},'clear-view':{type:'boolean'},
+  jitter:{type:'boolean'},reacquire:{type:'boolean'}
 }});
+if(values.jitter&&values.holdout)throw Error('Choose one fixture suite');
 if(!/^\d{1,5}$/.test(values.port)||+values.port<1||+values.port>65535)throw Error('Invalid port');
 const transport=localService(+values.port);
 const unitMs=values.short?200:1000;
@@ -27,35 +30,41 @@ async function waitForIdle(){
   }
   throw Error('Service busy before capture');
 }
-const scenes=values.holdout?mixedScenes:[[17,2000]];
-for(const [seed,ticks] of scenes){
-  for(const color of values.holdout?['blue','red']:['blue']){
-    const game=await create({level:1,seed});
-    const row={seed,ticks,color,unitMs,clearView:!!values['clear-view']};
-    let camera;
+const scenes=values.jitter?scenarios().filter(s=>s.experiment==='E5'):
+  values.holdout?mixedScenes.flatMap(([seed,ticks])=>['blue','red'].map(color=>({seed,ticks,color}))):
+    [{seed:17,ticks:2000,color:'blue'}];
+for(const {seed,ticks,color,delay=0} of scenes){
+  const game=await create({level:1,seed});
+  const row={seed,ticks,color,unitMs,clearView:!!values['clear-view']||!!values.jitter};
+  if(values.jitter||values.reacquire)Object.assign(row,{delay,reacquire:!!values.reacquire,requests:0});
+  let camera;
+  try{
+    if(values.wait)await waitForIdle();
+    prepare(game,ticks,true,row.clearView);
+    camera=await openCamera(values.python,create.cameraInput(game));
+    const clock=realClock(game);
+    const aim=visualAim({clock,color,row,reacquire:values.reacquire,camera:()=>camera.capture(game.data.qpos),
+      async predict(input){
+        if(row.requests!==undefined)row.requests++;
+        const result=await locate(input,transport,unitMs);
+        if(delay&&row.requests===1)await sleep(delay);
+        return result;
+      },center:(jpeg,point)=>center(values.python,jpeg,point,false,values.jitter||values.reacquire?color:undefined)});
     try{
-      if(values.wait)await waitForIdle();
-      prepare(game,ticks,true,row.clearView);
-      camera=await openCamera(values.python,create.cameraInput(game));
-      const clock=realClock(game);
-      const aim=visualAim({clock,color,row,camera:()=>camera.capture(game.data.qpos),
-        predict:input=>locate(input,transport,unitMs),center:(jpeg,point)=>center(values.python,jpeg,point)});
-      try{
-        await runPick({game,color,row,clock,aim});
-        row.live=true;
-      }catch(e){
-        if(e.message!=='Effect not verified')throw e;
-        row.live=false;
-        process.exitCode=1;
-      }
-      row.sim_ms=clock.elapsed();
-      row.lag_ms=Math.round(clock.lag());
-      for(const mode of ['direct','predict','refresh'])row[mode]=await compare(create,row,mode);
-      if((row.refresh==='delivered')!==row.live)throw Error('Live replay mismatch');
+      await runPick({game,color,row,clock,aim});
+      row.live=true;
     }catch(e){
-      row.error=e.message.slice(0,180);
+      if(e.message!=='Effect not verified')throw e;
+      row.live=false;
       process.exitCode=1;
-    }finally{camera?.close();game.dispose()}
-    console.log(JSON.stringify(row));
-  }
+    }
+    row.sim_ms=clock.elapsed();
+    row.lag_ms=Math.round(clock.lag());
+    for(const mode of ['direct','predict','refresh'])row[mode]=await compare(create,row,mode);
+    if((row.refresh==='delivered')!==row.live)throw Error('Live replay mismatch');
+  }catch(e){
+    row.error=e.message.slice(0,180);
+    process.exitCode=1;
+  }finally{camera?.close();game.dispose()}
+  console.log(JSON.stringify(row));
 }
