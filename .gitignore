@@ -52,3 +52,11 @@ __pycache__/
 !/bench/reconcile/*.cjs
 !/bench/reconcile/*.md
 !/bench/reconcile/*.csv
+!/bench/plan-review/
+/bench/plan-review/*
+!/bench/plan-review/README.md
+!/bench/plan-review/brief.txt
+!/bench/plan-review/cases.json
+!/bench/plan-review/paired.cjs
+!/bench/plan-review/score.py
+!/bench/plan-review/trials.csv
