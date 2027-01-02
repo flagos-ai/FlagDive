@@ -187,3 +187,17 @@ test("transient errors never merge and retry without duplicating notices", async
     1,
   );
 });
+test("GitHub status and failure notices use English", async () => {
+  const writes = [];
+  await assert.rejects(fixture({ fail: true, writes }), /incomplete/);
+  assert.match(writes[0][1].body, /could not complete the review/);
+  for (const [opts, message] of [
+    [{}, /Review passed.*squash and merge/s],
+    [{ author: 5 }, /authorize this commit/],
+    [{ blocked: true }, /Merge paused.*blocking issues/s],
+  ]) {
+    const body = (await fixture(opts))[0][1].body;
+    assert.match(body, message);
+    assert.doesNotMatch(body, /\p{Script=Han}/u);
+  }
+});

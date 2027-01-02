@@ -99,7 +99,7 @@ export async function processRepo({ gh, install, since, review, key }) {
               commit_id: sha,
               body:
                 marker +
-                "error -->\n\nOctopus 未能完成评审，已暂停合入。30 分钟后自动重试，也可由 lvyufeng 评论 /review 立即重试。",
+                "error -->\n\nOctopus could not complete the review. Merging is paused. The next scan after 30 minutes will retry. To retry now, lvyufeng can comment `/review`.",
             });
           }
           continue;
@@ -112,18 +112,18 @@ export async function processRepo({ gh, install, since, review, key }) {
           "### Octopus · " +
             model +
             " · " +
-            (passes(r) ? "评审通过" : "暂停合入"),
+            (passes(r) ? "Review passed" : "Merge paused"),
           sha,
           plain(r.summary).slice(0, 12000),
           !passes(r)
-            ? "请处理阻断问题后重新评审。"
+            ? "Resolve the blocking issues before requesting another review."
             : manual
-              ? "敏感路径需要人工合入。"
+              ? "This PR changes sensitive files and requires a manual merge."
               : p.user.id === owner
-                ? "CI 和合入条件满足后自动 squash。"
-                : "等待 lvyufeng 评论 /automerge 授权本次提交。",
+                ? "Octopus will squash and merge this PR once CI and all other checks pass."
+                : "Waiting for lvyufeng to authorize this commit by commenting `/automerge`.",
           ...(r.findings.length > 20
-            ? ["仅展示前 20 条，合入判断包含全部发现。"]
+            ? ["Showing the first 20 findings. The merge decision includes all findings."]
             : []),
           ...r.findings
             .slice(0, 20)

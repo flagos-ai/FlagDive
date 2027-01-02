@@ -2,16 +2,24 @@ import { z } from "zod";
 export const owner = 12846585;
 export const repo = "flagos-ai/FlagDive";
 export const model = "deepseek-v4.1-flash";
+// Catch regressions to Chinese prose without restricting repository paths.
+const reviewText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(1500)
+  .regex(/[a-z]/i)
+  .refine((text) => !/\p{Script=Han}/u.test(text));
 export const result = z.strictObject({
   verdict: z.enum(["pass", "block"]),
-  summary: z.string().trim().min(1).max(1500),
+  summary: reviewText,
   findings: z
     .array(
       z.strictObject({
         severity: z.enum(["P0", "P1", "P2"]),
         path: z.string().min(1),
         line: z.number().int().positive(),
-        body: z.string().trim().min(1).max(1500),
+        body: reviewText,
       }),
     )
     .max(20),

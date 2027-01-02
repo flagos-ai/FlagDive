@@ -92,3 +92,25 @@ test("retry changes provider mode but still requires a single validated object",
   assert.deepEqual(m.formats, ["json_object", undefined]);
   await assert.rejects(mock(["", "{}", "prefix " + pass]).run, SyntaxError);
 });
+test("English prose is required for summaries and inline findings, not file paths", async () => {
+  const finding = {
+    severity: "P2",
+    path: "示例.js",
+    line: 1,
+    body: "Check the fallback.",
+  };
+  const reply = (summary, body) =>
+    JSON.stringify({
+      verdict: "pass",
+      summary,
+      findings: [{ ...finding, body }],
+    });
+  const m = mock([
+    reply("评审通过", finding.body),
+    reply("Review complete", "检查 fallback"),
+    reply("Review complete", finding.body),
+  ]);
+  const r = await m.run();
+  assert.equal(m.requests.length, 3);
+  assert.deepEqual(r.findings, [finding]);
+});
