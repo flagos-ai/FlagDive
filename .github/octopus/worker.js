@@ -1,6 +1,6 @@
 import {
   commands,
-  dive,
+  repo,
   passes,
   eligible,
   green,
@@ -9,22 +9,13 @@ import {
   owner,
   model,
 } from "./policy.js";
-
+const root = "/repos/" + repo;
 const plain = (s) =>
   s
     .replaceAll("@", "＠")
     .replace(/[<>\[\]`]/g, " ")
     .replace(/\s+/g, " ");
-export async function processRepo({
-  gh,
-  install,
-  since,
-  review,
-  key,
-  target = dive,
-}) {
-  const root = "/repos/" + target.repo;
-  console.log("Checking", target.repo);
+export async function processRepo({ gh, install, since, review, key }) {
   const request = async (method, url, params = {}) =>
     (await gh.request(method + " " + root + url, params)).data;
   const get = (url, params) => request("GET", url, params);
@@ -47,14 +38,14 @@ export async function processRepo({
     if (item.updated_at <= since) continue;
     try {
       const ownComments = await list(issue, { since: since });
-      if (!eligible(item, target)) continue;
+      if (!eligible(item)) continue;
       if (
         item.created_at <= since &&
         !commands(ownComments, since, "", item.user.id).retry
       )
         continue;
       const p = await get(pr);
-      if (!eligible(p, target)) continue;
+      if (!eligible(p)) continue;
       const sha = p.head.sha;
       const bot = install.app_slug + "[bot]";
       const retry = commands(ownComments, since, "", p.user.id).retry;
@@ -76,7 +67,7 @@ export async function processRepo({
       const cmd = controls(ownComments);
       if (cmd.hold) continue;
       const same = (q) =>
-        eligible(q, target) &&
+        eligible(q) &&
         q.head.sha === sha &&
         q.base.sha === p.base.sha &&
         q.user.id === p.user.id;
@@ -86,7 +77,7 @@ export async function processRepo({
         let r;
         try {
           validateFiles(p, files);
-          r = await review(files, key, target.repo);
+          r = await review(files, key);
         } catch {
           errors++;
           r = {
@@ -149,17 +140,14 @@ export async function processRepo({
         per_page: 100,
       });
       const logic = checks.check_runs.find(
-        (c) => c.name === target.check && c.app.id === 15368,
+        (c) => c.name === "logic" && c.app.id === 15368,
       );
       if (!logic) continue;
-      const runs = await get(
-        "/actions/workflows/" + target.workflow + "/runs",
-        {
-          event: "pull_request",
-          head_sha: sha,
-          per_page: 100,
-        },
-      );
+      const runs = await get("/actions/workflows/474044114/runs", {
+        event: "pull_request",
+        head_sha: sha,
+        per_page: 100,
+      });
       const run = runs.workflow_runs.find(
         (r) =>
           r.head_branch === p.head.ref &&
@@ -167,10 +155,10 @@ export async function processRepo({
       );
       if (!run || run.check_suite_id !== logic.check_suite.id) continue;
       const status = await get("/commits/" + sha + "/status");
-      if (!green(p, checks, run, status, target)) continue;
+      if (!green(p, checks, run, status)) continue;
       const data = await gh.graphql(
-        `query($n:Int!,$name:String!){repository(owner:"flagos-ai",name:$name){pullRequest(number:$n){reviewDecision reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved comments(first:1){nodes{author{login}}}}}}}}`,
-        { n, name: target.repo.split("/")[1] },
+        `query($n:Int!){repository(owner:"flagos-ai",name:"FlagDive"){pullRequest(number:$n){reviewDecision reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved comments(first:1){nodes{author{login}}}}}}}}`,
+        { n },
       );
       const { reviewDecision, reviewThreads: t } = data.repository.pullRequest;
       if (
@@ -201,7 +189,7 @@ export async function processRepo({
         !final.allowed ||
         cmd.retry !== final.retry ||
         !same(q) ||
-        !green(q, latestChecks, run, latestStatus, target)
+        !green(q, latestChecks, run, latestStatus)
       )
         continue;
       const merged = await request("PUT", pr + "/merge", {
