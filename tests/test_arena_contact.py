@@ -68,3 +68,48 @@ class Contact(TestCase):
             self.assertEqual(hit_test(page,view,record),expected)
             self.assertEqual(page.evaluate.call_count,int(expected!='unmatched'))
             page.click.assert_not_called()
+
+    def test_frozen_display_cohort_keeps_missing_reports_unscored(self):
+        import csv
+        from pathlib import Path
+        from benchmarks.arena import TASKS
+        base = Path(__file__).resolve().parents[1] / 'benchmarks'
+        with (base / 'arena-uniform-06.csv').open() as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual([r['task'] for r in rows], list(TASKS))
+        for r in rows:
+            self.assertEqual((r['track'], r['revision'], r['service']), ('solo', '960b080', 'patched'))
+            self.assertEqual((r['score'], r['export_sha256'], r['export_status']), ('', '', 'missing'))
+            self.assertEqual((r['validated_run'], r['media_drained']), ('0', '1'))
+            self.assertEqual(int(r['units']) * 10, int(r['accepted']))
+            self.assertEqual(r['frames'], r['accepted'])
+            self.assertEqual(r['calls'], r['applied'])
+            self.assertEqual(int(r['posted']), sum(int(r[k]) for k in
+                             ('screen_changed', 'screen_unchanged', 'effect_unknown')))
+            self.assertLessEqual(int(r['no_effect_refusals']) + int(r['stale_dependent']), int(r['refused']))
+            if r['contact_bound'] == '1':
+                self.assertLessEqual(int(r['later_different']), int(r['later_captures']))
+                if r['source_images'] == '1':
+                    self.assertEqual(r['later_different'], '0')
+            else:
+                self.assertEqual((r['surface'], r['later_captures'], r['later_different']), ('unresolved', '', ''))
+
+    def test_startup_probe_is_separate_from_the_scored_cohort(self):
+        import csv
+        from pathlib import Path
+        file = Path(__file__).resolve().parents[1] / 'benchmarks' / 'arena-startup-diagnostic.csv'
+        with file.open() as f:
+            probes = list(csv.DictReader(f))
+        self.assertEqual([p['track'] for p in probes], ['solo', 'owl4b'])
+        for p in probes:
+            self.assertEqual(p['exported'], '0')
+            self.assertEqual(p['proposals'], p['applied'])
+            self.assertEqual(p['sent'], p['accepted'])
+            self.assertEqual(int(p['pcm_packets']) * 20, int(p['consumed_ms']))
+            self.assertEqual(int(p['accepted']) * 100, int(p['consumed_ms']))
+            self.assertEqual(int(p['pcm_checkpoints']) * 1000, int(p['consumed_ms']))
+            self.assertEqual(p['pcm_mismatches'], '0')
+            self.assertLessEqual(int(p['nonzero_pcm']), int(p['pcm_packets']))
+            self.assertLessEqual(int(p['distinct_sent']), int(p['sent']))
+            self.assertLessEqual(int(p['later_different']), int(p['later']))
+            self.assertEqual(int(p['locator_calls']) > 0, p['track'] == 'owl4b')

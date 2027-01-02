@@ -146,3 +146,80 @@ controller age worsened on E2. The display source still had 76 and 70
 refusals for repeated actions without a visual change. Faster reads
 alone gave no evidence of better recovery. Leave the option off by
 default. Do not use these short runs to estimate completion rate.
+
+## Frozen solo cohort and startup audit
+
+[Thirteen scheduled attempts](arena-uniform-06.csv) used the same Pi controller
+at `960b080`, MiniCPM-o 5.5, patched service, 1,000 ms units and 10 Hz
+display slots. The original registry order and prompts were retained.
+One run per task, no retries. Execution paused between D2 and E1. The
+original operator resumed with matching local and guest fingerprints. No
+active attempt was resumed mid-game. No locator, semantic UI, M4, secondary
+decision model or task-specific routing was used.
+
+**0/13 valid exports. Aggregate unavailable.** All 13 sessions passed the
+clock and media drain checks. Twelve ran to budget. C2 issued finish.
+None supplied a detailed report. A missing report leaves the score blank.
+The batch audit and its independent replay agreed.
+
+- All 73,230 scheduled image slots were accepted. All 15,897 tool receipts
+  were applied. Only 2,901 browser inputs were posted, including 15 clicks.
+  There were 12,995 rejections, including 10,040 repeats without a visual
+  change and 1,228 stale dependent actions. These count events, not tasks.
+  First posted input after session readiness took 1,717 / 1,829 ms at
+  P50 / P95 (nearest rank, 13 samples). A posted input may miss.
+- Ten tasks had one unique source JPEG each. Of 481 observed post-input
+  changes, 479 came from A1. The first contact could be bound to an
+  exact, stable lobby reproduction for 12/13 tasks. All 12 returned
+  `unmarked`. A1 was unresolved. The first-click records from the frozen
+  audit and the stricter current audit agreed byte for byte.
+- B1 had one click, followed by 5,999 source captures identical to the
+  initial view. A separate post-run check compared that click with the
+  visible Start control between matching full-frame digests. It missed.
+  The page was still showing the lobby. No click was replayed. A focused
+  reproduction alone cannot establish the original focus.
+
+### Separate startup probes
+
+[Two B1 diagnostics](arena-startup-diagnostic.csv) used the frozen actor
+with observation-only logging, first solo, then the pre-existing optional
+4B coordinate locator. MiniCPM-o chose every action. The locator arm also
+changes the click argument from a point to a description. Both ran on
+separate disposable displays with the same original instruction, no
+automatic start and no state feedback from the observer. Their 45-second
+caps each included a further one-second receipt drain. Neither produced
+an export. They are excluded from all cohort scores.
+
+| Observation | Direct | Coordinate assisted |
+|---|---:|---:|
+| First press on Start, checked after exit | No | Yes |
+| Final screen | Lobby | Playing |
+| Different source captures after first click | 0/449 | 443/443 |
+| Distinct JPEGs sent to the backend | 1/460 | 40/460 |
+| Accepted images | 460/460 | 460/460 |
+| Non-silent 20 ms PCM packets | 0/2,300 | 206/2,300 |
+| Accepted PCM packets | 2,300/2,300 | 2,300/2,300 |
+| Matching cumulative PCM digests across all three taps | 46/46 | 46/46 |
+
+We compared the uncompressed PCM stream at the private Linux monitor
+reader, the Mac sender and the gateway's WebSocket upload once per second.
+The backend acknowledged the ordered packets and reported 46,000 ms
+consumed in each run. No backend waveform or internal model features were
+inspected. A separate blank Chromium page sent a 500 Hz calibration tone
+through the same private sink configuration. The monitor measured 500 Hz
+and 76 non-silent packets after 65 silent packets. No physical microphone
+or speakers were used.
+
+For video, every fifth source image was sampled before H.264 encoding.
+After decoding and JPEG compression we joined the uploaded image to its
+source serial through the slot and capture records. Each comparison
+thresholded a 32 by 20 grayscale reduction at 192. The median / maximum
+number of different bits out of 640 was 4 / 4 (92 pairs) and 1 / 12
+(91 pairs), respectively. These coarse checks can detect a large mismatch.
+They cannot confirm pixel-perfect text, fine detail or model attention.
+
+The observed silent B1 failure occurred before game audio started. A
+valid click using optional coordinate assistance reached gameplay and
+delivered sound over the same media path. This one pair does not estimate
+an improvement in task completion or the effect of magnification. The
+full assisted cohort remains paused. No runtime default was changed.
