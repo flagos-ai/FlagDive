@@ -26,9 +26,13 @@ export async function requestQueuePlace(propose,order,row){
 
 export async function runPair({create,transport,python,dir,when,row,parent,destinations=['A','A'],unconfirmed=false,
   skills=false,seed=17,ticks=2000,sequence,scoped=false,queued=false,beltAdapter}){
-  if(beltAdapter!==undefined&&(!beltAdapter||!dir||skills||queued||!parent))
-    throw Error('Belt adapter requires a live two-parcel order');
-  if(queued)destinations=['A','A','C'];
+  if(beltAdapter!==undefined&&(!beltAdapter||!dir||skills||!parent))
+    throw Error('Belt adapter requires a live order');
+  if(queued&&parent){
+    if(!scoped||seed!==17||when!=='transit'||sequence?.length!==1||
+       !Object.hasOwn(queueCases,sequence[0])||destinations.length!==3||
+       destinations.some((bin,i)=>bin!==['A','A','C'][i]))throw Error('Invalid desktop queue');
+  }else if(queued)destinations=['A','A','C'];
   const size=destinations.length,fixtures=queued?queueCases:orderScopes;
   const colors=queued?queueColors(seed):['red','blue'];
   const game=await create({level:1,seed});
@@ -120,6 +124,8 @@ export async function runPair({create,transport,python,dir,when,row,parent,desti
       proposeSkill:skills?proposeSkill:undefined});
     row.ok=true;
     return {
+      ...(queued&&parent?{changed:row.turns[0].changed,disposition:row.turns[0].disposition,
+        stale:row.stale,stale_rejected:row.turns[0].stale_rejected}:{}),
       colors:game.items.slice(0,size).map(i=>i.color),
       lifts:[...game.lifts],
       releases:game.events.filter(e=>e.type==='release').map(e=>e.item),

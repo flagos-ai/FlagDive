@@ -85,3 +85,36 @@ scripts/build-media.sh
 node scripts/rua/orders.mjs --desktop
 node scripts/rua/orders.mjs --desktop --python "$py" --tts "$clips" --belt-adapter "$adapter" --warmup --suite
 ```
+
+## Three pending orders in TextEdit
+
+Pass `--order-queue` to the order pilot to run one three-parcel batch with E4 seed 17. The synthetic sheet lists requested and actual bins separately. Orders 1, 2 and 3 request A, A and C. Orders 1 and 3 are both red. Order 4 is already complete and must remain byte-for-byte unchanged. The fixture deliberately tests order identity when color alone is ambiguous.
+
+MiniCPM-o reads all three requested bins in one `select_order` call. The host checks these against the sheet before starting the batch. In transit with parcel 1, the voice session hears a prerecorded request to send either order 2 or order 3 to B. Only the matching pending deposit may change. Innata-0 locates each parcel, and the host tracks the image and controls simulated motion. The uncorrected destinations stay visible on the sheet.
+
+The shared runtime treats the queue as one sort step. The arm controller owns six ordered pick and deposit steps. Publication requires all three lifts, releases and settlements, an empty gripper, rejection of the stale action and a changed step ID only at the expected deposit. A missing placement confirmation blocks the entire write. A verified journal can finish publication without repeating picks. Both voice scenarios use the same batch identity on a given sheet, so changing the correction cannot bypass an unresolved start marker.
+
+Use the [three-order clips](rua.md#redirecting-a-numbered-order) named `order2B.wav` and `order3B.wav`. The first command uses scripted events with no inference or desktop access. The second creates the synthetic audio. The last uses the same services, macOS test session and Accessibility permissions as the live TextEdit pilot above.
+
+```sh
+node scripts/rua/orders.mjs --order-queue --suite
+node scripts/rua/synthesize.mjs "$queue_clips" --order-queue
+node scripts/rua/orders.mjs --desktop --order-queue --suite --warmup \
+  --python "$py" --tts "$queue_clips" --belt-adapter "$adapter"
+```
+
+### Three-order pilot results
+
+The [five live trials](rua-runtime-queue.csv) used real TextEdit windows, MiniCPM-o 5.5 and Innata-0 Understanding with simulated E4 motion. They ran on the queue changes based on `08ab4d1`. The first two trials changed only the spoken order number. The failure injections all used order 2. A scripted window check and an independent 4,193 ms camera warmup preceded the suite.
+
+| Scenario | Verified actual bins in order | Desktop outcome |
+| --- | --- | --- |
+| Redirect order 2 | A, B, C | Published and reopened |
+| Redirect order 3 | A, A, B | Published and reopened |
+| Withhold first placement confirmation | Unknown | No draft or publication |
+| Interrupt before publication | A, B, C | Published the existing draft |
+| Lose the acknowledgement | A, B, C | Reopened the published sheet |
+
+The 13 locator requests took 423–430 ms each at the model service. First-view age including transport and refinement was 1,010–1,320 ms. The local interruption gate blocked commands 41–42 ms after speech onset, before interpretation. Both normal trials finished in about 37 seconds. Each run entered the batch sorter once. All four publications retained the completed fourth row. No superseded command executed.
+
+In the CSV, `changed_step` is the zero-based deposit index in the six-step arm plan. `stages` counts editor draft writes. Elapsed time spans the first dispatch through the last receipt, including recovery. Empty bins mean that the batch was withheld. This small fixed scenario tests integration and does not measure general speech accuracy or physical robot safety.
