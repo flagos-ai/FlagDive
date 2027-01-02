@@ -82,6 +82,7 @@ function keyboard(raw){
 // Diagnostic categories only. Never log model argument values or turn
 // a guessed pointer kind into an executable action.
 function proposalInfo({id,name,args}){
+  if((name==='wait'||name==='finish')&&!Object.keys(args).length)return {id,name,passive:true};
   if(name==='key'){
     return {id,name,shape:keyboard(args.key).shape};
   }
@@ -904,6 +905,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         const status=seen?(changed?'screen_changed':'screen_unchanged'):'stepped';
         const pending=seen&&bound&&input.action==='TYPING';
         return {action:proposal.name==='pointer'?args.kind:proposal.name,posted:true,
+          ...(seen&&actor.clickReview?.feedback?.(input,changed)),
           status:pending?'field_pending':status};
       }});
       const acknowledged=actor.reply(proposal.id,facts);

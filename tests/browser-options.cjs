@@ -169,6 +169,9 @@ async function trial(page,instruction,options,createRuntime,row,firstClick,io){
     pointReview?.event(type,data);
     if(type==='point.offer')row.offer_ms=Math.round(performance.now()-start);
     if(type==='point.review')row.review_ms=data.ms;
+    if(type==='point.review'||type==='point.recovered')row.tails=data.tails;
+    if(['point.reconsider','point.recovered','point.unchanged','point.relocated','point.repeat'].includes(type))
+      (row.pointEvents??=[]).push([type.slice(6),posts.length,data.changed]);
     if(type==='point.stop')row.stopped=data.status;
     if(type==='key.effect')(row.keyEffects??=[]).push({...data,post:posts.length,ms:Math.round(performance.now()-start)});
     if(closing&&type==='tool.retired')row.drain.push(data.name);
@@ -232,7 +235,7 @@ async function trial(page,instruction,options,createRuntime,row,firstClick,io){
     runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',config)}],note});
     if(row.detail!==undefined){
       const match=async jpeg=>(await image(page,0)).jpeg===jpeg;
-      actor.checkPointer=match;
+      if(!row.detail)actor.checkPointer=match;
       if(row.detail){
         const {PointReview}=require('../FlagDive/plugins/computer/point-review.cjs');
         pointReview=new PointReview({signal:cancel.signal,width:1920,height:1080,scale:row.detail,
@@ -418,7 +421,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
         serviceWorkers:'block',acceptDownloads:false,permissions:[]});
       const row={seed,arm,track,fixture,audit,limit:Number(limit),navigation:effects==='nav',separateWait:effects==='separate',reviewMixed:effects==='mixed',reviewWait:effects==='waitFeedback',
         slices:Number(slices),observeWait:['observeWait','refresh'].includes(effects),refresh:effects==='refresh',
-        reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
+        reviewEffects:effects==='review'||detail>0,reviewOutcome:effects==='outcome',
         reviewKeys:effects==='reviewKeys',
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       if(detail>=0)row.detail=detail;

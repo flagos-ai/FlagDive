@@ -1175,7 +1175,7 @@ test('the magnified proposal has no authority before ACK or after scene drift',a
     if(mode==='cancel'){await assert.rejects(run,/abort/i);assert.equal(posts.length,0);continue}
     const outcome=await run();
     assert.deepEqual(posts,mode==='fresh'?[{action:'CLICK',x:1199,y:406}]:
-      mode==='full'?[{action:'CLICK',x:1439,y:270}]:[],mode);
+      mode==='full'?[{action:'CLICK',x:1439,y:270}]:mode==='mixed'?[{action:'CLICK',x:578,y:325}]:[],mode);
     await actor.finish(outcome?.jpeg??observation.jpeg);
     assert.equal(streams.length,1);
     const results=streams[0].filter(e=>e.item?.type==='function_call_output').map(e=>JSON.parse(e.item.output));
@@ -1183,6 +1183,81 @@ test('the magnified proposal has no authority before ACK or after scene drift',a
     assert.equal(results.filter(r=>r.posted).length,posts.length);
     assert.equal(log.filter(t=>t==='tool_call').length,log.filter(t=>t==='tool.applied').length);
   }
+});
+
+test('review keeps one click, retires passive tails and reacquires only from full pixels',async()=>{
+  const {PointReview}=require('../FlagDive/plugins/computer/point-review.cjs');
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const tap=point=>['pointer',{kind:'click',point}],a=tap('500,500'),b=tap('750,250'),c=tap('100,900');
+  const wait=['wait'],finish=['finish'],key=['key',{key:'Tab'}];
+  const full='/9j/AA==',detail='/9j/AQ==',after='/9j/Ag==';
+  for(const [name,script,expected,late] of [
+    ['tails',[a,[b,wait,finish]],[[1199,406]]],
+    ['finish',[a,[b,finish]],[[1199,406]]],
+    ['mixed input',[a,[b,key],c],[[192,971]]],
+    ['missing',[a,null,c],[[192,971]]],
+    ['malformed',[a,tap('x'),c],[[192,971]]],
+    ['untrusted tail',[a,[b,['wait',{extra:1}]],c],[[192,971]]],
+    ['second conflict',[a,[b,key],[c,b],a],[]],
+    ['invalid fresh point',[a,key,tap('bad'),c],[]],
+    ['declined',[a,['fail'],c],[]],
+    ['conflicting first',[[key,a],c],[]],
+    ['late ack',[a,[b,key],c],[],2],
+    ['drift',[a,key,c],[]],
+    ['repeat',[a,a,a,c],[[961,541],[192,971]]],
+    ['late relocation',[a,a,c],[[961,541]],2]
+  ]){
+    const controller=new AbortController(),signal=controller.signal,streams=[],posted=[],events=[];
+    const {transport}=serialTransport(streams,script,true,late);
+    const opts={pointReview(){}};
+    const note=(type,data)=>{review.event(type,data);events.push(type)};
+    let reads=0;
+    const review=new PointReview({width:1920,height:1080,scale:2,model,note,signal,
+      render:async()=>detail,match:async jpeg=>jpeg===full&&!(name==='drift'&&++reads===3)});
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',opts)}]});
+    const actor=reviewedSession('private task',note,controller,transport,4,opts);
+    review.bind(actor,runtime);
+    await actor.connect();
+    try{
+      let obs={step:0,jpeg:full};
+      do{
+        obs=await decide({actor,runtime,signal,observation:obs,bound:true,note,step(input){
+          assert.equal(input.action,'CLICK');
+          posted.push([input.x,input.y]);
+          return {type:'observation',jpeg:posted.length===1&&['repeat','late relocation'].includes(name)?full:after,step:obs.step+1};
+        }});
+      }while(obs?.jpeg===full&&posted.length===1);
+      await actor.finish(obs?.jpeg??full);
+      assert.deepEqual(posted,expected,name);
+      assert.equal(events.filter(x=>x==='tool_call').length,events.filter(x=>x==='tool.applied').length);
+      const wire=streams[0],replies=wire.filter(e=>e.item?.type==='function_call_output');
+      const outputs=replies.map(e=>JSON.parse(e.item.output));
+      assert.equal(outputs.filter(r=>r.posted).length,posted.length);
+      if(name==='tails'){
+        assert.deepEqual(replies.map(r=>r.item.call_id),['unit-0','unit-1','unit-1-1','unit-1-2']);
+        assert.deepEqual(outputs.map(r=>r.posted),[false,true,false,false]);
+      }
+      if(name==='mixed input'){
+        assert.deepEqual(wire.filter(e=>e.type==='sglang.input_image.append').slice(0,3).map(e=>e.image),[full,detail,full]);
+        assert.equal(events.filter(x=>x==='point.reconsider').length,1);
+      }
+      if(name==='repeat'){
+        assert.ok(events.includes('point.repeat')&&events.includes('point.relocated'));
+        assert.equal(outputs[1].review,'no_visible_progress_reassess');
+      }
+    }finally{controller.abort()}
+  }
+});
+
+test('a visible change retires previous unchanged click positions',()=>{
+  const {PointReview}=require('../FlagDive/plugins/computer/point-review.cjs');
+  const review=new PointReview({width:1920,height:1080,note(){}});
+  const a={action:'CLICK',x:961,y:541},b={...a,x:960,y:540};
+  review.feedback(a,false);
+  assert.throws(()=>review.check(b),/repeated_without_change/);
+  review.feedback({action:'PRESS'},true);
+  review.check(b);
 });
 
 if(process.env.FD_POINT_PLAYWRIGHT)test('review pixels and actual clicks align under real browser cropping',async t=>{

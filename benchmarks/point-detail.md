@@ -176,3 +176,37 @@ a generic confirmation turn with a restricted tool set and a safe way to
 decline or return to a fresh full view. Keep measuring proposed points,
 actual presses and verified outcomes separately. Do not replay the
 original click or use target labels to decide which action to admit.
+
+## Second pass · bounded recovery
+
+The instructions above the first results describe revision `5ab42c3`.
+To reproduce that policy, use that revision. The following protocol
+applies to the new opt-in review paths. Reuse the exact same plan and
+command, including direct, full and zoom in the recorded order, one
+attempt each, six posted steps, four slices and the same actor. No new
+model, DOM feedback, target-specific rule or coordinate assistant.
+
+- Keep direct as a contemporaneous control. Full and zoom both allow
+  one leading click followed by at most one empty wait and one empty
+  finish, in that order if both occur. The tails are still refused
+  separately. They cannot execute or complete the task.
+- An unusable confirmation can get one fresh full-screen proposal
+  after its refusal. Require matching pixels, current receipts, a new
+  valid click and the original Pi writer. A late receipt, cancellation,
+  failure signal, stale screen or second unsuccessful review ends this
+  route. Never send the old click as a fallback.
+- On an unchanged click, report its normalized full-view location and
+  the absence of visible progress. Block repeats within one coordinate
+  bin until the screen changes. Use the existing screen-effect check
+  before accepting a finish. Stable pixels can hide an effect.
+- Count first presses, exact final selections, incorrect finish claims,
+  absent presses, confirmed tails, fallback attempts and new click
+  locations. Distinguish a new location, a changed screen and a correct
+  final result. The judge alone classifies actual hits after shutdown.
+  Compare all scheduled attempts and matched proposals separately.
+  Report nearest-rank P50 / P95 and the number of missing observations.
+
+A historical comparison includes changes since the frozen revision.
+Compare against direct in the same pass first. Only full vs zoom within
+a pass controls for the additional decision and recovery policy, and the
+two receipts still describe different image frames.
