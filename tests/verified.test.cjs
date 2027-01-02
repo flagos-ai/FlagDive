@@ -447,6 +447,139 @@ test('Screenshot inputs use native display extents and the restricted keyboard',
     assert.throws(()=>command(name,args));
 });
 
+test('Linux edit ledgers bind paired views, call and input budgets, and final field hashes',()=>{
+  const {material}=require('./browser-edits.cjs');
+  const hash=v=>require('node:crypto').createHash('sha256').update(v).digest('hex');
+  const words=s=>s?s.split(' '):[];
+  const seen=new Set();
+  for(const [name,arm] of [['edits','keys'],['edit-burst','burst']]){
+    const rows=browserLedger(name);
+    assert.equal(rows.length,40);
+    for(const [i,row] of rows.entries()){
+      const pair=Math.floor(i/2);
+      assert.equal(+row.pair,pair);
+      assert.equal(row.mode,['base',arm][(i+pair+Math.floor(pair/4))%2]);
+      assert.equal(row.task,['undo','redo','select','clear'][pair%4]);
+      assert.match(row.initial,/^[a-f0-9]{64}$/);
+      if(i%2){
+        assert.equal(row.seed,rows[i-1].seed);
+        assert.equal(row.initial,rows[i-1].initial);
+      }else{
+        assert.ok(!seen.has(row.seed));
+        seen.add(row.seed);
+      }
+      const {expected}=material(row.seed,row.task);
+      const ok=hash(expected)===row.final&&(row.task!=='select'||+row.selection===expected.length);
+      assert.match(row.final,/^[a-f0-9]{64}$/);
+      assert.equal(+row.exact,Number(ok));
+      assert.ok(+row.ever>=+row.exact&&+row.ever<=1);
+      const posts=words(row.posts),ids=words(row.post_units).map(Number);
+      const batches=row.batches.split('|').map(unit=>unit==='-'?[]:words(unit));
+      const calls=batches.flat();
+      assert.equal(posts.length,ids.length);
+      assert.ok(posts.length<=6);
+      assert.equal(+row.done,Number(posts.at(-1)==='DONE'));
+      assert.equal(+row.key_posts,posts.filter(x=>x==='PRESS'||x==='HOTKEY').length);
+      assert.equal(+row.applied,calls.length+Number(row.invalid));
+      const unpostedFinishes=calls.filter(x=>x==='finish').length-Number(row.done);
+      assert.equal(calls.length,posts.length+unpostedFinishes+Number(row.limit_refusals)+Number(row.refused));
+      assert.ok(+row.refused>=Number(row.expired)+Number(row.scene_changed));
+      assert.ok(Number.isInteger(+row.retired)&&+row.retired>=0);
+      assert.equal(words(row.key_shapes).length,calls.filter(x=>x==='key').length);
+      assert.equal(+row.multi_key,batches.filter(b=>b[0]==='key'&&b[1]==='key').length);
+      for(const [j,id] of ids.entries()){
+        assert.ok(batches[id]?.length&&(!j||id>=ids[j-1]));
+        if(id===ids[j-1]){
+          assert.equal(row.mode,'burst');
+          assert.deepEqual(batches[id],['key','key']);
+          assert.notEqual(id,ids[j-2]);
+          assert.ok(posts.slice(j-1,j+1).every(p=>p==='PRESS'||p==='HOTKEY'));
+        }
+      }
+      assert.ok(+row.elapsed_ms>=+row.first_ms&&+row.first_ms>=0);
+    }
+  }
+});
+
+test('editing continuations require distinct proposals, a settled history and a local key scope',()=>{
+  const {EditBatch}=require('./edit-batch.cjs');
+  const key=(id,key)=>({id,name:'key',args:{key}});
+  const first=key('a','shift+left'),second=key('b','right');
+  for(const bad of [null,key('a','end'),key('b','a'),key('b','control+v'),key('b','alt+left'),
+    key('b','ctrl+s'),key('b','tab'),key('b','enter'),key('b','escape'),key('b','ctrl+backspace+delete'),
+    {id:'b',name:'pointer',args:{}},{...second,args:{key:'up',extra:'x'}}]){
+    const trial=new EditBatch();
+    trial.begin(new Map());
+    assert.equal(trial.hold(first,bad),false);
+    assert.equal(trial.ready(),false);
+    assert.equal(trial.take(),undefined);
+  }
+  const trial=new EditBatch();
+  trial.begin(new Map([['old','pending']]));
+  assert.equal(trial.hold(first,second),true);
+  assert.equal(trial.ready(),false);
+  assert.deepEqual(trial.clear(),['b']);
+  assert.equal(trial.held,false);
+});
+
+test('only the disposable editing probe can retain a second key while the lease is live',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {EditBatch}=require('./edit-batch.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const mode of ['base','ok','revoke','expired','no-effect','stop','extra','finish','forbidden']){
+    const streams=[],posts=[],cancel=new AbortController(),navigation=mode==='base'?undefined:new EditBatch();
+    const action=key=>['key',{key}];
+    const batch=[action('shift+right'),action(mode==='forbidden'?'ctrl+s':'backspace')];
+    if(mode==='extra')batch.push(action('home'));
+    if(mode==='finish')batch.push(['finish']);
+    const {transport,isActive}=serialTransport(streams,[batch]);
+    const actor=reviewedSession('edit',()=>{},cancel,transport,4,{navigation,
+      matchView:async jpeg=>navigation.held&&mode!=='revoke'&&jpeg==='/9j/AQ=='});
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+    await actor.connect();
+    let observation={step:0,jpeg:'/9j/AA=='};
+    const once=()=>decide({actor,runtime,signal:cancel.signal,bound:true,observation,note(){},
+      step(input){
+        posts.push(input.keys??input.key);
+        return {type:'observation',step:posts.length,jpeg:mode==='no-effect'?observation.jpeg:'/9j/AQ=='};
+      }});
+    observation=await once();
+    if(mode==='expired')navigation.deadline=0;
+    if(mode==='stop'){
+      cancel.abort();
+      await assert.rejects(once(),/abort/i);
+    }else{
+      const view=await once();
+      await actor.finish((view??observation).jpeg);
+      const receipts=streams[0].filter(m=>m.item?.type==='function_call_output').map(m=>JSON.parse(m.item.output));
+      assert.equal(receipts.length,batch.length);
+      assert.equal(receipts.filter(r=>r.posted).length,posts.length);
+    }
+    assert.equal(isActive(),false);
+    assert.deepEqual(posts,mode==='ok'?[['shift','right'],'backspace']:[['shift','right']],mode);
+    assert.equal(navigation?.tail.length??0,0);
+  }
+});
+
+test('key diagnostics distinguish parsed names from allowed operations without disclosing operands',()=>{
+  const {proposalInfo,toolsFor}=require('../benchmarks/verified.cjs');
+  for(const [key,shape] of [
+    ['ctrl+shift+z','standard_name'],['Control+Return','normalized_name'],
+    ['control+shift','modifier_only'],['meta+z','invalid_modifier'],['a+b','invalid_modifier'],
+    ['private','unsupported_name'],['Ctrl+Alt+T','restricted_chord'],['alt+F2','restricted_chord'],
+    ['Alt+Ctrl+Del','restricted_chord'],['ctrl++a','invalid_syntax'],[null,'invalid_syntax']
+  ]){
+    assert.deepEqual(proposalInfo({id:'k',name:'key',args:{key}}),{id:'k',name:'key',shape});
+    if(shape==='standard_name'||shape==='normalized_name')assert.equal(command('key',{key}).action,'HOTKEY');
+    else assert.throws(()=>command('key',{key}));
+  }
+  const plain=toolsFor('bound'),described=toolsFor('bound',{describeKeys:true});
+  assert.notDeepEqual(plain,described);
+  const argument=list=>list.find(t=>t.name==='key').parameters.properties.key;
+  argument(described).description=argument(plain).description;
+  assert.deepEqual(plain,described);
+});
+
 test('Linux key aliases preserve physical chords, permission checks and private diagnostics',()=>{
   const {proposalInfo}=require('../benchmarks/verified.cjs');
   for(const [alias,canonical] of [['Control+S','ctrl+s'],['Shift+ArrowRight','shift+right'],
@@ -1653,6 +1786,34 @@ test('a passive handoff never grants typing or reuses a withheld payload',async(
   assert.deepEqual(replies,[['first','review_before_typing'],['wait','screen_unchanged'],
     ['second','focus_unclear_refocus'],['third','review_before_typing'],['fresh','field_pending']]);
   assert.deepEqual(posts,[{action:'WAIT'},{action:'TYPING',text:'fresh'}]);
+});
+
+test('isolated edits without a fixture name post once and keep keyboard timing opt-in',async()=>{
+  const {trial}=require('./browser-options.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const fixture of [undefined,'keyboard-alt']){
+    const posts=[],row={fixture,slices:4,limit:1,audit:'none'};
+    const {transport}=serialTransport([],[['key',{key:'left'}]]);
+    await trial(null,'Navigate.',{},createRuntime,row,undefined,{
+      transport,image:(_,step)=>({type:'observation',step,jpeg:'/9j/AA=='}),
+      post:(_,input)=>posts.push(input)
+    });
+    assert.deepEqual(posts,[{action:'PRESS',key:'left'}]);
+    assert.equal(row.postTimes?.length,fixture?1:undefined);
+  }
+});
+
+test('an isolated editing driver checks the current writer view without a page handle',async()=>{
+  const {checkTyping}=require('./browser-options.cjs');
+  const observation={jpeg:'original',step:7};
+  for(const jpeg of ['original','changed']){
+    const result=await checkTyping(null,observation,async(page,step)=>{
+      assert.equal(page,null);
+      assert.equal(step,observation.step);
+      return {jpeg,step};
+    });
+    assert.deepEqual(result,jpeg==='original'?undefined:{type:'withheld',step:7,status:'scene_changed'});
+  }
 });
 
 test('only an explicit operator verdict can withhold typing without recording a write',async()=>{

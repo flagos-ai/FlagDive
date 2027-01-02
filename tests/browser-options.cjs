@@ -71,32 +71,11 @@ async function locatorImage(page,jpeg){
     return (await dataURL).split(',')[1];
   },jpeg);
 }
-const keys={up:'ArrowUp',down:'ArrowDown',left:'ArrowLeft',right:'ArrowRight',ctrl:'Control',alt:'Alt',
-  shift:'Shift',space:'Space',esc:'Escape',pageup:'PageUp',pagedown:'PageDown',backspace:'Backspace'};
-const key=k=>keys[k]??(k.length===1?k:k[0].toUpperCase()+k.slice(1));
+const {key,post}=require('./browser-input.cjs');
 
-async function checkTyping(page,observation){
-  const live=await image(page,observation.step);
+async function checkTyping(page,observation,read=image){
+  const live=await read(page,observation.step);
   return typingCheck({type:'typing.checked',step:live.step,same:live.jpeg===observation.jpeg},observation.step);
-}
-
-async function post(page,{action,x,y,text,dy,...params}){
-  switch(action){
-    case 'CLICK':return page.mouse.click(x,y);
-    case 'DOUBLE_CLICK':return page.mouse.dblclick(x,y);
-    case 'RIGHT_CLICK':return page.mouse.click(x,y,{button:'right'});
-    case 'MOVE_TO':return page.mouse.move(x,y);
-    case 'DRAG_TO':
-      await page.mouse.down();
-      try{await page.mouse.move(x,y,{steps:4})}finally{await page.mouse.up()}
-      return;
-    case 'SCROLL':return page.mouse.wheel(0,-dy*100);
-    case 'PRESS':return page.keyboard.press(key(params.key));
-    case 'HOTKEY':return page.keyboard.press(params.keys.map(key).join('+'));
-    case 'TYPING':return page.keyboard.type(text);
-    case 'WAIT':return page.waitForTimeout(250);
-    default:throw Error('unknown input');
-  }
 }
 
 // Disposable browser only. A focus-changing Tab can end a group but
@@ -132,7 +111,7 @@ class Navigation {
 
 // The driver sees only a fresh page and a user instruction. The desired
 // selection is not passed to it. The caller reads the DOM after shutdown.
-async function trial(page,instruction,options,createRuntime,row,firstClick){
+async function trial(page,instruction,options,createRuntime,row,firstClick,io){
   const cancel=new AbortController(),start=performance.now();
   const counts=row.events={},calls=row.calls=[],posts=row.posts=[];
   const ends=row.unitEnds=[],postUnits=row.postUnits=[];
@@ -169,11 +148,11 @@ async function trial(page,instruction,options,createRuntime,row,firstClick){
     });
   }
   if(options.pointerView||options.reviewOutcome||options.followup||options.navigation||row.audit==='boundary')
-    options.matchView=async jpeg=>jpeg===(await image(page,0)).jpeg;
-  const actor=reviewedSession(instruction,note,cancel,transport,row.slices,options);
+    options.matchView=io?.matchView??(async jpeg=>jpeg===(await image(page,0)).jpeg);
+  const actor=reviewedSession(instruction,note,cancel,io?.transport??transport,row.slices,options);
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
   const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
-  let observation=await image(page,0);
+  let observation=await (io?.image??image)(page,0);
   row.initial=hash(observation.jpeg);
   row.contexts=0;
   try{
@@ -182,12 +161,12 @@ async function trial(page,instruction,options,createRuntime,row,firstClick){
       const next=await decide({actor,runtime,guard,writes,shortcuts,bound:true,signal:cancel.signal,observation,note,
         async step(input){
           if(input.action==='TYPING'){
-            const withheld=await checkTyping(page,observation);
+            const withheld=await checkTyping(page,observation,io?.image);
             if(withheld){row.typingWithheld=true;return withheld}
           }
           postUnits.push(ends.length-1);
           posts.push(input.action);
-          if(row.fixture==='loading'||row.fixture.startsWith('keyboard'))
+          if(row.fixture==='loading'||row.fixture?.startsWith('keyboard'))
             (row.postTimes??=[]).push(Math.round(performance.now()-start));
           if(['DONE','FAIL'].includes(input.action))return {type:'ended'};
           if(input.action!=='WAIT')row.first_input_ms??=Math.round(performance.now()-start);
@@ -202,8 +181,8 @@ async function trial(page,instruction,options,createRuntime,row,firstClick){
             if(row.fixture==='loading')(row.frames??=[]).push(hash(frame.stamp));
             return frame.next;
           }
-          await post(page,input);
-          const next=await image(page,posts.length);
+          await (io?.post??post)(page,input);
+          const next=await (io?.image??image)(page,posts.length);
           if(posts.length===1&&input.action==='CLICK')firstClick?.(observation.jpeg,next.jpeg);
           if(row.fixture==='loading')(row.frames??=[]).push(hash(next.jpeg));
           return next;
