@@ -176,6 +176,10 @@ were discarded. This small probe does not establish that the request
 caused the false satisfaction reports. Neither reader is a reliable
 replacement for independent verification.
 
+The [post-click study](change-view.md) separates name mentions from
+structured selected labels on fresh frames. It also tests whether a
+crop of the changed pixels can omit another active value.
+
 ### One terminal decision before sealing input
 
 [40 new attempts at d88dd02](browser-boundary.csv) replay the same
