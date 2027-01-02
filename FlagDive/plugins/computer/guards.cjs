@@ -1,5 +1,6 @@
 'use strict';
 const {resolve}=require('../../../third_party/desktop-feedback/guard.cjs');
+const {sameActions}=require('../../../third_party/desktop-feedback/stream.cjs');
 
 // Local facts only. The same boundary governs new input and requests for
 // another decision. Neither tool arguments nor the user brief enter here.
@@ -14,63 +15,115 @@ function barriers({closed,retired,pending,fresh,unseen,batch,release}){
   ];
 }
 
+// A short repeating sequence can change every frame. Check only completed
+// blocks of fixed-width digests. The next action must also match the phase.
+function repeats(history,next){
+  if(history.length>=4&&history.slice(-4).every(e=>e.key===next))return true;
+  for(let width=2;width<=4;width++){
+    const start=history.length-3*width;
+    if(start<0)break;
+    if(history[start].key!==next)continue;
+    const blocks=[];
+    for(let i=start;i<history.length;i+=width)
+      blocks.push(history.slice(i,i+width).map(e=>e.key).join(''));
+    if(sameActions(blocks))return true;
+  }
+  return false;
+}
+
 class DecisionGuard {
   #reminded=false;
   #retried=false;
+  #advisory;
   #refusal;
   #unposted;
-  #series;
+  #history=[];
+  #pending;
   get canRetry(){return !this.#retried}
-  rejected(generation,inputId){
+  rejected(generation,inputId,unit){
     this.#refusal=generation;
-    if(inputId)this.#unposted={generation,id:inputId};
+    if(inputId)this.#unposted={generation,id:inputId,unit};
   }
-  posted(){this.#refusal=this.#unposted=undefined}
+  posted(){this.#refusal=this.#unposted=this.#advisory=undefined}
   // A response can end within one uninterrupted task. Carry only the
   // consumed negative fact. Never transfer a retry or a queued command.
   responseEnded(previous,current){
     const fact=this.#unposted;
     if(fact?.seen&&fact.generation===previous)fact.generation=current;
+    this.#advisory=undefined;
   }
   // Called only for an isolated model finish after Pi preflight. A failed
   // optional action does not prove failure of the goal. Check at most once.
   reviewFinish(generation){
-    if(!this.canRetry||!this.#unposted?.seen||this.#unposted.generation!==generation)return false;
+    const fact=this.#unposted;
+    if(!fact?.seen||fact.generation!==generation)return false;
+    // An inline review may itself be ignored. Only a *later* refusal
+    // consumed in this generation can justify one fresh terminal check.
+    if(!this.canRetry&&!(this.#advisory?.generation===generation&&
+      fact.unit>this.#advisory.applied&&fact.applied>fact.unit))return false;
+    this.#advisory=undefined;
     this.#retried=true;
     return true;
   }
-  resetSeries(){this.#series=undefined}
+  resetSeries(){this.#history=[];this.#pending=undefined}
+  // A stable view can hide progress (e.g. caret movement). Report only
+  // what the camera established. Never infer failure or cancel an input.
+  effect(id,input,unit,changed,before,after){
+    if(changed===true)return this.changed(id,input,unit)?'check_goal':undefined;
+    if(changed!==false||!before?.stamp||!Number.isSafeInteger(before.epoch)||
+        after?.stamp!==before.stamp||after.epoch!==before.epoch)return this.resetSeries();
+    const scene=require('node:crypto').createHash('sha256')
+      .update(JSON.stringify([before.epoch,before.stamp])).digest('hex');
+    if(this.#record(id,scene,unit,true))return 'no_visible_progress_reassess';
+  }
   // A changing screen may be animated. Repeated, confirmed inputs warrant
   // at most one advisory in a real result, never a synthetic action or denial.
   changed(id,input,unit){
-    if(this.#reminded)return false;
     const key=require('node:crypto').createHash('sha256').update(JSON.stringify(input)).digest('hex');
-    if(this.#series?.key!==key||unit-this.#series.unit>4)
-      this.#series={key,pending:new Set(),count:0,unit};
-    const s=this.#series;
-    s.latest=unit;
-    if(s.count>=4){
+    return this.#record(id,key,unit,false);
+  }
+  #record(id,key,unit,still){
+    if(this.#reminded)return false;
+    if(!Number.isSafeInteger(unit)||unit<0){this.resetSeries();return false}
+    if(still&&this.#pending?.still&&this.#pending.key===key&&this.#pending.unit===unit)return false;
+    const previous=this.#history.at(-1);
+    if(this.#pending||previous&&(unit<previous.unit||unit-previous.unit>4||
+        previous.still!==still||still&&previous.key!==key))this.resetSeries();
+    if(repeats(this.#history,key)){
       this.#reminded=true;
       this.resetSeries();
       return true;
     }
-    s.pending.add(id);
-    if(s.pending.size>4)s.pending.delete(s.pending.values().next().value);
+    this.#pending={id,key,unit,still};
     return false;
   }
-  consumed(id,unit){
+  consumed(id,unit,receipt){
+    const confirmed=Number.isSafeInteger(unit)&&unit>=0&&receipt==='unit_'+unit;
+    if(id&&this.#advisory?.id===id){
+      if(confirmed)this.#advisory.applied=unit;
+      delete this.#advisory.id;
+    }
     if(this.#unposted?.id===id&&id){
       this.#unposted.seen=true;
+      if(confirmed)this.#unposted.applied=unit;
       delete this.#unposted.id;
     }
-    const s=this.#series;
-    if(!s?.pending.delete(id)||!Number.isSafeInteger(unit)||unit<s.latest||unit<s.unit)return;
-    if(s.count&&unit===s.unit)return;
-    s.count=unit-s.unit>4?1:s.count+1;
-    s.unit=unit;
+    const pending=this.#pending;
+    if(!pending||id!==pending.id)return;
+    this.#pending=undefined;
+    if(!Number.isSafeInteger(unit)||unit<pending.unit||unit-pending.unit>4||
+        (receipt!==undefined&&receipt!=='unit_'+unit))return this.resetSeries();
+    const previous=this.#history.at(-1);
+    if(previous?.unit===unit){
+      if(previous.key!==pending.key)this.resetSeries();
+      return;
+    }
+    if(previous&&unit-previous.unit>4)this.resetSeries();
+    this.#history.push({key:pending.key,unit,still:pending.still});
+    if(this.#history.length>12)this.#history.shift();
   }
   // A blocked hint spends neither budget.
-  request(generation,{idle,cycle,receipt},snapshot){
+  request(generation,{idle,cycle,receipt,id},snapshot){
     const retry=this.canRetry&&this.#refusal===generation;
     if(receipt&&!cycle)return;
     const remind=!receipt&&idle&&!this.#reminded;
@@ -84,7 +137,10 @@ class DecisionGuard {
     const {reason,owner}=result.hints[0];
     if(reason==='retry')this.#retried=true;
     else {this.#reminded=true;this.resetSeries()}
-    if(receipt)return {review:'check_goal',owner,retry:true};
+    if(receipt){
+      if(id)this.#advisory={generation,id};
+      return {review:'check_goal',owner,retry:true};
+    }
     return {type:'rtc.'+reason,owner,retry:reason==='retry'};
   }
 }

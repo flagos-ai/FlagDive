@@ -154,6 +154,7 @@ class Requests:
     """One reader. A browser callback may service frame demand but never dispatch input."""
     def __init__(self, fd):
         self.fd, self.data, self.queue, self.closed = fd, b"", deque(), False
+        self.guard = threading.Lock()
 
     def read(self, timeout):
         if self.closed or not select.select([self.fd], [], [], timeout)[0]:
@@ -170,8 +171,24 @@ class Requests:
             require(len(self.queue) <= 32, "Controller backlog")
 
     def revoked(self):
-        self.read(0)
+        with self.guard:
+            self.read(0)
+            return self.stopped()
+
+    def stopped(self):
         return self.closed or any(m["type"] in ("end", "settle", "release") for m in self.queue)
+
+    def demand(self):
+        # During a synchronous browser call only a frame may pass a pending
+        # command. Never overtake a stop. The browser owns all command execution.
+        with self.guard:
+            self.read(0)
+            if not self.stopped():
+                for i, msg in enumerate(self.queue):
+                    if msg["type"] == "frame":
+                        del self.queue[i]
+                        return True
+        return False
 
     def take_frame(self):
         if self.queue and self.queue[0]["type"] == "frame":
@@ -182,7 +199,7 @@ class Requests:
 
 class BrowserFrames:
     """Demand-driven capture. Intermediate frames are visible but cannot authorize writes."""
-    def __init__(self, page, requests, current):
+    def __init__(self, page, requests, current, view=None):
         import av
         self.page, self.requests, self.current = page, requests, current
         self.enc, self.decoder = encoder(), av.CodecContext.create("mjpeg", "r")
@@ -190,8 +207,61 @@ class BrowserFrames:
         self.start = self.failure = None
         self.waiting = False
         self.moving = True
+        self.view = view
+        if view is not None:
+            self.lost = threading.Event()
+            def invalidate(*_):
+                self.lost.set()
+            page.on("close", invalidate)
+            page.on("crash", invalidate)
+            page.context.on("page", invalidate)
+            page.on("framenavigated", lambda f: invalidate() if f == page.main_frame else None)
+
+    def display_frame(self, intermediate=False):
+        require(not self.lost.is_set(), "Lost display scope")
+        raw, started = self.view.capture()
+        require(not self.lost.is_set(), "Lost display scope")
+        frame = encode(raw, self.enc, self.decoder, self.n, started)
+        self.n += 1
+        if intermediate:
+            self.cache.clear()
+        else:
+            remember(self.cache, frame)
+
+    def during(self, operation):
+        if self.view is None:
+            return operation()
+        require(not self.lost.is_set() and self.current(), "Lost display scope")
+        done = threading.Event()
+
+        def pump_display():
+            try:
+                # Playwright remains confined to the operator thread. No
+                # parallel writer or action queue. Join before posting ACK.
+                while not done.wait(.01):
+                    if self.requests.demand():
+                        self.display_frame(intermediate=True)
+            except Exception as exc:
+                self.failure = exc
+
+        worker = threading.Thread(target=pump_display, daemon=True)
+        worker.start()
+        try:
+            result = operation()
+        finally:
+            done.set()
+            worker.join()
+        if self.failure:
+            raise self.failure
+        require(not self.lost.is_set() and self.current(), "Lost display scope")
+        return result
 
     def read(self):
+        if self.view is not None:
+            self.page.wait_for_timeout(1)
+            require(self.current(), "Left benchmark")
+            self.display_frame()
+            return
         # A static surface may not emit frames. Keep the same screenshot
         # deadline and spend at most one short window polling the driver.
         started = time.monotonic()
@@ -241,17 +311,20 @@ class BrowserFrames:
     def checkpoint(self):
         if self.failure is not None:
             raise self.failure
-        if self.requests.revoked() or not self.current():
+        if self.requests.revoked() or not self.current() or (self.view is not None and self.lost.is_set()):
             raise InterruptedError("Input interrupted")
 
     def dispatch(self, held, msg, verified=None):
+        if self.view is not None and msg["action"] != "release":
+            self.view.verify()
         if self.requests.revoked():
             return "expired_input"
         require(self.current(), "Left benchmark")
         self.moving = True
         self.start = time.time()
         try:
-            return dispatch_current(held, msg, self.cache, self.n, verified)
+            return dispatch_current(held, msg, self.cache, self.n, verified,
+                                    self.during if self.view is not None else None)
         finally:
             # Close admission before acknowledging. Later reads require a
             # new browser timestamp or a fresh screenshot.
@@ -271,7 +344,7 @@ def remember(cache, frame):
     del cache[:-13]
 
 
-def dispatch_current(held, cmd, cache, count, verified=None):
+def dispatch_current(held, cmd, cache, count, verified=None, during=None):
     # The browser can be busy between controller preflight and this call.
     # Resolve a source serial locally. No wall clock synchronization or
     # extension of the lease when the same image appears a second time.
@@ -287,25 +360,57 @@ def dispatch_current(held, cmd, cache, count, verified=None):
             if cmd["action"] != "click" or verified not in ("exact", "stable_target") or cmd["reference"] != stamp:
                 return "expired_target"
             budget = 1.2
+        # Direct coordinates come from the media unit, often hundreds of
+        # milliseconds before admission. Keep both clocks. A locator click
+        # already uses a separately checked point on the admission image.
+        kind = cmd["action"]
+        contact = (kind in ("click", "drag") or (kind == "hold" and "key" not in cmd)
+                   or (kind == "move" and held.deadline is not None and not held.key))
+        if contact and "reference" not in cmd:
+            basis = cmd.get("basis")
+            if type(basis) is not int or not count - len(cache) <= basis <= serial:
+                return "expired_input"
+            source = cache[basis-count]
+            points = [cmd["at"], cmd["end"]] if kind == "drag" else [cmd["at"]]
+            verdict = compare_targets(source, cache[-1], points)
+            if verdict not in ("exact", "stable_target"):
+                return verdict
+            if time.monotonic() >= source[2] + 1.2:
+                return "expired_input"
         now = time.monotonic()
         if not (now < started + budget and now < cache[-1][2] + .30):
             return "expired_input"
-    return held.dispatch(cmd)
+    return during(lambda: held.dispatch(cmd)) if during else held.dispatch(cmd)
+
+
+def snapshot_payload(raw, source_jpeg):
+    """Use only the cached observation. Never take another screenshot here."""
+    if source_jpeg:
+        return dict(jpeg=base64.b64encode(raw).decode())
+    from PIL import Image
+    buf = io.BytesIO()
+    with Image.open(io.BytesIO(raw)) as image:
+        image.save(buf, "PNG", compress_level=1)
+    return dict(png=base64.b64encode(buf.getvalue()).decode())
 
 
 def check_target(cache, reference, at, now):
     """Compare the existing actor frames only. Never move or infer the target."""
-    from PIL import Image, ImageChops, ImageStat
-    x, y = at
-    require(type(x) is type(y) is int and 0 <= x < 1280 and 0 <= y < 800, "Off screen")
     prior = next((frame for frame in reversed(cache) if frame[0] == reference), None)
     if prior is None or now - prior[2] > 1.2 or now - cache[-1][2] > 0.38:
         return "expired_target"
-    if reference == cache[-1][0]:
+    return compare_targets(prior, cache[-1], [at])
+
+
+def compare_targets(prior, current, points):
+    from PIL import Image, ImageChops, ImageStat
+    for x, y in points:
+        require(type(x) is type(y) is int and 0 <= x < 1280 and 0 <= y < 800, "Off screen")
+    if prior[0] == current[0]:
         return "exact"
-    old, current = (Image.open(io.BytesIO(frame[1])).convert("RGB") for frame in (prior, cache[-1]))
-    delta = ImageChops.difference(old, current)
-    if delta.crop((x-80, y-80, x+80, y+80)).getbbox():
+    old, new = (Image.open(io.BytesIO(frame[1])).convert("RGB") for frame in (prior, current))
+    delta = ImageChops.difference(old, new)
+    if any(delta.crop((x-80, y-80, x+80, y+80)).getbbox() for x, y in points):
         return "target_changed"
     if max(ImageStat.Stat(delta).mean) > 1:
         return "scene_changed"
@@ -409,16 +514,34 @@ def act(page, cmd, checkpoint=None):
         raise ValueError("Unknown input")
 
 
-def host(code, path, browser, audio):
+def host(code, path, browser, audio, display=False):
     page = browser.new_page(viewport=VIEW, offline=True, accept_downloads=True)
+    if display:
+        if __package__:
+            from .private_view import PrivateView
+        else:
+            from private_view import PrivateView
+        view = PrivateView(page)
+    else:
+        view = None
+    try:
+        operate(code, path, browser, page, audio, view)
+    finally:
+        if view is not None:
+            view.close()
+
+
+def operate(code, path, browser, page, audio, view):
     prompt = lobby(page, path, code)
     original = page.url
     requests = Requests(sys.stdin.fileno())
     def current():
         return page.url == original and len(page.context.pages) == 1
-    frames = BrowserFrames(page, requests, current)
-    page.screencast.start(on_frame=frames.frame, size=VIEW, quality=91)
-    send("lobby", prompt=prompt, browser=browser.version, protocol=5,
+    frames = BrowserFrames(page, requests, current, view)
+    if view is None:
+        page.screencast.start(on_frame=frames.frame, size=VIEW, quality=91)
+    send("lobby", prompt=prompt, browser=browser.version, protocol=5 if view is None else 6,
+         view_hash=hashlib.sha256(Path(__file__).with_name("private_view.py").read_bytes()).hexdigest() if view else None,
          operator_hash=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     cache = frames.cache
     # A one-way cutoff in the operator. No score, selector, visibility or
@@ -447,25 +570,20 @@ def host(code, path, browser, audio):
         require(current(), "Left benchmark")
         if kind == "frame":
             frames.read()
-            if not terminal and frames.n % 3 == 0 and download.is_visible():
+            if not terminal and frames.n % 3 == 0 and frames.during(download.is_visible):
                 terminal = True
                 held.release()
                 send("terminal")
         elif kind == "snapshot":
-            from PIL import Image
             frame = msg["frame"]
             raw = next((raw for digest, raw, _ in reversed(cache) if digest == frame), None)
-            if raw:
-                buf = io.BytesIO()
-                Image.open(io.BytesIO(raw)).save(buf, "PNG", compress_level=1)
-                send("snapshot", frame=frame, png=base64.b64encode(buf.getvalue()).decode())
-            else:
-                send("snapshot", frame=frame)
+            payload = snapshot_payload(raw, msg.get("sourceJPEG") is True) if raw else {}
+            send("snapshot", frame=frame, **payload)
         elif kind == "listen":
             audio.set()
         elif kind == "input":
             require(audio.is_set() and frames.n > 0, "Input not active")
-            if not terminal and download.is_visible():
+            if not terminal and frames.during(download.is_visible):
                 terminal = True
                 held.release()
                 send("terminal")
@@ -493,7 +611,8 @@ def host(code, path, browser, audio):
             raise ValueError("Bad command")
     else:
         return
-    page.screencast.stop()
+    if view is None:
+        page.screencast.stop()
     audio.clear()
     # Only after permanent revocation of input. No score signal to the actor.
     if page.url != original or not download.is_visible():
@@ -504,14 +623,18 @@ def host(code, path, browser, audio):
     send("export", report=json.loads(event.value.path().read_bytes()))
 
 
-def main(code, expected):
+def main(code, expected, capture_mode="browser"):
+    require(capture_mode in ("browser", "display"), "Unknown capture mode")
+    display = capture_mode == "display"
     root = Path(__file__).resolve().parent / "skydive-arena"
     require(code in TASKS and tree_hash(root) == expected, "Unregistered arena content")
     with sound() as gate, live_driver() as pw:
         browser = pw.chromium.launch(executable_path="/usr/bin/chromium", chromium_sandbox=True,
+                                     headless=not display,
+                                     args=["--window-position=0,0", "--window-size=1280,940"] if display else [],
                                      ignore_default_args=["--mute-audio"])
         try:
-            host(code, root / "index.html", browser, gate)
+            host(code, root / "index.html", browser, gate, display)
         finally:
             browser.close()
 

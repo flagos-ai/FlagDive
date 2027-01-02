@@ -46,6 +46,27 @@ function action(name,args){
   }
   throw Error('invalid input');
 }
+// While a unit is decoding the RTC sender is already sampling its successor.
+// Keep a short index of eligible source IDs, never image bodies. An ACK for a
+// later unit cannot renew the evidence for the current proposal.
+class DecisionFrames {
+  #slots=new Map();
+  reset(){this.#slots.clear()}
+  observe({serial,epoch},slot){
+    if(![serial,slot].every(x=>Number.isSafeInteger(x)&&x>=0))throw Error('Invalid source slot');
+    this.#slots.set(slot,{serial,epoch});
+    if(this.#slots.size>32)this.#slots.delete(this.#slots.keys().next().value);
+  }
+  bind({units,stack,accepted},live){
+    if(!live||![units,stack,accepted].every(Number.isSafeInteger)||units<0||stack<1)return;
+    const slot=Math.min((units+1)*stack,accepted)-1;
+    if(slot<units*stack)return;
+    const frame=this.#slots.get(slot);
+    if(!frame||frame.epoch!==live.epoch||!(frame.serial<=live.serial))return;
+    return {unit:units,slot,serial:frame.serial};
+  }
+}
+
 // The input driver and capture source share one ordered event stream.
 // A newly delivered frame can still predate a write. Use its source
 // sequence, then link the first fresh observation to a model input slot.
@@ -92,6 +113,17 @@ class EffectReview extends FrameBoundary {
 // a reason to synthesize an alternative input. New pixels reset this budget.
 class InputGuard {
   history=[];
+  #stable;
+  constructor({sustained=false}={}){
+    if(sustained)this.#stable=[];
+  }
+  resetSeries(){if(this.#stable)this.#stable.length=0}
+  observe(frame){
+    if(!frame?.stamp||!this.same(frame))this.resetSeries();
+  }
+  digest(cmd){
+    return require('node:crypto').createHash('sha256').update(JSON.stringify(cmd)).digest('hex');
+  }
   posted(cmd){
     if(cmd.at)this.lastPoint=cmd.end??cmd.at;
   }
@@ -103,14 +135,27 @@ class InputGuard {
     if(cmd.action==='move'&&this.lastPoint?.every((v,i)=>cmd.at[i]===v))
       throw Error('pointer_already_there');
     if(!this.same(frame))return;
-    const key=JSON.stringify(cmd);
+    const key=this.digest(cmd);
     if(this.history.filter(x=>x===key).length>=2)throw Error('repeated_without_change');
+    // Interleaving more inputs can defeat a short history. Require both
+    // sustained stillness and four confirmed occurrences of this exact
+    // command. A different proposal remains eligible immediately.
+    if(this.#stable?.length>=12&&this.#stable.filter(x=>x===key).length>=4)
+      throw Error('repeated_without_change');
   }
-  record(cmd,before,after){
+  record(cmd,before,after,changed){
+    this.observe(before);
+    if(!after||!before.stamp||!Number.isSafeInteger(before.epoch)||changed!==false||
+        before.stamp!==after.stamp||before.epoch!==after.epoch)this.resetSeries();
     if(!this.same(before))this.history=[];
     if(!after||before.stamp!==after.stamp||before.epoch!==after.epoch){this.history=[];return}
     if(cmd.action==='release')return;
-    this.history.push(JSON.stringify(cmd));
+    const key=this.digest(cmd);
+    if(this.#stable&&changed===false&&before.stamp&&Number.isSafeInteger(before.epoch)){
+      this.#stable.push(key);
+      if(this.#stable.length>32)this.#stable.shift();
+    }
+    this.history.push(key);
     if(this.history.length>6)this.history.shift();
     Object.assign(this,{stamp:after.stamp,epoch:after.epoch});
   }
@@ -149,4 +194,4 @@ function retirePending(voice,issued,pendingId){
 const tool=(name,description,fields={})=>({name,description,parameters:{type:'object',additionalProperties:false,
     properties:Object.fromEntries(Object.entries(fields).map(([key,description])=>[key,{type:'string',description}])),
     required:Object.keys(fields)}});
-module.exports={tools,instructions,action,FrameBoundary,EffectReview,InputGuard,ShortcutGuard,retirePending,point,tool};
+module.exports={tools,instructions,action,DecisionFrames,FrameBoundary,EffectReview,InputGuard,ShortcutGuard,retirePending,point,tool};

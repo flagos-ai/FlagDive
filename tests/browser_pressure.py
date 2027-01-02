@@ -68,7 +68,7 @@ def measure(browser, delay, paths, block):
                 before = frames.n - 1
                 begin = time.monotonic()
                 if action != "idle":
-                    cmd = dict(action=action, at=start, end=end, observed=before)
+                    cmd = dict(action=action, at=start, end=end, observed=before, basis=before)
                     reason = frames.dispatch(held, cmd)
                     if reason:
                         raise RuntimeError(reason)
