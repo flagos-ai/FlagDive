@@ -55,22 +55,29 @@ export async function operate({arm,color,moving,robot,skills,camera,propose,veri
     if(now()-start>=limits.wall_ms)throw Error('Wall timeout');
   };
   async function execute(step,{capture,dispatch}){
-    for(let i=0;i<limits.decisions;i++){
+    while(steps.length<limits.decisions){
       deadline();
       const frame=capture();
       const front=!!gripView&&frame.closed;
+      const cropped=Boolean(policy?.needsBelt&&beltView);
+      const {taskPrompt,tools}=policy?.request(frame,steps,cropped)??
+        {taskPrompt:instruction(arm,color,moving,frame,steps),tools:(skills??robot).declarations};
       let jpeg;
       if(front){
-        const grip=await gripView(frame);
+        let grip;
+        try{grip=await gripView(frame)}
+        catch(error){
+          // Capture new arm state and pixels before proposing any action.
+          policy.retryGripView(error);
+          row.missedGripFrame=frame.frame;
+          continue;
+        }
         const point=grip?.point;
         checkGripPoint(point);
         row.gripPoint=point;
         jpeg=grip.jpeg;
       }else jpeg=await camera();
-      const cropped=Boolean(policy?.needsBelt&&beltView);
       const image=cropped?await beltView(jpeg):jpeg;
-      const {taskPrompt,tools}=policy?.request(frame,steps,cropped)??
-        {taskPrompt:instruction(arm,color,moving,frame,steps),tools:(skills??robot).declarations};
       const choice={image:digest(jpeg),at_ms:frame.captured_ms,tip:frame.tip_mm.map(mm),
         closed:frame.closed,gap:mm(frame.opening_mm)};
       steps.push(choice);
@@ -87,7 +94,7 @@ export async function operate({arm,color,moving,robot,skills,camera,propose,veri
         choice.args={...args,...fullPoint(args)};
       }
       deadline();
-      const id=String(i+1);
+      const id=String(steps.length);
       const receipt=skills?
         await (policy??skills).invoke({id,choice,jpeg,model,frame,step,capture,dispatch,deadline}):
         await dispatch({id,name,args,frame:frame.frame});

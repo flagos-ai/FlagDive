@@ -50,18 +50,21 @@ export function visualAim({clock,camera,predict,center,color,row,initial,rate=sp
     function record(observation){
       const {frame,point,time}=observation;
       const age=now()-frame.captured_ms;
+      if(!point)throw Error('Track expired');
+      const current=advance(point,age,rate);
       row.views.push({time,age,point});
-      return advance(point,age,rate);
+      return current;
     }
     row.views=[];
     let first=await observe();
     const age=now()-first.frame.captured_ms;
-    if(reacquire&&Number.isFinite(age)&&age>trackLifetimeMs){
+    const replacing=reacquire&&Number.isFinite(age)&&age>trackLifetimeMs;
+    if(replacing){
       row.expired={age,time:first.time,frame:first.frame.frame,image:row.image,raw:row.raw,model_ms:row.model_ms};
       first=await observe(null,first.frame);
-      row.reacquired_frame=first.frame.frame;
     }
     record(first);
+    if(replacing)row.reacquired_frame=first.frame.frame;
     const second=await observe(first);
     const staged=record(second);
     if(Math.abs(staged.x)>500||Math.abs(staged.y+50)>55)throw Error('Point outside staging area');

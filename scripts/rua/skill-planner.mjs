@@ -26,7 +26,7 @@ export function checkGripPoint(point){
 }
 
 export function skillPlanner({skills,color,bin:destination,moving,front=false,live=false}){
-  let refreshes=0,picked=false,rejected=false;
+  let refreshes=0,picked=false,rejected=false,gripRetried=false;
   function request(frame,steps,cropped=false,bin=destination){
     if(frame.closed!==picked)throw Error('Unexpected gripper state');
     const next=picked?'place':'pick';
@@ -69,10 +69,18 @@ export function skillPlanner({skills,color,bin:destination,moving,front=false,li
     ].join('\n');
     return {tools,taskPrompt};
   }
-  function refresh(choice,reason){
-    choice.outcome=reason;
+  function reserveRefresh(){
     if(refreshes>=refreshLimit)throw Error('Observation budget exhausted');
     refreshes++;
+  }
+  function retryGripView(error){
+    if(!front||!picked||gripRetried||!(error instanceof PickTargetError))throw error;
+    reserveRefresh();
+    gripRetried=true;
+  }
+  function refresh(choice,reason){
+    choice.outcome=reason;
+    reserveRefresh();
     return null;
   }
   async function invoke(input){
@@ -98,5 +106,5 @@ export function skillPlanner({skills,color,bin:destination,moving,front=false,li
       return refresh(choice,'rejected before motion: '+error.message);
     }
   }
-  return {request,invoke,get needsBelt(){return rejected&&!picked}};
+  return {request,invoke,retryGripView,get needsBelt(){return rejected&&!picked}};
 }

@@ -10,7 +10,7 @@ import {openCamera,center} from './camera.mjs';
 import {realClock} from './clock.mjs';
 import {prepare} from './transfer.mjs';
 import {localService,proposeAction} from './point.mjs';
-import {manifest,runOrders} from './order-planner.mjs';
+import {manifest,runOrders,spokenRedirect} from './order-planner.mjs';
 import {queueColors,scenes} from './redirects.mjs';
 
 const {values}=parseArgs({options:{
@@ -73,9 +73,7 @@ try{
         row.calls++;
         row.voice=await listen({jpeg:await camera.capture(game.data.qpos),pcm,
           orderNumbers:pending.map(o=>o.id)},transport);
-        const match=/^order([1-9]\d*):([ABC])$/.exec(row.voice.intent);
-        if(!match)throw Error('No authorized spoken redirect');
-        return {id:Number(match[1]),bin:match[2],revision};
+        return spokenRedirect(row.voice.intent,pending,revision);
       }
       if(redirect&&!redirected){
         redirected=true;
@@ -97,8 +95,8 @@ try{
   row.ok=row.status==='complete'&&row.verified.length===orders.length;
 }catch(error){
   row.error=error.message.slice(0,160);
-  process.exitCode=1;
 }finally{
+  if(!row.ok)process.exitCode=1;
   row.elapsed_ms=clock?.elapsed();
   row.releases=game.events.filter(e=>e.type==='release').map(e=>e.item);
   camera?.close();

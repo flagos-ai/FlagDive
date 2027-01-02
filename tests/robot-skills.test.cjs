@@ -1,8 +1,9 @@
 'use strict';
 const {test,before}=require('node:test');
 const assert=require('node:assert/strict');
-let createRobot,createSkills,operate;
+let createRobot,createSkills,operate,PickTargetError;
 before(async()=>{
+  ({PickTargetError}=await import('../scripts/rua/camera.mjs'));
   ({createRobot}=await import('../FlagDive/plugins/robot/index.mjs'));
   ({createSkills}=await import('../scripts/rua/skills.mjs'));
   ({operate}=await import('../scripts/rua/autonomy.mjs'));
@@ -131,6 +132,46 @@ test('one new front image after a pick permits only a scoped place or a hold',as
   assert.deepEqual(f.requests[1].tools[0].parameters.properties.bin.enum,['A']);
   assert.equal(f.row.steps[1].view,'front');
   assert.equal(f.calls.length,7);
+});
+
+test('a front miss refreshes only the observation after an acknowledged pick',async()=>{
+  const frames=[],jpeg=Buffer.from('fresh').toString('base64');
+  const f=fixture({planner:true,gripView:async frame=>{
+    frames.push(frame.frame);
+    if(frames.length===1)throw new PickTargetError('Missing parcel');
+    return {jpeg,point:{x:500,y:500}};
+  }});
+  await f.run([pick,place]);
+  assert.equal(frames.length,2);
+  assert.ok(frames[1]>frames[0]);
+  assert.equal(f.row.missedGripFrame,frames[0]);
+  assert.equal(f.row.steps[1].frame,frames[1]);
+  assert.deepEqual(f.row.steps.map(s=>s.name),['pick','place']);
+  assert.equal(f.requests[1].jpeg,jpeg);
+  assert.equal(f.calls.length,7);
+});
+
+test('front refresh is bounded, shares the capture budget and rechecks the grip',async()=>{
+  const miss=new PickTargetError('Missing parcel');
+  const outside={name:'pick',args:{x:500,y:0}};
+  for(const [prior,error,slip,pattern,expected] of [
+    [[],miss,false,/Missing parcel/,2],
+    [[outside,{name:'observe',args:{}}],miss,false,/budget/,1],
+    [[],Error('Camera transport'),false,/Camera transport/,1],
+    [[],miss,true,/Unconfirmed lifted grip/,1]
+  ]){
+    let reads=0;
+    const f=fixture({planner:true,gripView:async()=>{
+      reads++;
+      if(slip)f.state.opening=0;
+      throw error;
+    }});
+    await assert.rejects(f.run([...prior,pick,place]),pattern);
+    assert.equal(reads,expected);
+    assert.equal(f.requests.length,prior.length+1);
+    assert.equal(f.calls.length,4);
+    assert.equal(f.state.closed,true);
+  }
 });
 
 test('side view never supplies a missing place proposal or overrides slip, silence or refusal',async()=>{

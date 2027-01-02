@@ -15,7 +15,7 @@ test('the passive clock advances in whole ticks and refuses large scheduling gap
   assert.equal(clock.elapsed(),130);
 });
 
-async function trial({latencies=[1000,100,100],points=[500,523,538],pauseAt,rate,reacquire}={}){
+async function trial({latencies=[1000,100,100],points=[500,523,538],pauseAt,rate,reacquire,predictionMs=0}={}){
   const {visualAim}=await import('../scripts/rua/tracking.mjs');
   const {createRobot}=await import('../FlagDive/plugins/robot/index.mjs');
   const task=new TaskState({plan:[{kind:'transfer'}]});
@@ -35,7 +35,7 @@ async function trial({latencies=[1000,100,100],points=[500,523,538],pauseAt,rate
       return value;
     }},
     camera:async()=>'jpeg-'+index,
-    predict:async input=>{inputs.push(input);return {point:{x:487,y:480},frames:2}},
+    predict:async input=>{inputs.push(input);time+=predictionMs;return {point:{x:487,y:480},frames:2}},
     center:async(jpeg,anchor)=>{
       anchors.push(anchor);
       assert.equal(jpeg,'jpeg-'+index);
@@ -71,9 +71,22 @@ test('one expired first fix is replaced before either motion, without resetting 
   assert.deepEqual(writes,[{x:32,y:20,z:240},{x:103,y:-50,z:240}]);
 });
 
-test('no second renewal, post-motion retry or renewal after cancellation',async()=>{
+test('a replacement expiring during prediction or after centering leaves no accepted view',async()=>{
+  for(const predictionMs of [3010,0]){
+    const delay=3010-predictionMs;
+    const f=await trial({reacquire:true,predictionMs,latencies:[delay,delay]});
+    await assert.rejects(f.promise,/Track expired/);
+    assert.equal(f.inputs.length,2);
+    assert.equal(f.anchors.length,predictionMs?0:2);
+    assert.equal(f.row.expired.age,3010);
+    assert.equal(Object.hasOwn(f.row,'reacquired_frame'),false);
+    assert.deepEqual(f.row.views,[]);
+    assert.deepEqual(f.writes,[]);
+  }
+});
+
+test('no post-motion retry or renewal after cancellation',async()=>{
   for(const [options,pattern,requests,moves] of [
-    [{latencies:[3010,3010]},/Track expired/,2,0],
     [{latencies:[3010],pauseAt:0},/paused|Superseded|Inactive/,1,0],
     [{latencies:[1000,100,3010]},/Track expired/,1,1],
     [{points:[null]},/Lost parcel/,1,0]

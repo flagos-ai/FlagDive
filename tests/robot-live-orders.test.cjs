@@ -2,13 +2,20 @@
 const {test,before}=require('node:test');
 const assert=require('node:assert/strict');
 
-let manifest,runOrders;
-before(async()=>({manifest,runOrders}=await import('../scripts/rua/order-planner.mjs')));
+let manifest,runOrders,spokenRedirect;
+before(async()=>({manifest,runOrders,spokenRedirect}=await import('../scripts/rua/order-planner.mjs')));
 const orders=[
   {id:42,color:'red',bin:'A'},
   {id:7,color:'blue',bin:'A'},
   {id:19,color:'red',bin:'C'}
 ];
+
+test('speech authorizes only a valid bin for a still pending order',()=>{
+  const pending=orders.slice(1);
+  assert.deepEqual(spokenRedirect('order19:B',pending,3),{id:19,bin:'B',revision:3});
+  for(const intent of ['order42:A','order99:C','order7:D','order07:B','unclear',['order7:A']])
+    assert.throws(()=>spokenRedirect(intent,pending,3),/No authorized spoken redirect/);
+});
 
 function trial(options={}){
   const {sequence=[7,42,19],onLift,delay=0,fault}=options;

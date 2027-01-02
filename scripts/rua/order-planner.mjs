@@ -22,6 +22,12 @@ export function manifest(orders){
   });
 }
 
+export function spokenRedirect(intent,pending,revision){
+  const match=typeof intent==='string'&&/^order([1-9]\d*):([ABC])$/.exec(intent);
+  if(!match||!pending.some(o=>o.id===Number(match[1])))throw Error('No authorized spoken redirect');
+  return {id:Number(match[1]),bin:match[2],revision};
+}
+
 function selection(ready,done){
   const tool={name:'choose_order',description:'Select one visible pending order by ID.',
     parameters:{type:'object',properties:{id:{type:'integer',enum:ready.map(o=>o.id)}},
