@@ -1,0 +1,8 @@
+series,order,fault,outcome,red_request_ms,blue_request_ms,red_first_view_age_ms,blue_first_view_age_ms,block_ms,red_bin,blue_bin,sort_calls,draft_writes,reopened
+cold,R17,none,expired,3230,,4140,,,belt,belt,1,0,false
+warm,R17,none,completed,439,437,1040,1040,41,C,A,1,1,true
+warm,R42,none,completed,438,433,1090,1070,42,C,B,1,1,true
+warm,R17,unconfirmed,withheld,437,,1030,,49,C,belt,1,0,false
+warm,R17,interrupted,recovered,436,431,1040,1070,49,C,A,1,1,true
+warm,R17,lost_ack,recovered,433,438,1030,1130,40,C,A,1,1,true
+restart_with_warmup,R17,none,completed,442,436,1080,1130,50,C,A,1,1,true
