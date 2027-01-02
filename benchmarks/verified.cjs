@@ -8,7 +8,9 @@ const {createInterface}=require('node:readline');
 const {WebSocket}=require('ws');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {ScreenReview,OutcomeReview}=require('../FlagDive/plugins/computer/guards.cjs');
+const {WaitTurn}=require('../FlagDive/plugins/computer/wait-turn.cjs');
 const {linuxChord}=require('../FlagDive/plugins/computer/key-name.cjs');
+const {KeyProgress}=require('../FlagDive/plugins/computer/key-progress.cjs');
 const {tool,point,InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
 const target={point:'x,y normalized from 0,0 (top left) to 1000,1000 (bottom right).'};
 const {StepHistory,roles}=require('../FlagDive/plugins/computer/step-history.cjs');
@@ -181,9 +183,15 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
   const navigation=options?.navigation;
   if(navigation&&typeof options.matchView!=='function')throw Error('navigation requires a live view check');
   const review=screenshotPolicy==='bound'&&options?.reviewEffects===true?new ScreenReview():null;
+  const waits=options?.waitTurn?new WaitTurn():null;
+  if(waits&&(screenshotPolicy!=='bound'||typeof options.matchView!=='function'||navigation||
+      options.followup||options.reviewOutcome||options.separateWait||options.reviewWait||review))
+    throw Error('Wait turn requires isolated bound decisions with live checks');
   let next=Promise.withResolvers(),candidate,summary,idle=0,reminders=0;
   let reminderAt=-Infinity,repair,conflictId,reviewAt,closing=false;
   let waitConflict;
+  const keys=screenshotPolicy==='bound'?new KeyProgress():null;
+  let pressed,scene;
   const closed=Promise.withResolvers();
   const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:toolsFor(screenshotPolicy,options),transport,
     hz:1,quiet:true,omni:true,screenshotSlices,
@@ -191,6 +199,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     emit(type,data){
       if(options?.pointReview&&type==='wire'&&data.kind==='response.done'&&
           ['cancelled','incomplete','failed'].includes(data.status))note('review.invalid',{});
+      if(waits&&!closing&&data)waits.observe(type,data);
       if(navigation&&(type==='input.rejected'||type==='argument.rejected'))navigation.invalidate();
       if(type==='tool.applied')review?.consumed(data.id);
       if(options?.reviewMixed&&type==='input.rejected'&&data.name==='finish'&&data.reason==='conflicting_actions')
@@ -201,6 +210,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     onCall(id,name,args){
       if(options?.pointReview&&!closing&&!candidate&&name==='pointer'&&args.kind==='click'&&typeof args.point==='string')
         options.pointReview(args.point);
+      if(!candidate&&name==='key')keys?.offer(id,voice.calls);
       if(!candidate){candidate={id,name,args};return}
       if(options?.auditKeys&&candidate.name==='key'&&name==='key'){
         const a=linuxChord(candidate.args.key),b=linuxChord(args.key);
@@ -241,12 +251,21 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     if(held)return held;
     next=Promise.withResolvers();
     candidate=null;
+    pressed=scene=undefined;
     waitConflict=undefined;
     if(!closing)navigation?.begin(voice.calls);
     voice.screenshot(jpeg);
     await next.promise;
     cancel.signal.throwIfAborted();
+    if(waits&&!closing){
+      const turn=waits.end(screenHash(jpeg));
+      if(candidate)candidate.waitTurn=turn;
+    }
     if(!closing&&navigation&&!navigation.ready())declineTail();
+    if(keys&&!closing){
+      if(candidate?.name==='key')scene=screenHash(jpeg);
+      else keys.clear();
+    }
     if(!closing&&screenshotPolicy==='bound'&&!voice.inputSeal){
       idle=candidate?0:idle+1;
       if(candidate)reminderAt=-Infinity;
@@ -315,6 +334,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       return ()=>ids.every(id=>voice.calls.get(id)==='applied');
     },
     check(input){
+      if(keys&&input.action==='PRESS')pressed=input;
       if(input.action==='DONE'&&review?.reviewFinish()){
         note('finish.review',{unit:voice.units});
         throw Error('verify_unchanged_pointer_effect');
@@ -325,8 +345,13 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       const waited=id===waitConflict&&facts.posted===true&&facts.action==='wait'&&
         ['screen_changed','screen_unchanged'].includes(facts.status);
       const reminder=review?.sent(id,facts);
-      const hint=waited?'wait_only_no_input_sent_choose_one_on_current_screen':reminder;
+      const effect=keys?.record(facts.posted===true&&id===candidate?.id?pressed:null,scene,facts.status);
+      pressed=scene=undefined;
+      const prompt=effect?.review&&options?.reviewKeys===true;
+      const hint=prompt?'same_key_twice_no_visible_change_reassess':
+        waited?'wait_only_no_input_sent_choose_one_on_current_screen':reminder;
       const sent=voice.respond(id,hint?{...facts,review:hint}:facts);
+      if(sent&&effect)note('key.effect',{...effect,unit:voice.units,prompt});
       if(navigation&&(!sent||!facts.posted||facts.status!=='screen_changed'))declineTail();
       if(sent&&id===conflictId&&facts.posted===true&&facts.action!=='wait'&&
           ['screen_changed','screen_unchanged'].includes(facts.status))reviewAt=voice.units+1;
@@ -334,7 +359,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
           'pointer_requires_kind_and_target','describe_one_visible_target',
           'use_one_normalized_x_y_point','modifier_only_send_complete_shortcut_in_one_key_call',
           'unsupported_key_choose_another_control'].includes(facts.status))repair=facts.status;
-      if(sent&&hint)note(waited?'wait.conflict':'wait.review',{unit:voice.units});
+      if(sent&&hint&&!prompt)note(waited?'wait.conflict':'wait.review',{unit:voice.units});
       if(sent&&screenshotPolicy==='bound'&&facts.posted&&facts.action==='type'&&
           facts.status==='field_pending'){
         voice.post({type:'conversation.item.create',item:{type:'message',role:'system',
@@ -544,7 +569,11 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
       note('decision.limit',{step:observation.step,attempt});
       return null;
     }
-    if(attempt>3+Number(!!focus)+Number(reviewed)+Number(!!extra)){
+    // A conflicting wait uses the normal refusal budget. Other recovery
+    // tickets can grant one extra unit.
+    const reconsider=extra?.reason==='wait_conflict';
+    if(attempt>3+Number(!!focus)+Number(reviewed)+Number(!!extra&&!reconsider)){
+      if(reconsider)note('wait.exhausted',{step:observation.step,attempt});
       if(extra||!bound)return null;
       if(opening){
         const next=await opening.renew(actor,observation);
@@ -564,6 +593,12 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
     }
     // A focus or outcome review drains the old session and opens a new
     // one. Capture the live connection on each attempt, even after review.
+    if(reconsider){
+      signal.throwIfAborted();
+      const same=await actor.matchView(observation.jpeg);
+      signal.throwIfAborted();
+      if(same!==true){note('wait.stale',{step:observation.step,attempt});return null}
+    }
     const settled=extra&&actor.receiptFence();
     // The model alone may see a one-shot derivative. Keep original pixels
     // for geometry, guards, locator, readback, terminal audit and retry.
@@ -571,13 +606,22 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
     const jpeg=project?await project():observation.jpeg;
     if(project)signal.throwIfAborted();
     const proposal=await actor.snapshot(jpeg);
-    const ready=!extra||settled();
+    const ready=!extra||settled()&&!(reconsider&&proposal?.waitTurn?.late);
     if(!ready){
       if(ready===false&&proposal)actor.reply(proposal.id,{posted:false,status:'receipt_pending'});
       note('decision.unsettled',{step:observation.step,attempt});
       return null;
     }
     if(!proposal){note('no_call',{step:observation.step,attempt});continue}
+    // Refuse the entire conflict, including WAIT. Only a later decision
+    // on the same live view may post. A standalone WAIT is always legal.
+    if(proposal.waitTurn?.repeat||reconsider&&proposal.waitTurn?.mixed){
+      if(!actor.reply(proposal.id,{posted:false,status:'wait_must_be_alone_reassess_next_screen'}))
+        throw Error('missing wait refusal');
+      note('wait.reconsider',{step:observation.step,attempt});
+      extra={reason:'wait_conflict'};
+      continue;
+    }
     let posted=false,next;
     try{
       const facts=await runtime.dispatch({...proposal,signal,model,execute:async(args,_,authorize)=>{
@@ -695,12 +739,14 @@ function interfaceFor(layout='grouped',locate=false){
 }
 
 // No assignment, image, task text or expected result belongs in this identity.
-function fingerprint(policy,track='solo',checkPointer=false,layout='grouped',followup=false,stepHistory=false){
+function fingerprint(policy,track='solo',checkPointer=false,layout='grouped',followup=false,stepHistory=false,waitTurn=false){
   const digest=require('node:crypto').createHash('sha256').update(JSON.stringify({
-    tools:toolsFor(policy,interfaceFor(layout,track==='owl4b')),track,checkPointer,layout,followup,stepHistory}));
+    tools:toolsFor(policy,interfaceFor(layout,track==='owl4b')),track,checkPointer,layout,followup,stepHistory,waitTurn}));
+  digest.update(fs.readFileSync(require.resolve('../FlagDive/plugins/computer/wait-turn.cjs')));
   if(track==='owl4b')digest.update(fs.readFileSync(require.resolve('../scripts/x11/owl/locate.cjs')));
   if(layout==='adaptive')digest.update(fs.readFileSync(require.resolve('../FlagDive/plugins/computer/opening.cjs')));
   for(const source of [__filename,require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
+      require.resolve('../FlagDive/plugins/computer/key-progress.cjs'),
       require.resolve('../FlagDive/plugins/computer/guards.cjs'),
       require.resolve('../third_party/desktop-feedback/history.cjs'),
       require.resolve('../third_party/desktop-feedback/guard.cjs'),
@@ -712,6 +758,15 @@ function fingerprint(policy,track='solo',checkPointer=false,layout='grouped',fol
 }
 
 function profileFor(slices='1'){
+  const base=screenshotProfile(slices);
+  const reviewKeys=process.env.FD_OSWORLD_REVIEW_KEYS==='1';
+  if(!['0','1'].includes(process.env.FD_OSWORLD_REVIEW_KEYS??'0')||
+      reviewKeys&&(base.screenshotPolicy!=='bound'||base.followup))throw Error('Invalid key review policy');
+  const actorHash=reviewKeys?screenHash(base.actorHash+'|reviewKeys'):base.actorHash;
+  return {...base,reviewKeys,actorHash};
+}
+
+function screenshotProfile(slices){
   if(!['1','4','9'].includes(slices))throw Error('Invalid screenshot slice count');
   const screenshotSlices=Number(slices);
   const screenshotPolicy=process.env.FD_OSWORLD_POLICY??'baseline';
@@ -727,6 +782,10 @@ function profileFor(slices='1'){
   if(layout==='adaptive'&&followup)throw Error('Choose a single recovery policy');
   if(!['0','1'].includes(process.env.FD_OSWORLD_FOLLOWUP??'0')||followup&&!checkPointer)
     throw Error('Follow-up requires the bound profile with live checks');
+  const waitTurn=process.env.FD_OSWORLD_WAIT_TURN==='1';
+  if(!['0','1'].includes(process.env.FD_OSWORLD_WAIT_TURN??'0')||
+      waitTurn&&(!checkPointer||followup||!['grouped','discrete'].includes(layout)))
+    throw Error('Wait turn requires live checks without follow-up');
   const ram=process.env.FD_OSWORLD_RAM??'2560M';
   const timeoutAudit=process.env.FD_OSWORLD_TIMEOUT_AUDIT??'0';
   if(!['0','1'].includes(timeoutAudit))throw Error('Invalid timeout audit setting');
@@ -735,7 +794,7 @@ function profileFor(slices='1'){
     .update(fs.readFileSync(path.join(__dirname,'verified.py'))).digest('hex');
   return {ram,model,service:'patched',track,layout,checkPointer,screenshotSlices,screenshotPolicy,writeFence:true,operatorHash,
     timeoutAudit:timeoutAudit==='1',
-    followup,stepHistory,actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout,followup,stepHistory)};
+    followup,stepHistory,waitTurn,actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout,followup,stepHistory,waitTurn)};
 }
 
 function assignment(key,full){
@@ -850,11 +909,16 @@ async function main(){
       'ws://127.0.0.1:51284/v1/realtime?model='+model,
       {perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152});
     const options=interfaceFor(profile.layout);
+    options.reviewKeys=profile.reviewKeys;
     let viewReads=0;
     options.stepHistory=profile.stepHistory;
     if(profile.checkPointer){
       async function view(kind){
         signal.throwIfAborted();
+        if(profile.waitTurn&&viewReads>=8){
+          note('wait.view_limit',{step:steps});
+          throw Error('scene_changed');
+        }
         viewReads++;
         child.stdin.write(JSON.stringify({step:steps,view:kind})+'\n');
         const reply=await read(kind==='png'?4000000:256);
@@ -865,6 +929,15 @@ async function main(){
         const same=jpeg===obs.jpeg&&(await view('match')).same===true;
         note('pointer.checked',{step:steps,same});
         return same;
+      }
+      if(profile.waitTurn){
+        options.waitTurn=true;
+        options.matchView=async jpeg=>{
+          if(viewReads>=8){note('wait.view_limit',{step:steps});return false}
+          const same=jpeg===obs.jpeg&&(await view('match')).same===true;
+          note('wait.checked',{step:steps,same});
+          return same;
+        };
       }
       if(profile.followup){
         options.followup=true;

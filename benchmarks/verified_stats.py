@@ -327,7 +327,29 @@ def stop_evidence(events):
                 followup_posted=int(submitted))
 
 
-def summarize(events, flow=False, stops=False, batches=False):
+def key_evidence(posts, steps, effects, measured):
+    """Visible effects for any run, key identity comparisons only if instrumented."""
+    longest = streak = changed = unchanged = 0
+    for post, step in zip(posts, steps):
+        plain = post["action"] == "PRESS"
+        flat = plain and step.get("changed") is False
+        changed += plain and step.get("changed") is True
+        unchanged += flat
+        streak = streak + 1 if flat else 0
+        longest = max(longest, streak)
+    presses = sum(p["action"] == "PRESS" for p in posts)
+    if measured and (len(effects) != changed + unchanged or
+                     sum(e["unchanged"] is True for e in effects) != unchanged):
+        raise ValueError("Incomplete key observations")
+    return dict(presses=presses, press_changed=changed, press_unchanged=unchanged,
+                press_unknown=presses-changed-unchanged, longest_flat_press_run=longest,
+                adjacent_same=sum(e["relation"] == "same" for e in effects) if measured else None,
+                adjacent_different=sum(e["relation"] == "different" for e in effects) if measured else None,
+                eligible_reviews=sum(e["review"] is True for e in effects) if measured else None,
+                key_prompts=sum(e["prompt"] is True for e in effects) if measured else None)
+
+
+def summarize(events, flow=False, stops=False, batches=False, keys=False):
     if flow or stops or batches:
         events = list(events)
     by = defaultdict(list)
@@ -426,6 +448,9 @@ def summarize(events, flow=False, stops=False, batches=False):
         **(decision_flow(events) if flow else {}),
         **(batch_evidence(events) if batches else {}),
         **(finish_feedback(events) if batches else {}),
+        **(key_evidence(posts, steps, by["key.effect"], "reviewKeys" in result["profile"] and
+                       result["profile"]["screenshotPolicy"] == "bound" and result["status"] != "error")
+           if keys else {}),
         **evidence,
         **(phase_times(by, result) if flow else {}))
 
@@ -435,11 +460,12 @@ def main():
     parser.add_argument("--flow", action="store_true", help="Include unit-level receipt and pointer diagnostics")
     parser.add_argument("--stops", action="store_true", help="Include final decision markers and follow-up checks")
     parser.add_argument("--batches", action="store_true", help="Track input proposals refused alongside a wait")
+    parser.add_argument("--keys", action="store_true", help="Separate flat key runs from observed repetitions")
     parser.add_argument("--receipts", action="store_true", help="Report per-unit transitions instead of trial totals")
     parser.add_argument("--run", nargs=3, action="append", required=True, metavar=("LABEL", "REVISION", "DIR"))
     writer = None
     args = parser.parse_args()
-    if args.receipts and (args.flow or args.stops or args.batches):
+    if args.receipts and (args.flow or args.stops or args.batches or args.keys):
         parser.error("Use --receipts separately from the trial summary")
     for label, revision, folder in args.run:
         if not re.fullmatch("[a-z][a-z0-9-]{0,35}", label) or not re.fullmatch("[0-9a-f]{7,40}", revision):
@@ -451,7 +477,7 @@ def main():
                 summarize(complete)
                 rows = receipt_flow(complete)
             else:
-                rows = [summarize(events, args.flow, args.stops, args.batches)]
+                rows = [summarize(events, args.flow, args.stops, args.batches, args.keys)]
         for row in rows:
             data = dict(trial=label, revision=revision, **row)
             if writer is None:

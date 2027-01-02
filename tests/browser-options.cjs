@@ -162,6 +162,7 @@ async function trial(page,instruction,options,createRuntime,row,firstClick){
     if(type==='point.offer')row.offer_ms=Math.round(performance.now()-start);
     if(type==='point.review')row.review_ms=data.ms;
     if(type==='point.stop')row.stopped=data.status;
+    if(type==='key.effect')(row.keyEffects??=[]).push({...data,post:posts.length,ms:Math.round(performance.now()-start)});
     if(closing&&type==='tool.retired')row.drain.push(data.name);
     if(type==='key.compared')counts[data.relation]=(counts[data.relation]||0)+1;
     if(type==='refused'&&data.status==='expired_input')counts.expired=(counts.expired||0)+1;
@@ -224,7 +225,8 @@ async function trial(page,instruction,options,createRuntime,row,firstClick){
           }
           postUnits.push(ends.length-1);
           posts.push(input.action);
-          if(row.fixture==='loading')(row.postTimes??=[]).push(Math.round(performance.now()-start));
+          if(row.fixture==='loading'||row.fixture.startsWith('keyboard'))
+            (row.postTimes??=[]).push(Math.round(performance.now()-start));
           if(['DONE','FAIL'].includes(input.action))return {type:'ended'};
           if(input.action!=='WAIT')row.first_input_ms??=Math.round(performance.now()-start);
           if(input.action==='WAIT'&&row.observeWait){
@@ -312,7 +314,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   assert.ok(['1','4','9'].includes(slices));
   const detail=['direct','full','zoom'].indexOf(effects);
   if(detail>=0)assert.ok(track==='solo'&&rotation==='grouped'&&audit==='none'&&['checks','lists'].includes(fixture));
-  else assert.ok(['off','review','outcome','followup','separate','mixed','nav','waitFeedback','observeWait'].includes(effects));
+  else assert.ok(['off','review','outcome','followup','separate','mixed','nav','waitFeedback','observeWait','reviewKeys'].includes(effects));
   assert.ok(['solo','owl4b'].includes(track));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const {chromium}=require(resolve(folder));
@@ -328,6 +330,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
         serviceWorkers:'block',acceptDownloads:false,permissions:[]});
       const row={seed,arm,track,fixture,audit,limit:Number(limit),navigation:effects==='nav',separateWait:effects==='separate',reviewMixed:effects==='mixed',reviewWait:effects==='waitFeedback',
         slices:Number(slices),observeWait:effects==='observeWait',reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
+        reviewKeys:effects==='reviewKeys',
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       if(detail>=0)row.detail=detail;
       try{
@@ -365,6 +368,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
           });
         }
         const readings=await trial(page,instruction,{pointerView,splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,separateWait:row.separateWait,
+          reviewKeys:row.reviewKeys,
           reviewMixed:row.reviewMixed,reviewWait:row.reviewWait,auditKeys:true,
           pointReview:detail<0?undefined:value=>{row.aim??=hash(value)},
           navigation:row.navigation?new Navigation():undefined,
