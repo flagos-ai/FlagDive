@@ -14,6 +14,10 @@ Compare the [speech and tool-slot probes](slot-probe.md), the
 [live desktop diagnostics](verified.md) and [Arena runs](arena-run.md).
 The speech probes have no executor.
 
+The [live receipt audit](receipt-order.md) follows a tool proposal through
+result submission and server acknowledgment. It includes both rejected
+feedback variants and separate repeated trials with the retained change.
+
 ## Frozen inputs
 
 Use clean upstream checkouts. The optional browser dependency belongs in a
