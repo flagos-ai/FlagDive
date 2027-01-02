@@ -515,11 +515,12 @@ async function inspectSelection(jpeg,transport,slices,signal,note=()=>{}){
 function reviewedSession(instruction,note,cancel,transport,slices,options){
   const outcome=options?.reviewOutcome?new OutcomeReview():null;
   let followup=options?.followup===true;
+  let refresh=options?.refreshView;
   let cold=options?.followup==='cold',reason;
   const denied=options?.reviewDenied?new DecisionGuard():null;
   const scoped=options?.scopeField===true;
   const resume=options?.resumeField===true||scoped;
-  if((outcome||followup||cold||denied||resume)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
+  if((outcome||followup||refresh||cold||denied||resume)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
   const history=options?.stepHistory?new StepHistory():null;
   const actorNote=history?(kind,data)=>{
     if(kind==='tool_result')history.result(data.result);
@@ -580,6 +581,21 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     history,
     matchView:options?.matchView,
     pointerView:options?.pointerView,
+    // Only a provider with permission to read this same surface can opt in.
+    // Take one new observation, never carry the old proposal to that screen.
+    async reobserve(previous){
+      if(ended||stale||!refresh||outcome?.needsView||current.atLimit())return null;
+      const owner=current,read=refresh;
+      refresh=undefined;
+      cancel.signal.throwIfAborted();
+      const jpeg=await read(cancel.signal);
+      cancel.signal.throwIfAborted();
+      if(typeof jpeg!=='string'||!jpeg||jpeg===previous.jpeg)return null;
+      const matches=await options.matchView(jpeg);
+      cancel.signal.throwIfAborted();
+      if(ended||stale||matches!==true||owner!==current)return null;
+      return {type:'observation',step:previous.step,jpeg,reobserved:true};
+    },
     atLimit:()=>ended||stale||current.atLimit(),
     receiptFence(){
       const owner=current,settled=owner.receiptFence();
@@ -790,7 +806,8 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
       signal.throwIfAborted();
       if(same!==true){note('wait.stale',{step:observation.step,attempt});return null}
     }
-    const settled=actor.recovery?.fence(observation.step)||(extra&&actor.receiptFence());
+    const fenced=!!extra||observation.reobserved===true;
+    const settled=actor.recovery?.fence(observation.step)||(fenced&&actor.receiptFence());
     // The model alone may see a one-shot derivative. Keep original pixels
     // for geometry, guards, locator, readback, terminal audit and retry.
     const project=!passive&&actor.pointerView?.take(observation);
@@ -849,12 +866,12 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         shortcuts?.check(input,before.stamp);
         if(guarded)guard?.check(input,before);
         sealing=input.action==='DONE'&&actor.checkFinish!==undefined;
-        if(sealing||extra||actor.fieldOnly?.()||actor.outcome?.needsView||proposal.heldUntil!==undefined||actor.pointerView){
+        if(sealing||fenced||actor.fieldOnly?.()||actor.outcome?.needsView||proposal.heldUntil!==undefined||actor.pointerView){
           const same=sealing?await actor.checkFinish(observation.jpeg):await actor.matchView?.(observation.jpeg);
           if(same!==true)throw Error('scene_changed');
           authorize();
           if(proposal.heldUntil!==undefined&&!(performance.now()<proposal.heldUntil))throw Error('expired_input');
-          if(extra&&!settled())throw Error('receipt_pending');
+          if(fenced&&!settled())throw Error('receipt_pending');
         }
         signal.throwIfAborted();
         opening?.stop();
@@ -956,6 +973,12 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         // decision on a refusal. Use the existing single follow-up lease,
         // including its ACK and current-view fences. Never replay input.
         reserve=!!actor.reserveReview&&attempt===budget&&!extra;
+      }
+      if(status==='scene_changed'&&sent&&!sealing&&!actor.recovery&&!opening&&bound&&!extra&&!observation.reobserved&&
+          proposal.heldUntil===undefined&&actor.reobserve){
+        const fresh=await actor.reobserve(observation);
+        if(fresh)note('decision.reobserved',{step:observation.step});
+        return fresh;
       }
       if(status==='scene_changed'||status==='expired_input')return null; // no further decisions on this stale observation
     }

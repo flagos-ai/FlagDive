@@ -755,3 +755,41 @@ was 1767 ms. The assisted actor waited 29 times versus 20 solo waits.
 Nine additional waits followed correct selections. The controller
 has no access to those labels and cannot terminate on them. Shorter
 tail latency and reliable termination still need separate validation.
+
+### One fresh observation after a refused proposal
+
+The opt-in `refresh` browser mode keeps passive waits and adds one
+opportunity per session to recover from `scene_changed`. A scoped
+provider must explicitly support a new read. The regular Verified
+operator has no such permission and still stops after a mismatch.
+
+```sh
+node tests/browser-options.cjs "$PW" "$SEED" grouped 4 refresh owl4b loading 6 none
+```
+
+After a confirmed local refusal, the actor discards the original proposal.
+A changed image must match a second capture on the same isolated page.
+Navigation or opening a new page retires the refresh permission. The
+driver sends the replacement image on the existing session. It does
+not post a synthetic wait, reuse the old point or change the step count.
+A new model decision must pass Pi, the receipt fence and another live
+image check before submission. An unknown input outcome, cancellation,
+an unchanged or unstable image or another stale proposal ends the
+opportunity. A refresh uses the existing unit budget and never adds to
+the six-post allowance. Select `observeWait` to disable recovery.
+
+[Six diagnostic sessions](browser-refresh.csv) used the driver in
+`842104e`, with the working snapshot taken on top of `c1ede17` before
+an unrelated robot change landed upstream. Same Mac and patched service,
+silent units, four slices, Pi and GUI-Owl 4B for coordinates only.
+
+* First, the previously failed zero-based pair 13 was repeated on
+  purpose. The driver refused a stale pointer after scrolling and sent
+  one changed screen in the same session. The model chose wait on that
+  screen and produced no candidate for three units. No click was posted.
+  The original failure stands and the retry also failed. All nine calls
+  had applied receipts.
+* Five new random layouts then yielded five exact final selections,
+  ten hits in ten clicks, one DONE and 38/38 applied receipts. None
+  triggered a stale refusal. These five attempts cannot establish that
+  the refresh improved accuracy. Only the first session exercised it.
