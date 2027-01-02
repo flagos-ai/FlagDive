@@ -312,6 +312,10 @@ diagnostic cannot measure recovery after waiting.
 
 ### Keyboard step limit
 
+For Linux editing commands, see the [independent keyboard and selection
+diagnostic](browser-edits.md). It uses a separate field and new browser
+sessions with the same one-unit receipt accounting.
+
 [16 independent re-executions](browser-key-budget.csv) at `51fcb3b`
 compare the same eight keyboard-only requests with six or twelve posts.
 Use `node tests/browser-options.cjs /absolute/path/to/playwright SEED grouped 4 off solo keyboard LIMIT`

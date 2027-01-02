@@ -111,6 +111,38 @@ class OpeningAudit(unittest.TestCase):
 
 
 class Operator(unittest.TestCase):
+    @patch("benchmarks.verified.screenshot", return_value="old")
+    def test_finish_verdict_is_separate_from_click_and_wait_authority(self, capture):
+        from benchmarks.verified import receive_step
+        from unittest.mock import Mock
+        def run(*requests, enabled=True):
+            stream = io.StringIO("".join(json.dumps(dict(step=1, **r))+"\n" for r in requests))
+            return receive_step(Mock(), dict(step=1, jpeg="old"), output.append, stream,
+                                True, True, reobserve=True, check_finish=enabled)
+        output = []
+        seal, stop, match = dict(view="finish"), dict(stop=True), dict(view="match")
+        done, fail, wait = [dict(input=dict(action=a)) for a in ("DONE", "FAIL", "WAIT")]
+        self.assertEqual(run(done, enabled=False), dict(step=1, **done))
+        self.assertEqual(run(fail), dict(step=1, **fail))
+        self.assertEqual(run(stop), dict(step=1, **stop))
+        with self.assertRaisesRegex(ValueError, "Unregistered"):
+            run(seal, done, enabled=False)
+        capture.assert_not_called()
+        self.assertEqual(run(seal, done), dict(step=1, **done))
+        self.assertEqual(output, [dict(type="finish", step=1, same=True)])
+        for prefix in ([], [match]):
+            with self.assertRaisesRegex(ValueError, "Missing finish"):
+                run(*prefix, done)
+        for pixels in ("old", "changed"):
+            capture.return_value = pixels
+            self.assertEqual(run(seal, stop), dict(step=1, **stop))
+            self.assertEqual(output[-1], dict(type="finish", step=1, same=pixels=="old"))
+            for other in (wait, match, seal, dict(input=dict(action="CLICK", x=10, y=20)), dict(done, stop=True)):
+                with self.assertRaisesRegex(ValueError, "Finish verdict"):
+                    run(seal, other)
+        with self.assertRaisesRegex(ValueError, "Finish verdict"):
+            run(seal, done)
+
     @patch("benchmarks.verified.time.sleep")
     def test_typing_refusal_after_input_does_not_authorize_timeout_evaluation(self, _):
         from unittest.mock import Mock
@@ -259,6 +291,62 @@ class Operator(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Stale observation"):
                 after_mismatch(**action)
         self.assertEqual(after_mismatch(stop=True), dict(step=0, stop=True))
+
+    @patch("benchmarks.verified.screenshot", return_value="new")
+    def test_passive_refresh_requires_the_opt_in_verdict_and_exact_wait(self, _):
+        from benchmarks.verified import receive_step
+        from unittest.mock import Mock
+        def sequence(enabled, **second):
+            requests = [dict(step=3, view="match"), dict(step=3, **second)]
+            stream = io.StringIO("".join(json.dumps(e)+"\n" for e in requests))
+            output = []
+            request = receive_step(Mock(), dict(step=3, jpeg="old"), output.append, stream, True, True,
+                                   reobserve=enabled)
+            self.assertEqual(output, [dict(type="match", step=3, same=False)])
+            return request
+        wait = dict(action="WAIT")
+        with self.assertRaisesRegex(ValueError, "Stale observation"):
+            sequence(False, input=wait)
+        self.assertEqual(sequence(True, input=wait), dict(step=3, input=wait, refreshed=True))
+        self.assertEqual(sequence(True, stop=True), dict(step=3, stop=True))
+        for wrong in [dict(input=wait, stop=False), dict(input=dict(wait, x=1)),
+                      dict(input=dict(action="TYPING", text="x")), dict(input=dict(action="DONE")),
+                      dict(view="match"), dict(view="png"), dict(input=dict(action="CLICK", x=1, y=1))]:
+            with self.assertRaisesRegex(ValueError, "Stale observation"):
+                sequence(True, **wrong)
+
+    @patch("benchmarks.verified.time.sleep")
+    @patch("benchmarks.verified.screenshot", side_effect=["old", "changed", "after_wait", "after_wait"])
+    def test_refresh_costs_an_upstream_step_and_a_new_pointer_check(self, capture, _):
+        from unittest.mock import Mock, call
+        judge, output = Mock(), []
+        judge._get_obs.return_value = {"screenshot": b"img"}
+        judge.step.side_effect = [({"screenshot": b"new"}, 0, False, {}), ({}, 0, True, {})]
+        judge.evaluate.return_value = 0
+        commands = [dict(step=0, view="match"), dict(step=0, input=dict(action="WAIT")),
+                    dict(step=1, view="match"), dict(step=1, input=dict(action="CLICK", x=300, y=400))]
+        def play():
+            return episode(judge, dict(instruction="task"), output.append,
+                           io.StringIO("".join(json.dumps(e)+"\n" for e in commands)), check_pointer=True, reobserve=True)
+        self.assertEqual(play(), dict(status="evaluated", steps=2, reward=0))
+        self.assertEqual(judge.step.call_args_list, [call("WAIT", 2),
+            call(dict(action_type="CLICK", parameters=dict(x=300, y=400)), 2)])
+        self.assertEqual([e.get("jpeg") for e in output if e["type"] == "observation"], ["old","after_wait"])
+        commands[-1] = dict(step=1, input=dict(action="WAIT"))
+        judge.reset_mock()
+        judge.step.side_effect = [({"screenshot": b"new"}, 0, False, {})]
+        capture.side_effect = ["old", "changed", "after_wait", "different"]
+        with self.assertRaisesRegex(ValueError, "Stale observation"):
+            play()
+        judge.step.assert_called_once_with("WAIT", 2)
+        commands[2:] = [dict(step=1, input=dict(action="CLICK", x=300, y=400))]
+        judge.reset_mock()
+        judge.step.side_effect = [({"screenshot": b"new"}, 0, False, {})]
+        capture.side_effect = ["old", "changed", "after_wait"]
+        with self.assertRaisesRegex(ValueError, "Missing pointer"):
+            play()
+        judge.step.assert_called_once_with("WAIT", 2)
+        judge.evaluate.assert_not_called()
 
     def test_locator_conversion_and_view_check_are_scoped_to_one_observation(self):
         from benchmarks.verified import receive_step
@@ -544,6 +632,27 @@ class Diagnostics(unittest.TestCase):
                 receipt_flow([dict(type="tool.applied", unit_id="missing"), *end])
         with self.assertRaises(ValueError):
             receipt_flow([dict(type="tool.applied")])
+
+    def test_refresh_progress_excludes_wait_terminal_and_unconfirmed_steps(self):
+        from benchmarks.verified_stats import refresh_flow
+        stale = [dict(type="pointer.checked", step=1, same=False),
+                 dict(type="refused", step=1, status="scene_changed"),
+                 dict(type="reobserve.offered", step=1, ms=100)]
+        wait = dict(type="post", action="WAIT", step=1)
+        stop = dict(type="reobserve.stopped", step=1)
+        confirm = dict(type="reobserve.wait", step=1)
+        new = dict(type="post", step=2, action="PRESS", ms=500)
+        actual = stale+[wait, confirm]
+        self.assertEqual(refresh_flow(actual+[new]), dict(refresh_offers=1, refresh_stops=0,
+            refresh_waits=1, refresh_resumed=1, refresh_to_input_ms=400))
+        self.assertEqual(refresh_flow(stale+[stop])["refresh_stops"], 1)
+        self.assertEqual(refresh_flow(stale+[wait])["refresh_waits"], 0)
+        for action in ("WAIT", "DONE", "FAIL"):
+            self.assertIsNone(refresh_flow(actual+[dict(new, action=action)])["refresh_to_input_ms"])
+        for wrong in [stale[1:], stale*2, stale+[new], stale+[stop, wait], stale+[wait, new],
+                      stale+[confirm], actual+[confirm], actual+[dict(new, step=1)]]:
+            with self.assertRaises(ValueError):
+                refresh_flow(wrong)
 
     def test_candidate_gaps_bind_to_matching_units_only(self):
         from benchmarks.verified_stats import decision_flow
