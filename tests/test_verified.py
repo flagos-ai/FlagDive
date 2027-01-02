@@ -7,6 +7,109 @@ from unittest.mock import patch
 from benchmarks.verified import command, episode
 
 
+class OpeningAudit(unittest.TestCase):
+    @staticmethod
+    def confirmed():
+        def event(kind, **fields):
+            return dict(type=kind, id="private-id", **fields)
+        return [event("pi.dispatch", name="key"), event("pi.before", permitted=True),
+                dict(type="post", action="PRESS", step=0), dict(type="stepped", step=1, changed=False),
+                event("pi.after", isError=False), event("pi.outcome", isError=False),
+                event("tool_result", result=dict(posted=True, status="private")),
+                event("tool.received"), event("tool.applied", unit_id="u")]
+
+    def test_continuation_keeps_the_original_connection_and_receipt_boundary(self):
+        from benchmarks.opening_stats import continuation
+        prefix = self.confirmed()
+        done = dict(type="unit.done", unit_id="u")
+        call = dict(type="tool_call", id="new", name="key")
+        dispatch = dict(call, type="pi.dispatch")
+        other = dict(call, id="extra", name="wait")
+        for tail, counts in [
+                ([dict(type="tool.retired"), done, dict(type="closed"), call, dispatch], (0, 0, 0)),
+                ([dict(call, type="inspect.tool_call"), done, dispatch], (0, 0, 0)),
+                ([call, done], (1, 0, 0)),
+                ([call, done, dict(dispatch, id="old")], (1, 0, 0)),
+                ([other, call, done, dict(other, type="pi.dispatch")], (1, 1, 0)),
+                ([call, other, done, dispatch], (1, 1, 1))]:
+            row = continuation(prefix + tail)
+            self.assertEqual((row["last_call"], row["last_dispatch"], row["last_input"]), counts)
+            self.assertEqual(row["next_real_post"], 0)
+            self.assertNotIn("private", str(row))
+        new = [dispatch, dict(type="pi.before", id="new", permitted=True),
+               dict(type="post", step=1, action="PRESS"), dict(type="stepped", step=2)]
+        row = continuation(prefix + [call, done] + new)
+        self.assertEqual((row["observed_inputs"], row["next_real_post"], row["last_call"]), (1, 1, None))
+        self.assertEqual(continuation(prefix[:-1] + [call, prefix[-1], done])["after_ack_calls"], 0)
+
+    def test_continuation_fails_closed_on_missing_or_mixed_proof(self):
+        from benchmarks.opening_stats import continuation
+        prefix = self.confirmed() + [dict(type="unit.done", unit_id="u")]
+        for i in (0, 1, 3, 4, 5, 6, 7, 8, 9):
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                continuation(prefix[:i]+prefix[i+1:])
+        for index, changes in [(1, dict(permitted=False)), (6, dict(result=dict(posted=False))),
+                               (8, dict(id="unrelated")), (9, dict(unit_id="different"))]:
+            with self.subTest(i=index), self.assertRaises(ValueError):
+                continuation(prefix[:index]+[dict(prefix[index], **changes)]+prefix[index+1:])
+
+    def test_leading_wait_intervals_exclude_later_waits_and_model_time(self):
+        from benchmarks.opening_stats import audit
+        es = [{"type": "boot"}, {"type": "desktop", "ms": 100}]
+        for i, (action, start, end) in enumerate([
+                ("WAIT", 150, 5150), ("WAIT", 6000, 11000),
+                ("PRESS", 11700, 14000), ("WAIT", 15000, 20000)]):
+            es.extend([dict(type="post", action=action, ms=start, step=i),
+                       dict(type="stepped", ms=end, step=i+1)])
+        es.append(dict(type="result", status="timeout", ms=20500, steps=4, reward=0,
+                       profile={"screenshotPolicy": "bound"}))
+        row = audit(es)
+        self.assertEqual(row["leading_waits"], 2)
+        self.assertEqual(row["leading_wait_ms"], 10000)
+        self.assertEqual(row["desktop_to_first_input_ms"], 11600)
+
+    def test_rebind_requires_verified_prior_calls_and_fresh_proposal(self):
+        from benchmarks.opening_stats import audit
+        def event(kind, **data):
+            return dict(type=kind, ms=1, **data)
+        def view(phase):
+            return event("opening.view", phase=phase, reason="pointer_requires_kind_and_point", same=True)
+        events = [
+            event("boot"), event("desktop"), event("ready"),
+            event("tool_call", id="old"), event("unit.done"),
+            event("refused", status="pointer_requires_kind_and_point"),
+            event("tool_result", id="old"), view("before"), event("tool.applied", id="old"),
+            event("tool.retired", id="late"), event("closed", errors=0, output_packets=0),
+            view("closed"), event("ready"), view("connected"), event("opening.ready", elapsed_ms=103),
+            event("tool_call", id="new"), event("unit.done"), event("pointer.checked", same=True),
+            event("post", action="CLICK", step=0), event("stepped", step=1, changed=False),
+            event("result", status="timeout", reward=0, steps=1, profile={"screenshotPolicy": "bound"})]
+        row = audit(events)
+        self.assertEqual(row["start"], "pointer")
+        self.assertEqual(row["new_proposals"], 1)
+        self.assertEqual(row["retired"], 1)
+        self.assertEqual(row["input_steps"], 1)
+        self.assertEqual(row["changed_input_steps"], 0)
+        for i in (7, 8, 10, 11, 12, 13, 14, 15, 16, 17):
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                audit(events[:i]+events[i+1:])
+        events[8]["id"] = "unrelated"
+        with self.assertRaisesRegex(ValueError, "Unsettled"):
+            audit(events)
+
+    def test_stale_before_replacement_does_not_count_as_recovered(self):
+        from benchmarks.opening_stats import audit
+        row = audit([
+            {"type": "boot"}, {"type": "desktop"}, {"type": "no_call"},
+            {"type": "opening.view", "phase": "before", "same": False, "reason": "idle"},
+            {"type": "result", "status": "timeout", "ms": 8, "steps": 0, "reward": 0,
+             "profile": {"screenshotPolicy": "bound"}}])
+        self.assertEqual(row["start"], "idle")
+        self.assertEqual(row["fresh_checks"], 1)
+        self.assertEqual(row["renewed"], 0)
+        self.assertEqual(row["posted"], 0)
+
+
 class Operator(unittest.TestCase):
     @patch("benchmarks.verified.time.sleep")
     @patch("benchmarks.verified.screenshot", return_value="image")
