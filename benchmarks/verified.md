@@ -5,6 +5,27 @@ the separate 360-assignment cohort. Treat bring-up runs as diagnostics.
 Do not substitute them for predeclared trials or reuse pilot outcomes in
 the full run.
 
+## Optional terminal freshness check
+
+For a **new** batch use `FD_OSWORLD_CHECK_FINISH=1` with
+`FD_OSWORLD_POLICY=bound FD_OSWORLD_CHECK_POINTER=1`. This changes the
+actor fingerprint. Keep the same setting across a cohort. Deploy the
+matching operator by hash. The default remains off.
+
+After Pi validates a proposed DONE the operator compares a fresh screenshot
+against the current observation, including after a WAIT. The only response
+is a boolean. The comparison uses the existing read budget. A positive
+verdict is valid only for the immediately following DONE or stop. A stale
+claim stops without a new WAIT or another decision. An ordinary pointer
+check cannot authorize DONE. Explicit FAIL and operator stop remain available.
+
+This checks screen identity at comparison time. A later change is still
+possible, and animation can reject a valid claim. Only the upstream evaluator
+can establish success. The optional Chromium regression uses scripted
+proposals in 20 matched pairs after a refresh. All 20 changed views blocked
+DONE and all 20 stable views forwarded it. These are transport controls.
+The frozen live observation experiment at `ca69c56` does not use this option.
+
 ## First frozen pilot
 
 [50 first attempts](verified-pilot-01.csv) with actor `aff8cbd` scored
@@ -332,6 +353,133 @@ still has only its read-only classification tool. Each profile fixes one
 interface for the entire cohort. Never choose a tool set from an assignment
 or switch it after seeing the result. Start a new batch for a new profile.
 These interface controls have no OSWorld completion result yet.
+
+### Requesting a new observation after a stale pointer check
+
+Set `FD_OSWORLD_REOBSERVE=1` with `FD_OSWORLD_POLICY=bound` and
+`FD_OSWORLD_CHECK_POINTER=1` in a **new** batch. Use grouped or discrete
+tools without follow-up. Leave the switch off in the reference arm.
+The actor profile, operator hash and decision log identify the run.
+The default still stops on a mismatch.
+
+If the live pointer check explicitly reports different pixels, the old
+action is refused. Once per episode the model may request one standalone
+`wait` in the next unit on the same connection. It sees the old screenshot
+and refusal. The comparison supplies no pixels, target or replacement
+coordinate. Only a new call after application of all prior receipts can
+reach Pi. The guest independently limits this exception to a single plain
+`WAIT`. This consumes an ordinary upstream step and its normal pause.
+The next proposal must clear the wait receipt and the usual input checks
+on the returned observation. Mixed proposals, silence and repeated
+mismatches stop the attempt. An uncertain write never grants a retry.
+
+`verified_stats.py --flow` separates offers, stopped renewals, confirmed
+waits and subsequent input. `refresh_to_input_ms` starts at the offer and
+excludes terminal calls and waits as endpoints. Use the evaluator reward
+for completion. A later input alone establishes no task success.
+
+To exercise dispatch on a local machine with Playwright and Chromium,
+set `PW` to the absolute Playwright module path. These commands run
+separate experiments.
+
+```sh
+# Offline. Scripted model calls against 20 pairs of moving browser controls.
+FD_REOBSERVE_PLAYWRIGHT="$PW" node --test tests/verified.test.cjs
+
+# Live. Requires a dedicated realtime service forwarded to loopback port 51284.
+# The browser changes layout on its own timer. No answer is sent to the actor.
+for arm in 0 1
+do
+  FD_OSWORLD_REOBSERVE="$arm" node tests/browser-options.cjs "$PW" \
+    123456789abcdeff grouped 4 off solo reflow 6 none
+done
+```
+
+The offline control stopped on 20/20 revoked proposals. With a scripted
+wait and fresh click, 20/20 pairs reached the moved button. Neither arm
+clicked the revoked point. These numbers measure transport and execution
+only. For live pairs require matching initial screenshot hashes, report
+whether a mismatch occurred, and score `exact` from the final selection
+after the actor disconnects. Keep all starts in the denominator.
+
+#### Live stale-view recovery
+
+The [20 pairs](reflow-plan.csv) at `e35734b` used the command above in
+alternating order, each in a fresh Chromium context. The patched solo
+model received a written request and screenshots. No speech, locator,
+additional decision model or model-side DOM access was enabled. Both
+arms had identical initial screenshot hashes per pair. The page moved
+the controls on its own timer. The [full results](reflow-results.csv)
+retain all starts including failures.
+
+| Metric | Stop on change | Offer observation |
+| --- | ---: | ---: |
+| Mismatch before first pointer input | 20/20 | 20/20 |
+| Tool calls / applied results | 20 / 20 | 68 / 68 |
+| Confirmed waits | 0 | 0 |
+| Physical inputs | 0 | 0 |
+| Exact final state | 0/20 | 0/20 |
+| Session P50 / P95 in ms | 1,518.5 / 1,575 | 1,829 / 1,926 |
+
+In all 20 offers the next decision unit contained a pointer proposal
+and a wait. Eight also contained finish. The `mixed_*` columns record that
+combination in the unit after the refused click. No batch authorized
+a standalone wait. No stale click or finish reached the browser.
+First-input time and hit rate have no samples. Session timing includes
+capture, connection and drain, with 20 observations per arm (median and
+nearest-rank P95). All sessions ended before the six-step limit.
+
+The scripted check above only establishes that a correctly formed
+request can work. With live proposals the extra round cost time without
+recovering a single view. Keep the option disabled. A future controller
+should make revoked write permissions clear before the next proposal
+while preserving the ban on reusing coordinates.
+
+#### Read-only recovery experiment
+
+`FD_OSWORLD_REOBSERVE=readonly` reserves one decision unit for
+observation **before** a new proposal is received. It is disabled by
+default. Mode `1` keeps the original single-call rule. Mode `0` stops on
+revocation. All three use the same Pi action vocabulary and live
+comparison. The profile and source digest distinguish them.
+
+In the reserved unit only one explicitly requested, empty-argument
+wait can be admitted. The original stale call stays refused. Other
+actions receive negative receipts in order, with no pending pointer,
+write or completion claim on the new image. Invalid argument encoding,
+duplicate waits, fail, cancelled generation and unsettled receipts
+prevent renewal. A conflicting finish can never confirm completion.
+The model must make a new decision on the next observation. A late
+receipt cannot authorize an earlier proposal.
+
+The operator still accepts at most one ordinary WAIT after a failed
+view check, consuming a step. No extra screenshot, target or automatic
+action is provided. The timed page movement, labels and target sets
+belong solely to the browser fixtures.
+
+The 20-layout Chromium control now has four arms. With scripted calls
+the original standalone wait and the read-only mixed unit each reached
+the relocated button 20/20 times. The disabled arm and original mixed
+unit stopped 20/20 times. No revoked click reached the page across 80
+trials. This establishes execution behavior only.
+
+The [paired plan](readonly-plan.csv) interleaves the original 20
+checkbox layouts with 20 new radio-button preference layouts. Use one
+dedicated patched service, check equal initial images per pair, and
+keep the two fixtures separate. Report explicit wait acceptance, fresh
+input after refresh, exact final selection, false completion and
+first-input and session times. The independent selection check happens
+after actor shutdown.
+
+```sh
+tail -n +2 benchmarks/readonly-plan.csv |
+while IFS=, read -r pair seed fixture first second; do
+  for mode in "$first" "$second"; do
+    FD_OSWORLD_REOBSERVE="$mode" node tests/browser-options.cjs "$PW" \
+      "$seed" grouped 4 off solo "$fixture" 6 none || exit 1
+  done
+done
+```
 
 ### Repeated waits with competing input
 
