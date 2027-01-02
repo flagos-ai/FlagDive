@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   commands,
+  torch,
   eligible,
   green,
   owner,
@@ -105,4 +106,27 @@ test("incomplete or contradictory output cannot pass", () => {
       { patch: "+a", additions: 2, deletions: 0 },
     ]),
   );
+});
+test("Torch-FL requires successful hardware parity, even with optional jobs skipped", () => {
+  const pr = { ...p, base: { ref: "main", repo: { id: torch.id } } };
+  assert.ok(eligible(pr, torch));
+  assert.ok(!eligible(pr));
+  const valid = (gate, aux, workflow_id = torch.workflow) =>
+    green(
+      pr,
+      {
+        total_count: 2,
+        check_runs: [
+          { ...check, name: torch.check, conclusion: gate },
+          { ...check, name: "optional", conclusion: aux },
+        ],
+      },
+      { ...run, workflow_id },
+      { total_count: 0 },
+      torch,
+    );
+  assert.ok(valid("success", "skipped"));
+  assert.ok(!valid("skipped", "success"));
+  assert.ok(!valid("success", "failure"));
+  assert.ok(!valid("success", "success", run.workflow_id));
 });

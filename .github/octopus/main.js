@@ -1,6 +1,7 @@
 import { App } from "@octokit/app";
 import { processRepo } from "./worker.js";
-import { repo } from "./policy.js";
+import { scopedClient } from "./scope.js";
+import { repo, dive, torch } from "./policy.js";
 import { review } from "./review.js";
 
 async function main() {
@@ -22,26 +23,28 @@ async function main() {
   )
     throw Error("Incomplete configuration");
   const app = new App({ appId: APP_ID, privateKey: APP_PRIVATE_KEY });
-  const { data: install } = await app.octokit.request(
-    "GET /repos/" + repo + "/installation",
-  );
-  if (
-    install.repository_selection !== "selected" ||
-    install.account.login !== "flagos-ai" ||
-    !install.app_slug
-  )
-    throw Error("Unexpected installation");
-  const gh = await app.getInstallationOctokit(install.id);
-  const { data: scope } = await gh.request("GET /installation/repositories");
-  if (scope.total_count !== 1 || scope.repositories[0].id !== 1517757071)
-    throw Error("Install only on FlagDive");
-  await processRepo({
-    gh,
-    install,
-    since: new Date(ENABLED_SINCE).toISOString().replace(/\.\d+Z/, "Z"),
-    review,
-    key: OCTOPUS_API_KEY,
-  });
+  let failed = false;
+  for (const target of [dive, torch]) {
+    try {
+      const { gh, install } = await scopedClient(app, target);
+      try {
+        await processRepo({
+          gh,
+          install,
+          target,
+          since: new Date(ENABLED_SINCE).toISOString().replace(/\.\d+Z/, "Z"),
+          review,
+          key: OCTOPUS_API_KEY,
+        });
+      } finally {
+        await gh.request("DELETE /installation/token");
+      }
+    } catch (error) {
+      failed = true;
+      console.error(target.repo, error.status || error.name);
+    }
+  }
+  if (failed) process.exitCode = 1;
 }
 main().catch((e) => {
   console.error("Octopus Reviewer failed", e.status || e.name);
