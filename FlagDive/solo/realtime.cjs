@@ -233,7 +233,15 @@ class Realtime {
      ensure(!this.emptyEnd&&m.t_start_ms===this.units*this.unitMs&&m.duration_ms===this.unitMs,'audio clock mismatch');
      const claim=this.finishReview?.close();
      if(claim&&!this.inputSeal&&this.state==='ready'&&this.calls.get(claim.id)==='waiting'){
-       if(claim.reason)this.rejectConflict(claim.id,claim.name,claim.reason);
+       if(claim.repeated){
+         // The closed unit contains only visible, empty finish proposals.
+         // Give one protocol correction on an existing negative result.
+         // Do not turn duplicates into a verified or successful finish.
+         const hint=this.omni&&this.receipts&&this.canRemind&&!this.repeatHintSent;
+         this.emit('finish.repeat',{unit:this.units,count:claim.repeated,hint:!!hint});
+         if(hint)this.repeatHintSent=true;
+         this.rejectConflict(claim.id,claim.name,claim.reason,hint?'recheck_goal_one_call_only':undefined);
+       }else if(claim.reason)this.rejectConflict(claim.id,claim.name,claim.reason);
        else if(claim.visible===false)this.rejectConflict(claim.id,claim.name,'await_fresh_view');
        else this.forwardCall(claim.id,claim.name,claim.args);
      }
@@ -342,9 +350,9 @@ class Realtime {
      this.state='done';this.ws.close(1000);
    }
  }
- rejectConflict(id,name,reason){
+ rejectConflict(id,name,reason,review){
    this.emit('input.rejected',{id,name,reason,unit:this.units});
-   this.respond(id,{posted:false,status:reason});
+   this.respond(id,review?{posted:false,status:reason,review}:{posted:false,status:reason});
  }
  forwardCall(id,name,args){
    if(this.batchReplies&&!this.verified)this.batchReplies.set(id,handedOff);

@@ -53,12 +53,16 @@ class ActionFeedback {
 // arriving later cannot retroactively inform an earlier model decision.
 class FinishReview {
   count=0;
+  plainFinishes=0;
   // Pending dispatches retain only their unit's revocation marker. A late
   // finish can invalidate an unsubmitted lookup without delaying first input.
   batch={};
   malformed(){this.count++}
   offer(call,ledger){
     this.count++;
+    if(call.name==='finish'&&call.visible===true&&call.args&&
+       typeof call.args==='object'&&!Array.isArray(call.args)&&Object.keys(call.args).length===0)
+      this.plainFinishes++;
     if(this.claim)return 'conflicting_actions';
     if(call.name!=='finish')return;
     if(this.count>1)this.batch.conflict=true;
@@ -73,13 +77,17 @@ class FinishReview {
   }
   invalidate(){if(this.claim)this.cancelled=true}
   close(){
-    const {claim,count,pending,cancelled}=this;
+    const {claim,count,pending,cancelled,plainFinishes}=this;
     this.batch={};
-    this.count=0;
+    this.count=this.plainFinishes=0;
     this.claim=undefined;
     this.pending=this.cancelled=false;
     if(!claim)return;
     const reason=cancelled?'stale':count!==1?'conflicting_actions':pending?'receipt_pending':undefined;
+    // Duplicates still have no input or completion authority. Distinguish
+    // a purely repeated claim from a conflict with a real proposed action.
+    if(!cancelled&&!pending&&count>1&&plainFinishes===count)
+      return {...claim,reason,repeated:count};
     return {...claim,reason};
   }
 }
