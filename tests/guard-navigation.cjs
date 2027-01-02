@@ -183,6 +183,40 @@ async function run(){
       assert.equal(await range.inputValue(),'19');
     }
     console.log(JSON.stringify({abort_ms:latencies.map(v=>+v.toFixed(3))}));
+    // The same intentional inputs have meaningful effects in both modes.
+    // Hiding the counter makes the resulting false positives measurable.
+    for(const visible of [true,false])for(const sustained of [false,true]){
+      await page.setContent('<output style="font-size:80px">0</output><script>'+
+        'window.total=0;onkeydown=e=>{if(e.isTrusted)total++;'+
+        (visible?'document.querySelector("output").value=total':'')+'}</script>');
+      const guard=new InputGuard({sustained});
+      await sample(page);
+      let refused=0;
+      for(const key of 'qwsdez'.repeat(6)){
+        try{
+          await pi.dispatch({id:randomUUID(),name:'key',args:{key},model:'test-driver',
+            signal:new AbortController().signal,preflight:()=>barriers({fresh:tab===page}),
+            execute:async args=>{
+              const command=action('key',args),before={stamp,epoch:1};
+              guard.check(command,before);
+              await page.keyboard.press(command.key);
+              guard.posted(command);
+              await sample(page);
+              const after={stamp,epoch:1};
+              guard.observe(after);
+              guard.record(command,before,after,stamp!==before.stamp);
+              return {posted:true};
+            }});
+        }catch(e){
+          assert.equal(e.message,'repeated_without_change');
+          refused++;
+        }
+      }
+      const received=await page.evaluate(()=>window.total);
+      assert.equal(received,visible||!sustained?36:24);
+      assert.equal(refused+received,36);
+      console.log(JSON.stringify({visible,sustained,received,refused}));
+    }
   }finally{await browser.close()}
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

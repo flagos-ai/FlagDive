@@ -17,6 +17,8 @@ async function run(){
   const [code,dir,service,limit='600',track='solo',...rest]=process.argv.slice(2);
   const guest=process.env.FD_GUEST,seconds=Number(limit);
   const owl=track==='owl4b';
+  const sustained=process.env.FD_LIVE_REPEAT_GUARD??'0';
+  if(!['0','1'].includes(sustained))throw Error('Invalid repeat guard profile');
   if(process.env.FD_ARENA_POLICY)throw Error('Per-task control selection is disabled. Remove FD_ARENA_POLICY.');
   const policy='uniform';
   if(!['solo','owl4b'].includes(track)||!dir||!/^(?:A[12]|B[123]|C[12]|D[12]|E[1234])$/.test(code)||!path.isAbsolute(guest||'')||
@@ -30,7 +32,7 @@ async function run(){
   const note=(type,data={})=>fs.writeSync(log,JSON.stringify({...data,type,ms:Math.round(performance.now()-t0)})+'\n');
   const controls=tools(owl);
   const operatorHash=createHash('sha256').update(fs.readFileSync(path.join(__dirname,'host.py'))).digest('hex');
-  const policyHash=createHash('sha256').update(JSON.stringify(controls));
+  const policyHash=createHash('sha256').update(JSON.stringify(controls)).update(sustained);
   for(const src of [__filename,require.resolve('../FlagDive/solo/realtime.cjs'),
       require.resolve('../FlagDive/rtc/transport.cjs'),require.resolve('../FlagDive/rtc/peer.py'),
       require.resolve('./relay.cjs'),
@@ -45,7 +47,7 @@ async function run(){
   const actor_sha256=policyHash.digest('hex');
   const omni=service==='patched',config={revision,model,track,policy,actor_sha256,quiet:omni,service,lang:'en',viewport:[1280,800],
     model_size:omni?[1280,800]:[1024,640],
-    actions:'mouse+keyboard',input:'screen+audio',hz:10,unit_ms:1000,seconds};
+    actions:'mouse+keyboard',input:'screen+audio',hz:10,unit_ms:1000,seconds,sustained:sustained==='1'};
   note('trial',{...config,code,content});
   const abort=new AbortController(),signal=abort.signal;
   // Bind tools before the operator starts or supplies any instructions.
@@ -119,7 +121,7 @@ async function run(){
   function fresh(){
     return !signal.aborted&&!rtc.lagging&&shown&&performance.now()-shown.captured<600;
   }
-  const inputGuard=new InputGuard(),denials=new DenialLoop(),decisions=new DecisionGuard();
+  const inputGuard=new InputGuard({sustained:config.sustained}),denials=new DenialLoop(),decisions=new DecisionGuard();
   let captureSerial=-1,review,draining,recovery;
   function refuse(id,name,reason,generation=serial.generation,hint){
     note('input.rejected',{id,name,reason});
@@ -137,6 +139,7 @@ async function run(){
     // Transport catch-up can precede the model's first post-gap image.
     recovery=new FrameBoundary(captureSerial);
     denials.reset();
+    inputGuard.resetSeries();
     decisions.resetSeries();
     serial.invalidate();
     release();
@@ -202,7 +205,7 @@ async function run(){
           await new Promise(resolve=>setTimeout(resolve,15));
         signal.throwIfAborted();
         const changed=fresh()&&generation===serial.generation?review.changed:undefined;
-        inputGuard.record(cmd,before,changed===undefined?null:shown);
+        inputGuard.record(cmd,before,changed===undefined?null:shown,changed);
         note('input.review',{id,from:before.id,to:review.effectFrame??shown.id,changed,
           first_slot:review.first,effect_slot:review.effectSlot});
         const hint=voice.canRemind&&decisions.effect(id,cmd,voice.units,changed,before,shown);
@@ -245,6 +248,7 @@ async function run(){
       transport:()=>rtc=new RTCTransport({arena:true,binary:path.join(__dirname,'relay.cjs'),
         doc:sock,image:'arena',omni,shown:(f,slot)=>{
           shown=f;
+          inputGuard.observe(f);
           review?.observe(f,slot);
           recovery?.observe(f,slot);
         },note:(type,data)=>{

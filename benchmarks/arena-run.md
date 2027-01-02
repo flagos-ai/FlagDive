@@ -474,6 +474,35 @@ change and did not involve model decisions.
   after the advisory are retained. Deferring on **any** backlog in a
   preliminary replay delayed eligibility by about 56 seconds on one
   assisted trace. That variant is excluded. No live benefit is established.
+
+### Negative control for long periods of unchanged pixels
+
+The short guard remembers six actions. Interleaving several different
+commands can evade it. The optional `FD_LIVE_REPEAT_GUARD=1` controller
+profile requires at least 12 unchanged, reviewed posts and at least four
+occurrences of the proposed command in the last 32. The history holds
+hashes only. An observed screen or epoch change, revocation, transport
+gap or inconclusive review clears that additional evidence. Owned release
+remains available. The controller hash binds this setting. Use one setting
+for a whole cohort, and retain the default (off) for ordinary use.
+
+Run `node tests/replay-reviews.cjs --sustained path/to/events.jsonl` on
+closed live traces. This compares the recorded admissions with the short
+and extended guards and stops comparing at the first additional veto.
+On the same five assisted cohorts above, 0/65 traces had a new veto.
+On the first five frozen solo traces, two did. Eligibility first differed
+after 30 posts at 32,366 ms and after 20 posts at 18,597 ms. The latter
+trace had 1,197 confirmed deliveries with no confirmed visual change.
+The traces motivated this experiment. They cannot establish the number
+of future posts avoided or whether any refusals were justified.
+
+The offline `tests/guard-navigation.cjs` control uses the same sequence
+of 36 intentional keyboard presses with a real Chromium event handler,
+either displaying or hiding a counter. The judge reads the counter after
+input ends. The short guard delivered 36/36 in both cases. The extended
+guard delivered 36/36 with visible updates but only 24/36 with hidden
+updates. **All 12 extra refusals in that control were false positives.**
+The longer history is experimental. Screens alone can miss real progress.
 - The operator watches only for the final log download control. Its appearance
   irrevocably blocks browser inputs. No score or hint is sent to the actor.
   A model finish must stand alone in its native unit, with prior tool results

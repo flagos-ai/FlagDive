@@ -90,13 +90,59 @@ function denials(events){
   throw Error('Incomplete trace');
 }
 
+// Stop at the first new veto. All subsequent observations would depend
+// on a different execution and cannot establish avoided inputs or success.
+function sustained(events){
+  const {InputGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
+  const current=new InputGuard(),candidate=new InputGuard({sustained:true});
+  const frames=new Map(),requests=new Map(),posted=new Set();
+  let shown,first=null,n=0;
+  const denied=(guard,command,frame)=>{
+    try{guard.check(command,frame)}
+    catch(err){if(err.message==='repeated_without_change')return true}
+    return false;
+  };
+  for(const e of events){
+    if(e.type==='result')return first;
+    if(first)continue;
+    if(e.type==='capture')frames.set(e.id,e);
+    if(e.type==='frame'&&!e.retired&&e.app!=='Mask'){
+      shown=frames.get(e.capture_id);
+      candidate.observe(shown);
+    }
+    if(e.type==='rtc.gap'||e.type==='rtc.backpressure'||e.type==='input.rejected'&&e.reason==='expired_input'||
+        e.type==='wire'&&e.kind==='response.done'&&e.status==='cancelled')candidate.resetSeries();
+    if(e.type==='input.request'){
+      const command={action:e.action};
+      for(const k of ['at','key','end','text'])if(k in e)command[k]=e[k];
+      const before=frames.get(e.frame);
+      if(!before?.stamp)throw Error('Missing input frame');
+      requests.set(e.id,{command,before});
+      if(denied(candidate,command,before)&&!denied(current,command,before))
+        first={prior:n,ms:e.ms,action:command.action};
+    }
+    if(e.type==='input.posted'){
+      n++;
+      posted.add(e.id);
+      for(const g of [current,candidate])g.posted(requests.get(e.id).command);
+    }
+    if(e.type==='input.review'){
+      if(!posted.has(e.id))throw Error('Unverified post');
+      const {command,before}=requests.get(e.id);
+      for(const g of [current,candidate])g.record(command,before,e.changed===undefined?null:shown,e.changed);
+    }
+  }
+  throw Error('Incomplete trace');
+}
+
 if(require.main===module){
   const fs=require('node:fs');
   const views=process.argv[2]==='--views';
   const refused=process.argv[2]==='--denials';
-  for(const path of process.argv.slice(views||refused?3:2)){
+  const longer=process.argv[2]==='--sustained';
+  for(const path of process.argv.slice(views||refused||longer?3:2)){
     const events=fs.readFileSync(path,'utf8').trim().split('\n').map(JSON.parse);
-    console.log(JSON.stringify(refused?denials(events):replay(events,views)));
+    console.log(JSON.stringify(longer?sustained(events):refused?denials(events):replay(events,views)));
   }
 }
-module.exports={replay,denials};
+module.exports={replay,denials,sustained};

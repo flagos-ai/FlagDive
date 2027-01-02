@@ -92,6 +92,17 @@ class EffectReview extends FrameBoundary {
 // a reason to synthesize an alternative input. New pixels reset this budget.
 class InputGuard {
   history=[];
+  #stable;
+  constructor({sustained=false}={}){
+    if(sustained)this.#stable=[];
+  }
+  resetSeries(){if(this.#stable)this.#stable.length=0}
+  observe(frame){
+    if(!frame?.stamp||!this.same(frame))this.resetSeries();
+  }
+  digest(cmd){
+    return require('node:crypto').createHash('sha256').update(JSON.stringify(cmd)).digest('hex');
+  }
   posted(cmd){
     if(cmd.at)this.lastPoint=cmd.end??cmd.at;
   }
@@ -103,14 +114,27 @@ class InputGuard {
     if(cmd.action==='move'&&this.lastPoint?.every((v,i)=>cmd.at[i]===v))
       throw Error('pointer_already_there');
     if(!this.same(frame))return;
-    const key=JSON.stringify(cmd);
+    const key=this.digest(cmd);
     if(this.history.filter(x=>x===key).length>=2)throw Error('repeated_without_change');
+    // Interleaving more inputs can defeat a short history. Require both
+    // sustained stillness and four confirmed occurrences of this exact
+    // command. A different proposal remains eligible immediately.
+    if(this.#stable?.length>=12&&this.#stable.filter(x=>x===key).length>=4)
+      throw Error('repeated_without_change');
   }
-  record(cmd,before,after){
+  record(cmd,before,after,changed){
+    this.observe(before);
+    if(!after||!before.stamp||!Number.isSafeInteger(before.epoch)||changed!==false||
+        before.stamp!==after.stamp||before.epoch!==after.epoch)this.resetSeries();
     if(!this.same(before))this.history=[];
     if(!after||before.stamp!==after.stamp||before.epoch!==after.epoch){this.history=[];return}
     if(cmd.action==='release')return;
-    this.history.push(JSON.stringify(cmd));
+    const key=this.digest(cmd);
+    if(this.#stable&&changed===false&&before.stamp&&Number.isSafeInteger(before.epoch)){
+      this.#stable.push(key);
+      if(this.#stable.length>32)this.#stable.shift();
+    }
+    this.history.push(key);
     if(this.history.length>6)this.history.shift();
     Object.assign(this,{stamp:after.stamp,epoch:after.epoch});
   }
