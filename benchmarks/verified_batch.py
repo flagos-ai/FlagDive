@@ -63,7 +63,13 @@ def read_row(folder, key, decision, profile):
     return row
 
 
+def check_isolation(profile, review):
+    if profile.get("timeoutAudit") and "run" in review.values():
+        raise ValueError("Timeout audit requires isolated guests for every runnable assignment")
+
+
 def run(cases, root, plan, execute, through=None):
+    check_isolation(plan["profile"], plan["review"])
     keys = order(cases)
     if through is not None and not 1 <= through <= len(keys):
         raise ValueError("Assignment boundary outside cohort")
@@ -128,6 +134,7 @@ def audit_pair(cases, shared, folders):
         profile = plan.pop("profile")
         if plan != shared or profile.get("track") != track:
             raise ValueError("Different plan or wrong track")
+        check_isolation(profile, shared["review"])
         settings = dict(profile)
         del settings["track"]
         actor = settings.pop("actorHash")

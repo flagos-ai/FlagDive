@@ -331,6 +331,31 @@ precedes its corresponding zero-based action. No new screenshot, evaluator
 output or additional instruction is supplied to the actor. The option is off
 by default. Keep images out of public logs and repositories.
 
+## Optional terminal diagnostic
+
+By default a local stop without another accepted step ends the attempt with
+zero reward. For a separate diagnostic cohort only, set
+`FD_OSWORLD_TIMEOUT_AUDIT=1` on the controller and use `--isolated`.
+Deploy the matching operator first. Use a new run directory and keep
+the profile separate from all standard trials. This setting can add
+20 seconds of settlement and the cost of evaluation. The evaluator may
+run post-configuration in the disposable guest.
+
+After at least one physical input and a local stop (including an
+exhausted decision budget or a rejected stale view), the
+controller drains the actor and closes the input stream with a final stop.
+The operator then settles and runs the pinned evaluator once. It sends no
+additional observation, action or feedback to the actor. An interrupted
+drain, disconnected actor or wait-only attempt cannot authorize the check.
+If cancellation arrives after authorization, the controller discards
+the pending result and records an error. An already authorized operator
+may still finish evaluation and clean up its guest.
+The private outcome records `timeout_check` as a number in [0, 1] or
+`error`. A positive check can flag a possible missed completion for
+inspection. All timeouts stay unevaluated for scoring with zero reward,
+even if the check returns 1. Never apply this check retroactively to a
+different guest state.
+
 ## Single-case diagnostics
 
 The [attempt ledger](verified-diagnostics.csv) covers repeated fresh boots of

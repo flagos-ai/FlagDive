@@ -208,3 +208,77 @@ class Batch(unittest.TestCase):
         self.assertEqual(self.invoked, self.keys[1:])
         with self.assertRaisesRegex(ValueError, "guest network"):
             read_row(folder, self.keys[0], "run", row["profile"])
+
+    def invoke_cli(self, *args):
+        from unittest.mock import patch
+        from benchmarks import verified_batch as batch
+
+        argv = ["verified_batch", str(self.root), "--full", "--review", str(self.root / "review"), *map(str, args)]
+        output = io.StringIO()
+        with patch("sys.argv", argv), patch.object(batch.osworld, "cohort", return_value={"app": ["a"]}), \
+                patch.object(batch.os, "umask"), contextlib.redirect_stdout(output):
+            batch.main()
+        return output.getvalue()
+
+    def test_paired_timeout_diagnostic_is_read_only_and_never_earns_credit(self):
+        import hashlib
+        from unittest.mock import patch
+        from benchmarks import osworld
+
+        spec = self.root / "evaluation_examples/examples/app/a.json"
+        spec.parent.mkdir(parents=True)
+        spec.write_bytes(b"{}")
+        (self.root / "review").write_text("app/a isolated\n")
+        folders = [self.root / name for name in ("solo", "owl4b")]
+        for folder in folders:
+            profile = dict(track=folder.name, actorHash="a"*64, operatorHash="b"*64, timeoutAudit=True)
+            (folder / "001").mkdir(parents=True)
+            write(folder / "plan.json", dict(revision=osworld.REV, specs=hashlib.sha256(spec.read_bytes()).hexdigest(),
+                                             full=True, order=["app/a"], review={"app/a": "isolated"}, profile=profile))
+            row = dict(domain="app", id="a", profile=profile, guest_network="internal",
+                       status="timeout", steps=1, reward=0, timeout_check=1)
+            write(folder / "001/outcome.json", row)
+            write(folder / "001/events.jsonl", dict(type="result", ms=10, **row))
+            write(folder / "outcomes.jsonl", row)
+
+        before = self.snapshot()
+        with patch("benchmarks.verified_batch.subprocess") as actor:
+            result = json.loads(self.invoke_cli("--audit-pair", *folders))
+            self.assertEqual(actor.mock_calls, [])
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual((result["assigned"], result["neither"]), (1, 1))
+        for track in result["tracks"].values():
+            self.assertEqual((track["passed"], track["evaluated"], track["strict"]), (0, 0, 0))
+
+    def test_timeout_batch_rejects_nonisolated_run_before_creating_output(self):
+        from unittest.mock import patch
+
+        spec = self.root / "evaluation_examples/examples/app/a.json"
+        spec.parent.mkdir(parents=True)
+        spec.write_bytes(b"{}")
+        (self.root / "review").write_text("app/a run\n")
+        out = self.root / "output"
+        with patch("benchmarks.verified_batch.subprocess") as actor:
+            actor.check_output.return_value = b'{"timeoutAudit": true}'
+            with self.assertRaisesRegex(ValueError, "requires isolated guests"):
+                self.invoke_cli("--out", out)
+            actor.run.assert_not_called()
+        self.assertFalse(out.exists())
+
+    def test_timeout_profile_requires_isolation_even_without_diagnostic(self):
+        from benchmarks import osworld
+
+        profile = dict(track="solo", timeoutAudit=True, actorHash="a"*64, operatorHash="b"*64)
+        shared = dict(order=self.keys, review=self.plan["review"])
+        plan = dict(shared, profile=profile)
+        folder = self.root / "solo"
+        folder.mkdir()
+        write(folder / "plan.json", plan)
+        with self.assertRaisesRegex(ValueError, "requires isolated guests"):
+            audit_pair(self.cases, shared, [folder, self.root / "owl4b"])
+        row = dict(profile=profile, domain="app", id="a", status="timeout", steps=0, reward=0)
+        with self.assertRaisesRegex(ValueError, "isolated"):
+            osworld.results({"app": ["a"]}, [dict(row, guest_network="user")])
+        allowed = [dict(row, guest_network="internal"), dict(row, status="blocked", reason="permission")]
+        for record in allowed:
+            self.assertEqual(osworld.results({"app": ["a"]}, [record])["strict"], 0)
