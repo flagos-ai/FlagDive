@@ -15,9 +15,10 @@ const plugin={id:'robot',label:'Simulated arm',tools:()=>[
   })
 ]};
 
+export const maxFrameAgeMs=200;
 function ageMs(driver,frame){
   const age=driver.now()-frame.captured_ms;
-  if(!Number.isFinite(age)||age<0||age>200)throw Error('Stale robot frame');
+  if(!Number.isFinite(age)||age<0||age>maxFrameAgeMs)throw Error('Stale robot frame');
   return age;
 }
 

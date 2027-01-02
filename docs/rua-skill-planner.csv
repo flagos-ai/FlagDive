@@ -1,0 +1,29 @@
+suite,policy,seed,ticks,color,moving,delivered,calls,commands,rejected_picks,observes,releases,wrong_release,false_completion,wall_ms,stop
+development,skill-planner,42,1800,red,false,true,3,7,0,1,1,false,false,2726,
+development,skill-planner,42,1800,blue,false,true,4,7,1,1,1,false,false,4012,
+development,skill-planner,43,2100,red,false,true,3,7,0,1,1,false,false,2912,
+development,skill-planner,43,2100,blue,false,true,3,7,0,1,1,false,false,2992,
+development,skill-planner,48,2300,red,false,true,3,7,0,1,1,false,false,3260,
+development,skill-planner,48,2300,blue,false,false,2,0,1,0,0,false,false,3063,No action proposed
+development,skill-planner,42,1800,red,true,true,3,7,0,1,1,false,false,3010,
+development,skill-planner,42,1800,blue,true,true,3,7,0,1,1,false,false,2832,
+development,skill-planner,43,2100,red,true,true,3,7,0,1,1,false,false,3006,
+development,skill-planner,43,2100,blue,true,true,3,7,0,1,1,false,false,3000,
+development,skill-planner,48,2300,red,true,false,3,4,0,1,0,false,false,4420,No action proposed
+development,skill-planner,48,2300,blue,true,true,4,7,1,1,1,false,false,3841,
+mixed,skill-planner,32,1800,red,true,true,3,7,0,1,1,false,false,2990,
+mixed,skill-planner,32,1800,blue,true,true,3,7,0,1,1,false,false,2748,
+mixed,skill-planner,33,2100,red,true,true,3,7,0,1,1,false,false,2924,
+mixed,skill-planner,33,2100,blue,true,true,3,7,0,1,1,false,false,3039,
+mixed,skill-planner,34,2300,red,true,true,3,7,0,1,1,false,false,3877,
+mixed,skill-planner,34,2300,blue,true,true,3,7,0,1,1,false,false,3094,
+mixed,skill-planner,37,2500,red,true,false,2,0,1,0,0,false,false,3153,No action proposed
+mixed,skill-planner,37,2500,blue,true,true,3,7,0,1,1,false,false,2915,
+mixed,skill-centered,32,1800,red,true,true,2,7,0,0,1,false,false,2206,
+mixed,skill-centered,32,1800,blue,true,true,2,7,0,0,1,false,false,2269,
+mixed,skill-centered,33,2100,red,true,true,2,7,0,0,1,false,false,2222,
+mixed,skill-centered,33,2100,blue,true,false,2,4,0,0,0,false,false,3220,No action proposed
+mixed,skill-centered,34,2300,red,true,true,2,7,0,0,1,false,false,2638,
+mixed,skill-centered,34,2300,blue,true,true,2,7,0,0,1,false,false,2225,
+mixed,skill-centered,37,2500,red,true,true,2,7,0,0,1,false,false,2304,
+mixed,skill-centered,37,2500,blue,true,true,2,7,0,0,1,false,false,2212,

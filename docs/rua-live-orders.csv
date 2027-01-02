@@ -1,0 +1,8 @@
+scenario,seed,eligible_first,first_order,correction,delay_ms,expired_age_ms,verified_id_bin,release_count,model_sessions,elapsed_ms,status
+default,17,1|2,1,,0,,1:A|2:A|3:C,3,9,30650,complete
+future,17,1|2,1,2:B,0,,1:A|2:B|3:C,3,9,30330,complete
+delayed,53,1|2,1,3:B,2600,3520,1:A|2:A|3:B,3,10,34290,complete
+current,67,7|42,42,42:C,0,,42:C|7:A,2,6,19700,complete
+withheld,17,1|2,1,,0,,,1,3,9160,paused
+speech,17,1|2,1,3:B,0,,1:A|2:A|3:B,3,10,34180,complete
+shared_bin,17,1|2,1,3:A,0,,1:A|2:A|3:A,3,9,29940,complete

@@ -35,7 +35,9 @@ test('step proposals cannot switch arm interfaces or access desktop and judge to
   for(const [scope,blocked] of [
     ['arm-native',['press_space','drag_to','key_hold','pick','place']],
     ['arm-gui',['robot_grip','robot_move','pick','place']],
-    ['arm-skill',['press_space','drag_to','key_hold','robot_grip','robot_move']]
+    ['arm-skill',['press_space','drag_to','key_hold','robot_grip','robot_move','observe']],
+    ['arm-planner',['press_space','drag_to','key_hold','robot_grip','robot_move','choose_order']],
+    ['arm-orders',['pick','place','observe','stop_transfer','robot_grip','robot_move']]
   ]){
     for(const name of [...blocked,'robot_point','select_order','save','finish','score']){
       assert.throws(()=>new Realtime({scope,omni:true,quiet:true,transport(){},taskPrompt:'test',
@@ -64,6 +66,25 @@ test('a skill session offers only pick and place and refuses unacknowledged resp
   assert.doesNotMatch(JSON.stringify(mock.wire),/privileged|robot_move|robot_grip/);
   const lost=service({unitMs:200,name:'pick',proposals:[{x:200,y:500}],drop:true});
   await assert.rejects(proposeAction(request,lost.transport),/unapplied tools/);
+});
+
+test('planner proposals expose only the current skill and the authorized bin',async()=>{
+  const {skillPlanner}=await import('../scripts/rua/skill-planner.mjs');
+  const {createSkills}=await import('../scripts/rua/skills.mjs');
+  const {proposeAction}=await import('../scripts/rua/point.mjs');
+  const skills={...createSkills({}),invoke:async()=>({observation:{closed:true}})};
+  const planner=skillPlanner({skills,color:'blue',bin:'C',moving:false});
+  const frame={tip_mm:[0,-50,240],closed:false,opening_mm:50};
+  const request=()=>({...input,arm:'planner',...planner.request(frame,[])});
+  const ask=(name,args)=>proposeAction(request(),service({unitMs:200,name,proposals:[args]}).transport);
+  assert.equal((await ask('observe',{})).name,'observe');
+  await assert.rejects(ask('place',{bin:'C'}),/undeclared/);
+  await planner.invoke({choice:await ask('pick',{x:500,y:500})});
+  frame.closed=true;
+  await assert.rejects(ask('pick',{x:500,y:500}),/undeclared/);
+  await assert.rejects(ask('place',{bin:'B'}),/validation/);
+  assert.deepEqual((await ask('place',{bin:'C'})).args,{bin:'C'});
+  assert.deepEqual(skills.declarations[1].parameters.properties.bin.enum,['A','B','C']);
 });
 
 test('a deposit session requires its own place proposal and cannot issue another pick',async()=>{

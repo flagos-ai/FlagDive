@@ -1,7 +1,8 @@
 // Experimental E4 skills. Only two proposals are visible to the model.
 // Every internal command still crosses the normal Pi and TaskState gates.
 import {createRuntime} from '../../FlagDive/pi/runtime.mjs';
-import {project} from './camera.mjs';
+import {maxFrameAgeMs} from '../../FlagDive/plugins/robot/index.mjs';
+import {project,PickTargetError} from './camera.mjs';
 import {acquire} from './transfer.mjs';
 
 const axis={type:'integer',minimum:0,maximum:1000};
@@ -12,7 +13,7 @@ const tools=[
   tool('pick','Requires open gripper. Approach, close and lift at the parcel center in the current image. Use 0..1000 coordinates.',{x:axis,y:axis}),
   tool('place','Requires closed gripper. Carry to the requested bin and open the gripper.',{bin:{type:'string',enum:['A','B','C']}})
 ];
-const bins={A:-270,B:0,C:270};
+export const bins=Object.freeze({A:-270,B:0,C:270});
 
 export function createSkills({moving,now,tick,refine}){
   const pi=createRuntime({plugins:[{id:'arm-skill',label:'E4 skills',tools:()=>tools}]});
@@ -35,9 +36,12 @@ export function createSkills({moving,now,tick,refine}){
       if(name==='pick'){
         if(frame.closed)throw Error('Pick requires open gripper');
         const aim=track?track(validated):async()=>{
-          const point=refine?await refine(jpeg,validated):validated;
+          const point=refine?await refine(jpeg,validated,Boolean(choice.beltPoint)):validated;
           if(refine)choice.refined=point;
           const {x,y}=project(point);
+          // Reject before the first dispatch. Pi still checks at commit time.
+          const age=now()-frame.captured_ms;
+          if(Number.isFinite(age)&&age>maxFrameAgeMs)throw new PickTargetError('Stale robot frame');
           return {frame,x:x+(moving?51:0),y};
         };
         await acquire({capture,move,send,now,async waitUntil(time){

@@ -33,7 +33,7 @@ class Realtime {
    this.queueVoice=scope==='robot-queue-voice';
    this.orderVoice=scope==='robot-order-voice'||this.queueVoice;
    const voiceControl=scope==='robot-voice'||this.orderVoice,order=scope==='sorting-order';
-   const manual=scope==='arm-native'||scope==='arm-gui'||scope==='arm-skill';
+   const manual=scope==='arm-native'||scope==='arm-gui'||scope==='arm-skill'||scope==='arm-planner'||scope==='arm-orders';
    this.armAction=manual;
    this.order=order;
    const verified=robot||voiceControl||order||manual||scope==='verified';
@@ -62,6 +62,8 @@ class Realtime {
    }
    const allowed=scope==='arm-native'?['robot_move','robot_grip']:
      scope==='arm-skill'?['pick','place']:
+     scope==='arm-planner'?['pick','place','observe','stop_transfer']:
+     scope==='arm-orders'?['choose_order']:
      scope==='arm-gui'?['drag_to','key_hold','press_space']:
      order?['select_order']:voiceControl?['robot_instruction']:robot?['robot_point']:overlap?['switch_app','calculator_keys','save_text','save_table']:scope==='desktop'?actions:scope==='presentation'?presentation:
      scope==='scoped-presentation'?['focus','open_text','type',...presentation]:
