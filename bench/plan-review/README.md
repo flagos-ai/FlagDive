@@ -80,3 +80,19 @@ The [first enhanced matrix](enhanced.csv) used `b430f05`. The [second enhanced m
 Late drain errors went from 6/15 to 0/15. The second matrix retired 12 proposals and acknowledged all 6,340 frames. Three application write receipts still had the wrong text. The Flash arm's only pass was a recovery after timeout with no submitted plan. Longer times include work previously cut short by errors. Both groups with a planner showed a change in behavior before the provider could intervene. In the second matrix all ten first proposals arrived during the spoken instruction, versus zero in the five solo cases. There were 30 busy refusals and ten expired deferred calls.
 
 For the solo group the median time from task start to the first changed foreground tab was 57.36 s on standard and 17.25 s on the latest enhanced configuration above. The 12.625 s utterance is included. The corresponding delays from the end of the scheduled utterance were 42.08 s and 1.80 s, accounting for the one-second silent lead-in. These estimates exclude any unlogged pacing pauses. This is a browser adapter timing, with no microphone or native display latency. All matrices use the same five fixtures. Repetitions across revisions are correlated and must remain separate.
+
+## Isolating first-turn tool exposure
+
+The [fourth matched matrix](stall-only.csv) used `d367434`, the enhanced backend and `--stall-only`. All 15 sessions started with identical tool names and no exposed planner tool. The host consulted a provider only on a safe restart. The participants were still MiniCPM-o for all actions and either no reviewer, M4 or Flash for optional advice.
+
+| Reviewer | First | After recovery | Actual requests | Correct after a submitted plan | Median end to changed tab | Median episode | Longest episode |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| None | 3/5 | 4/5 | 0 | — | 1.94 s | 21.69 s | 59.32 s |
+| MiniMax M4 | 2/5 | 2/5 | 2 | 0/2 | 1.90 s | 24.75 s | 72.00 s |
+| DeepSeek V4.1 Flash | 3/5 | 4/5 | 2 | 1/2 | 1.91 s | 21.62 s | 70.34 s |
+
+The two reviewer groups had 0/10 early proposals, 0 busy refusals and 0 expired queued actions. With the extra tool listed in the preceding matrix these were 10/10, 30 and 10, respectively. These events preceded provider calls. The Flash calls took 2.776 s and 3.463 s. M4 took 5.081 s and 6.092 s. All four plans were submitted. The only correct post-consultation result was case two with Flash. Solo also recovered on that case. In case five the solo and M4-enabled arms both wrote the correct set in the wrong order. The M4 arm made no provider request on that case. The Flash arm did not write after a consultation.
+
+The new timing fields are signed offsets from the last sent speech packet during attempt one. Earlier matrices use a nominal end (input start + 1 s silent lead-in + WAV length). A proposal can precede authorization and does not represent an executed action. The standard driver did not log explicit applied events, so its zero count cannot establish missing acknowledgments. The last two matrices both used action-only sampling, with zero generated audio packets. There were no drain errors or multiple writes in the last matrix.
+
+Keep the solo profile as the default. For experiments requiring a reviewer only after stalls, prefer deferring tool exposure. No hosted model has demonstrated an incremental correctness benefit here. The four scored matrices and one five-case transport check reuse the same materials. Trials between versions cannot be pooled. Further validation requires new task families, independent semantic checks, actual desktop sessions and live interruption tests. No sort rule or other fixture-specific correction is installed in the agent.

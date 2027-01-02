@@ -22,6 +22,9 @@ def score(folder, fixture, model, index):
     def pick(kind):
         return [e for e in events if e['type'] == kind]
 
+    exposed = pick('tools')
+    if exposed:
+        check(len(exposed) == 1 and isinstance(exposed[0]['stallOnly'], bool), 'mismatched policy')
     attempts, done = pick('attempt.start'), pick('computer.done')
     check(row['model'] == model and 1 <= len(attempts) <= 2, 'unexpected group or retry')
     check(len(done) == len(pick('ready')) == len(attempts), 'incomplete stream')
@@ -86,6 +89,14 @@ def score(folder, fixture, model, index):
     # Count verified restarts separately. Keep first-stream errors in the
     # aggregate error field even when the last stream eventually succeeds.
     passed = correct and verified == 1 and len(read) == 2 and not stats[-1]['errors']
+    audio = pick('input')[0]
+    last = next((e['at'] for e in pick('speech.last_packet') if e['attempt'] == 1), None)
+    # The PCM transport starts with 50 silent 20 ms packets. Without actual
+    # last-packet telemetry this is only a nominal offset.
+    end = last or audio['at'] + 1000 + audio['duration_ms']
+    proposals_at = [e['at'] for e in pick('tool_call') if len(attempts) == 1 or e['at'] < attempts[1]['at']]
+    first_offset = round(min(proposals_at) - end) if proposals_at else None
+    switch_offset = round(start + first_switch - end) if first_switch is not None else None
     safe_stops = ('no_progress', 'loop', 'verified', 'deadline', 'call_limit', 'invalid_function_call')
     def stop(e):
         if e['reason'] == 'invalid tool call: tool call outside ready state: draining':
@@ -94,7 +105,10 @@ def score(folder, fixture, model, index):
             return 'stopped'
         return e['reason'] if e['reason'] in safe_stops else 'other'
 
-    return dict(case=index, group=model, action_only=int(quiet), first=int(passed and len(done) == 1), final=int(passed),
+    return dict(case=index, group=model, action_only=int(quiet),
+                stall_only=int(exposed[0]['stallOnly']) if exposed else None,
+                audio_end='packet' if last else 'nominal', first_proposal_offset_ms=first_offset,
+                switch_offset_ms=switch_offset, first=int(passed and len(done) == 1), final=int(passed),
                 fresh_final=int(passed and len(fresh) == 2), attempts=len(done), tool_calls=len(calls), refused=len(pick('computer.rejected')),
                 requests=len(proposals), triggered='|'.join(e['reason'] for e in proposals),
                 review='|'.join(e['outcome'] for e in reviews),
@@ -124,6 +138,14 @@ def main():
             folder = args.root / f'{i + 1}-{model}'
             hashes.add(json.loads((folder / 'result.json').read_text())['sha256'])
             rows.append(score(folder, case, model, i + 1))
+    if any(r['stall_only'] for r in rows):
+        for row in rows:
+            group = row['group']
+            folder = args.root / f"{row['case']}-{group}"
+            first_event = json.loads((folder / 'events.jsonl').read_text().splitlines()[0])
+            check(first_event['names'] == ['focus', 'observe', 'readback', 'type'], 'unexpected available tools')
+            check(row['stall_only'] == (group != 'solo'), 'unexpected planner exposure')
+            check(row['requests'] <= 1 and row['triggered'] in ('', 'no_progress', 'loop'), 'unexpected consultation')
     check(len(hashes) == 1, 'audio changed between trials')
     check(len({r['action_only'] for r in rows}) == 1, 'mixed protocols')
     w = csv.DictWriter(sys.stdout, list(rows[0]), lineterminator='\n')

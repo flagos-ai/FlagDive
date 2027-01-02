@@ -63,3 +63,4 @@ __pycache__/
 !/bench/plan-review/quiet-check.csv
 !/bench/plan-review/enhanced.csv
 !/bench/plan-review/sealed.csv
+!/bench/plan-review/stall-only.csv
