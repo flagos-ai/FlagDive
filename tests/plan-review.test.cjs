@@ -146,9 +146,19 @@ test('action-only structured control requires the enhanced contract at 10 Hz and
     assert.deepEqual(sent.slice(1).map(x=>x.item.call_id),['a','b']);
     assert.deepEqual(JSON.parse(sent[1].item.output),result);
     assert.ok(!events.includes('tool.applied'));
+    assert.throws(()=>r.sealInputs('a'),/invalid input cutoff/);
     const item=sent[1].item;
     r.event({type:'conversation.item.added',item});
     r.event({type:'conversation.item.done',item:{...item,status:'completed'},sglang:{unit_id:'unit_1'}});
     assert.equal(events.at(-1),'tool.applied');
+    r.end();
+    assert.equal(r.state,'draining');
+    const n=sent.length;
+    r.event({type:'response.function_call_arguments.done',name:'observe',arguments:'{}',call_id:'late'});
+    assert.equal(events.at(-1),'tool.retired');
+    assert.equal(sent.length,n);
+    assert.equal(r.calls.get('b'),'sent');
+    assert.throws(()=>r.event({type:'response.function_call_arguments.done',name:'observe',
+      arguments:'{}',call_id:'late'}),/invalid late proposal/);
   }
 });

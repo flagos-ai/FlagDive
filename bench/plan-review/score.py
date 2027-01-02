@@ -87,6 +87,13 @@ def score(folder, fixture, model, index):
     # aggregate error field even when the last stream eventually succeeds.
     passed = correct and verified == 1 and len(read) == 2 and not stats[-1]['errors']
     safe_stops = ('no_progress', 'loop', 'verified', 'deadline', 'call_limit', 'invalid_function_call')
+    def stop(e):
+        if e['reason'] == 'invalid tool call: tool call outside ready state: draining':
+            return 'late_drain'
+        if e['reason'] == 'stopped':
+            return 'stopped'
+        return e['reason'] if e['reason'] in safe_stops else 'other'
+
     return dict(case=index, group=model, action_only=int(quiet), first=int(passed and len(done) == 1), final=int(passed),
                 fresh_final=int(passed and len(fresh) == 2), attempts=len(done), tool_calls=len(calls), refused=len(pick('computer.rejected')),
                 requests=len(proposals), triggered='|'.join(e['reason'] for e in proposals),
@@ -94,7 +101,9 @@ def score(folder, fixture, model, index):
                 review_ms='|'.join(str(e['duration_ms']) for e in reviews),
                 submitted=len(pick('planner.submitted')),
                 retained=sum(e['kept'] for e in pick('planner.context')),
-                stops='|'.join(e['reason'] if e['reason'] in safe_stops else 'other' for e in done),
+                stops='|'.join(stop(e) for e in done),
+                retired=len(pick('tool.retired')), applied=len(pick('tool.applied')),
+                exact_text=int(row['value'] == answer),
                 read_sources=len(read), fresh_sources=len(fresh), writes=row['writes'], receipt=int(row['completed']),
                 switch_ms=first_switch, write_ms=write_time, episode_ms=row['ms'],
                 audio_packets=sum(s['output_packets'] for s in stats),

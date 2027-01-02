@@ -109,14 +109,18 @@ function runAttempt({pc,brief,wav,targets,signal,note,transport,planner,task,att
     const {target,front}=result;
     const elements=result.elements.filter(e=>e.editable||e.pressable||e.text).slice(0,16)
       .map(e=>{
+        // A background preview is evidence only. It cannot authorize a
+        // write or consume the safety latch for an unattempted mutation.
+        if(actionOnly&&!front)return {role:e.role,text:e.text,editable:false};
         const id=String(++serial);
-        ids.set(id,{target,id:e.id});
+        ids.set(id,{target,id:e.id,...(actionOnly&&e.editable?{text:e.text}:{})});
         return {id,role:e.role,text:e.text,editable:e.editable,...(canReplace&&e.replaceable?{replaceable:true}:{})};
       });
     // Report actual state and available affordances. Never provide the
     // desired value or replay a text operation after an ambiguous receipt.
     const editable=elements.some(e=>e.editable);
-    const status=written?'已核验写入，停止操作':target==='source'?
+    const status=written?'已核验写入，停止操作':actionOnly&&!front?
+      '后台窗口只可查看。如需操作，请先调用 focus 并使用新返回的控件编号。':target==='source'?
       '来源已读。选定需要的信息后直接聚焦目标，勿口述。':editable?
       (canReplace?'直接用 replace 替换指定原文。保留所有其他内容，不必复述。':'尚未写入。信息齐全时立即调用 type 填入目标，不要口述。'):
       '任务未完成。请直接执行下一步，切换窗口用 focus。';
@@ -136,10 +140,15 @@ function runAttempt({pc,brief,wav,targets,signal,note,transport,planner,task,att
         test:true,omni:actionOnly,note(){},shown(){}})),
       emit(type,data){
         if(type==='unit.done')units++;
-        if(actionOnly&&['tool.received','tool.applied'].includes(type))note(type,data);
+        if(actionOnly&&['tool.received','tool.applied','tool.retired'].includes(type))note(type,data);
         if(type==='failure')failure=data.message;
         if(['tool_call','tool_result','failure','ready','text'].includes(type))note(type,data);
-        if(type==='tool.applied'&&written===data.id){completed=true;finishedAt=units}
+        if(type==='tool.applied'&&written===data.id){
+          // written is set only after Pi verified the edit. An observation
+          // or a bare service ACK must never mark the task complete.
+          completed=true;finishedAt=units;
+          if(actionOnly&&voice.state==='ready')voice.sealInputs(written);
+        }
         if(type==='ready')submitted(advice,'session');
         if(type==='ready')streamRTC({voice,pcm,start(){note(attempt===1?'input':'recovery.input',{model,m4:!!planner&&(!planner.model||planner.model==='minimax-m4'),group,attempt,
           source:'AX',video:'neutral',duration_ms:pcm.length/32})},
@@ -164,6 +173,8 @@ function runAttempt({pc,brief,wav,targets,signal,note,transport,planner,task,att
             if(name==='type'||name==='replace'||name==='click'||name==='open_text'){
               const ref=ids.get(data.id);
               if(!ref||ref.target!==data.target)throw Error('Unobserved element');
+              if(actionOnly&&name==='type'&&typeof ref.text==='string'&&ref.text===data.text)
+                throw Error('Unchanged input');
               data.id=ref.id;
               unsafe=true;
             }
@@ -193,6 +204,7 @@ function runAttempt({pc,brief,wav,targets,signal,note,transport,planner,task,att
           const hidden=['observe','readback'].includes(name)&&error.message==='AX hidden';
           const prior=history.at(-1);
           history.push({name,target:args.target,ok:false,hidden});
+          if(error.message==='Unchanged input')return reply({ok:false,executed:false,reason:'新值与当前控件相同，未写入。请核对任务和材料。'});
           if(unsafe&&!written&&!scheduler.busy){voice.close('Unverified action, check desktop');return}
           if(!active.aborted&&!written&&planner&&!planner.advise&&!planner.requests&&hidden&&prior?.hidden&&prior.target===args.target){
             try{return reply(await consult('repeated_failure'))}catch{}

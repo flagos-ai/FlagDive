@@ -449,9 +449,10 @@ class Realtime {
    if(this.omni&&this.receipts&&this.state==='ready'&&this.calls.get(id)==='applied')
      this.sealedFinish=id;
  }
- sealInputs(){
-   ensure(this.taskPrompt&&this.state==='ready','invalid input cutoff');
-   this.inputSeal??={retired:new Set()};
+ sealInputs(write){
+   const afterEdit=this.quietComputer&&this.receipts&&write&&this.calls.get(write)==='applied';
+   ensure((this.taskPrompt||afterEdit)&&this.state==='ready','invalid input cutoff');
+   this.inputSeal??={retired:new Set(),write};
  }
  sealDocument(task){
    const write=task.writeId;
@@ -465,6 +466,10 @@ class Realtime {
    if(this.state!=='ready')return;
    if(this.verified)ensure(!this.batchReplies?.size,'pending screenshot result');
    if(this.taskPrompt)this.sealInputs();
+   // A stalled attempt may have no accepted edit. Its last unit can still
+   // propose new actions. Retire those IDs without touching admitted work,
+   // the stop reason, the existing ACK ledger or the retry policy.
+   if(this.quietComputer)this.inputSeal??={retired:new Set()};
    for(const [id,status] of this.calls)if(status==='waiting'){
      // Direct shutdown may bypass the operator's more precise retirement.
      // Only a proposal never handed to the writer is certainly unposted.

@@ -82,17 +82,18 @@ function wire(){
   const emit=e=>ws.emit('message',Buffer.from(JSON.stringify(e)),false);
   Object.assign(ws,{readyState:1,bufferedAmount:0,terminate(){},
     send(line){packets.push(JSON.parse(line))}});
-  function configure(){
+  function configure(actionOnly=false){
     emit({type:'session.created',session:{model}});
-    const {tools}=packets[0].session;
+    const {tools,sglang}=packets[0].session;
     const format={max_stack_frames:60,max_frames_per_unit:10,max_bytes:524288,types:['image/jpeg']};
     emit({type:'session.updated',session:{model,tools,audio:{input:{format:{rate:16000}},
-      output:{format:{rate:24000}}},sglang:{granted:{native_full_duplex:true,native_unit_ms:1000,input_image_format:format}}}});
+      output:{format:{rate:24000}}},sglang:{...sglang,granted:{native_full_duplex:true,native_unit_ms:1000,input_image_format:format,
+        ...(actionOnly?{tool_result_receipts:true,sampling_parameters:['force_listen_count']}:{})}}}});
     return tools;
   }
   function call(id,name,args){emit({type:'response.function_call_arguments.done',call_id:id,name,arguments:JSON.stringify(args)})}
   function unit(n){emit({type:'sglang.unit.done',sglang:{media_time:{t_start_ms:n*1000,duration_ms:1000}}})}
-  return {ws,packets,call,unit,configure};
+  return {ws,packets,call,unit,configure,emit};
 }
 test('real-time call waits for the final unit and can only consult the opt-in planner once',async t=>{
   const {pc,planner,log}=await fixture(async()=>response());
@@ -225,4 +226,57 @@ test('a device takeover stops a pending review even if the host has not signalle
   assert.equal(pc.generation,1);
   assert.ok(notes.some(e=>e.type==='planner.result'&&e.outcome==='cancelled'));
   assert.ok(!notes.some(e=>['planner.submitted','tool_result'].includes(e.type)));
+});
+
+test('action-only retirement starts at the applied write, never at an observation ACK',async t=>{
+  const control=new AbortController(),w=wire(),events=[];
+  let text='',writes=0,front=false;
+  const note=(type,data)=>events.push({type,...data});
+  const pc=await createComputer({root:'/lab',targets:{
+    draft:{app:'editor',path:'/lab/a',initial:'',write:true}},note,
+    async invoke(root,r){
+      if(r.action==='type'){writes++;text=r.text}
+      if(r.action==='focus')front=true;
+      return {app:r.app,path:r.path,ok:true,pid:4,window:'7',front,text,
+        elements:[{role:'AXTextArea',id:'raw',editable:true,text}]};
+    }});
+  const run=runComputer({pc,signal:control.signal,brief:'write test',wav:silentTestWave(),actionOnly:true,
+    targets:{draft:'document'},transport:()=>w.ws,note});
+  t.after(()=>control.abort());
+  function ack(call_id,unit){
+    const item={type:'function_call_output',call_id,status:'completed'};
+    w.emit({type:'conversation.item.added',item});
+    w.emit({type:'conversation.item.done',item,sglang:{unit_id:'unit_'+unit}});
+  }
+  w.ws.sent=new Map();
+  w.configure(true);w.unit(0);w.unit(1);
+  w.call('read','observe',{target:'draft'});
+  await new Promise(r=>setImmediate(r));
+  const preview=events.find(e=>e.type==='tool_result'&&e.id==='read').result;
+  assert.equal(preview.front,false);
+  assert.equal(preview.elements[0].id,undefined);
+  assert.equal(preview.elements[0].editable,false);
+  assert.match(preview.status,/focus/);
+  ack('read',2);
+  w.call('focus','focus',{target:'draft'});
+  await new Promise(r=>setImmediate(r));
+  ack('focus',3);
+  w.call('empty','type',{target:'draft',id:'1',text:''});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(writes,0);
+  assert.equal(events.find(e=>e.type==='tool_result'&&e.id==='empty').result.executed,false);
+  ack('empty',4);
+  w.call('write','type',{target:'draft',id:'1',text:'test'});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(writes,1);
+  ack('write',5);
+  const sent=w.packets.length;
+  w.call('late','type',{target:'draft',id:'2',text:'late'});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(w.packets.length,sent);
+  assert.equal(writes,1);
+  assert.equal(text,'test');
+  assert.deepEqual(events.filter(e=>e.type==='tool.retired').map(e=>[e.id,e.write]),[['late','write']]);
+  control.abort();
+  await assert.rejects(run,/No verified/);
 });
