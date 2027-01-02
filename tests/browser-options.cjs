@@ -70,6 +70,26 @@ async function image(page,step){
   return {type:'observation',step,jpeg:jpeg.toString('base64')};
 }
 
+// Only pixels from the already captured observation. The two comparison
+// arms use the same decoder, output dimensions, quality and slice cap.
+async function detailImage(page,jpeg,box){
+  return page.evaluate(async({jpeg,box})=>{
+    const bytes=Uint8Array.from(atob(jpeg),c=>c.charCodeAt(0));
+    const source=await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}));
+    if(source.width!==1920||source.height!==1080)throw Error('Unexpected viewport');
+    const canvas=new OffscreenCanvas(source.width,source.height);
+    canvas.getContext('2d').drawImage(source,box.x,box.y,box.width,box.height,0,0,canvas.width,canvas.height);
+    source.close();
+    const blob=await canvas.convertToBlob({type:'image/jpeg',quality:.92});
+    const reader=new FileReader();
+    return new Promise((resolve,reject)=>{
+      reader.onload=()=>resolve(reader.result.split(',')[1]);
+      reader.onerror=()=>reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  },{jpeg,box});
+}
+
 function checkedView(page,getStep,enabled,note,readOnly=false){
   const {Reobserve}=require('../FlagDive/plugins/computer/reobserve.cjs');
   const recovery=enabled?new Reobserve({readOnly}):undefined;
@@ -144,8 +164,15 @@ async function trial(page,instruction,options,createRuntime,row,firstClick,io){
   const cancel=new AbortController(),start=performance.now();
   const counts=row.events={},calls=row.calls=[],posts=row.posts=[];
   const ends=row.unitEnds=[],postUnits=row.postUnits=[];
-  let closing=false,firstPost;
+  let closing=false,firstPost,pointReview;
   function note(type,data){
+    pointReview?.event(type,data);
+    if(type==='point.offer')row.offer_ms=Math.round(performance.now()-start);
+    if(type==='point.review')row.review_ms=data.ms;
+    if(type==='point.review'||type==='point.recovered')row.tails=data.tails;
+    if(['point.reconsider','point.recovered','point.unchanged','point.relocated','point.repeat'].includes(type))
+      (row.pointEvents??=[]).push([type.slice(6),posts.length,data.changed]);
+    if(type==='point.stop')row.stopped=data.status;
     if(type==='key.effect')(row.keyEffects??=[]).push({...data,post:posts.length,ms:Math.round(performance.now()-start)});
     if(closing&&type==='tool.retired')row.drain.push(data.name);
     if(type==='key.compared')counts[data.relation]=(counts[data.relation]||0)+1;
@@ -197,6 +224,7 @@ async function trial(page,instruction,options,createRuntime,row,firstClick,io){
     options.matchView=async jpeg=>jpeg===await options.refreshView();
   }else if(options.pointerView||options.reviewOutcome||options.followup||options.navigation||row.audit==='boundary')
     options.matchView=io?.matchView??(async jpeg=>jpeg===(await image(page,0)).jpeg);
+  if(row.detail!==undefined&&row.repoint)throw Error('incompatible review modes');
   const review=row.repoint&&new (require('../FlagDive/plugins/computer/repoint.cjs').FirstClickReview)({
     signal:cancel.signal,match:async jpeg=>jpeg===(await image(page,0)).jpeg
   });
@@ -205,6 +233,20 @@ async function trial(page,instruction,options,createRuntime,row,firstClick,io){
     const config={...options,locate:locator,clickReview:review};
     actor=reviewedSession(instruction,note,cancel,io?.transport??transport,row.slices,config);
     runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',config)}],note});
+    if(row.detail!==undefined){
+      const match=async jpeg=>(await image(page,0)).jpeg===jpeg;
+      if(!row.detail)actor.checkPointer=match;
+      if(row.detail){
+        const {PointReview}=require('../FlagDive/plugins/computer/point-review.cjs');
+        pointReview=new PointReview({signal:cancel.signal,width:1920,height:1080,scale:row.detail,
+          match,render:async(jpeg,box)=>{
+            const view=await detailImage(page,jpeg,box);
+            row.review_bytes=Buffer.byteLength(view,'base64');
+            return view;
+          },note,model});
+        pointReview.bind(actor,runtime);
+      }
+    }
   }
   try{
     if(review)require('./browser-scope.cjs').watchPage(page,cancel);
@@ -354,7 +396,9 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   assert.ok(['6','12'].includes(limit));
   assert.ok(['1','4','9'].includes(slices));
   const repoint=effects==='control'||effects==='renew';
-  if(repoint)assert.ok(rotation==='grouped'&&audit==='none');
+  const detail=['direct','full','zoom'].indexOf(effects);
+  if(detail>=0)assert.ok(track==='solo'&&rotation==='grouped'&&audit==='none'&&['checks','lists'].includes(fixture));
+  else if(repoint)assert.ok(rotation==='grouped'&&audit==='none');
   else assert.ok(['off','review','outcome','followup','separate','mixed','nav','waitFeedback','observeWait','reviewKeys','refresh'].includes(effects));
   assert.ok(['solo','owl4b'].includes(track));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
@@ -377,9 +421,10 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
         serviceWorkers:'block',acceptDownloads:false,permissions:[]});
       const row={seed,arm,track,fixture,audit,limit:Number(limit),navigation:effects==='nav',separateWait:effects==='separate',reviewMixed:effects==='mixed',reviewWait:effects==='waitFeedback',
         slices:Number(slices),observeWait:['observeWait','refresh'].includes(effects),refresh:effects==='refresh',
-        reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
+        reviewEffects:effects==='review'||detail>0,reviewOutcome:effects==='outcome',
         reviewKeys:effects==='reviewKeys',
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
+      if(detail>=0)row.detail=detail;
       if(repoint)row.repoint=effects;
       try{
         const page=await context.newPage();
@@ -421,7 +466,9 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
         }
         const readings=await trial(page,instruction,{pointerView,splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,separateWait:row.separateWait,
           reviewKeys:row.reviewKeys,
-          reviewMixed:row.reviewMixed,reviewWait:row.reviewWait,auditKeys:true,navigation:row.navigation?new Navigation():undefined,
+          reviewMixed:row.reviewMixed,reviewWait:row.reviewWait,auditKeys:true,
+          pointReview:detail<0?undefined:value=>{row.aim??=hash(value)},
+          navigation:row.navigation?new Navigation():undefined,
           reviewEffects:row.reviewEffects,reviewOutcome:row.reviewOutcome,followup:row.followup},createRuntime,row);
         initial??=row.initial;
         assert.equal(row.initial,initial);
@@ -439,7 +486,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
           row.revisited=selections.some((s,i)=>i>0&&selections.slice(0,i).some(p=>
             JSON.stringify(p)===JSON.stringify(s)));
         }
-        if(fixture==='loading')row.finalSelection=hash(JSON.stringify([...checked].sort()));
+        if(fixture==='loading'||detail>=0)row.finalSelection=hash(JSON.stringify([...checked].sort()));
         if(readings){
           const options=await page.evaluate(()=>[...document.querySelectorAll('input,option')].map(el=>el.value));
           for(const policy of ['blind','brief'])Object.assign(row[policy],mentions(readings[policy],options,checked,targets));
@@ -464,4 +511,4 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   }finally{await browser.close()}
 }
 if(require.main===module)main(...process.argv.slice(2)).catch(()=>{console.error('Diagnostic interrupted');process.exitCode=1});
-module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions,checkedView,checkTyping,trial};
+module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions,checkedView,detailImage,checkTyping,trial};

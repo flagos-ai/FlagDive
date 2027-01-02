@@ -82,6 +82,7 @@ function keyboard(raw){
 // Diagnostic categories only. Never log model argument values or turn
 // a guessed pointer kind into an executable action.
 function proposalInfo({id,name,args}){
+  if((name==='wait'||name==='finish')&&!Object.keys(args).length)return {id,name,passive:true};
   if(name==='key'){
     return {id,name,shape:keyboard(args.key).shape};
   }
@@ -216,6 +217,8 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
         checkPrior();
         checkPrior=undefined;
       }
+      if(options?.pointReview&&type==='wire'&&data.kind==='response.done'&&
+          ['cancelled','incomplete','failed'].includes(data.status))note('review.invalid',{});
       observationWindow?.event(type,data);
       if(type==='tool_call')options?.recovery?.proposal();
       if(waits&&!closing&&data)waits.observe(type,data);
@@ -231,6 +234,8 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
         if(!voice.respond(id,{posted:false,status:'stale_view_no_input'}))throw Error('missing revoked receipt');
         return;
       }
+      if(options?.pointReview&&!closing&&!candidate&&name==='pointer'&&args.kind==='click'&&typeof args.point==='string')
+        options.pointReview(args.point);
       if(!candidate&&name==='key')keys?.offer(id,voice.calls);
       if(!candidate){candidate={id,name,args};return}
       if(options?.auditKeys&&candidate.name==='key'&&name==='key'){
@@ -900,6 +905,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         const status=seen?(changed?'screen_changed':'screen_unchanged'):'stepped';
         const pending=seen&&bound&&input.action==='TYPING';
         return {action:proposal.name==='pointer'?args.kind:proposal.name,posted:true,
+          ...(seen&&actor.clickReview?.feedback?.(input,changed)),
           status:pending?'field_pending':status};
       }});
       const acknowledged=actor.reply(proposal.id,facts);
