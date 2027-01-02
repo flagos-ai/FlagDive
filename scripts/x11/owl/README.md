@@ -2,6 +2,35 @@
 
 This experiment changes one argument in the existing Pi tool set. MiniCPM-o still decides when to click and what to click. It supplies a short description in `click(target)` instead of estimating `click(point)`. Only a validated native click can request a location. The locator has no desktop access, plan, action history, task transcript, or continuous stream. Keep these trials separate from unaided group C. There is no dependency change in the Node runtime.
 
+## Optional source JPEG transfer
+
+For a capture provider with cached **original JPEG bytes** and their SHA-256
+digest, add `--source-jpeg` to the point worker at startup. The operator
+and controller must also support this mode. Use a single configuration for
+the entire comparison. The default worker and the isolated X11 snapshot
+provider continue to use PNG.
+
+The first request uses PNG. A successful reply can advertise
+`X-FlagDive-Source-JPEG: sha256` for the next lookup on that client.
+The browser operator can then send the original cached image without a
+second screenshot or another lossy encoding. The client and server check
+the original digest. The model still sees a single RGB image and a target
+description. The client logs the encoding and base64 length. A missing
+capability leaves the next lookup on PNG. A failed lookup never replays
+the request. Providers that transform or resize the source keep PNG.
+Target stability, age, input and cancellation checks are unchanged.
+
+To measure only serialization, encoding and decoding, from the repository
+root with Pillow installed run
+`PYTHONPATH=. python3 -B tests/locator_formats.py`. Two warmup images
+precede 40 paired synthetic sources. The format order rotates within each
+density group. Decoded RGB must match for every pair. On a local Mac the
+40 PNG request bodies totaled 12,962,516 bytes and the original JPEG
+requests totaled 3,378,232 bytes. Local processing P50/P95 was 14.98/20.08 ms
+and 1.39/1.75 ms respectively. The probe excludes network transfer, the
+Node controller, inference and live input. Actual savings depend on the
+image and the codec builds. There is no click accuracy claim.
+
 ## Run a private locator
 
 Use only an authorized disposable display with the [X11 isolation requirements](../README.md). The locator sees one full-resolution PNG per accepted request, which may differ from the resized 10 Hz video. The HTTP worker binds to loopback, assumes a trusted, private host and has no authentication of its own. Use a private tunnel to each explicitly approved server. Never expose this endpoint publicly. Keep all raw images, speech, task material and logs out of source control.
