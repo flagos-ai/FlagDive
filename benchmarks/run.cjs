@@ -14,7 +14,9 @@ const revision='55382bfa4b0734debf00c2dde039a44ac342f878';
 const content='93a2986d845071e4d61031bb8e1a06905b27562c019f58ae7f82bffb7b06ff24';
 
 async function run(){
-  const [code,dir,service,limit='600',track='solo',...rest]=process.argv.slice(2);
+  const args=process.argv.slice(2),profile=args[0]==='--profile';
+  const [code,dir,service,limit='600',track='solo',...rest]=profile?
+    [null,null,args[1],'600',...args.slice(2)]:args;
   const guest=process.env.FD_GUEST,seconds=Number(limit);
   const owl=track==='owl4b';
   const source=process.env.FD_BROWSER_CAPTURE??'browser';
@@ -26,15 +28,10 @@ async function run(){
   if(!['0','1'].includes(sustained))throw Error('Invalid repeat guard profile');
   if(process.env.FD_ARENA_POLICY)throw Error('Per-task control selection is disabled. Remove FD_ARENA_POLICY.');
   const policy='uniform';
-  if(!['solo','owl4b'].includes(track)||!dir||!/^(?:A[12]|B[123]|C[12]|D[12]|E[1234])$/.test(code)||!path.isAbsolute(guest||'')||
+  const assignment=dir&&/^(?:A[12]|B[123]|C[12]|D[12]|E[1234])$/.test(code)&&path.isAbsolute(guest||'');
+  if(!['solo','owl4b'].includes(track)||(!profile&&!assignment)||
     !['upstream','patched'].includes(service)||rest.length||!Number.isInteger(seconds)||seconds<5||seconds>600)
     throw Error('Set FD_GUEST and pass task, fresh directory, upstream|patched, seconds (5–600), optional solo|owl4b');
-  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
-  const out=path.resolve(dir);
-  fs.mkdirSync(out,{mode:0o700});
-  const log=fs.openSync(path.join(out,'events.jsonl'),'wx',0o600);
-  const t0=performance.now();
-  const note=(type,data={})=>fs.writeSync(log,JSON.stringify({...data,type,ms:Math.round(performance.now()-t0)})+'\n');
   const controls=tools(owl);
   const operatorHash=createHash('sha256').update(fs.readFileSync(path.join(__dirname,'host.py'))).digest('hex');
   const viewHash=display?createHash('sha256').update(fs.readFileSync(path.join(__dirname,'private_view.py'))).digest('hex'):null;
@@ -42,6 +39,9 @@ async function run(){
   policyHash.update(JSON.stringify([source,viewHash]));
   policyHash.update(sustained).update(recoveryMode);
   for(const src of [__filename,require.resolve('../FlagDive/solo/realtime.cjs'),
+      require.resolve('../FlagDive/gateway.cjs'),require.resolve('../FlagDive/duplex.cjs'),
+      ...(owl?[require.resolve('../scripts/x11/owl/locate.cjs')]:[]),
+      path.join(__dirname,'../package-lock.json'),path.join(__dirname,'arena.py'),
       require.resolve('../FlagDive/rtc/transport.cjs'),require.resolve('../FlagDive/rtc/peer.py'),
       require.resolve('./relay.cjs'),
       require.resolve('../third_party/desktop-feedback/history.cjs'),
@@ -57,6 +57,15 @@ async function run(){
     sustained:sustained==='1',recoveryMode,
     model_size:omni?[1280,800]:[1024,640],
     actions:'mouse+keyboard',input:'screen+audio',hz:10,unit_ms:1000,seconds};
+  if(profile)return console.log(JSON.stringify({config,content}));
+  const expected=process.env.FD_ARENA_ACTOR;
+  if(expected!==undefined&&actor_sha256!==expected)throw Error('Arena actor changed');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const out=path.resolve(dir);
+  fs.mkdirSync(out,{mode:0o700});
+  const log=fs.openSync(path.join(out,'events.jsonl'),'wx',0o600);
+  const t0=performance.now();
+  const note=(type,data={})=>fs.writeSync(log,JSON.stringify({...data,type,ms:Math.round(performance.now()-t0)})+'\n');
   note('trial',{...config,code,content});
   const abort=new AbortController(),signal=abort.signal;
   // Bind tools before the operator starts or supplies any instructions.
@@ -125,7 +134,8 @@ async function run(){
   const cancel=()=>ended?closeHost():stop('operator stop');
   process.once('SIGINT',cancel);
   process.once('SIGTERM',cancel);
-  const poll=setInterval(()=>{if(fs.existsSync(path.join(out,'stop')))cancel()},50);
+  const stopped=()=>fs.existsSync(path.join(out,'stop'))||(!!expected&&fs.existsSync(path.join(out,'../stop')));
+  const poll=setInterval(()=>{if(stopped())cancel()},50);
   const deadline=setTimeout(()=>ended?closeHost():stop('timeout'),(seconds+35)*1000);
   host.stdin.on('error',()=>stop('browser input error'));
   function fresh(){
@@ -252,6 +262,7 @@ async function run(){
     }
   }
   function connect(msg){
+    if(stopped())return cancel();
     if(voice)throw Error('duplicate lobby');
     if(msg.protocol!==(display?6:5)||msg.operator_hash!==operatorHash||(msg.view_hash??null)!==viewHash)
       throw Error('input operator revision mismatch');

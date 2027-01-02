@@ -107,6 +107,63 @@ ties. A later send cannot convert a queued proposal into a fresh call.
   the probability of continuation or success. Keep all assignments in the
   trial ledger, including missing and incomplete reports.
 
+### Did the actor get another decision unit?
+
+The [continuation ledger](arena-continuation.csv) rechecks the same archived
+attempts. No action was dispatched. Export hashes, task IDs, available
+scores and input counts were checked against the original trial tables.
+Keep these cohorts separate. A local call can arrive just after an ACK
+in the same decoder unit. That delay is not a new inference time.
+
+| Revision | Adjacent posts | After ACK without interruption | Same unit | Later unit | Later with new capture |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1af243d | 577 | 336 | 267 | 69 | 69 |
+| 09b24c3 | 1247 | 702 | 649 | 53 | 53 |
+| a115244 | 1269 | 734 | 660 | 74 | 74 |
+| 353354d | 1337 | 850 | 802 | 48 | 48 |
+| 019b894 | 1210 | 817 | 771 | 46 | 46 |
+
+The last column requires a distinct source report and non-held frame
+between acknowledgment and proposal, accepted within the proposal's
+media horizon. A late frame report cannot fill that gap. The later-unit
+P50 and P95 columns are conditional on a later call. The traces cannot
+show whether the model reasoned about the new image or used a result.
+
+Adjacent pairs exclude attempts with no second post. To include those,
+start a second count at the last qualifying positive acknowledgment
+in each decoder unit. Count a positive only after a confirmed input,
+outgoing positive result, receipt and explicit consumption in the same
+generation. For units with only qualifying negative acknowledgments,
+use the last refusal. A mixed unit contributes once to the positive group.
+
+| Revision | Result group | Units | First call in same unit | First call later | No call through three later units | Cut short | Any new call posted |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1af243d | Positive | 407 | 394 | 0 | 0 | 13 | 364 |
+| 1af243d | Refused | 656 | 621 | 0 | 0 | 35 | 144 |
+| 09b24c3 | Positive | 976 | 899 | 0 | 0 | 77 | 831 |
+| 09b24c3 | Refused | 291 | 286 | 0 | 0 | 5 | 123 |
+| a115244 | Positive | 934 | 896 | 1 | 0 | 37 | 847 |
+| a115244 | Refused | 356 | 339 | 0 | 0 | 17 | 188 |
+| 353354d | Positive | 1059 | 1004 | 0 | 2 | 53 | 987 |
+| 353354d | Refused | 238 | 233 | 0 | 0 | 5 | 209 |
+| 019b894 | Positive | 963 | 931 | 0 | 0 | 32 | 906 |
+| 019b894 | Refused | 716 | 682 | 0 | 0 | 34 | 115 |
+
+Windows cover the remainder of the receiving unit and up to three
+subsequent units. A call here means a parsed proposal, including a
+terminal proposal. A cutoff, cancellation, gap or short trace before
+the observation window closes without a proposal is inconclusive.
+The last column counts windows in which at least one new proposal
+was eventually posted in the same generation. It excludes queued calls
+made before the ACK. Windows can overlap. They are diagnostic counts,
+not independent trials or proof of task success.
+
+These recordings frequently show calls after a refusal. Investigate
+which proposals were admissible and what effect they had before
+attributing stalls to silence. Recompute with `arena_trace.py --run`
+using the private attempt directories and the revisions above. The
+reporter is never imported by the actor.
+
 ## Third uniform cohort
 
 [All 13 attempts at a115244](arena-uniform-03.csv) used one actor
@@ -165,6 +222,35 @@ remained and no requests followed local cutoff. These counters concern
 delivery only. In B1, 119 of 141 posted inputs showed no visible change.
 No task-specific prompting, action policy or recovery rule was applied.
 
+## Fifth uniform cohort
+
+[All 13 assignments](arena-uniform-05.csv) ran once with the frozen
+`019b894` controller, patched MiniCPM-o 5.5, 1,000 ms units, 10 video
+slots/s and browser sound. GUI-Owl 4B could supply a point for a click.
+Pi was the sole dispatcher. No AX, additional decision model, microphone,
+prompt substitution or retry. The operator audit and a separate read
+of the saved traces and exports agreed.
+
+**No overall or audio-visual score.** Ten exports validated, including
+five zero scores. Eleven streams drained. Missing reports remain missing.
+
+| Assignment | Observed outcome |
+| --- | --- |
+| D2 | The model requested finish after 12 inputs. All 251 calls received applied receipts. The browser still had no report at the end of the wait. Only three of the 119 proposed clicks posted. The operator rejected 95 for a changed target. |
+| E2 | The image channel closed after 34 accepted slots. The browser also timed out on a screenshot retry. Four of six calls had applied receipts. |
+| E4 | The receiver reported a video stall and the channel closed after 46 accepted slots. There is no proof that the same component caused both interruptions. |
+
+Across 19,516 submitted slots, 19,500 were accepted, including 2,862
+held slots. There were 4,882 applied results for 4,887 parsed calls and
+1,223 confirmed posts for 1,408 host requests. No confirmed input conflicted
+with a finish. No posting outcome was unknown and no request followed
+cutoff. The C2 session alone contained 1,467 finish calls in 327 units
+containing multiple finishes and no other proposal. The longest such
+streak was 97 units. A proposal after a refusal may itself be another
+completion claim. Only 115 of 716 refusal-only windows contained a new
+proposal that posted. No later changes to completion feedback or image
+transfer were active in this run.
+
 ## Setup
 
 Use an isolated Linux guest with a disposable account named `fdtrial`. The
@@ -201,6 +287,40 @@ node benchmarks/run.cjs B1 experiments/runs/arena-003 patched 600 owl4b
 Press Ctrl-C or create `stop` in the trial directory to cancel. The time limit
 is a ceiling in seconds. A shorter probe is ineligible for direct comparison
 with a full ladder. Keep raw events and exports private.
+
+### A single attempt per environment
+
+Use a clean checkout and an isolated guest as above. Redirect the lobby
+preflight to a private file. It opens all 13 original lobbies offline,
+without starting any tasks. The operator uses those prompt digests for
+post-run checks only. They do not select a policy or generate model input.
+
+```sh
+python3 -B benchmarks/arena.py --preflight "$MINISKYDIVE" > "$LAB/prompts.tsv"
+node benchmarks/run.cjs --profile patched owl4b
+python3 -B benchmarks/arena_batch.py "$LAB/run-01" --prompts "$LAB/prompts.tsv" --service patched --track owl4b
+python3 -B benchmarks/arena_batch.py "$LAB/run-01" --audit
+```
+
+The profile command has no guest or inference side effects. Choose
+`upstream` or `patched` explicitly and use `solo` for unassisted pointing.
+Each new directory has one service, track and actor fingerprint. The
+fingerprint now covers the locator client when used, the dependency lock,
+the gateway and duplex helpers, and the lobby implementation. Record
+remote service and environment versions separately. The operator runs
+the fixed registry order with a 600 second ceiling per attempt.
+There is no automatic retry or resume. Creating `stop` at the run root
+or inside the current attempt cancels the run. Preserve interrupted runs.
+
+Keep the console, events and downloads private. The offline audit
+compares each attempt with the plan, validates detailed reports and
+checks the media clock and actuator dispositions. A missing report,
+incomplete media drain, unknown input result, conflicting post or late
+request withholds both aggregate scores. A corrupt log or changed
+profile aborts the batch. An exit code of zero requires a complete
+cohort. Audit source provenance and permissions separately before
+making any comparison. Output from `arena.py --score` alone checks
+report arithmetic without the operational evidence.
 
 ### Live capture prerequisite
 
