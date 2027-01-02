@@ -40,6 +40,50 @@ test('only sends a single shot and a target, logs timings without pixels',async(
   assert.equal(events[0].target,undefined);
 });
 
+test('source snapshots require a negotiated, digest-bound image and fall back on the next request',async()=>{
+  const jpeg='/9j/2Q==',events=[],received=[],grants=[];
+  const digest=require('node:crypto').createHash('sha256').update(jpeg,'base64').digest('hex');
+  const locate=createLocator('4b-sglang','',(_,data)=>events.push(data),
+    async(_,stamp,signal,allowed)=>{
+      grants.push(allowed);
+      return allowed?{frame:stamp,jpeg}:{frame:stamp,png:shot.png};
+    },async(url,init)=>{
+      assert.equal(url,'http://127.0.0.1:51282/locate');
+      const body=JSON.parse(init.body);
+      received.push(body);
+      assert.equal(body.frame,digest);
+      assert.equal(Object.hasOwn(body,'jpeg'),received.length===2);
+      assert.equal(Object.hasOwn(body,'png'),received.length!==2);
+      const headers=received.length===1?{'X-FlagDive-Source-JPEG':'sha256'}:{};
+      return Response.json({...answer,size:'4b',frame:digest},{headers});
+    });
+  for(let i=0;i<3;i++)await locate({...input,stamp:digest});
+  assert.deepEqual(grants,[false,true,false]);
+  assert.deepEqual(events.map(e=>e.encoding),['png','jpeg','png']);
+  assert.equal(events[1].encoded_bytes,jpeg.length);
+  assert.ok(!JSON.stringify(events).includes(jpeg));
+});
+
+test('no retry or second request for an ungranted, swapped or mixed source image',async()=>{
+  for(const mode of ['legacy','swapped','mixed','http']){
+    const jpeg='/9j/2Q==';
+    const digest=require('node:crypto').createHash('sha256').update(jpeg,'base64').digest('hex');
+    let reads=0,requests=0;
+    const locate=createLocator('4b-sglang','',()=>{},async()=>{
+      if(!reads++)return {frame:digest,png:shot.png};
+      return {frame:digest,jpeg:mode==='swapped'?'/9j/AQ==':jpeg,png:mode==='mixed'?shot.png:undefined};
+    },async()=>{
+      if(++requests>1)return new Response('',{status:400});
+      const headers=mode==='legacy'?{}:{'X-FlagDive-Source-JPEG':'sha256'};
+      return Response.json({...answer,size:'4b',frame:digest},{headers});
+    });
+    await locate({...input,stamp:digest});
+    await assert.rejects(locate({...input,stamp:digest}),mode==='http'?/Locator failed/:/Invalid source JPEG/);
+    assert.equal(requests,mode==='http'?2:1);
+    assert.equal(reads,2);
+  }
+});
+
 test('refuses malformed targets, wrong frame, mismatched model and additional actions',async()=>{
   for(const target of [null,'',' ','x'.repeat(129),'text\ntext','<|image_pad|>']){
     await assert.rejects(createLocator('2b','',()=>{},capture,respond(answer))({...input,target}),/Invalid target/);

@@ -22,7 +22,7 @@ function nativeAX(root,request,signal){
 
 // The host grants named, local fixtures only. The model cannot request a path,
 // a bundle ID, a process ID, a shortcut, or a click outside the observed tree.
-async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner,profile}){
+async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner,profile,guard=()=>{}}){
   const {createRuntime}=await import('../../pi/runtime.mjs');
   const grants=new Map(Object.entries(structuredClone(targets)));
   if(!path.isAbsolute(root)||!grants.size)throw Error('Missing workspace');
@@ -54,6 +54,7 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner,
   async function call(action,target,extra,signal){
     const {app,path:file}=grants.get(target);
     signal.throwIfAborted();
+    guard();
     const row=await invoke(root,{app,path:file,action,...extra},signal);
     signal.throwIfAborted();
     if(!row.ok||row.app!==app||row.path!==file||!row.pid||!row.window||!Array.isArray(row.elements)||
@@ -70,6 +71,7 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner,
   async function checkSource(generation){
     turns.guard(generation);
     const {text,...identity}=sourcePin;
+    guard();
     const pin=await invoke(root,{...identity,action:'readback'},turns.current.signal);
     turns.guard(generation);
     if(!pin.ok||Object.keys(identity).some(k=>identity[k]!==pin[k])||pin.text!==text||
@@ -153,7 +155,7 @@ async function createComputer({root,targets,note=()=>{},invoke=nativeAX,planner,
         throw Error('File unavailable or not permitted');
       if(await checkFront(turns.id)!==target)throw Error('Foreground changed');
       const {openText}=require('./text-source.cjs');
-      const result=await openText({base:grant.path,root,filename:node.text,signal,invoke});
+      const result=await openText({base:grant.path,root,filename:node.text,signal,invoke,guard});
       signal.throwIfAborted();
       const {pin,...view}=result;
       sourcePin=pin;

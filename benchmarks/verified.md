@@ -76,7 +76,7 @@ model unit. We retain the 2-second step pause of the original diagnostic
 runs, explicitly overriding the upstream CLI default of zero. We do not
 use the reference loop's optional recording or arbitrary Python actions.
 
-The actor gets the instruction once and the current 1920×1080 screenshot as JPEG. Only the operator sees
+The actor gets the instruction once per connection and the current 1920×1080 screenshot as JPEG. Only the operator sees
 evaluator inputs, task setup, screenshots before reset or final reward. The
 operator validates one `computer_13` command per step including WAIT, DONE and
 FAIL. It accepts no scripts. This interface is a restricted subset, including
@@ -90,7 +90,9 @@ on a private WebSocket. This is a step-based screenshot test, distinct from
 microphone, system audio, GUI-Owl, AX, DOM, terminal observation or secondary
 planner is involved. Pi validates the first complete proposal. The actor
 rejects competing calls and waits for a fresh observation. It can resubmit
-an unchanged observation up to twice when no usable action arrives. Missing
+an unchanged observation up to twice when no usable action arrives by default.
+The opt-in adaptive interface may request one further decision in a new
+context before the first post. This does not increase the step budget. Missing
 acknowledgment of a submitted step stops the run. Explicit FAIL comes only
 from the model. Thirty steps exhaust the budget and trigger normal evaluation.
 A silent timeout has no reward. Inputs are sealed before the optional last
@@ -134,6 +136,10 @@ Host-side fixture retrieval and evaluation are separate. This mode does
 not attest to an offline model deployment.
 
 ## Mac controller
+
+The optional [first-decision recovery experiment](opening.md) keeps
+the default grouped interface until a task stalls before its first
+step. It requires the bound policy and cannot stack with follow-up mode.
 
 Set FD_GUEST to an absolute, trusted SSH launcher for the dedicated operator
 that accepts a single command and preserves stdin and stdout. Set up a private
@@ -192,6 +198,26 @@ with new paths for the independent cohort. The guest checks full membership
 before boot. Keep the same authority and safety checks for both cohorts.
 
 ### Separate direct and assisted tracks
+
+After **both** reports close, check the pair without a model or guest.
+Use the original review sheet, the pinned upstream tree and the two
+output directories in solo then assisted order. Add `--full` for the
+independent full cohort.
+
+```sh
+python3 benchmarks/verified_batch.py "$lab/OSWorld" --review "$lab/pilot.tsv" \
+  --audit-pair "$lab/solo" "$lab/owl4b"
+```
+
+This read-only check recomputes the assignment order and spec digest,
+then reconciles each outcome, final event and ordered report. The two
+plans must agree on permissions, network choices, operator and runtime
+settings. Only the track and actor hash may differ. Record both hashes
+and verify the source revisions separately. Matching metadata cannot
+establish that a running service used the same weights. The overlap
+counts use strict passes across all assignments. A blocked, timed out or
+errored trial still counts as a failure. Check each track's evaluated
+count before interpreting the result.
 
 The default is `FD_OSWORLD_TRACK=solo`. For a controlled comparison, use
 `FD_OSWORLD_POLICY=bound` and `FD_OSWORLD_CHECK_POINTER=1` in **both**
@@ -310,6 +336,31 @@ the actor in the private trial directory (0600 files). Each numbered frame
 precedes its corresponding zero-based action. No new screenshot, evaluator
 output or additional instruction is supplied to the actor. The option is off
 by default. Keep images out of public logs and repositories.
+
+## Optional terminal diagnostic
+
+By default a local stop without another accepted step ends the attempt with
+zero reward. For a separate diagnostic cohort only, set
+`FD_OSWORLD_TIMEOUT_AUDIT=1` on the controller and use `--isolated`.
+Deploy the matching operator first. Use a new run directory and keep
+the profile separate from all standard trials. This setting can add
+20 seconds of settlement and the cost of evaluation. The evaluator may
+run post-configuration in the disposable guest.
+
+After at least one physical input and a local stop (including an
+exhausted decision budget or a rejected stale view), the
+controller drains the actor and closes the input stream with a final stop.
+The operator then settles and runs the pinned evaluator once. It sends no
+additional observation, action or feedback to the actor. An interrupted
+drain, disconnected actor or wait-only attempt cannot authorize the check.
+If cancellation arrives after authorization, the controller discards
+the pending result and records an error. An already authorized operator
+may still finish evaluation and clean up its guest.
+The private outcome records `timeout_check` as a number in [0, 1] or
+`error`. A positive check can flag a possible missed completion for
+inspection. All timeouts stay unevaluated for scoring with zero reward,
+even if the check returns 1. Never apply this check retroactively to a
+different guest state.
 
 ## Single-case diagnostics
 
@@ -444,6 +495,57 @@ units add inference and wall time and do not post guest actions. The
 single-session comparison remains available through `focus`. Log session
 boundaries and count `inspect.*` calls separately from desktop proposals.
 
+### Writer-side screenshot check
+
+In the paired 50 + 50 traces at `377dbbe`, the three solo typing posts
+followed the source observation by 3466–4150 ms. The five posts with
+coordinate assistance followed it by 2934–4198 ms. These are controller
+timestamps. They show time for a focus change but cannot establish that
+one occurred.
+
+The revised `bound` profile records `checkTyping: true` at boot and starts the
+hash-pinned operator with `--check-typing`. Use matching client and
+operator revisions. After receiving a fresh typing proposal the writer
+compares the live screenshot with the reviewed JPEG, even after a pointer
+check. This uses one of the eight permitted auxiliary reads. Disclose the
+extra read when reporting results. The actor receives no new pixels.
+
+* A changed image or exhausted budget ends the attempt with zero reward
+  and no new environment step. The controller records a refusal without
+  adding a write to history. An unknown result is an error. Never replay it.
+* A matching image permits one submission. A change after the comparison
+  is possible. Treat `post`, environment step and successful task as
+  separate events.
+* After an explicit unclear role and an unchanged wait, one subsequent
+  typing request can be refused without repeating the review. Other input
+  or changed pixels clear that hint. Missing, malformed or multiple calls
+  are unavailable. No cached role authorizes a write.
+* `verified_stats.py --flow --stops` checks the verdict sequence and
+  reports withheld writes and terminal causes. Historical runs leave
+  these new counters empty because they lack that distinction.
+
+The isolated Chromium check uses scripted Pi proposals and keyboard input.
+Each arm starts with the same image for each of 20 layouts. A separate
+judge reads the fields after the actor closes. Reproduce with Playwright
+1.61.1 and its Chromium installed locally.
+
+```sh
+FD_FOCUS_PLAYWRIGHT="$(node -p 'require.resolve("playwright")')" \
+  node --test --test-name-pattern='writer-side view' tests/verified.test.cjs
+```
+
+| Disturbance before typing | Reference | With comparison |
+| --- | --- | --- |
+| None | 20/20 correct | 20/20 correct |
+| Tab with visible focus outline | 20/20 wrong field | 20/20 withheld |
+| Unrelated text changes | 20/20 correct | 20/20 withheld |
+| Tab without visible focus change | 20/20 wrong field | 20/20 wrong field |
+
+Across 80 checks on one Mac, local capture and comparison took 25.1 ms
+P50 and 40.7 ms P95. These controls measure the guard only. Identical
+pixels cannot prove field identity, and unrelated redraws can block valid
+input. Report both failures separately from live model and VM results.
+
 The actor also gets at most two fixed review prompts per context on two
 consecutive idle units with all receipts applied. On an identical image,
 the third ineffective combination is refused, as with clicks. Plain keys
@@ -471,6 +573,33 @@ next accepted guest step. The actor supplies the entire input string.
 The controller never assembles a path from task text. The diagnostic
 file-role prompt and file-only reminder have been retired. Treat previous
 development runs as separate from the uniform field policy.
+
+### Optional focus handoff
+
+Use `FD_OSWORLD_STEP_HISTORY=1` with `FD_OSWORLD_POLICY=bound` in a new
+run directory. This opt-in changes the actor fingerprint. On a focus
+review the replacement actor gets counts of confirmed inputs, waits,
+visible changes, declines and typing steps, the last typing step and role,
+and the pending destination role. The blind field reader gets none of this.
+The counters convey observed events only. A changed image cannot prove success.
+
+The first valid typing purpose stays fixed through refusal, passive waits
+and ineffective clicks. A completed typing step or a click or key that
+changes the image clears it. Every new write still needs independent
+review and a fresh proposal. An unrelated screen change can coincide with
+input, and two fields can share a role. This check cannot establish identity.
+
+With `--flow`, the frozen `377dbbe` pilot shows 13/37 solo and 5/22 assisted
+focus reviews after more than five steps. A prior typing step had disappeared
+entirely from the five labels in 0/37 and 1/22 respectively. The original
+logs do not reveal intent drift. `redirects_blocked` stays empty for runs
+without the feature. These counts measure how often the limit mattered.
+
+To repeat the scripted control, set `FD_HISTORY_PLAYWRIGHT` to an absolute
+Playwright module path with Chromium installed and run
+`node --test --test-name-pattern='offline Chromium focus handoff' tests/verified.test.cjs`.
+It alternates both settings over 20 pairs of identical starting screens
+with random text, using synthetic proposals and real browser input.
 
 ## Summarizing diagnostics
 
@@ -624,10 +753,95 @@ without recording literal text.
 See [the editor and GIMP trials](focus-results.md) for per-attempt timings,
 field-check overhead, failures and independent file checks.
 
+### Paired pilot protocol
+
+The [trial totals](verified-starts.csv) and [receipt groups](verified-receipts.csv)
+use the frozen order in `verified_batch.py`. Match a solo row and an
+assisted row by their one-based suffix. This is a separate pilot from
+`aff8cbd`. It includes the previously reported prefixes at `377dbbe`.
+Do not add those prefixes to the denominator.
+
+The trial CSV uses schema version 2. It preserves the original 23 columns
+in order and appends `guest_network`, `typing_posts`, `view_mismatches`
+and `schema_version`. The `revision` field identifies the frozen actor.
+Both tracks use the same actor revision. Join on `trial` within this
+export and avoid counting the earlier 25 pairs twice. Empty latency
+fields indicate a missing event. A numeric zero is a measured latency.
+
+The event counter in `verified_stats.decision_flow` counts
+`pointer.checked` events with `same=false` for `view_mismatches`.
+A check can fail before the first input. In this sample the nonzero
+counts coincide with the `scene_changed` stop marker. Count each
+affected trial once when reporting these failures.
+
+Both tracks used MiniCPM-o 5.5 on the patched service, Pi, a new Ubuntu
+guest with 2 GB RAM per attempt, 1920×1080 screenshots, four slices, the
+bound policy, write checks and a live pointer check. The assisted track
+used GUI-Owl 4B for coordinates only. It ran first on odd pairs and
+second on even pairs. Each track had the same 41 internal and nine
+user-network assignments. Each received the original text request.
+The sessions had no audio prompts, semantic desktop access, extra
+decision model or cold recovery. These timings cannot measure speech
+or a continuous video feed.
+
+Reproduce the actor with the lab setup above at `377dbbe`. Use
+`FD_OSWORLD_RAM=2G FD_OSWORLD_POLICY=bound FD_OSWORLD_CHECK_POINTER=1`,
+`--slices 4` and the two documented tracks. Advance one assignment at a
+time with `--through`. After both reports close, use the read-only
+pair check above on a checkout containing that command. Check the
+original source independently. The first 12 hex digits of the actor
+fingerprints were `67698a1598bc` and `a899ade51e3b`, respectively.
+Both used operator `c073a20c164e`.
+
+### Paired pilot results
+
+**Solo passed 0/50. Coordinate assistance passed 1/50.** Each track
+reached the upstream evaluator 11 times, on just five of the same
+assignments. The only strict pass was assisted attempt 007. Its solo
+counterpart timed out without a post. The other 49 pairs had no strict
+pass in either arm. A single discordant pair cannot establish a reliable
+benefit. These are incomplete evaluations of a fixed sample. The separate
+360-assignment cohort remains unscored.
+
+| Track | Strict | Evaluated | Local timeout | Error | Any input | Typing posts | Applied / results |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Solo | 0/50 | 11 | 39 | 0 | 29/50 | 3 | 1324/1324 |
+| Coordinate-assisted | 1/50 | 11 | 37 | 2 | 30/50 | 5 | 1185/1188 |
+
+The runner retained every first attempt. Assisted 016 failed before
+desktop observation. Assisted 042 stopped after 21 steps with a realtime
+timeout and three missing receipt confirmations. Both count as zero.
+For internal and user networking respectively, evaluation coverage was
+9/41 and 2/9 solo, 11/41 and 0/9 assisted. The pass was internal.
+
+A local timeout means the actor stopped without a next step. The final
+markers include 11 solo and 13 assisted idle-only stops, 10 and seven
+view changes, and seven unconfirmed assisted targets. They describe the
+last decision window, not a unique root cause. No early or out-of-order
+results were observed. Successful delivery alone did not maintain progress.
+
+| Track | First input P50 / P95 (n) | First changed observation P50 / P95 (n) |
+| --- | ---: | ---: |
+| Solo | 1514 / 5738 (29) | 4751.5 / 9604 (28) |
+| Coordinate-assisted | 2340.5 / 8306 (30) | 5383 / 12187 (29) |
+
+Times are milliseconds from the initial desktop observation, conditional
+on the event occurring. P50 is the median and P95 uses nearest rank.
+Only 21 pairs had input in both arms. Eight had it only solo, nine only
+assisted and 12 in neither. The distributions cover different subsets.
+A changed observation can be unrelated to the goal.
+
+Across 150 waits sharing a unit with a refused input, the next unit
+offered another input in 142 cases. The next post was an input 105 times,
+another wait 39 times, and terminal or absent six times. The actor often
+proposed something after feedback. A proposal alone gave no assurance
+of an authorized action or a verified outcome. These counts do not
+authorize executing a previously refused action.
+
 ### Receipt-bearing units and first inputs
 
-[Attempt totals](verified-starts.csv) and [unit groups](verified-receipts.csv)
-cover the first 25 assignments on each frozen track at `377dbbe`.
+Filter [attempt totals](verified-starts.csv) and [unit groups](verified-receipts.csv)
+to suffixes 001 through 025 for this historical checkpoint at `377dbbe`.
 These overlap the 13- and 16-pair prefixes. Attempt 16 on the assisted
 track still counts as a setup error. This checkpoint cannot estimate
 the complete Verified score. No outcome was replaced.
@@ -681,3 +895,26 @@ input, 71 had another input proposal in the next unit. The next post
 was an input in 43 cases, a wait in 31 and terminal or absent in three.
 Blindly retrying a write after silence would miss this distinction.
 The operator and judge remain unchanged.
+
+### A rejected finish and the following decision window
+
+`--batches` also reports `finish_conflict_units`. A unit enters this
+denominator only when the same connection records a rejected finish
+with reason `conflicting_actions` and applies its receipt by call ID.
+Starting with the receiving unit, count up to three decision units.
+`finish_next_proposal` includes malformed proposals. `finish_three_idle`
+requires three explicit `no_call` markers without proposals. A drain,
+context boundary or early stop before either is `finish_incomplete`.
+This measures observable events. It cannot establish token ordering
+inside a decode unit, or prove the model understood the receipt.
+
+Through the first 33 paired assignments at `377dbbe`, the solo track
+had two such windows (15 and 17) and the coordinate-assisted track
+had one (17). All three had three idle decisions. There were 840 and
+955 applied actor receipts respectively. This pattern has limited
+coverage. Across these 66 assignments, nine started with no proposals,
+16 made proposals without a post, one posted only a wait and one had
+a setup error. The independent guest checks awarded full credit to
+zero solo and one assisted attempt. This fixed interim slice includes
+every attempt in order. It is separate from the [controlled browser
+comparison](finish-feedback.md).

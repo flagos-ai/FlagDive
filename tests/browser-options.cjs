@@ -9,7 +9,7 @@ const {WebSocket}=require('ws');
 const {model}=require('../FlagDive/solo/realtime.cjs');
 const {InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
 const {linuxChord}=require('../FlagDive/plugins/computer/key-name.cjs');
-const {decide,toolsFor,reviewedSession,WriteFence,inspectOutcome,inspectFinish,inspectValues}=require('../benchmarks/verified.cjs');
+const {decide,toolsFor,reviewedSession,WriteFence,inspectOutcome,inspectFinish,inspectValues,typingCheck}=require('../benchmarks/verified.cjs');
 const hash=b=>createHash('sha256').update(b).digest('hex');
 
 function form(seed,fixture='checks'){
@@ -72,6 +72,11 @@ async function locatorImage(page,jpeg){
   },jpeg);
 }
 const {key,post}=require('./browser-input.cjs');
+
+async function checkTyping(page,observation){
+  const live=await image(page,observation.step);
+  return typingCheck({type:'typing.checked',step:live.step,same:live.jpeg===observation.jpeg},observation.step);
+}
 
 // Disposable browser only. A focus-changing Tab can end a group but
 // never authorize a key in another control. No characters or modifiers.
@@ -154,6 +159,10 @@ async function trial(page,instruction,options,createRuntime,row,io){
     while(posts.length<row.limit){
       const next=await decide({actor,runtime,guard,writes,shortcuts,bound:true,signal:cancel.signal,observation,note,
         async step(input){
+          if(input.action==='TYPING'){
+            const withheld=await checkTyping(page,observation);
+            if(withheld){row.typingWithheld=true;return withheld}
+          }
           postUnits.push(ends.length-1);
           posts.push(input.action);
           if(row.fixture==='loading')(row.postTimes??=[]).push(Math.round(performance.now()-start));
@@ -175,7 +184,7 @@ async function trial(page,instruction,options,createRuntime,row,io){
           if(row.fixture==='loading')(row.frames??=[]).push(hash(next.jpeg));
           return next;
         }});
-      if(!next||next.type==='ended')break;
+      if(!next||next.type==='ended'||next.type==='withheld')break;
       observation=next;
     }
     const before=ends.length;
@@ -307,4 +316,4 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   }finally{await browser.close()}
 }
 if(require.main===module)main(...process.argv.slice(2)).catch(()=>{console.error('Diagnostic interrupted');process.exitCode=1});
-module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions,trial};
+module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions,trial,checkTyping};

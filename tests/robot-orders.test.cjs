@@ -317,3 +317,134 @@ test('a stale desktop reopen cannot confirm a successful disk write', async t =>
   assert.equal(calls.length, 1);
   assert.equal(desktop.stages, 1);
 });
+
+test('one task chains verified desktop, arm and desktop actions without logging sheet contents', async t => {
+  const fx = await fixtureFor(t);
+  const actions = [];
+  await fulfill({fixture: fx, id: 'R17', desktop: desktopFor(fx),
+    select: selectFor([]), sort: sortFor([]), note: (_, row) => actions.push(row)});
+  const verified = actions.filter(a => a.state === 'verified');
+  assert.deepEqual(verified.map(a => a.kind), ['read_order', 'sort_order', 'write_order']);
+  assert.equal(new Set(verified.map(a => a.task_id)).size, 1);
+  assert.equal(new Set(verified.map(a => a.action_id)).size, 3);
+  assert.deepEqual(verified[2].depends_on, verified.slice(0, 2).map(a => a.step_id));
+  assert(!JSON.stringify(actions).includes('R17'));
+  assert(!JSON.stringify(actions).includes(fx.root));
+});
+
+test('changing the order during window selection blocks the arm even with stale AX text', async t => {
+  const fx = await fixtureFor(t);
+  const sorts = [], desktop = desktopFor(fx);
+  const read = desktop.read;
+  desktop.read = async () => {
+    const old = read();
+    if (desktop.reads === 2) await fsp.writeFile(fx.source, old.replace('R17', 'R19'));
+    return old;
+  };
+  await assert.rejects(fulfill({fixture: fx, id: 'R17', desktop,
+    select: selectFor([]), sort: sortFor(sorts)}), /Source changed/);
+  assert.deepEqual(sorts, []);
+  assert.equal(desktop.stages, 0);
+});
+
+test('late placement after cancellation cannot authorize a write or another pick', async t => {
+  const fx = await fixtureFor(t);
+  const sorts = [], desktop = desktopFor(fx), events = [];
+  const controller = new AbortController();
+  const options = {fixture: fx, id: 'R17', desktop, select: selectFor([]),
+    note: (_, row) => events.push(row), sort: sortFor(sorts, order => {
+      controller.abort();
+      return evidence(order);
+    })};
+  await assert.rejects(fulfill({...options, signal: controller.signal}), /Superseded/);
+  assert.deepEqual(events.slice(-3).map(a => a.state), ['late_acceptance', 'late_reply', 'unknown']);
+  await assert.rejects(fulfill(options), /Started without verified result/);
+  assert.equal(sorts.length, 1);
+  assert.equal(desktop.stages, 0);
+  assert.equal(await fsp.readFile(fx.source, 'utf8'), template);
+});
+
+test('cancellation after staging blocks publication and requires a matching arm receipt to recover', async t => {
+  const fx = await fixtureFor(t);
+  const sorts = [], controller = new AbortController();
+  const desktop = desktopFor(fx, {stage: () => controller.abort()});
+  const options = {fixture: fx, id: 'R17', desktop, select: selectFor([]), sort: sortFor(sorts)};
+  await assert.rejects(fulfill({...options, signal: controller.signal}));
+  assert.equal(await fsp.readFile(fx.source, 'utf8'), template);
+  const file = path.join(fx.root, (await fsp.readdir(fx.root)).find(s => s.endsWith('.result.json')));
+  const result = JSON.parse(await fsp.readFile(file, 'utf8'));
+  assert.ok(result.action_id);
+  await fsp.writeFile(file, JSON.stringify({...result, action_id: 'another'}));
+  await assert.rejects(fulfill(options), /Placement receipt mismatch/);
+  await fsp.writeFile(file, JSON.stringify(result));
+  assert.equal(await fulfill(options), expected(sorts[0]));
+  assert.equal(sorts.length, 1);
+  assert.equal(desktop.stages, 1);
+});
+
+test('interruption after verified placement but before draft creation resumes only the desktop step', async t => {
+  const fx = await fixtureFor(t);
+  const sorts = [], calls = [], controller = new AbortController();
+  const desktop = desktopFor(fx);
+  const options = {fixture: fx, id: 'R17', desktop, select: selectFor(calls), sort: sortFor(sorts)};
+  await assert.rejects(fulfill({...options, signal: controller.signal, note: (_, event) => {
+    if (event.kind === 'sort_order' && event.state === 'verified') controller.abort();
+  }}), {name: 'AbortError'});
+  assert.equal(fs.existsSync(fx.draft), false);
+  assert.equal(await fsp.readFile(fx.source, 'utf8'), template);
+  assert.equal(await fulfill(options), expected(sorts[0]));
+  assert.deepEqual([calls.length, sorts.length, desktop.stages], [1, 1, 1]);
+});
+
+test('a stale window cannot verify a document changed during final reopen', async t => {
+  const fx = await fixtureFor(t);
+  const desktop = desktopFor(fx), read = desktop.read;
+  const sorts = [];
+  desktop.read = async () => {
+    const text = read();
+    if (text !== template) await fsp.writeFile(fx.source, text.replace('R17', 'R19'));
+    return text;
+  };
+  const trace = {};
+  await assert.rejects(fulfill({fixture: fx, id: 'R17', desktop, trace,
+    select: selectFor([]), sort: sortFor(sorts)}), /Source changed/);
+  assert.equal(trace.reopen, false);
+  assert.equal(sorts.length, 1);
+});
+
+test('a stale first desktop read never reaches the selector', async t => {
+  const fx = await fixtureFor(t);
+  const selects = [], sorts = [], desktop = desktopFor(fx);
+  desktop.read = () => template.replace('R17 | B | A', 'R17 | C | A');
+  await assert.rejects(fulfill({fixture: fx, id: 'R17', desktop,
+    select: selectFor(selects), sort: sortFor(sorts)}), /Source changed/);
+  assert.deepEqual([selects.length, sorts.length, desktop.stages], [0, 0, 0]);
+});
+
+test('a failed editor launch leaves a blank draft that recovery can stage exactly once', async t => {
+  const fx = await fixtureFor(t);
+  const selects = [], sorts = [], desktop = desktopFor(fx);
+  const options = {fixture: fx, id: 'R17', desktop, select: selectFor(selects), sort: sortFor(sorts)};
+  const broken = {read: desktop.read, stage() { throw Error('Editor unavailable'); }};
+  await assert.rejects(fulfill({...options, desktop: broken}), /Editor unavailable/);
+  assert.equal((await fsp.stat(fx.draft)).size, 0);
+  assert.equal(await fulfill(options), expected(sorts[0]));
+  assert.deepEqual([selects.length, sorts.length, desktop.stages], [1, 1, 1]);
+});
+
+test('recovery preserves an edit made to the blank draft during the source recheck', async t => {
+  const fx = await fixtureFor(t);
+  const sorts = [], desktop = desktopFor(fx);
+  const options = {fixture: fx, id: 'R17', desktop, select: selectFor([]), sort: sortFor(sorts)};
+  const broken = {read: desktop.read, stage() { throw Error('Editor unavailable'); }};
+  await assert.rejects(fulfill({...options, desktop: broken}), /Editor unavailable/);
+  const read = desktop.read;
+  desktop.read = async () => {
+    await fsp.writeFile(fx.draft, 'manual edit');
+    return read();
+  };
+  await assert.rejects(fulfill(options), /Draft mismatch/);
+  assert.equal(await fsp.readFile(fx.draft, 'utf8'), 'manual edit');
+  assert.equal(await fsp.readFile(fx.source, 'utf8'), template);
+  assert.deepEqual([sorts.length, desktop.stages], [1, 0]);
+});
