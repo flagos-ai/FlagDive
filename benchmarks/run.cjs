@@ -20,6 +20,10 @@ async function run(){
   const source=process.env.FD_BROWSER_CAPTURE??'browser';
   if(!['browser','display'].includes(source))throw Error('Unsupported browser capture');
   const display=source==='display';
+  const sustained=process.env.FD_LIVE_REPEAT_GUARD??'0';
+  const recoveryMode=process.env.FD_LIVE_RECOVERY??'inline';
+  if(!['inline','boundary'].includes(recoveryMode))throw Error('Invalid recovery mode');
+  if(!['0','1'].includes(sustained))throw Error('Invalid repeat guard profile');
   if(process.env.FD_ARENA_POLICY)throw Error('Per-task control selection is disabled. Remove FD_ARENA_POLICY.');
   const policy='uniform';
   if(!['solo','owl4b'].includes(track)||!dir||!/^(?:A[12]|B[123]|C[12]|D[12]|E[1234])$/.test(code)||!path.isAbsolute(guest||'')||
@@ -36,6 +40,7 @@ async function run(){
   const viewHash=display?createHash('sha256').update(fs.readFileSync(path.join(__dirname,'private_view.py'))).digest('hex'):null;
   const policyHash=createHash('sha256').update(JSON.stringify(controls));
   policyHash.update(JSON.stringify([source,viewHash]));
+  policyHash.update(sustained).update(recoveryMode);
   for(const src of [__filename,require.resolve('../FlagDive/solo/realtime.cjs'),
       require.resolve('../FlagDive/rtc/transport.cjs'),require.resolve('../FlagDive/rtc/peer.py'),
       require.resolve('./relay.cjs'),
@@ -49,6 +54,7 @@ async function run(){
       path.join(__dirname,'host.py')])policyHash.update(fs.readFileSync(src));
   const actor_sha256=policyHash.digest('hex');
   const omni=service==='patched',config={revision,model,track,policy,actor_sha256,quiet:omni,service,source,lang:'en',viewport:[1280,800],
+    sustained:sustained==='1',recoveryMode,
     model_size:omni?[1280,800]:[1024,640],
     actions:'mouse+keyboard',input:'screen+audio',hz:10,unit_ms:1000,seconds};
   note('trial',{...config,code,content});
@@ -125,7 +131,7 @@ async function run(){
   function fresh(){
     return !signal.aborted&&!rtc.lagging&&shown&&performance.now()-shown.captured<600;
   }
-  const inputGuard=new InputGuard(),denials=new DenialLoop(),decisions=new DecisionGuard();
+  const inputGuard=new InputGuard({sustained:config.sustained}),denials=new DenialLoop(),decisions=new DecisionGuard();
   const views=new DecisionFrames();
   let captureSerial=-1,review,draining,recovery;
   function refuse(id,name,reason,generation=serial.generation,hint){
@@ -134,7 +140,7 @@ async function run(){
     const status=recoverableDenial(reason)||['await_fresh_view','expired_input','conflicting_actions',
       'verify_after_rejected_input'].includes(reason)?reason:'rejected';
     if(voice.respond(id,{posted:false,status,review:hint?.review})&&generation===serial.generation){
-      decisions.rejected(generation,name==='finish'?undefined:id);
+      decisions.rejected(generation,name==='finish'?undefined:id,voice.units);
       if(hint)note('decision.review',{id,unit:voice.units,owner:hint.owner});
     }
   }
@@ -145,6 +151,7 @@ async function run(){
     recovery=new FrameBoundary(captureSerial);
     views.reset();
     denials.reset();
+    inputGuard.resetSeries();
     decisions.resetSeries();
     serial.invalidate();
     release();
@@ -211,13 +218,12 @@ async function run(){
           await new Promise(resolve=>setTimeout(resolve,15));
         signal.throwIfAborted();
         const changed=fresh()&&generation===serial.generation?review.changed:undefined;
-        inputGuard.record(cmd,before,changed===undefined?null:shown);
+        inputGuard.record(cmd,before,changed===undefined?null:shown,changed);
         note('input.review',{id,from:before.id,to:review.effectFrame??shown.id,changed,
           first_slot:review.first,effect_slot:review.effectSlot});
-        const check=voice.canRemind&&changed&&decisions.changed(id,cmd,voice.units);
-        if(!changed)decisions.resetSeries();
+        const hint=voice.canRemind&&decisions.effect(id,cmd,voice.units,changed,before,shown);
         return {posted:true,action:name,point:name==='click'?proposed.point:undefined,status:changed===false?'screen_unchanged':
-          changed?'screen_changed':'effect_unknown',...(check?{review:'check_goal'}:{})};
+          changed?'screen_changed':'effect_unknown',...(hint?{review:hint}:{})};
       }});
       if(!ended&&!terminal){
         if(generation===serial.generation)decisions.posted();
@@ -234,10 +240,10 @@ async function run(){
       else{
         let hint;
         if(voice.canRemind&&decisions.canRetry&&generation===serial.generation&&!ended&&!terminal&&
-          denials.rejected(id,name,args,e.message,voice.units)){
+          denials.rejected(id,name,args,e.message,voice.units,serial.queue[0])&&recoveryMode==='inline'){
           // A fresh refusal can carry the advisory even when a stream of
           // proposals leaves no idle gap between negative receipts.
-          hint=decisions.request(generation,{cycle:true,receipt:true},()=>({
+          hint=decisions.request(generation,{cycle:true,receipt:true,id},()=>({
             ...state(generation),batch,unseen:unseen(voice.units-1,true)
           }));
         }
@@ -257,6 +263,7 @@ async function run(){
         doc:sock,image:'arena',omni,shown:(f,slot)=>{
           shown=f;
           views.observe(f,slot);
+          inputGuard.observe(f);
           review?.observe(f,slot);
           recovery?.observe(f,slot);
         },note:(type,data)=>{
@@ -277,7 +284,7 @@ async function run(){
         }
         if(type==='tool.applied'){
           lastAck=voice.units;
-          decisions.consumed(data.id,voice.units);
+          decisions.consumed(data.id,voice.units,data.unit_id);
           denials.consumed(data.id,voice.units,data.unit_id);
         }
         // ACKs arrive before proposals in the same output unit. Never
@@ -285,15 +292,17 @@ async function run(){
         const cycle=type==='unit.done'&&denials.atBoundary(data.index,data.unit_id);
         const idle=type==='unit.done'&&voice.units-Math.max(lastCall,lastAck)>=4;
         if((cycle||idle)&&voice.canRemind){
+          const deniedOnly=recoveryMode==='boundary'&&cycle&&decisions.canRetry&&
+            denials.onlyDeniedRepeats(data.index,data.unit_id,voice.calls);
           const hint=decisions.request(serial.generation,{idle,cycle},()=>({
             ...state(serial.generation),
-            pending:!!pending||serial.running||[...voice.calls.values()].some(v=>v!=='applied'),
+            pending:!!pending||serial.running||(!deniedOnly&&[...voice.calls.values()].some(v=>v!=='applied')),
             unseen:unseen(voice.units-1,true)
           }));
           if(hint){
             lastCall=voice.units;
             voice.post({type:hint.type});
-            note('decision.request',{unit:voice.units,retry:hint.retry,cycle,owner:hint.owner});
+            note('decision.request',{unit:voice.units,retry:hint.retry,cycle,owner:hint.owner,deniedOnly});
           }
         }
         if(type==='ready')post({type:'listen'});
