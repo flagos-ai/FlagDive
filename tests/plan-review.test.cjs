@@ -162,3 +162,20 @@ test('action-only structured control requires the enhanced contract at 10 Hz and
       arguments:'{}',call_id:'late'}),/invalid late proposal/);
   }
 });
+
+test('stall-only keeps the solo tool set and can consult only on a host recovery',async()=>{
+  let requests=0;
+  const make=planner=>createComputer({root:'/lab',planner,targets:{
+    page:{app:'reader',path:'/lab/page'},draft:{app:'editor',write:true,path:'/lab/draft'}}});
+  const planner=createPlanReview({model,targets:['page','draft'],env,brief,stallOnly:true,
+    request:async()=>{requests++;return ok()}});
+  const pc=await make(planner),control=await make();
+  assert.deepEqual(pc.declarations,control.declarations);
+  assert.equal(planner.declaration,undefined);
+  for(const reason of ['complex','blocked','repeated_failure'])
+    assert.equal(await planner.advise({...ctx,reason}),null);
+  assert.equal(requests,0);
+  assert.deepEqual(await planner.advise({...ctx,reason:'loop'}),[item]);
+  assert.equal(await planner.advise({...ctx,reason:'no_progress'}),null);
+  assert.equal(requests,1);
+});

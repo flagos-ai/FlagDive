@@ -11,8 +11,8 @@ const {setTimeout:wait}=require('node:timers/promises');
 const {createComputer}=require('../FlagDive/plugins/computer/index.cjs');
 
 async function main(review=false){
-  const {values:{out,browser,wav,brief,excerpt,replace,planner:model,'plan-brief':synopsis,'action-only':actionOnly}}=parseArgs({options:{out:{type:'string'},browser:{type:'boolean'},
-    ...(review?{planner:{type:'string'},'plan-brief':{type:'string'},'action-only':{type:'boolean'}}:{}),
+  const {values:{out,browser,wav,brief,excerpt,replace,planner:model,'plan-brief':synopsis,'action-only':actionOnly,'stall-only':stallOnly}}=parseArgs({options:{out:{type:'string'},browser:{type:'boolean'},
+    ...(review?{planner:{type:'string'},'plan-brief':{type:'string'},'action-only':{type:'boolean'},'stall-only':{type:'boolean'}}:{}),
     wav:{type:'string'},brief:{type:'string'},excerpt:{type:'boolean'},replace:{type:'boolean'}}});
   if(review){
     if(!model||!synopsis||!wav)throw Error('--planner requires --plan-brief and a speech task');
@@ -59,7 +59,7 @@ async function main(review=false){
   if(excerpt)note('fixture.excerpt',{});
   if(replace)note('fixture.replace',{});
   const planner=model?require('../FlagDive/solo/plan-review.cjs').createPlanReview({
-    model,brief:synopsis,targets:Object.keys(targets),note}):undefined;
+    model,stallOnly,brief:synopsis,targets:Object.keys(targets),note}):undefined;
   const started=process.cpuUsage();
   // Never forward provider credentials to native helpers or the RTC subprocess.
   delete process.env.FLAGDIVE_PLANNER_KEY;

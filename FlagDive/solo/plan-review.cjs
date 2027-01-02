@@ -26,8 +26,8 @@ function decode(body,model,brief,targets){
     throw Error('schema');
   return plan;
 }
-function createPlanReview({model,brief,targets,env=process.env,note=()=>{},request=send,timeoutMs=12000}){
-  if(!providers.has(model)||typeof brief!=='string'||!brief.trim()||brief.length>400||
+function createPlanReview({model,brief,targets,env=process.env,note=()=>{},request=send,timeoutMs=12000,stallOnly=false}){
+  if(typeof stallOnly!=='boolean'||!providers.has(model)||typeof brief!=='string'||!brief.trim()||brief.length>400||
      !Array.isArray(targets)||!targets.length||targets.length>16||
      targets.some(t=>typeof t!=='string'||!/^[a-z][a-z0-9_-]{0,35}$/.test(t))||
      !Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)throw Error('Invalid review scope');
@@ -41,7 +41,8 @@ function createPlanReview({model,brief,targets,env=process.env,note=()=>{},reque
   let pending=false,owner;
   const slot=reason=>reason==='complex'?'complex':
     ['blocked','repeated_failure','no_progress','loop'].includes(reason)?'blocked':null;
-  const available=reason=>!pending&&!!slot(reason)&&!used.has(slot(reason));
+  const available=reason=>!pending&&!!slot(reason)&&!used.has(slot(reason))&&
+    (!stallOnly||reason==='no_progress'||reason==='loop');
   async function advise({task,generation,reason,history=[],signal,current}){
     signal.throwIfAborted();
     if(!available(reason)||!task||!Number.isSafeInteger(generation)||current()!==true||
@@ -79,7 +80,7 @@ function createPlanReview({model,brief,targets,env=process.env,note=()=>{},reque
       note('planner.result',{...event,outcome,duration_ms:Math.round(performance.now()-start)});
     }
   }
-  return {model,group:'octopus-'+model,declaration:structuredClone(declaration),
+  return {model,group:'octopus-'+model,stallOnly,declaration:stallOnly?undefined:structuredClone(declaration),
     get requests(){return used.size},available,advise};
 }
 // The upstream FC schema caps *each* description at 512 bytes. Never

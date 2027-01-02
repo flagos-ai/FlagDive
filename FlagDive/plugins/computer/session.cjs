@@ -152,6 +152,7 @@ function runAttempt({pc,brief,wav,targets,signal,note,transport,planner,task,att
         if(type==='ready')submitted(advice,'session');
         if(type==='ready')streamRTC({voice,pcm,start(){note(attempt===1?'input':'recovery.input',{model,m4:!!planner&&(!planner.model||planner.model==='minimax-m4'),group,attempt,
           source:'AX',video:'neutral',duration_ms:pcm.length/32})},
+          onSpeech(_,last){if(last)note('speech.last_packet',{attempt})},
           finish:n=>{
             reason=completed&&units>finishedAt?'verified':scheduler.stalled?'loop':calls>=12?'call_limit':
               units-progress>14?'no_progress':n>=65?'deadline':null;

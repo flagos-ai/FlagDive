@@ -11,13 +11,13 @@ const cases=require('./cases.json');
 const aliases={orders:'订单',shipping:'发货记录',draft:'空白文稿'};
 const brief=fs.readFileSync(path.join(__dirname,'brief.txt'),'utf8').trim();
 
-async function trial(root,model,fixture,wav,env,actionOnly){
+async function trial(root,model,fixture,wav,env,actionOnly,stallOnly){
   fs.mkdirSync(root);
   const note=(type,data)=>fs.appendFileSync(path.join(root,'events.jsonl'),
     JSON.stringify({type,...data,at:Date.now()})+'\n');
   const targets=Object.fromEntries(Object.keys(aliases).map(k=>[k,{path:path.join(root,k),app:'test.browser',
     ...(k==='draft'?{write:true,initial:''}:{})}]));
-  const planner=model!=='solo'?createPlanReview({model,targets:Object.keys(targets),brief,note,env}):undefined;
+  const planner=model!=='solo'?createPlanReview({model,stallOnly,targets:Object.keys(targets),brief,note,env}):undefined;
   const browser=await chromium.launch({headless:true});
   const controller=new AbortController();
   const stop=()=>controller.abort();
@@ -50,6 +50,7 @@ async function trial(root,model,fixture,wav,env,actionOnly){
         elements:[{id:'tab-'+key,role:edit?'AXTextArea':'AXStaticText',text,editable:edit}]};
     }
     const pc=await createComputer({root,targets,invoke,planner,note});
+    note('tools',{names:pc.declarations.map(t=>t.name),stallOnly:!!planner?.stallOnly});
     await pc.dispatch({id:'setup',name:'observe',args:{target:front},model:'fixture',generation:0});
     const start=Date.now();
     let result;
@@ -69,18 +70,20 @@ async function trial(root,model,fixture,wav,env,actionOnly){
   }
 }
 async function main(){
-  const [out,audio,flag,variant,...rest]=process.argv.slice(2);
-  if(rest.length||variant!==undefined&&variant!=='--action-only')throw Error('Unknown option');
-  if(!out||!audio||!['--solo','--allow-both-planners'].includes(flag))throw Error('Use NEW_DIR INPUT.wav --solo|--allow-both-planners [--action-only]');
+  const [out,audio,flag,...options]=process.argv.slice(2);
+  const stallOnly=options.includes('--stall-only');
+  if(options.some(o=>!['--action-only','--stall-only'].includes(o))||stallOnly&&flag==='--solo')
+    throw Error('Unknown option or no planner selected');
+  if(!out||!audio||!['--solo','--allow-both-planners'].includes(flag))throw Error('Use NEW_DIR INPUT.wav --solo|--allow-both-planners [--action-only] [--stall-only]');
   process.umask(0o077);
   const env={FLAGDIVE_PLANNER_ORIGIN:process.env.FLAGDIVE_PLANNER_ORIGIN,FLAGDIVE_PLANNER_KEY:process.env.FLAGDIVE_PLANNER_KEY};
   delete process.env.FLAGDIVE_PLANNER_KEY;
   const wav=fs.readFileSync(audio);
   const models=flag==='--solo'?['solo']:['solo','minimax-m4','deepseek-v4.1-flash'];
-  for(const model of models.slice(1))createPlanReview({model,brief,targets:Object.keys(aliases),env});
+  for(const model of models.slice(1))createPlanReview({model,stallOnly,brief,targets:Object.keys(aliases),env});
   fs.mkdirSync(out);
   for(const [i,fixture] of cases.entries()){
-    for(const model of models)await trial(path.resolve(out,(i+1)+'-'+model),model,fixture,wav,env,variant==='--action-only');
+    for(const model of models)await trial(path.resolve(out,(i+1)+'-'+model),model,fixture,wav,env,options.includes('--action-only'),stallOnly);
     models.push(models.shift());
   }
 }

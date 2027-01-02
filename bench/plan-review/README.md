@@ -29,6 +29,8 @@ python3 bench/plan-review/score.py "$lab/run" >"$lab/trials.csv"
 
 ### Separate enhanced transport
 
+To isolate the effect of listing the planner tool, use `--allow-both-planners --action-only --stall-only` with a fresh directory. This mode keeps the first-attempt tool list identical to solo. Only the host can trigger a review after a no-progress or loop stop. It does not allow an explicit complex planning request.
+
 The optional `--action-only` switch selects the enhanced service and requests action-only sampling and explicit ordered acknowledgments. It changes the backend and control instructions as well as speech generation. Missing capabilities stop the run. For the single-arm check, `--solo` excludes planner tools and needs no provider configuration.
 
 ```sh
@@ -77,4 +79,4 @@ The [first enhanced matrix](enhanced.csv) used `b430f05`. The [second enhanced m
 
 Late drain errors went from 6/15 to 0/15. The second matrix retired 12 proposals and acknowledged all 6,340 frames. Three application write receipts still had the wrong text. The Flash arm's only pass was a recovery after timeout with no submitted plan. Longer times include work previously cut short by errors. Both groups with a planner showed a change in behavior before the provider could intervene. In the second matrix all ten first proposals arrived during the spoken instruction, versus zero in the five solo cases. There were 30 busy refusals and ten expired deferred calls.
 
-For the solo group the median time from task start to the first changed foreground tab was 57.36 s on standard and 17.25 s on the latest enhanced configuration above. The 12.625 s utterance is included. The corresponding delays from the end of the scheduled utterance were 43.08 s and 2.80 s. This is a browser adapter timing, with no microphone or native display latency. All matrices use the same five fixtures. Repetitions across revisions are correlated and must remain separate.
+For the solo group the median time from task start to the first changed foreground tab was 57.36 s on standard and 17.25 s on the latest enhanced configuration above. The 12.625 s utterance is included. The corresponding delays from the end of the scheduled utterance were 42.08 s and 1.80 s, accounting for the one-second silent lead-in. These estimates exclude any unlogged pacing pauses. This is a browser adapter timing, with no microphone or native display latency. All matrices use the same five fixtures. Repetitions across revisions are correlated and must remain separate.
