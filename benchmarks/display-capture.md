@@ -41,10 +41,18 @@ delivery. This experiment changes both windowing and image acquisition.
 
 `python3 -Bm benchmarks.arena_contact --summary DIR` reads only attempts
 with an exit file under the operator's cohort directory. It requires the
-frozen display profile with solo decisions. It binds the first confirmed
+frozen 1280×800 display profile and reports the track separately. It binds the first confirmed
 delivery to a matching initial click proposal, accepted slot in the
 producing unit, capture epoch, source digest, original point conversion
-and host receipt. A changed admission image rules out this comparison.
+and host receipt. A missing or changed admission image rules out this comparison,
+even if the view subsequently returns to the original pixels.
+For `solo` the proposal itself must supply the point. For `owl4b` the
+proposal must supply only a description and exactly one matching 4B
+locator result must provide the coordinates before dispatch. The live
+client checks the returned frame reference. The historical result event
+does not contain the locator's PNG or its digest, so the offline check
+can verify the logged point but cannot independently authenticate the
+image that the locator processed. Do not pool the two tracks.
 The digest covers the source JPEG before H.264 encoding. The `different`
 count includes every later source capture, including intermediate or
 unsampled images. A new capture ID can contain identical pixels.

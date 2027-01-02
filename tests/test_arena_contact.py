@@ -33,6 +33,32 @@ class Contact(TestCase):
         self.assertIsNone(first_click(late))
         self.assertIsNone(first_click(self.log[:4]+[dict(type='rtc.gap')]+self.log[4:]))
 
+    def test_locator_is_a_distinct_source_and_must_precede_dispatch(self):
+        target = dict(self.log[3], args=dict(target='blue circle'))
+        found = dict(type='locator.result', id='a', size='4b', point=[500,500])
+        log = self.log[:3]+[target, self.log[4], found]+self.log[5:]
+        self.assertEqual(first_click(log, 'owl4b'), first_click(self.log))
+        self.assertIsNone(first_click(log, 'solo'))
+        self.assertIsNone(first_click(self.log, 'owl4b'))
+        with self.assertRaises(ValueError):
+            first_click(log, 'other')
+        for changes in (dict(id='other'), dict(size='2b'), dict(point=None), dict(point=[800, 700]),
+                        dict(point=[True,500]), dict(point=[-1,1]), dict(point=[1,1001])):
+            self.assertIsNone(first_click(log[:5]+[dict(found,**changes)]+log[6:], 'owl4b'))
+        for replacement in ([], [found,found], [dict(found,point=None),found]):
+            self.assertIsNone(first_click(log[:5]+replacement+log[6:], 'owl4b'))
+        for index in (3,4,6):
+            swapped = list(log)
+            swapped[index], swapped[5] = swapped[5], swapped[index]
+            self.assertIsNone(first_click(swapped, 'owl4b'))
+
+    def test_matching_endpoints_do_not_establish_admission(self):
+        later = dict(self.log[4], id=2, serial=5)
+        for middle in ([], [dict(self.log[4], stamp='changed')], [dict(self.log[4], epoch=2)]):
+            log = self.log[:4]+middle+[later, dict(self.log[5],frame=2),
+                                      dict(self.log[6],through=5), self.log[7]]
+            self.assertIsNone(first_click(log))
+
     def test_pre_and_post_pixels_must_match(self):
         record = dict(at=[640,400],digest=hashlib.sha256(b'A').hexdigest())
         for pair,expected in [(b'BA','unmatched'),(b'AB','unstable'),(b'AA','control')]:
