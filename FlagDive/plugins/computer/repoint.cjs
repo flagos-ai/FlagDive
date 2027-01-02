@@ -1,6 +1,12 @@
 'use strict';
 const stamp=jpeg=>require('node:crypto').createHash('sha256').update(jpeg).digest('hex');
 
+function consecutive(before,after){
+  return before?.type==='observation'&&after?.type==='observation'&&before.epoch===after.epoch&&
+    Number.isSafeInteger(before.step)&&before.step>=0&&Number.isSafeInteger(after.step)&&after.step===before.step+1&&
+    typeof before.jpeg==='string'&&before.jpeg.length>0&&typeof after.jpeg==='string'&&after.jpeg.length>0;
+}
+
 // A single recovery opportunity at the *first* action boundary. A lack of
 // pixel change is ambiguous. Never infer failure, synthesize an input or
 // start a new plan over an earlier edit. The owner retains all write guards.
@@ -30,13 +36,11 @@ class FirstClickReview {
   async reconsider({actor,input,before,after,replace}){
     this.signal.throwIfAborted();
     if(this.#spent){
-      if(after?.jpeg!==before?.jpeg)this.#previous=undefined;
+      if(consecutive(before,after)&&after.jpeg!==before.jpeg)this.#previous=undefined;
       return false;
     }
     this.#spent=true;
-    if(input?.action!=='CLICK'||before?.type!=='observation'||after?.type!=='observation'||
-       before.step!==0||after.step!==1||before.epoch!==after.epoch||
-       typeof before.jpeg!=='string'||!before.jpeg||after.jpeg!==before.jpeg)return false;
+    if(input?.action!=='CLICK'||!consecutive(before,after)||before.step!==0||after.jpeg!==before.jpeg)return false;
     if(![input.x,input.y].every(n=>Number.isSafeInteger(n)&&n>=0))throw Error('invalid click boundary');
     const jpeg=after.jpeg;
     // The operator can observe the trigger without changing the connection.

@@ -84,6 +84,19 @@ test('no dispatch after rejected results, a stale scene, or a late cancellation'
   assert.ok(!log.includes('replace'));
 });
 
+test('invalid or discontinuous observations keep the unchanged click blocked',async()=>{
+  for(const [before,after] of [
+    [null,frame(2,'new')],[frame(1),{type:'ended'}],[frame(1),frame(2,'')],
+    [frame(1),frame(3,'new')],[frame(1),frame(1,'new')],
+    [{...frame(1),epoch:1},{...frame(2,'new'),epoch:2}]
+  ]){
+    const {review,step}=boundary();
+    await review.reconsider(step);
+    assert.equal(await review.reconsider({...step,before,after}),false);
+    assert.throws(()=>review.check(click,'static'),/repeated_without_change/);
+  }
+});
+
 test('a confirmed transition retires the old point, a wait on the same image does not',async()=>{
   const {review,step}=boundary();
   await review.reconsider(step);
