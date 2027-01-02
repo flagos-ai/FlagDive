@@ -224,7 +224,7 @@ async function run(){
       else{
         let hint;
         if(voice.canRemind&&decisions.canRetry&&generation===serial.generation&&!ended&&!terminal&&
-          denials.rejected(id,name,args,e.message,voice.units)){
+          denials.rejected(id,name,args,e.message,voice.units,serial.queue[0])){
           // A fresh refusal can carry the advisory even when a stream of
           // proposals leaves no idle gap between negative receipts.
           hint=decisions.request(generation,{cycle:true,receipt:true},()=>({

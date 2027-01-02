@@ -50,12 +50,53 @@ function replay(events,views=false){
   throw Error('Incomplete trace');
 }
 
+// Count eligible denials only. This cannot reconstruct a different decision,
+// a newly issued call or an asynchronous preflight in a counterfactual run.
+function denials(events){
+  const {DenialLoop}=require('../FlagDive/plugins/computer/serial.cjs');
+  const loop=new DenialLoop(),queue=new Set(),calls=new Map(),acks=new Map();
+  let unit=0,original,candidate;
+  for(const e of events){
+    const {type,id}=e;
+    if(type==='result'){
+      function position(tag){
+        if(!tag)return null;
+        const ids=tag.unit&&acks.get(tag.unit);
+        return {at:tag.ms,behind:ids?ids.length-1-ids.indexOf(tag.id):null};
+      }
+      return {original:position(original),candidate:position(candidate)};
+    }
+    if(type==='unit.done')unit++;
+    if(type==='tool_call')calls.set(id,e);
+    if(type==='input.queued')queue.add(id);
+    if(type==='input.resumed')queue.delete(id);
+    if(type==='input.posted'||type==='rtc.gap'||type==='rtc.backpressure'||
+      type==='wire'&&e.kind==='response.done'&&e.status==='cancelled')loop.reset();
+    if(type==='input.rejected'){
+      queue.delete(id);
+      const call=calls.get(id);
+      const next=calls.get(queue.values().next().value);
+      if(call&&loop.rejected(id,call.name,call.args,e.reason,unit,next))candidate??={id,ms:e.ms};
+    }
+    if(type==='decision.review')original??={id,ms:e.ms};
+    if(type==='tool.applied'){
+      calls.delete(id);
+      loop.consumed(id,unit,e.unit_id);
+      if(!acks.has(e.unit_id))acks.set(e.unit_id,[]);
+      acks.get(e.unit_id).push(id);
+      for(const tag of [original,candidate])if(tag?.id===id)tag.unit=e.unit_id;
+    }
+  }
+  throw Error('Incomplete trace');
+}
+
 if(require.main===module){
   const fs=require('node:fs');
   const views=process.argv[2]==='--views';
-  for(const path of process.argv.slice(views?3:2)){
+  const refused=process.argv[2]==='--denials';
+  for(const path of process.argv.slice(views||refused?3:2)){
     const events=fs.readFileSync(path,'utf8').trim().split('\n').map(JSON.parse);
-    console.log(JSON.stringify(replay(events,views)));
+    console.log(JSON.stringify(refused?denials(events):replay(events,views)));
   }
 }
-module.exports={replay};
+module.exports={replay,denials};

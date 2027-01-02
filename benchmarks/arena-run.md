@@ -451,6 +451,29 @@ change and did not involve model decisions.
   check would annotate post 10 at 15,741 ms. These two traces motivated
   the changes. Neither produced an export. Replay cannot measure recovery or
   determine whether a repeated action was intentional.
+- A repeated refusal can spend the single recovery advisory while a
+  duplicate is already waiting for Pi. If both the tool name and the
+  arguments match that queued proposal, the guard now skips **one**
+  opportunity. Receipts are still sent immediately. The next refusal
+  must qualify independently. A successful post clears the series.
+  Nothing moves between receipts, and no extra call or message is sent.
+  Later proposals are unknowable, so this cannot guarantee the last slot.
+  The permitted deferral can also leave the advisory unused.
+
+  Replay with `node tests/replay-reviews.cjs --denials path/to/events.jsonl`.
+  The output compares the logged advisory with the first eligible
+  refusal under the new queue check. It reports elapsed milliseconds
+  and the number of later results consumed in that same server unit.
+  The replay uses the recorded ledger and cannot simulate changed
+  actions or preflight decisions. Of the six traces with negative
+  reviews available for this diagnosis, five earlier assisted traces
+  kept the same receipt position. One frozen solo trace moved from two
+  subsequent results to zero within the same millisecond. The actual
+  actor in that trace had 1,418 consumed results but just five confirmed
+  posts and no visible change after those posts. The 1,404 refusals
+  after the advisory are retained. Deferring on **any** backlog in a
+  preliminary replay delayed eligibility by about 56 seconds on one
+  assisted trace. That variant is excluded. No live benefit is established.
 - The operator watches only for the final log download control. Its appearance
   irrevocably blocks browser inputs. No score or hint is sent to the actor.
   A model finish must stand alone in its native unit, with prior tool results

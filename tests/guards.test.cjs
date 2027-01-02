@@ -330,6 +330,67 @@ test('a repeated denial can carry the one retry without competing with an in-fli
   assert.equal(reject('after progress',4),false);
 });
 
+test('a queued duplicate defers only the advisory, never a refusal, release or fresh alternative',async()=>{
+  const {SerialActions}=require('../FlagDive/plugins/computer/serial.cjs');
+  const {receipt}=require('../FlagDive/solo/omni.cjs');
+  for(const mode of ['repeat','alternative','release','cancel','gap','conflict']){
+    const loop=new DenialLoop(),guard=new DecisionGuard(),sent=[],posted=[];
+    const args={key:'x'},reason='repeated_without_change';
+    const frame={stamp:'screen',epoch:1,id:5};
+    for(let i=0;i<3;i++){
+      loop.rejected('p'+i,'key',args,reason,i);
+      loop.consumed('p'+i,i+1,'unit_'+(i+1));
+    }
+    guard.rejected(0);
+    const gate=Promise.withResolvers(),cancel=new AbortController();
+    const serial=new SerialActions({live:true,signal:cancel.signal,snapshot:()=>({...frame}),note(){},
+      refuse:id=>sent.push([id,{posted:false,status:'rejected'}]),
+      async execute(id,name,data,generation,batch){
+        if(id==='head')await gate.promise;
+        if(name==='release'||data.key!=='x'){
+          loop.reset();guard.posted();posted.push(id);return;
+        }
+        const cycle=loop.rejected(id,name,data,reason,3,serial.queue[0]);
+        const hint=guard.request(generation,{cycle,receipt:true},()=>({fresh:true,batch}));
+        sent.push([id,receipt({posted:false,status:reason,review:hint?.review})]);
+      }});
+    const running=serial.enqueue('head','key',args);
+    if(mode==='release')serial.enqueue('next','release',{});
+    else serial.enqueue('next','key',mode==='alternative'?{key:'y'}:args);
+    if(mode==='alternative')frame.id++;
+    gate.resolve();
+    await running;
+    if(mode==='release'||mode==='alternative'){
+      assert.deepEqual(sent[0],['head',{posted:false,status:reason,review:'check_goal'}]);
+      assert.deepEqual(posted,['next']);
+      assert.equal(loop.stalled,false);
+      continue;
+    }
+    assert.deepEqual(sent[0],['head',{posted:false,status:reason}]);
+    assert.equal(guard.canRetry,true);
+    assert.deepEqual(sent[1],['next',{posted:false,status:'rejected'}]);
+    if(mode==='gap'){serial.invalidate();loop.reset()}
+    if(mode==='cancel')cancel.abort();
+    await serial.enqueue('tail','key',args,{conflict:mode==='conflict'});
+    assert.deepEqual(sent.filter(([,r])=>r.review).map(([id])=>id),mode==='repeat'?['tail']:[]);
+    assert.equal(guard.canRetry,mode!=='repeat');
+    assert.equal(loop.consumed('head',4,'unit_4'),mode==='gap'?undefined:true);
+    assert.deepEqual(posted,[]);
+  }
+});
+
+test('an always busy queue can defer an eligible denial at most once per series',()=>{
+  const loop=new DenialLoop(),args={kind:'click',point:'10,20'},next={name:'pointer',args:{point:'10,20',kind:'click'}};
+  for(let pass=0;pass<2;pass++){
+    for(let i=0;i<6;i++){
+      const id=pass+'-'+i;
+      assert.equal(loop.rejected(id,'pointer',args,'scene_changed',i,next),i>=4);
+      loop.consumed(id,i+1,'unit_'+(i+1));
+    }
+    loop.reset();
+  }
+});
+
 test('a stop suppresses every hint and retains the highest priority owner',()=>{
   const a={action:'inject',owner:'a',category:'decision',reason:'x'};
   const b={...a,owner:'b',reason:'y'},c={...b,category:'display'};
