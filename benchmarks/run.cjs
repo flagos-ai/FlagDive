@@ -36,6 +36,7 @@ async function run(){
   const operatorHash=createHash('sha256').update(fs.readFileSync(path.join(__dirname,'host.py'))).digest('hex');
   const viewHash=display?createHash('sha256').update(fs.readFileSync(path.join(__dirname,'private_view.py'))).digest('hex'):null;
   const policyHash=createHash('sha256').update(JSON.stringify(controls));
+  const controls_sha256=policyHash.copy().digest('hex');
   policyHash.update(JSON.stringify([source,viewHash]));
   policyHash.update(sustained).update(recoveryMode);
   for(const src of [__filename,require.resolve('../FlagDive/solo/realtime.cjs'),
@@ -57,7 +58,7 @@ async function run(){
     sustained:sustained==='1',recoveryMode,
     model_size:omni?[1280,800]:[1024,640],
     actions:'mouse+keyboard',input:'screen+audio',hz:10,unit_ms:1000,seconds};
-  if(profile)return console.log(JSON.stringify({config,content}));
+  if(profile)return console.log(JSON.stringify({config,content,controls_sha256}));
   const expected=process.env.FD_ARENA_ACTOR;
   if(expected!==undefined&&actor_sha256!==expected)throw Error('Arena actor changed');
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
@@ -70,8 +71,9 @@ async function run(){
   const abort=new AbortController(),signal=abort.signal;
   // Bind tools before the operator starts or supplies any instructions.
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>controls}],note});
-  note('controls',{tools:runtime.declarations.map(t=>t.name),
-    sha256:createHash('sha256').update(JSON.stringify(runtime.declarations)).digest('hex')});
+  const registered=createHash('sha256').update(JSON.stringify(runtime.declarations)).digest('hex');
+  if(registered!==controls_sha256)throw Error('Runtime changed the live controls');
+  note('controls',{tools:runtime.declarations.map(t=>t.name),sha256:registered});
   const priv=fs.mkdtempSync('/tmp/fd-arena-'),sock=path.join(priv,'video');
   let surface,voice,rtc,seq=0,pending,shown,done,summary,finish,ended=false,bytes=0,sound=0;
   const launch=display?'xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" ':'';

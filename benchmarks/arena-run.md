@@ -304,6 +304,14 @@ python3 -B benchmarks/arena_batch.py "$LAB/run-01" --audit
 
 The profile command has no guest or inference side effects. Choose
 `upstream` or `patched` explicitly and use `solo` for unassisted pointing.
+For a display trial, follow the [isolated display setup](display-capture.md)
+and export `FD_BROWSER_CAPTURE=display` before profiling and launching.
+During initialization the controller checks actual Pi declarations against
+the selected track before opening the guest. The batch checks the recorded
+declaration digest against preflight and checks every unit index and
+start time. Plans predating capture selection lack the independent
+declaration check. Keep legacy results separate.
+
 Each new directory has one service, track and actor fingerprint. The
 fingerprint now covers the locator client when used, the dependency lock,
 the gateway and duplex helpers, and the lobby implementation. Record
@@ -881,6 +889,31 @@ repeat counted them directly. Each decoded 100 frames, yet the sampling
 clock occasionally reused a frame. Receiver age is measured since the
 last decoded frame arrived. It excludes any time spent reaching the
 receiver. These controls measure video continuity and input delivery only.
+
+### Pixel alignment and export controls
+
+Use the same environment as the browser RTC test. Run
+`PYTHONPATH=. python3 tests/browser_rtc.py --pixels` for the 1280×800
+receiver, and append `--standard` for 1024×640. The fixture is an
+offline Chromium page with a moving square. Each scripted point comes
+from the actual JPEG in the local receiver's image-append packet.
+The original capture centers are inspected after the operator closes
+and joined by capture ID. After six trusted contacts the page exposes a
+download containing only an offline test marker. The operator must
+revoke a seventh request and export that marker once.
+
+| Local receiver | Slots checked | Held | Max error per axis in viewport pixels | Contacts | Late request retired | Marker exported |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| 1280×800 preliminary | 100 | 0 | 0 | 6/6 | Yes | Yes |
+| 1024×640 | 100 | 0 | 1 | 6/6 | Yes | Yes |
+| 1280×800 repeat | 100 | 1 | 0 | 6/6 | Yes | Yes |
+
+This covers loopback H.264, the browser source, the local JPEG encoder,
+pointer delivery, cutoff and browser download. No live model, remote
+gateway, original game, score parser, Xvfb or user desktop participates.
+It does not prove perception on a remote service or export eligibility in
+a real task. See the [post-run contact audit](display-capture.md#post-run-contact-audit)
+for the separate display evidence.
 
 ### Which image supplied the coordinates?
 
