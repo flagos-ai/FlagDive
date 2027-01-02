@@ -59,3 +59,22 @@ The fixed runtime was `0917072` and the driver was `e27e618`. This was the stand
 All six passes received both complete tables during the last attempt and made one verified write. None of the nine failures wrote anything. Five failed episodes received both source tables before stalling. M4 requests in cases four and five timed out at 12 seconds. In case one a valid M4 plan reached the second session before an invalid function call ended the stream with one unacknowledged video frame. The other eight failures stopped for lack of progress. Median time among correct episodes was 75.36 s for solo and 73.88 s for DeepSeek. The all-trial times include early failures.
 
 There is no demonstrated gain over solo here. Keep the existing control as default. The planner variants also change the tool list and carry rechecked observations in the recovery prompt. These five pairs do not isolate planner quality. They provide no evidence of on-device weight residency or of improved full-duplex interaction. No planner data from these runs enters the independent SkyCUA evaluation.
+
+## Enhanced route and terminal handling
+
+The [five solo transport checks](quiet-check.csv) ran separately, with two first passes and three final passes. One attempt wrote the right value but failed while draining. Another produced all required IDs in the wrong order. These checks are excluded from both matched matrices.
+
+The [first enhanced matrix](enhanced.csv) used `b430f05`. The [second enhanced matrix](sealed.csv) used `1161345`. The latter withholds actionable IDs for background previews, rejects no-effect text edits and retires late proposals after an acknowledged write or input cutoff. The standard matrix used a different service, instructions and sampling configuration. Its outcomes cannot isolate the effect of silence.
+
+| Enhanced configuration | First | After recovery | Requests | Submitted plans | Median episode |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before, solo | 2/5 | 3/5 | 0 | 0 | 52.57 s |
+| Before, M4 enabled | 0/5 | 0/5 | 1 | 1 | 28.67 s |
+| Before, Flash enabled | 0/5 | 0/5 | 0 | 0 | 18.47 s |
+| After, solo | 2/5 | 5/5 | 0 | 0 | 56.95 s |
+| After, M4 enabled | 0/5 | 0/5 | 4 | 2 | 57.81 s |
+| After, Flash enabled | 0/5 | 1/5 | 3 | 1 | 54.71 s |
+
+Late drain errors went from 6/15 to 0/15. The second matrix retired 12 proposals and acknowledged all 6,340 frames. Three application write receipts still had the wrong text. The Flash arm's only pass was a recovery after timeout with no submitted plan. Longer times include work previously cut short by errors. Both groups with a planner showed a change in behavior before the provider could intervene. In the second matrix all ten first proposals arrived during the spoken instruction, versus zero in the five solo cases. There were 30 busy refusals and ten expired deferred calls.
+
+For the solo group the median time from task start to the first changed foreground tab was 57.36 s on standard and 17.25 s on the latest enhanced configuration above. The 12.625 s utterance is included. The corresponding delays from the end of the scheduled utterance were 43.08 s and 2.80 s. This is a browser adapter timing, with no microphone or native display latency. All matrices use the same five fixtures. Repetitions across revisions are correlated and must remain separate.
