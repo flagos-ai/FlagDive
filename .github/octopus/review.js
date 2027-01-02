@@ -110,37 +110,54 @@ export async function review(
     for (let attempt = 1; attempt <= 3; attempt++) {
       if (++calls > maxCalls || tokensUsed >= 240000 || Date.now() >= deadline)
         throw Error("request limit");
-      const r = await send(endpoint.href, {
-        method: "POST",
-        redirect: "error",
-        signal: AbortSignal.timeout(
-          Math.max(1, Math.min(300000, deadline - Date.now())),
-        ),
-        headers: {
-          Authorization: "Bearer " + key,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model,
-          messages: [
-            {
-              role: "system",
-              content: system,
-            },
-            { role: "user", content },
-          ],
-          // Some providers return an empty answer with JSON mode enabled.
-          // On retry ask for plain JSON and still validate the entire payload.
-          response_format: attempt === 1 ? { type: "json_object" } : undefined,
-          max_tokens: 32768,
-        }),
-      });
-      if ((r.status === 429 || r.status >= 500) && attempt < 3) {
-        await new Promise((done) => setTimeout(done, attempt * 1500));
+      let raw;
+      try {
+        const r = await send(endpoint.href, {
+          method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(
+            Math.max(1, Math.min(300000, deadline - Date.now())),
+          ),
+          headers: {
+            Authorization: "Bearer " + key,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              {
+                role: "system",
+                content: system,
+              },
+              { role: "user", content },
+            ],
+            // Some providers return an empty answer with JSON mode enabled.
+            // On retry ask for plain JSON and still validate the entire payload.
+            response_format:
+              attempt === 1 ? { type: "json_object" } : undefined,
+            max_tokens: 32768,
+          }),
+        });
+        if ([408, 504, 524].includes(r.status))
+          throw new DOMException("Provider timeout", "TimeoutError");
+        if ((r.status === 429 || r.status >= 500) && attempt < 3) {
+          await new Promise((done) => setTimeout(done, attempt * 1500));
+          continue;
+        }
+        if (!r.ok) throw Error("Octopus " + r.status);
+        raw = await r.text();
+      } catch (error) {
+        if (error?.name !== "TimeoutError" || Date.now() >= deadline)
+          throw error;
+        // Keep verifier decisions tied to the original candidates.
+        if (system === prompt && content.length > 4000 && depth < 3) {
+          console.warn("Octopus timeout, splitting batch", depth);
+          return null;
+        }
+        if (attempt === 3) throw error;
+        console.warn("Octopus retry", diagnostic(error));
         continue;
       }
-      if (!r.ok) throw Error("Octopus " + r.status);
-      const raw = await r.text();
       let data;
       try {
         data = raw.trim() ? JSON.parse(raw) : null;
@@ -193,18 +210,22 @@ export async function review(
           JSON.stringify(extra).slice(0, 6000)
         : "");
     const id = hash([model, prompt, verifyPrompt, content]);
+    const subdivide = async () => {
+      if (depth >= 3) throw Error("incomplete review");
+      const halves = split(parts);
+      completed[id] = { split: true };
+      const children = [];
+      for (const part of halves)
+        children.push(...(await evaluate(part, depth + 1)));
+      return children;
+    };
     if (Object.hasOwn(cache, id)) {
+      if (cache[id].split === true) return subdivide();
       reused++;
       return [(completed[id] = result.parse(cache[id]))];
     }
     const initial = await ask(prompt, content, (v) => result.parse(v), depth);
-    if (!initial) {
-      if (depth >= 3) throw Error("incomplete review");
-      const children = [];
-      for (const part of split(parts))
-        children.push(...(await evaluate(part, depth + 1)));
-      return children;
-    }
+    if (!initial) return subdivide();
     const candidates = initial.findings.filter((f) => f.severity !== "P2");
     if (candidates.length) {
       const checks = await ask(

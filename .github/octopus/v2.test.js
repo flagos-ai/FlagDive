@@ -252,3 +252,44 @@ test("resource limits stop new model calls before a partial pass", async () => {
   );
   assert.equal(calls, 1);
 });
+test("timeout splits large patches, retry resumes at the missing child only", async () => {
+  const files = [{ filename: "large", patch: "+a\n".repeat(2000) }];
+  const completed = {};
+  let calls = 0;
+  await assert.rejects(
+    review(files, "", {
+      base,
+      completed,
+      send: async () => {
+        calls++;
+        if (calls === 1) throw new DOMException("timeout", "TimeoutError");
+        return calls === 2 ? output(good) : new Response("", { status: 403 });
+      },
+    }),
+    /403/,
+  );
+  const r = await review(files, "", {
+    base,
+    cache: completed,
+    send: async () => {
+      calls++;
+      return output(good);
+    },
+  });
+  assert.equal(calls, 4);
+  assert.equal(r.reused, 1);
+});
+test("verifier timeout retries verification only and cannot authorize a partial review", async () => {
+  let calls = 0;
+  const r = await review([file], "", {
+    base,
+    send: async () => {
+      calls++;
+      if (calls === 1) return output(initial);
+      if (calls === 2) return new Response("", { status: 524 });
+      return output(check("uncertain"));
+    },
+  });
+  assert.equal(calls, 3);
+  assert.equal(passes(r), false);
+});
