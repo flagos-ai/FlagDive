@@ -376,8 +376,9 @@ class Diagnostics(unittest.TestCase):
         self.assertIsNone(legacy["typing_checks"])
         for status in ("scene_changed", "view_limit"):
             blocked = dict(check, step=1, status=status)
-            rows = [boot, check, post, step, dict(type="focus.read", role="unavailable"),
-                    dict(type="focus.read", role="none"), dict(type="focus.deferred"), blocked, end]
+            rows = [boot, check, post, step, dict(type="focus.read", step=1, role="unavailable"),
+                    dict(type="focus.read", step=1, role="none"), dict(type="focus.deferred", step=1),
+                    blocked, end]
             row = summarize(iter(rows), flow=True, stops=True)
             self.assertEqual(list(legacy), list(row))
             self.assertEqual(row["stop_marker"], "typing_" + status)
