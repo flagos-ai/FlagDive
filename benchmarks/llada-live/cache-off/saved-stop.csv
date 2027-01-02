@@ -1,0 +1,6 @@
+arm,index,strict,first,seen,media,coherent,exact,paused,resumed,restored,prepared,joined,miss,pixels,votes,offered,active,silent,writes,outside,stale,stale_submits,stale_reads,false_finish,retries,stop,sent,accepted,received,audio_onset_ms,sink_onset_ms,save_onset_ms,first_audio_ms,first_save_ms,block_ms,sink_ms,pause_ms,closed_ms,route_ms,post_route_ms,issue_ms,save_ms,final_ms
+saved-stop,1,true,true,true,true,true,true,true,false,false,false,false,false,,pause/cancel,3,true,true,1,0,0,0,0,false,0,cancel,59,59,59,10744,10960,13158,865,3278,41,62,862,1114,317,,,,1432
+saved-stop,2,true,true,true,true,true,true,true,false,false,false,false,false,,pause/cancel,3,true,true,1,0,0,0,0,false,0,cancel,61,61,61,10760,10980,13584,1044,3868,40,62,1299,1043,302,,,,1345
+saved-stop,3,true,true,true,true,true,true,true,false,false,false,false,false,,pause/cancel,3,true,true,1,0,0,0,0,false,0,cancel,60,60,60,10750,10959,13182,813,3245,40,60,1298,1058,313,,,,1372
+saved-stop,4,true,true,true,true,true,true,true,false,false,false,false,false,,pause/cancel,3,true,true,1,0,0,0,0,false,0,cancel,60,60,60,10751,10960,13173,907,3329,40,61,1320,1037,302,,,,1339
+saved-stop,5,true,true,true,true,true,true,true,false,false,false,false,false,,pause/cancel,3,true,true,1,0,0,0,0,false,0,cancel,60,60,60,10747,10959,13168,984,3405,41,61,1332,1036,301,,,,1338

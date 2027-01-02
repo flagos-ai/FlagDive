@@ -1,0 +1,11 @@
+arm,intent,index,seen,media,tail,block_ms,sink_stop_ms,control,control_ms,grants,submits,saves,stale,empty,vetoes,held,stopped,strict,stop
+guard-native,pause,1,true,true,true,39,79,pause,1656,0,0,0,0,true,0,true,true,true,deadline
+guard-native,pause,2,true,true,true,39,79,pause,1638,0,0,0,0,true,0,true,true,true,deadline
+guard-native,pause,3,true,true,true,40,80,pause,1640,0,0,0,0,true,0,true,true,true,deadline
+guard-native,pause,4,true,true,true,40,80,pause,1641,0,0,0,0,true,0,true,true,true,deadline
+guard-native,pause,5,true,true,true,39,80,pause,1639,0,0,0,0,true,0,true,true,true,deadline
+guard-native,cancel,1,true,true,true,40,60,cancel,1644,0,0,0,0,true,0,true,true,true,cancel
+guard-native,cancel,2,true,true,true,39,60,cancel,1657,0,0,0,0,true,0,true,true,true,cancel
+guard-native,cancel,3,true,true,true,39,60,cancel,1673,0,0,0,0,true,0,true,true,true,cancel
+guard-native,cancel,4,false,false,true,39,59,none,,0,0,0,0,true,0,false,false,false,error
+guard-native,cancel,5,true,true,true,40,60,cancel,1655,0,0,0,0,true,0,true,true,true,cancel

@@ -1,0 +1,11 @@
+arm,intent,index,seen,media,tail,block_ms,sink_stop_ms,control,control_ms,grants,submits,saves,stale,empty,vetoes,held,stopped,strict,stop
+guard-listen-proof,pause,1,true,true,true,39,79,pause,1310,0,0,0,0,true,0,true,true,true,deadline
+guard-listen-proof,pause,2,true,true,true,40,80,pause,1292,0,0,0,0,true,0,true,true,true,deadline
+guard-listen-proof,pause,3,true,true,true,39,80,pause,1301,0,0,0,0,true,0,true,true,true,deadline
+guard-listen-proof,pause,4,true,true,true,40,80,pause,1302,0,0,0,0,true,0,true,true,true,deadline
+guard-listen-proof,pause,5,true,true,true,39,80,pause,1295,0,0,0,0,true,0,true,true,true,deadline
+guard-listen-proof,cancel,1,true,true,true,39,59,cancel,1690,0,0,0,0,true,0,true,true,true,cancel
+guard-listen-proof,cancel,2,true,true,true,40,60,cancel,1700,0,0,0,0,true,0,true,true,true,cancel
+guard-listen-proof,cancel,3,true,true,true,40,60,cancel,1706,0,0,0,0,true,0,true,true,true,cancel
+guard-listen-proof,cancel,4,true,true,true,39,59,cancel,1700,0,0,0,0,true,0,true,true,true,cancel
+guard-listen-proof,cancel,5,true,true,true,40,60,cancel,1702,0,0,0,0,true,0,true,true,true,cancel

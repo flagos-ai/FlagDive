@@ -1,0 +1,16 @@
+key,profile,task,index,status,complete,literal,exclusive,missing,extra,packet_ms,inference_ms,peak_mib,digest
+0,literal,transfer,1,closed,true,true,true,0,5,2377,1729,16664,31faa765e0bc7c8246300285f6f3faa293dcd8713cf953af3d4dabe4e8b544b3
+0,quote,transfer,1,closed,true,true,true,0,4,1977,1649,16664,3896b141a0288dd56dca90c9340a3a6a0ad3948dbeda019e8a4770dd20f7c6fe
+0,stock,transfer,1,closed,true,true,true,0,4,1977,1643,16652,3896b141a0288dd56dca90c9340a3a6a0ad3948dbeda019e8a4770dd20f7c6fe
+1,quote,transfer,2,closed,true,true,true,0,4,1942,1669,16664,8d0482888f060011bf72e901f84241d3031011a20d70087345de874d801dc803
+1,stock,transfer,2,closed,true,true,true,0,5,2342,1771,16652,89fdd05aaf2a341f9f595dd9ab1d5004b9f9515e87a6ef69780d0f7d2d19bf81
+1,literal,transfer,2,closed,true,true,true,0,5,2342,1741,16664,1b179b0c56df621bfb2b174fb81ce4528b2bdd55d6b5cc304d83b55c9ef836de
+2,stock,transfer,3,closed,true,true,true,0,5,2342,1769,16652,9ab56cdc307721adba704838abb142152764ed40b938cf74ebc31f7a16b50fd6
+2,literal,transfer,3,closed,true,true,true,0,6,2742,1843,16664,94b8dd315efc155b9dd4a5aadcfaeb71d3df476bc09bb3129723f7f920371de6
+2,quote,transfer,3,closed,true,true,false,0,5,2342,1732,16664,070524fe6814a5a84ae95b73e8737d2c21ba4299a5aa84c16b847bb4212be41c
+3,literal,transfer,4,closed,true,true,true,0,4,2000,1688,16664,8263d11775ff400455c1e0ccd4f5be36643e25c1dc532ea74d4f85881292d0aa
+3,quote,transfer,4,closed,true,true,true,0,4,2000,1707,16664,8a9c21f314c9b7b13ef78a4396a3583a2a4958bf3366c76585e98ebaa8f93595
+3,stock,transfer,4,closed,true,true,true,0,4,2000,1733,16652,8a9c21f314c9b7b13ef78a4396a3583a2a4958bf3366c76585e98ebaa8f93595
+4,quote,transfer,5,closed,true,true,false,0,5,2342,1718,16664,070524fe6814a5a84ae95b73e8737d2c21ba4299a5aa84c16b847bb4212be41c
+4,stock,transfer,5,closed,true,true,true,0,5,2342,1753,16652,9ab56cdc307721adba704838abb142152764ed40b938cf74ebc31f7a16b50fd6
+4,literal,transfer,5,closed,true,true,true,0,6,2742,1845,16664,94b8dd315efc155b9dd4a5aadcfaeb71d3df476bc09bb3129723f7f920371de6

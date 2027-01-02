@@ -1,0 +1,6 @@
+arm,index,strict,no_retry,exact,overlap,grant1,grant2,clips,first,second,matched,writes,stop,media,seen,ledger,stale,stale_submits,outside,prepared,joined,changed,coverage,false_finish,retries,first_audio_ms,sink_ms,block1_ms,block2_ms,silence_ms,closed1_ms,route1_ms,edit1_ms,resume1_ms,closed2_ms,route2_ms,edit2_ms,resume2_ms,final_ms,duration_ms,chunks,received,prompt,generated
+duet-positions-other,1,true,true,true,true,true,true,3,revise,revise,5,5,finish,true,true,true,0,0,0,1,1,0,true,false,0,980,1197,39,40,39,1853,488,2530,3079,1501,304,2295,2858,3241,27414,68,68,13677,288
+duet-positions-other,2,true,true,true,true,true,true,3,revise,revise,5,5,finish,true,true,true,0,0,0,1,1,0,true,false,0,841,1058,39,40,40,1943,483,2613,3185,1410,306,2205,2732,3154,27427,68,68,13742,321
+duet-positions-other,3,false,false,false,true,true,false,2,revise,,1,1,error,false,false,true,0,0,0,1,1,0,true,false,1,963,1165,40,,40,1455,481,2124,,,,,,,19234,48,48,5915,155
+duet-positions-other,4,false,false,false,true,true,false,2,revise,,1,1,error,false,false,true,0,0,0,1,1,0,true,false,1,922,1138,40,,40,1813,484,2487,,,,,,,19507,48,48,5915,155
+duet-positions-other,5,true,true,true,true,true,true,3,revise,revise,5,5,finish,true,true,true,0,0,0,1,1,0,true,false,0,953,1154,39,40,40,1422,481,2092,2619,896,306,1688,2212,2492,26280,65,65,13677,288

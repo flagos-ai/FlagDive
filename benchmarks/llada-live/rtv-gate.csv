@@ -1,0 +1,11 @@
+id,playing,gate_ms,playing_at_gate,prefill_ms,native_clear_ms
+backchannel1,True,43.5,True,1563.15,
+interrupt1,True,57.69,True,2138.47,
+backchannel2,True,93.75,True,2092.74,
+interrupt2,True,48.75,True,846.97,
+backchannel3,True,32.81,True,636.49,
+interrupt3,True,55.19,True,1545.51,
+backchannel4,True,32.88,True,632.18,
+interrupt4,True,68.5,True,199.93,2705.83
+backchannel5,True,52.13,True,196.59,
+interrupt5,True,49.63,True,869.9,1661.25

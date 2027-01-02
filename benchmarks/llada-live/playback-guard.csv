@@ -1,0 +1,11 @@
+arm,intent,index,seen,media,tail,block_ms,sink_stop_ms,control,control_ms,grants,submits,saves,stale,empty,vetoes,held,stopped,strict,stop
+guard-voice-proof,pause,1,true,true,true,40,80,pause,1163,0,0,0,0,true,0,true,true,true,deadline
+guard-voice-proof,pause,2,true,true,true,40,80,pause,1218,0,0,0,0,true,0,true,true,true,deadline
+guard-voice-proof,pause,3,true,true,true,39,80,pause,1178,0,0,0,0,true,0,true,true,true,deadline
+guard-voice-proof,pause,4,true,true,true,39,79,pause,1185,0,0,0,0,true,0,true,true,true,deadline
+guard-voice-proof,pause,5,true,true,true,40,80,pause,1186,0,0,0,0,true,0,true,true,true,deadline
+guard-voice-proof,cancel,1,true,true,true,39,60,cancel,1723,0,0,0,0,true,0,true,true,true,cancel
+guard-voice-proof,cancel,2,true,true,true,40,60,cancel,1737,0,0,0,0,true,0,true,true,true,cancel
+guard-voice-proof,cancel,3,true,true,true,40,60,cancel,1732,0,0,0,0,true,0,true,true,true,cancel
+guard-voice-proof,cancel,4,true,true,true,40,60,cancel,1744,0,0,0,0,true,0,true,true,true,cancel
+guard-voice-proof,cancel,5,true,true,true,39,60,cancel,1723,0,0,0,0,true,0,true,true,true,cancel

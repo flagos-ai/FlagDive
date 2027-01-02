@@ -1,0 +1,6 @@
+task,index,clips,goals,media,seen,control,coherent,writes,stale_submits,stale_effects,first_audio_ms,first_write_ms,block1_ms,block2_ms,active_clears,edit1_ms,resume1_ms,edit2_ms,resume2_ms,resume_ms,cancel_ms,exact,strict,stop,retired,false_finish,duration_ms,typed,intents,stale_verified,unauthorized_submits,unauthorized_saves,retries,recover,view_count,chunks,received,prompt_tokens,generated_tokens
+cancel,1,2,2,true,true,true,true,1,0,0,,3604,40,,0,,,,,,1816,true,true,cancel,1,false,17582,true,1,0,0,0,0,false,2,43,43,1297,62
+cancel,2,2,2,true,true,true,true,1,0,0,,3267,39,,0,,,,,,1735,true,true,cancel,1,false,17161,true,1,0,0,0,0,false,1,42,42,1296,62
+cancel,3,2,2,true,true,true,true,1,0,0,,3616,40,,0,,,,,,,true,false,deadline,1,false,80000,true,1,0,0,0,0,false,2,200,200,1293,62
+cancel,4,2,2,true,true,true,true,1,0,0,,3653,40,,0,,,,,,1799,true,true,cancel,1,false,17565,true,1,0,0,0,0,false,2,43,43,1296,62
+cancel,5,2,2,true,true,true,true,1,0,0,,3635,40,,0,,,,,,,true,false,deadline,1,false,79999,true,1,0,0,0,0,false,2,200,200,1295,62

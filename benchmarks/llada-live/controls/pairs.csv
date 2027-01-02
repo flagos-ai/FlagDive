@@ -1,0 +1,6 @@
+index,shared,clarify_strict,clarify_fresh,clarify_exact,clarify_early,clarify_turn,clarify_extra,clarify_wait_ms,clarify_reply_ms,clarify_cutoff_ms,clarify_stop,clarify_save_ms,guard_strict,guard_fresh,guard_exact,guard_early,guard_turn,guard_extra,guard_wait_ms,guard_reply_ms,guard_cutoff_ms,guard_stop,guard_save_ms
+1,3,false,false,false,0,hold,14,6514,,23598,deadline,,false,true,true,0,expired,2,1606,2818,8790,finish,1856
+2,4,true,false,true,0,ack,1,2097,3317,9663,finish,2059,true,false,true,0,ack,1,1439,2656,8542,finish,1674
+3,4,false,false,true,0,pause,1,1469,2674,8398,finish,,false,false,true,0,pause,1,1450,2655,8493,finish,
+4,4,true,false,true,0,ack,1,1506,2709,8454,finish,1689,true,false,true,0,ack,1,1578,2788,8618,finish,1714
+5,4,true,false,true,0,ack,1,1256,2473,8422,finish,1755,true,false,true,0,ack,1,1252,2454,8373,finish,1721

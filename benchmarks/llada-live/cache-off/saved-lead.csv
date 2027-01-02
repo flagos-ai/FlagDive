@@ -1,0 +1,6 @@
+arm,index,strict,first,seen,media,coherent,exact,paused,resumed,restored,prepared,joined,miss,pixels,votes,offered,active,silent,writes,outside,stale,stale_submits,stale_reads,false_finish,retries,stop,sent,accepted,received,audio_onset_ms,sink_onset_ms,save_onset_ms,first_audio_ms,first_save_ms,block_ms,sink_ms,pause_ms,closed_ms,route_ms,post_route_ms,issue_ms,save_ms,final_ms
+saved-lead,1,true,true,true,true,true,true,true,true,true,true,true,false,,pause/carry,3,true,true,4,0,0,0,0,false,0,finish,60,60,60,10747,10960,13158,867,3279,41,62,867,757,497,135,1390,1560,3168
+saved-lead,2,true,true,true,true,true,true,true,true,true,true,true,false,,pause/carry,3,true,true,4,0,0,0,0,false,0,finish,61,61,61,10749,10959,13181,1033,3464,40,60,1299,591,471,55,1117,1286,3075
+saved-lead,3,true,true,true,true,true,true,true,true,true,true,false,true,true,pause/carry,3,true,true,4,0,0,0,0,false,0,finish,62,62,62,10748,10959,13160,811,3223,40,61,1312,610,472,438,1520,1690,3308
+saved-lead,4,true,true,true,true,true,true,true,true,true,true,true,false,,pause/carry,3,true,true,4,0,0,0,0,false,0,finish,61,61,61,10747,10960,13165,903,3321,40,61,1320,590,470,56,1116,1284,2908
+saved-lead,5,true,true,true,true,true,true,true,true,true,true,false,true,true,pause/carry,3,true,true,4,0,0,0,0,false,0,finish,62,62,62,10746,10959,13185,983,3422,40,61,1303,593,467,441,1500,1670,3187
