@@ -9,6 +9,10 @@ on:
     - cron: '17,47 * * * *'
   workflow_dispatch:
     inputs:
+      replay_pr:
+        description: Read-only PR replay with model (leave empty for normal operation)
+        type: string
+        default: ''
       test_model:
         description: Send a synthetic patch to Octopus only
         type: boolean
@@ -23,26 +27,32 @@ permissions:
 
 jobs:
   verify:
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
     if: >-
       github.repository == 'flagos-ai/FlagDive' && github.ref == 'refs/heads/main' &&
-      github.event_name == 'workflow_dispatch' && (inputs.verify_only || inputs.test_model)
+      github.event_name == 'workflow_dispatch' && (inputs.verify_only || inputs.test_model || inputs.replay_pr != '')
     runs-on: ubuntu-latest
     timeout-minutes: 35
     environment: octopus-reviewer
     steps:
-      - uses: lvyufeng/octopus-reviewer@f4457e33e270efef22aceaa411058154ff7a06d0
+      - uses: lvyufeng/octopus-reviewer@17ff47f1ff08a5558f7de626f14b0fe00f594bf2
         with:
-          mode: ${{ inputs.test_model && 'smoke' || 'test' }}
+          mode: ${{ inputs.replay_pr != '' && 'replay' || inputs.test_model && 'smoke' || 'test' }}
+          replay-pr: ${{ inputs.replay_pr }}
+          enabled-since: ${{ vars.OCTOPUS_ENABLED_SINCE }}
           policy-file: "true"
           github-token: ${{ github.token }}
           api-url: ${{ vars.OCTOPUS_URL }}
-          api-key: ${{ inputs.test_model && secrets.OCTOPUS_API_KEY || '' }}
+          api-key: ${{ (inputs.test_model || inputs.replay_pr != '') && secrets.OCTOPUS_API_KEY || '' }}
 
   plan:
     if: >-
       github.repository == 'flagos-ai/FlagDive' && github.ref == 'refs/heads/main' && vars.OCTOPUS_ENABLED_SINCE != '' &&
       (github.event_name == 'schedule' ||
-       (github.event_name == 'workflow_dispatch' && !inputs.verify_only && !inputs.test_model) ||
+       (github.event_name == 'workflow_dispatch' && !inputs.verify_only && !inputs.test_model && inputs.replay_pr == '') ||
        (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request') ||
        (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
         github.event.comment.user.id == 12846585 && startsWith(github.event.comment.body, '/')))
@@ -55,7 +65,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - id: select
-        uses: lvyufeng/octopus-reviewer@f4457e33e270efef22aceaa411058154ff7a06d0
+        uses: lvyufeng/octopus-reviewer@17ff47f1ff08a5558f7de626f14b0fe00f594bf2
         with:
           mode: plan
           policy-file: "true"
@@ -63,6 +73,8 @@ jobs:
           enabled-since: ${{ vars.OCTOPUS_ENABLED_SINCE }}
 
   review:
+    outputs:
+      candidate: ${{ steps.evaluate.outputs.candidate }}
     needs: plan
     if: needs.plan.outputs.prs != '[]'
     strategy:
@@ -77,7 +89,8 @@ jobs:
     timeout-minutes: 35
     environment: octopus-reviewer
     steps:
-      - uses: lvyufeng/octopus-reviewer@f4457e33e270efef22aceaa411058154ff7a06d0
+      - uses: lvyufeng/octopus-reviewer@17ff47f1ff08a5558f7de626f14b0fe00f594bf2
+        id: evaluate
         with:
           mode: review
           policy-file: "true"
@@ -94,7 +107,8 @@ jobs:
     needs: [plan, review]
     if: >-
       !cancelled() && needs.plan.result == 'success' &&
-      needs.plan.outputs.prs != '[]' && needs.review.result == 'success'
+      needs.plan.outputs.prs != '[]' && needs.review.result == 'success' &&
+      (contains(needs.plan.outputs.prs, ',') || needs.review.outputs.candidate == 'true')
     concurrency:
       group: octopus-merge
       queue: max
@@ -102,7 +116,7 @@ jobs:
     timeout-minutes: 35
     environment: octopus-reviewer
     steps:
-      - uses: lvyufeng/octopus-reviewer@f4457e33e270efef22aceaa411058154ff7a06d0
+      - uses: lvyufeng/octopus-reviewer@17ff47f1ff08a5558f7de626f14b0fe00f594bf2
         with:
           mode: merge
           policy-file: "true"
