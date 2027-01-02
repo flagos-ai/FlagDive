@@ -272,10 +272,15 @@ test('profile freezes view checks, grounding authority and argument surface sepa
   const profiles=[fingerprint('bound'),fingerprint('bound','solo',true),fingerprint('bound','owl4b',true)];
   assert.equal(new Set(profiles).size,3);
   const script=require.resolve('../benchmarks/verified.cjs');
-  const run=(track,policy='bound',layout='grouped',followup='0',reobserve='0')=>require('node:child_process').spawnSync(
+  const run=(track,policy='bound',layout='grouped',followup='0',reobserve='0',finish='0')=>require('node:child_process').spawnSync(
     process.execPath,[script,'--profile','4'],{encoding:'utf8',
       env:{...process.env,FD_OSWORLD_TRACK:track,FD_OSWORLD_POLICY:policy,FD_OSWORLD_CHECK_POINTER:'0',
-        FD_OSWORLD_INTERFACE:layout,FD_OSWORLD_FOLLOWUP:followup,FD_OSWORLD_REOBSERVE:reobserve}});
+        FD_OSWORLD_CHECK_FINISH:finish,FD_OSWORLD_INTERFACE:layout,FD_OSWORLD_FOLLOWUP:followup,FD_OSWORLD_REOBSERVE:reobserve}});
+  const sealed=JSON.parse(run('solo','bound','discrete','0','0','1').stdout);
+  assert.equal(sealed.checkFinish,true);
+  assert.notEqual(sealed.actorHash,fingerprint('bound','solo',true,'discrete'));
+  assert.notEqual(run('solo','bound','grouped','0','0','1').status,0);
+  assert.notEqual(run('solo','bound','discrete','0','0','maybe').status,0);
   const renewal=JSON.parse(run('owl4b','bound','grouped','0','1').stdout);
   assert.equal(renewal.reobserve,true);
   const readOnly=JSON.parse(run('owl4b','bound','grouped','0','readonly').stdout);
@@ -335,6 +340,33 @@ test('direct and named points never commit after a negative view check',async()=
   assert.equal(observed,'original');
   assert.equal(next,null);
   assert.deepEqual(replies,[{posted:false,status:'scene_changed'}]);
+});
+
+test('only positive evidence permits DONE and no finish verdict grants recovery',async()=>{
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const {toolsFor}=require('../benchmarks/verified.cjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+  for(const verdict of [true,false,'true',null,undefined,'disconnect','cancel','fail','disabled']){
+    const replies=[],posts=[],cancel=new AbortController();
+    let checks=0,requests=0;
+    const actor={snapshot:async()=>({name:verdict==='fail'?'fail':'finish',id:'f'+(++requests),args:{}}),
+      reply:(id,r)=>replies.push(r),checkPointer:assert.fail,recovery:{claim:assert.fail,fence(){}},
+      checkFinish:verdict==='disabled'?undefined:async jpeg=>{
+        checks++;
+        assert.equal(jpeg,'latest');
+        if(verdict==='disconnect')throw Error('lost connection');
+        if(verdict==='cancel'){cancel.abort();return true}
+        return verdict;
+      }};
+    const run=()=>decide({actor,runtime,signal:cancel.signal,bound:true,note(){},
+      observation:{step:3,jpeg:'latest'},step(input){posts.push(input.action);return {type:'ended'}}});
+    if(verdict==='disconnect'||verdict==='cancel')await assert.rejects(run,/lost connection|abort/i);
+    else await run();
+    assert.equal(requests,1);
+    assert.equal(checks,Number(!['disabled','fail'].includes(verdict)));
+    assert.deepEqual(posts,verdict==='fail'?['FAIL']:[true,'disabled'].includes(verdict)?['DONE']:[]);
+    if(!posts.length)assert.ok(replies.every(r=>r.posted===false));
+  }
 });
 
 test('Screenshot inputs use native display extents and the restricted keyboard',()=>{
@@ -974,6 +1006,49 @@ if(process.env.FD_REOBSERVE_PLAYWRIGHT)test('moving controls never receive a cli
     }
   }
   t.diagnostic('20 layouts × 4 scripted arms, 0 revoked clicks, 40 fresh clicks, 40 stops');
+});
+
+if(process.env.FD_REOBSERVE_PLAYWRIGHT)test('a refreshed screen can expire again before DONE',async t=>{
+  const {chromium}=require(process.env.FD_REOBSERVE_PLAYWRIGHT);
+  const {image,checkedView}=require('./browser-options.cjs');
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const browser=await chromium.launch();
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:960,height:540},offline:true});
+  const note=()=>{};
+  for(let i=0;i<20;i++){
+    let baseline;
+    for(const changed of [!!(i%2),!(i%2)]){
+      await page.setContent('<button style="margin-left:'+i*26+'px">Initial</button>');
+      const first=await image(page,0);
+      baseline??=first.jpeg;
+      assert.ok(first.jpeg===baseline);
+      await page.locator('button').evaluate(e=>e.textContent='Updated');
+      const cancel=new AbortController(),posts=[];
+      try{
+        const {transport}=serialTransport([],[['pointer',{kind:'click',point:'500,500'}],['wait'],['finish']]);
+        const opts=checkedView(page,()=>posts.length,true,note,true);
+        opts.checkFinish=async jpeg=>jpeg===(await image(page,posts.length)).jpeg;
+        const actor=reviewedSession('private goal',note,cancel,transport,4,opts);
+        const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',opts)}]});
+        const run=observation=>decide({actor,runtime,signal:cancel.signal,bound:true,note,observation,
+          async step(input){
+            posts.push(input.action);
+            return input.action==='DONE'?{type:'ended'}:image(page,posts.length);
+          }});
+        await actor.connect();
+        const refreshed=await run(first);
+        assert.deepEqual(posts,['WAIT']);
+        if(changed)await page.locator('button').evaluate(e=>e.textContent='Updated again');
+        const end=await run(refreshed);
+        assert.deepEqual(posts,changed?['WAIT']:['WAIT','DONE']);
+        assert.deepEqual(end,changed?null:{type:'ended'});
+        await actor.finish(refreshed.jpeg);
+      }finally{cancel.abort()}
+    }
+  }
+  t.diagnostic('20 scripted pairs after refresh, 20 changed claims blocked, 20 stable claims forwarded');
 });
 
 test('mixed waits never grant a second input or reuse one from a previous screen',async()=>{

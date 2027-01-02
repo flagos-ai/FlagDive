@@ -8,6 +8,38 @@ from benchmarks.verified import command, episode
 
 
 class Operator(unittest.TestCase):
+    @patch("benchmarks.verified.screenshot", return_value="old")
+    def test_finish_verdict_is_separate_from_click_and_wait_authority(self, capture):
+        from benchmarks.verified import receive_step
+        from unittest.mock import Mock
+        def run(*requests, enabled=True):
+            stream = io.StringIO("".join(json.dumps(dict(step=1, **r))+"\n" for r in requests))
+            return receive_step(Mock(), dict(step=1, jpeg="old"), output.append, stream,
+                                True, True, reobserve=True, check_finish=enabled)
+        output = []
+        seal, stop, match = dict(view="finish"), dict(stop=True), dict(view="match")
+        done, fail, wait = [dict(input=dict(action=a)) for a in ("DONE", "FAIL", "WAIT")]
+        self.assertEqual(run(done, enabled=False), dict(step=1, **done))
+        self.assertEqual(run(fail), dict(step=1, **fail))
+        self.assertEqual(run(stop), dict(step=1, **stop))
+        with self.assertRaisesRegex(ValueError, "Unregistered"):
+            run(seal, done, enabled=False)
+        capture.assert_not_called()
+        self.assertEqual(run(seal, done), dict(step=1, **done))
+        self.assertEqual(output, [dict(type="finish", step=1, same=True)])
+        for prefix in ([], [match]):
+            with self.assertRaisesRegex(ValueError, "Missing finish"):
+                run(*prefix, done)
+        for pixels in ("old", "changed"):
+            capture.return_value = pixels
+            self.assertEqual(run(seal, stop), dict(step=1, **stop))
+            self.assertEqual(output[-1], dict(type="finish", step=1, same=pixels=="old"))
+            for other in (wait, match, seal, dict(input=dict(action="CLICK", x=10, y=20)), dict(done, stop=True)):
+                with self.assertRaisesRegex(ValueError, "Finish verdict"):
+                    run(seal, other)
+        with self.assertRaisesRegex(ValueError, "Finish verdict"):
+            run(seal, done)
+
     @patch("benchmarks.verified.screenshot", side_effect=["actor", "changed"])
     @patch("benchmarks.verified.time.sleep")
     def test_changed_pointer_context_supplies_only_a_verdict_and_cannot_post(self, _, capture):

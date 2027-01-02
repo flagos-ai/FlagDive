@@ -5,6 +5,27 @@ the separate 360-assignment cohort. Treat bring-up runs as diagnostics.
 Do not substitute them for predeclared trials or reuse pilot outcomes in
 the full run.
 
+## Optional terminal freshness check
+
+For a **new** batch use `FD_OSWORLD_CHECK_FINISH=1` with
+`FD_OSWORLD_POLICY=bound FD_OSWORLD_CHECK_POINTER=1`. This changes the
+actor fingerprint. Keep the same setting across a cohort. Deploy the
+matching operator by hash. The default remains off.
+
+After Pi validates a proposed DONE the operator compares a fresh screenshot
+against the current observation, including after a WAIT. The only response
+is a boolean. The comparison uses the existing read budget. A positive
+verdict is valid only for the immediately following DONE or stop. A stale
+claim stops without a new WAIT or another decision. An ordinary pointer
+check cannot authorize DONE. Explicit FAIL and operator stop remain available.
+
+This checks screen identity at comparison time. A later change is still
+possible, and animation can reject a valid claim. Only the upstream evaluator
+can establish success. The optional Chromium regression uses scripted
+proposals in 20 matched pairs after a refresh. All 20 changed views blocked
+DONE and all 20 stable views forwarded it. These are transport controls.
+The frozen live observation experiment at `ca69c56` does not use this option.
+
 ## First frozen pilot
 
 [50 first attempts](verified-pilot-01.csv) with actor `aff8cbd` scored

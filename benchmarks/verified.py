@@ -171,10 +171,11 @@ def locator_png(jpeg):
     return base64.b64encode(out.getvalue()).decode()
 
 
-def receive_step(env, message, send, incoming, check_pointer, locator, *, reobserve=False):
+def receive_step(env, message, send, incoming, check_pointer, locator, *, reobserve=False, check_finish=False):
     # Out-of-band checks never advance the guest or supply new pixels.
     checked = False
     stale = False
+    sealing = False
     for _ in range(9):  # at most four proposals, each with a conversion and check
         raw = incoming.readline(4096)
         if not raw:
@@ -182,6 +183,12 @@ def receive_step(env, message, send, incoming, check_pointer, locator, *, reobse
         proposal = json.loads(raw)
         if not isinstance(proposal, dict) or type(proposal.get("step")) is not int or proposal["step"] != message["step"]:
             raise ValueError("Out of order")
+        if sealing:
+            if set(proposal) == {"step", "stop"} and proposal["stop"] is True:
+                return proposal
+            if checked and proposal == dict(step=message["step"], input={"action":"DONE"}):
+                return proposal
+            raise ValueError("Finish verdict only permits a confirmed DONE or stop")
         if stale:
             if set(proposal) == {"step", "stop"} and proposal["stop"] is True:
                 return proposal
@@ -197,13 +204,16 @@ def receive_step(env, message, send, incoming, check_pointer, locator, *, reobse
             checked = False
             if proposal["view"] == "png" and locator:
                 send(dict(type="png", step=proposal["step"], png=locator_png(message["jpeg"])))
-            elif proposal["view"] == "match":
+            elif proposal["view"] == "match" or (check_finish and proposal["view"] == "finish"):
+                sealing = proposal["view"] == "finish"
                 checked = screenshot(env.controller.get_screenshot()) == message["jpeg"]
                 stale = not checked
-                send(dict(type="match", step=proposal["step"], same=checked))
+                send(dict(type=proposal["view"], step=proposal["step"], same=checked))
             else:
                 raise ValueError("Unregistered view request")
             continue
+        if check_finish and proposal.get("input", {}).get("action") == "DONE":
+            raise ValueError("Missing finish view confirmation")
         if check_pointer and proposal.get("input", {}).get("action") in (
                 "CLICK", "RIGHT_CLICK", "DOUBLE_CLICK", "MOVE_TO", "DRAG_TO") and not checked:
             raise ValueError("Missing pointer view confirmation")
@@ -223,7 +233,8 @@ class OperatorClock:
         self.previous = now
 
 
-def episode(env, spec, send, incoming, check_pointer=False, locator=False, mark=lambda _: None, *, reobserve=False):
+def episode(env, spec, send, incoming, check_pointer=False, locator=False, mark=lambda _: None, *,
+            reobserve=False, check_finish=False):
     # Match lib_run_single.run_single_example at the pinned OSWorld revision.
     # The observation returned by reset may predate the first application paint.
     env.reset(task_config=spec)
@@ -237,7 +248,8 @@ def episode(env, spec, send, incoming, check_pointer=False, locator=False, mark=
             message["instruction"] = spec["instruction"]
             mark("setup")
         send(message)
-        proposal = receive_step(env, message, send, incoming, check_pointer, locator, reobserve=reobserve)
+        proposal = receive_step(env, message, send, incoming, check_pointer, locator,
+                                reobserve=reobserve, check_finish=check_finish)
         if proposal.get("refreshed"):
             reobserve = False
         if proposal.get("stop") is True:
@@ -267,6 +279,7 @@ def main():
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--isolated", action="store_true", help="No external guest route or published ports")
     parser.add_argument("--check-pointer", action="store_true")
+    parser.add_argument("--check-finish", action="store_true")
     parser.add_argument("--reobserve", action="store_true")
     parser.add_argument("--locator", action="store_true")
     parser.add_argument("--probe-output", type=Path)
@@ -275,6 +288,8 @@ def main():
         parser.error("Point localization requires a view check")
     if args.reobserve and not args.check_pointer:
         parser.error("Observation renewal requires a view check")
+    if args.check_finish and not args.check_pointer:
+        parser.error("Finish comparison requires a view check")
     if args.probe_output and not args.probe:
         parser.error("Only --probe can save a startup image")
     output = sys.stdout
@@ -298,7 +313,7 @@ def main():
         image = ready_screen(session.controller)
         if spec:
             result = episode(session, spec, send, sys.stdin, args.check_pointer, args.locator, clock.end,
-                             reobserve=args.reobserve)
+                             reobserve=args.reobserve, check_finish=args.check_finish)
             result.update(domain=domain, id=uid)
         else:
             if args.probe_output:

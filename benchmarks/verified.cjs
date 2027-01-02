@@ -440,6 +440,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     passive:jpeg=>current.passive(jpeg),
     locate:options?.locate,
     checkPointer:options?.checkPointer,
+    checkFinish:options?.checkFinish,
     outcome,
     matchView:options?.matchView,
     atLimit:()=>current.atLimit(),
@@ -555,7 +556,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
     }
     if(passive&&!proposal){note('reobserve.stopped',{step:observation.step});return null}
     if(!proposal){note('no_call',{step:observation.step,attempt});continue}
-    let posted=false,next;
+    let posted=false,next,sealing=false;
     try{
       const facts=await runtime.dispatch({...proposal,signal,model,execute:async(args,_,authorize)=>{
         if(passive&&(proposal.name!=='wait'||Object.keys(args).length))throw Error('Stale view');
@@ -580,8 +581,10 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         const before={stamp:observation.jpeg};
         shortcuts?.check(input,before.stamp);
         if(guarded)guard?.check(input,before);
-        if(extra||actor.outcome?.needsView||proposal.heldUntil!==undefined){
-          if((await actor.matchView(observation.jpeg))!==true)throw Error('scene_changed');
+        sealing=input.action==='DONE'&&actor.checkFinish!==undefined;
+        if(sealing||extra||actor.outcome?.needsView||proposal.heldUntil!==undefined){
+          const same=sealing?await actor.checkFinish(observation.jpeg):await actor.matchView(observation.jpeg);
+          if(same!==true)throw Error('scene_changed');
           authorize();
           if(proposal.heldUntil!==undefined&&!(performance.now()<proposal.heldUntil))throw Error('expired_input');
           if(extra&&!settled())throw Error('receipt_pending');
@@ -614,6 +617,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
       return next;
     }catch(err){
       if(posted||signal.aborted)throw err; // unknown side effects must never be replayed
+      if(sealing&&err.message!=='scene_changed')throw err; // no more proposals after a terminal comparison
       if(passive){
         actor.reply(proposal.id,{posted:false,status:'stale_view_no_input'});
         note('reobserve.stopped',{step:observation.step});
@@ -647,7 +651,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
       }
       const status=refusal(proposal,err,!!actor.locate);
       note('refused',{step:observation.step,status,attempt,action:proposal.name});
-      if(status==='scene_changed'&&bound&&!extra&&!actor.outcome&&
+      if(status==='scene_changed'&&proposal.name!=='finish'&&bound&&!extra&&!actor.outcome&&
           actor.recovery?.claim(observation.step)){
         if(!actor.reply(proposal.id,{posted:false,status:'scene_changed_only_wait_can_refresh'}))
           throw Error('missing stale receipt');
@@ -670,9 +674,9 @@ function interfaceFor(layout='grouped',locate=false){
 }
 
 // No assignment, image, task text or expected result belongs in this identity.
-function fingerprint(policy,track='solo',checkPointer=false,layout='grouped',followup=false,reobserve=false){
+function fingerprint(policy,track='solo',checkPointer=false,layout='grouped',followup=false,reobserve=false,checkFinish=false){
   const digest=require('node:crypto').createHash('sha256').update(JSON.stringify({
-    tools:toolsFor(policy,interfaceFor(layout,track==='owl4b')),track,checkPointer,layout,followup}));
+    tools:toolsFor(policy,interfaceFor(layout,track==='owl4b')),track,checkPointer,layout,followup,checkFinish}));
   if(track==='owl4b')digest.update(fs.readFileSync(require.resolve('../scripts/x11/owl/locate.cjs')));
   if(reobserve)
     digest.update(String(reobserve)).update(fs.readFileSync(require.resolve('../FlagDive/plugins/computer/reobserve.cjs')));
@@ -695,6 +699,9 @@ function profileFor(slices='1'){
   const layout=process.env.FD_OSWORLD_INTERFACE??'grouped';
   const checkPointer=track==='owl4b'||layout==='discrete'||process.env.FD_OSWORLD_CHECK_POINTER==='1';
   if(!['solo','owl4b'].includes(track)||checkPointer&&screenshotPolicy!=='bound')throw Error('Invalid pointer profile');
+  const checkFinish=process.env.FD_OSWORLD_CHECK_FINISH==='1';
+  if(!['0','1'].includes(process.env.FD_OSWORLD_CHECK_FINISH??'0')||checkFinish&&!checkPointer)
+    throw Error('Finish comparison requires the bound profile with live checks');
   const followup=process.env.FD_OSWORLD_FOLLOWUP==='1';
   if(!['0','1'].includes(process.env.FD_OSWORLD_FOLLOWUP??'0')||followup&&!checkPointer)
     throw Error('Follow-up requires the bound profile with live checks');
@@ -708,7 +715,8 @@ function profileFor(slices='1'){
   const operatorHash=require('node:crypto').createHash('sha256')
     .update(fs.readFileSync(path.join(__dirname,'verified.py'))).digest('hex');
   return {ram,model,service:'patched',track,layout,checkPointer,reobserve,screenshotSlices,screenshotPolicy,writeFence:true,operatorHash,
-    followup,readOnly,actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout,followup,readOnly?mode:reobserve)};
+    followup,readOnly,checkFinish,
+    actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout,followup,readOnly?mode:reobserve,checkFinish)};
 }
 
 function assignment(key,full){
@@ -754,6 +762,7 @@ async function main(){
     'if [ ! -f "$op" ]; then op=verified.py; fi && echo "'+operatorHash+'  $op" | sha256sum --check --status && '+
     'PYTHONPATH=upstream env/bin/python -Bu "$op" Ubuntu.qcow2 --ram '+ram+(full?' --full':'')+
     (profile.reobserve?' --reobserve':'')+
+    (profile.checkFinish?' --check-finish':'')+
     (profile.checkPointer?' --check-pointer':'')+(assisted?' --locator':'')+
     (isolated?' --isolated':'')+' --case '+key;
   const child=spawn(guest,[cmd],{stdio:['pipe','pipe',fs.openSync(path.join(dir,'operator.log'),'wx',0o600)]});
@@ -805,6 +814,12 @@ async function main(){
         note('pointer.checked',{step:steps,same});
         return same;
       }
+      if(profile.checkFinish)options.checkFinish=async jpeg=>{
+        // Use the existing read budget. A finish verdict never unlocks a wait.
+        const same=jpeg===obs.jpeg&&viewReads<8&&(await view('finish')).same===true;
+        note('finish.checked',{step:steps,same});
+        return same;
+      };
       if(profile.followup){
         options.followup=true;
         let first=true;
