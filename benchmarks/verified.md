@@ -294,6 +294,52 @@ recovering a single view. Keep the option disabled. A future controller
 should make revoked write permissions clear before the next proposal
 while preserving the ban on reusing coordinates.
 
+#### Read-only recovery experiment
+
+`FD_OSWORLD_REOBSERVE=readonly` reserves one decision unit for
+observation **before** a new proposal is received. It is disabled by
+default. Mode `1` keeps the original single-call rule. Mode `0` stops on
+revocation. All three use the same Pi action vocabulary and live
+comparison. The profile and source digest distinguish them.
+
+In the reserved unit only one explicitly requested, empty-argument
+wait can be admitted. The original stale call stays refused. Other
+actions receive negative receipts in order, with no pending pointer,
+write or completion claim on the new image. Invalid argument encoding,
+duplicate waits, fail, cancelled generation and unsettled receipts
+prevent renewal. A conflicting finish can never confirm completion.
+The model must make a new decision on the next observation. A late
+receipt cannot authorize an earlier proposal.
+
+The operator still accepts at most one ordinary WAIT after a failed
+view check, consuming a step. No extra screenshot, target or automatic
+action is provided. The timed page movement, labels and target sets
+belong solely to the browser fixtures.
+
+The 20-layout Chromium control now has four arms. With scripted calls
+the original standalone wait and the read-only mixed unit each reached
+the relocated button 20/20 times. The disabled arm and original mixed
+unit stopped 20/20 times. No revoked click reached the page across 80
+trials. This establishes execution behavior only.
+
+The [paired plan](readonly-plan.csv) interleaves the original 20
+checkbox layouts with 20 new radio-button preference layouts. Use one
+dedicated patched service, check equal initial images per pair, and
+keep the two fixtures separate. Report explicit wait acceptance, fresh
+input after refresh, exact final selection, false completion and
+first-input and session times. The independent selection check happens
+after actor shutdown.
+
+```sh
+tail -n +2 benchmarks/readonly-plan.csv |
+while IFS=, read -r pair seed fixture first second; do
+  for mode in "$first" "$second"; do
+    FD_OSWORLD_REOBSERVE="$mode" node tests/browser-options.cjs "$PW" \
+      "$seed" grouped 4 off solo "$fixture" 6 none || exit 1
+  done
+done
+```
+
 ### Bounded opportunity after feedback
 
 Set `FD_OSWORLD_FOLLOWUP=1` only with the bound policy and live view

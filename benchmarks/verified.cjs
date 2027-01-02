@@ -169,12 +169,14 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
   const review=screenshotPolicy==='bound'&&options?.reviewEffects===true?new ScreenReview():null;
   let next=Promise.withResolvers(),candidate,summary,idle=0,reminders=0;
   let reminderAt=-Infinity,repair,conflictId,reviewAt,closing=false;
-  let waitConflict;
+  let waitConflict,observationWindow;
   const closed=Promise.withResolvers();
   const voice=new Realtime({scope:'verified',taskPrompt:instruction,tools:toolsFor(screenshotPolicy,options),transport,
     hz:1,quiet:true,omni:true,screenshotSlices,
     screenshotPolicy:screenshotPolicy==='bound'&&options?.slotGuidance?'slots':screenshotPolicy,
     emit(type,data){
+      observationWindow?.event(type,data);
+      if(type==='tool_call')options?.recovery?.proposal();
       if(navigation&&(type==='input.rejected'||type==='argument.rejected'))navigation.invalidate();
       if(type==='tool.applied')review?.consumed(data.id);
       if(options?.reviewMixed&&type==='input.rejected'&&data.name==='finish'&&data.reason==='conflicting_actions')
@@ -183,6 +185,10 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       if(type==='ready'||type==='unit.done')next.resolve();
     },
     onCall(id,name,args){
+      if(observationWindow&&name!=='wait'){
+        if(!voice.respond(id,{posted:false,status:'stale_view_no_input'}))throw Error('missing revoked receipt');
+        return;
+      }
       if(!candidate){candidate={id,name,args};return}
       if(options?.auditKeys&&candidate.name==='key'&&name==='key'){
         const a=linuxChord(candidate.args.key),b=linuxChord(args.key);
@@ -289,10 +295,17 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     async passive(jpeg){
       if(closing||summary||navigation||atLimit())return null;
       const earlier=[...voice.calls.keys()];
-      const proposal=await snapshot(jpeg);
+      // Fix permissions before the unit opens. Never pull a wait out of a
+      // previously rejected batch or convert a different tool into one.
+      const settled=()=>earlier.every(id=>voice.calls.get(id)==='applied');
+      const window=options?.recovery?.window(settled);
+      observationWindow=window;
+      let proposal;
+      try{proposal=await snapshot(jpeg)}finally{observationWindow=undefined}
       if(!proposal)return null;
-      if(voice.calls.size===earlier.length+1&&proposal.name==='wait'&&
-          !earlier.includes(proposal.id)&&earlier.every(id=>voice.calls.get(id)==='applied')&&
+      const allowed=window?window.allows(proposal.id):voice.calls.size===earlier.length+1;
+      if(allowed&&proposal.name==='wait'&&
+          !earlier.includes(proposal.id)&&settled()&&
           !Object.keys(proposal.args).length)return proposal;
       if(!voice.respond(proposal.id,{posted:false,status:'stale_view_no_input'}))
         throw Error('missing passive receipt');
@@ -662,7 +675,7 @@ function fingerprint(policy,track='solo',checkPointer=false,layout='grouped',fol
     tools:toolsFor(policy,interfaceFor(layout,track==='owl4b')),track,checkPointer,layout,followup}));
   if(track==='owl4b')digest.update(fs.readFileSync(require.resolve('../scripts/x11/owl/locate.cjs')));
   if(reobserve)
-    digest.update(fs.readFileSync(require.resolve('../FlagDive/plugins/computer/reobserve.cjs')));
+    digest.update(String(reobserve)).update(fs.readFileSync(require.resolve('../FlagDive/plugins/computer/reobserve.cjs')));
   for(const source of [__filename,require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
       require.resolve('../FlagDive/plugins/computer/guards.cjs'),
       require.resolve('../third_party/desktop-feedback/history.cjs'),
@@ -686,15 +699,16 @@ function profileFor(slices='1'){
   if(!['0','1'].includes(process.env.FD_OSWORLD_FOLLOWUP??'0')||followup&&!checkPointer)
     throw Error('Follow-up requires the bound profile with live checks');
   const ram=process.env.FD_OSWORLD_RAM??'2560M';
-  const reobserve=process.env.FD_OSWORLD_REOBSERVE==='1';
-  if(!['0','1'].includes(process.env.FD_OSWORLD_REOBSERVE??'0')||
+  const mode=process.env.FD_OSWORLD_REOBSERVE??'0';
+  const readOnly=mode==='readonly',reobserve=mode!=='0';
+  if(!['0','1','readonly'].includes(mode)||
       reobserve&&(!checkPointer||followup||layout==='adaptive'))
     throw Error('Reobservation requires checked pointers without other recovery modes');
   if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
   const operatorHash=require('node:crypto').createHash('sha256')
     .update(fs.readFileSync(path.join(__dirname,'verified.py'))).digest('hex');
   return {ram,model,service:'patched',track,layout,checkPointer,reobserve,screenshotSlices,screenshotPolicy,writeFence:true,operatorHash,
-    followup,actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout,followup,reobserve)};
+    followup,readOnly,actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout,followup,readOnly?mode:reobserve)};
 }
 
 function assignment(key,full){
@@ -773,7 +787,7 @@ async function main(){
     if(profile.checkPointer){
       if(profile.reobserve){
         const {Reobserve}=require('../FlagDive/plugins/computer/reobserve.cjs');
-        options.recovery=new Reobserve();
+        options.recovery=new Reobserve({readOnly:profile.readOnly});
       }
       async function view(kind){
         signal.throwIfAborted();
