@@ -71,6 +71,36 @@ async function run(){
     const range=page.locator('input');
     await range.focus();
     await sample(page);
+    // The pointer itself is absent from browser screenshots. Different
+    // movements over blank content can have the same visible result.
+    const stationary=new DecisionGuard(),notices=[];
+    await page.evaluate(()=>{
+      window.moves=0;
+      document.addEventListener('pointermove',()=>window.moves++);
+    });
+    for(let i=0;i<10;i++){
+      const id=randomUUID();
+      await pi.dispatch({id,name:'move',args:{point:(100+i*64)+',650'},model:'test-driver',
+        signal:new AbortController().signal,preflight:()=>barriers({fresh:tab===page}),
+        execute:async args=>{
+          const command=action('move',args),before={stamp,epoch:1};
+          input.check(command,before);
+          await page.mouse.move(...command.at);
+          input.posted(command);
+          await sample(page);
+          assert.equal(stamp,before.stamp);
+          const after={stamp,epoch:1};
+          input.record(command,before,after);
+          const review=stationary.effect(id,command,i,false,before,after);
+          const facts=receipt({posted:true,action:'move',status:'screen_unchanged',review});
+          if(facts.review)notices.push([i+1,facts.review]);
+          return facts;
+        }});
+      stationary.consumed(id,i+1,'unit_'+(i+1));
+    }
+    assert.equal(await page.evaluate(()=>window.moves),10);
+    assert.deepEqual(notices,[[5,'no_visible_progress_reassess']]);
+    console.log('10/10 distinct pointer moves delivered on unchanged pixels, one advisory on post 5');
     for(const alternate of [false,true]){
       const series=alternate?new DecisionGuard():decisions,checks=[];
       for(let i=0;i<12;i++){

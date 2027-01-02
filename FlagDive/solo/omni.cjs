@@ -38,6 +38,8 @@ function receipt({action,posted,window_changed,point,local_change,status,verific
     return denial;
   }
   const facts={action,posted,window_changed,point,local_change,status};
+  if(review==='no_visible_progress_reassess'&&status==='screen_unchanged'&&
+      ['move','click','drag','key','type','hold','release'].includes(action))facts.review=review;
   if(review==='check_goal'&&(status==='screen_changed'||(status==='screen_unchanged'&&action==='wait')))
     facts.review=review;
   if(action==='wait'&&['screen_changed','screen_unchanged'].includes(status)&&

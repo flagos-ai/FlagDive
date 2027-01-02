@@ -150,6 +150,48 @@ test('a cycle cannot bridge an unconfirmed action, a mismatched receipt, or a co
   }
 });
 
+test('a stable view can prompt one reassessment across tools only after separate applied receipts',()=>{
+  const {receipt}=require('../FlagDive/solo/omni.cjs');
+  const g=new DecisionGuard(),frame={epoch:2,stamp:'stable'};
+  for(let i=0;i<4;i++){
+    for(const action of ['key','drag']){
+      assert.equal(g.effect(action+i,{action},i,false,frame,frame),undefined);
+    }
+    for(const action of ['key','drag'])g.consumed(action+i,i+1,'unit_'+(i+1));
+  }
+  const review=g.effect('new',{action:'move'},4,false,frame,frame);
+  assert.equal(review,'no_visible_progress_reassess');
+  const facts={action:'move',posted:true,status:'screen_unchanged',review};
+  assert.equal(receipt(facts).review,review);
+  for(const extra of [{status:'effect_unknown'},{status:'screen_changed'},{action:'finish'},{posted:false}]){
+    assert.equal(receipt({...facts,...extra}).review,undefined);
+  }
+  assert.equal(g.canRetry,true);
+  assert.equal(g.effect('later',{action:'move'},5,false,frame,frame),undefined);
+  assert.equal(g.request(1,{idle:true},()=>({fresh:true})),undefined);
+});
+
+test('unchanged effects cannot bridge uncertain or changed views or a new generation',()=>{
+  const frame={stamp:'stable',epoch:1};
+  for(const cause of ['epoch','between','unknown','moving','lost','unapplied','reset']){
+    const g=new DecisionGuard();
+    for(let i=0;i<5;i++){
+      const before={...frame},after={...frame};
+      let changed=false;
+      if(i===2){
+        if(cause==='epoch')before.epoch=after.epoch=2;
+        if(cause==='between')before.stamp=after.stamp='new';
+        if(cause==='unknown')changed=undefined;
+        if(cause==='moving')changed=true;
+        if(cause==='lost')after.stamp='later';
+        if(cause==='reset')g.resetSeries();
+      }
+      assert.equal(g.effect(i,{action:'key'},i,changed,before,after),undefined,cause);
+      if(cause!=='unapplied'||i!==2)g.consumed(i,i,'unit_'+i);
+    }
+  }
+});
+
 test('replay counts effects up to result and does not export commands',()=>{
   const {replay}=require('./replay-reviews.cjs');
   const events=Array.from({length:9},(_,i)=>[
@@ -162,6 +204,20 @@ test('replay counts effects up to result and does not export commands',()=>{
   assert.deepEqual(replay(events),{unit:9,posted:9,changed:9,applied:9,advisory:{post:7,ms:6000}});
   assert.equal(replay([{type:'decision.request',retry:false},...events]).advisory,null);
   assert.throws(()=>replay(events.slice(1)),/Unmatched/);
+});
+
+test('a still-view replay requires matching captured and delivered frames',()=>{
+  const {replay}=require('./replay-reviews.cjs');
+  const events=Array.from({length:5},(_,id)=>[
+    {type:'capture',id,epoch:1,stamp:'fixed'},{type:'frame',capture_id:id},
+    {type:'input.request',id,action:'move',at:[id,0]},{type:'input.posted',id},
+    {type:'input.review',id,changed:false,from:id,ms:1000*id},
+    {type:'tool.applied',id,unit_id:'unit_'+id},{type:'unit.done'}
+  ]).flat().concat({type:'result'});
+  assert.equal(replay(events).advisory,null);
+  assert.deepEqual(replay(events,true).advisory,{post:5,ms:4000,hint:'no_visible_progress_reassess'});
+  events.find(e=>e.type==='frame'&&e.capture_id===2).capture_id=99;
+  assert.equal(replay(events,true).advisory,null);
 });
 
 test('a changed-screen review requires confirmed delivery and a constant value',()=>{

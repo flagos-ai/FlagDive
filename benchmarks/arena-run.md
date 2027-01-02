@@ -399,6 +399,11 @@ change and did not involve model decisions.
   command digests and their unit numbers, plus one pending digest and
   receipt ID, are needed. An advisory does not establish that the task
   has stalled. Deliberate repetitive work can produce the same pattern.
+  On static screens, compare a hash of the view and its epoch instead of
+  the action. Four consumed results on the same unchanged view can add
+  `no_visible_progress_reassess` to the next unchanged receipt. This
+  shares the same one-shot budget. A changed image, unknown effect,
+  missing confirmation or generation reset breaks this sequence.
   To exercise the same Pi gate offline, run
   `node tests/guard-navigation.cjs /absolute/path/to/playwright` with the
   Playwright JS module directory. This checks a two-tab switch and return
@@ -407,6 +412,8 @@ change and did not involve model decisions.
   key presses all advance the slider with one advisory on the fifth post.
   Twelve intentional alternating key presses also reached their expected
   positions with a single advisory on the seventh post.
+  Ten distinct pointer moves over blank content all reached Chromium,
+  with a single advisory on the fifth post despite unchanged screenshots.
   At the limit the control remains unchanged for two posts. The next nine
   repeats are refused, one annotated. A new direction still works. The
   test simulates acknowledgment timing and reads actual browser state.
@@ -422,7 +429,9 @@ change and did not involve model decisions.
 - [Offline cycle replay](action-cycles.csv) uses only historical events
   through the first terminal result. To reproduce, run
   `node tests/replay-reviews.cjs path/to/events.jsonl` on each private
-  trace. For the reference, copy only that script to a checkout of
+  trace for the cycle-only column. Add `--views` before the paths for
+  the full candidate, including capture identifiers and the latest
+  delivered frame. For the reference, copy only the script to a checkout of
   `3226871`. The replay respects earlier idle reminders and resets. It
   assumes the feedback channel is enabled and never sends a receipt or
   executes a command. Ordinals follow sorted directory names in each
@@ -432,10 +441,15 @@ change and did not involve model decisions.
   alone would flag nine more (1, 1, 0, 4 and 3 by cohort). These are
   repeated environments across different controller versions. Keep the
   counts separate from strict scores and from live model outcomes.
+  Neither version of the new check has a live model result. No further
+  advisories appeared on those 65 traces with the static check enabled.
   A separate frozen solo trace had 479 posted inputs with 479 changed
   observations and no exported result. The candidate would annotate
   post 20 at 33,624 ms. The reference would issue no such advisory.
-  This trace motivated the change. Replay cannot measure recovery or
+  A second solo trace had 696 posts and only one changed observation.
+  Both the reference and cycle-only check stayed silent. The static
+  check would annotate post 10 at 15,741 ms. These two traces motivated
+  the changes. Neither produced an export. Replay cannot measure recovery or
   determine whether a repeated action was intentional.
 - The operator watches only for the final log download control. Its appearance
   irrevocably blocks browser inputs. No score or hint is sent to the actor.

@@ -58,20 +58,35 @@ class DecisionGuard {
     return true;
   }
   resetSeries(){this.#history=[];this.#pending=undefined}
+  // A stable view can hide progress (e.g. caret movement). Report only
+  // what the camera established. Never infer failure or cancel an input.
+  effect(id,input,unit,changed,before,after){
+    if(changed===true)return this.changed(id,input,unit)?'check_goal':undefined;
+    if(changed!==false||!before?.stamp||!Number.isSafeInteger(before.epoch)||
+        after?.stamp!==before.stamp||after.epoch!==before.epoch)return this.resetSeries();
+    const scene=require('node:crypto').createHash('sha256')
+      .update(JSON.stringify([before.epoch,before.stamp])).digest('hex');
+    if(this.#record(id,scene,unit,true))return 'no_visible_progress_reassess';
+  }
   // A changing screen may be animated. Repeated, confirmed inputs warrant
   // at most one advisory in a real result, never a synthetic action or denial.
   changed(id,input,unit){
+    const key=require('node:crypto').createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    return this.#record(id,key,unit,false);
+  }
+  #record(id,key,unit,still){
     if(this.#reminded)return false;
     if(!Number.isSafeInteger(unit)||unit<0){this.resetSeries();return false}
-    const key=require('node:crypto').createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    if(still&&this.#pending?.still&&this.#pending.key===key&&this.#pending.unit===unit)return false;
     const previous=this.#history.at(-1);
-    if(this.#pending||previous&&(unit<previous.unit||unit-previous.unit>4))this.resetSeries();
+    if(this.#pending||previous&&(unit<previous.unit||unit-previous.unit>4||
+        previous.still!==still||still&&previous.key!==key))this.resetSeries();
     if(repeats(this.#history,key)){
       this.#reminded=true;
       this.resetSeries();
       return true;
     }
-    this.#pending={id,key,unit};
+    this.#pending={id,key,unit,still};
     return false;
   }
   consumed(id,unit,receipt){
@@ -90,7 +105,7 @@ class DecisionGuard {
       return;
     }
     if(previous&&unit-previous.unit>4)this.resetSeries();
-    this.#history.push({key:pending.key,unit});
+    this.#history.push({key:pending.key,unit,still:pending.still});
     if(this.#history.length>12)this.#history.shift();
   }
   // A blocked hint spends neither budget.

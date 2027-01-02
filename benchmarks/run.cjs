@@ -205,10 +205,9 @@ async function run(){
         inputGuard.record(cmd,before,changed===undefined?null:shown);
         note('input.review',{id,from:before.id,to:review.effectFrame??shown.id,changed,
           first_slot:review.first,effect_slot:review.effectSlot});
-        const check=voice.canRemind&&changed&&decisions.changed(id,cmd,voice.units);
-        if(!changed)decisions.resetSeries();
+        const hint=voice.canRemind&&decisions.effect(id,cmd,voice.units,changed,before,shown);
         return {posted:true,action:name,point:name==='click'?proposed.point:undefined,status:changed===false?'screen_unchanged':
-          changed?'screen_changed':'effect_unknown',...(check?{review:'check_goal'}:{})};
+          changed?'screen_changed':'effect_unknown',...(hint?{review:hint}:{})};
       }});
       if(!ended&&!terminal){
         if(generation===serial.generation)decisions.posted();
