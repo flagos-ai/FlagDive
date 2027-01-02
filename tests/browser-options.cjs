@@ -51,6 +51,26 @@ async function image(page,step){
   return {type:'observation',step,jpeg:jpeg.toString('base64')};
 }
 
+// Only pixels from the already captured observation. The two comparison
+// arms use the same decoder, output dimensions, quality and slice cap.
+async function detailImage(page,jpeg,box){
+  return page.evaluate(async({jpeg,box})=>{
+    const bytes=Uint8Array.from(atob(jpeg),c=>c.charCodeAt(0));
+    const source=await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}));
+    if(source.width!==1920||source.height!==1080)throw Error('Unexpected viewport');
+    const canvas=new OffscreenCanvas(source.width,source.height);
+    canvas.getContext('2d').drawImage(source,box.x,box.y,box.width,box.height,0,0,canvas.width,canvas.height);
+    source.close();
+    const blob=await canvas.convertToBlob({type:'image/jpeg',quality:.92});
+    const reader=new FileReader();
+    return new Promise((resolve,reject)=>{
+      reader.onload=()=>resolve(reader.result.split(',')[1]);
+      reader.onerror=()=>reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  },{jpeg,box});
+}
+
 // The locator accepts PNGs up to two megapixels. Resample the actor image,
 // never the live DOM. Keep its full extent and aspect ratio.
 async function locatorImage(page,jpeg){
@@ -131,8 +151,12 @@ async function trial(page,instruction,options,createRuntime,row){
   const cancel=new AbortController(),start=performance.now();
   const counts=row.events={},calls=row.calls=[],posts=row.posts=[];
   const ends=row.unitEnds=[],postUnits=row.postUnits=[];
-  let closing=false;
+  let closing=false,review;
   function note(type,data){
+    review?.event(type,data);
+    if(type==='point.offer')row.offer_ms=Math.round(performance.now()-start);
+    if(type==='point.review')row.review_ms=data.ms;
+    if(type==='point.stop')row.stopped=data.status;
     if(closing&&type==='tool.retired')row.drain.push(data.name);
     if(type==='key.compared')counts[data.relation]=(counts[data.relation]||0)+1;
     if(type==='refused'&&data.status==='expired_input')counts.expired=(counts.expired||0)+1;
@@ -166,6 +190,20 @@ async function trial(page,instruction,options,createRuntime,row){
     options.matchView=async jpeg=>jpeg===(await image(page,0)).jpeg;
   const actor=reviewedSession(instruction,note,cancel,transport,row.slices,options);
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
+  if(row.detail!==undefined){
+    const match=async jpeg=>(await image(page,0)).jpeg===jpeg;
+    actor.checkPointer=match;
+    if(row.detail){
+      const {PointReview}=require('../FlagDive/plugins/computer/point-review.cjs');
+      review=new PointReview({signal:cancel.signal,width:1920,height:1080,scale:row.detail,
+        match,render:async(jpeg,box)=>{
+          const view=await detailImage(page,jpeg,box);
+          row.review_bytes=Buffer.byteLength(view,'base64');
+          return view;
+        },note,model});
+      review.bind(actor,runtime);
+    }
+  }
   const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
   let observation=await image(page,0);
   row.initial=hash(observation.jpeg);
@@ -260,7 +298,9 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   assert.match(rotation,/^(?:[0-3]|grouped)$/);
   assert.ok(['6','12'].includes(limit));
   assert.ok(['1','4','9'].includes(slices));
-  assert.ok(['off','review','outcome','followup','separate','mixed','nav','waitFeedback','observeWait'].includes(effects));
+  const detail=['direct','full','zoom'].indexOf(effects);
+  if(detail>=0)assert.ok(track==='solo'&&rotation==='grouped'&&audit==='none'&&['checks','lists'].includes(fixture));
+  else assert.ok(['off','review','outcome','followup','separate','mixed','nav','waitFeedback','observeWait'].includes(effects));
   assert.ok(['solo','owl4b'].includes(track));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const {chromium}=require(resolve(folder));
@@ -276,6 +316,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
       const row={seed,arm,track,fixture,audit,limit:Number(limit),navigation:effects==='nav',separateWait:effects==='separate',reviewMixed:effects==='mixed',reviewWait:effects==='waitFeedback',
         slices:Number(slices),observeWait:effects==='observeWait',reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
+      if(detail>=0)row.detail=detail;
       try{
         const page=await context.newPage();
         await page.setContent(content);
@@ -296,14 +337,16 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
           for(const name of ['paste','copy','cut'])document.addEventListener(name,e=>e.preventDefault());
         });
         const readings=await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,separateWait:row.separateWait,
-          reviewMixed:row.reviewMixed,reviewWait:row.reviewWait,auditKeys:true,navigation:row.navigation?new Navigation():undefined,
+          reviewMixed:row.reviewMixed,reviewWait:row.reviewWait,auditKeys:true,
+          pointReview:detail<0?undefined:value=>{row.aim??=hash(value)},
+          navigation:row.navigation?new Navigation():undefined,
           reviewEffects:row.reviewEffects,reviewOutcome:row.reviewOutcome,followup:row.followup},createRuntime,row);
         initial??=row.initial;
         assert.equal(row.initial,initial);
         const [checked,changes,hits,selections]=await page.evaluate(()=>[
           [...document.querySelectorAll('input:checked,select')].map(el=>el.value),window.changes,window.hits,window.selections]);
         Object.assign(row,judge(targets,checked,changes,hits,row.posts));
-        if(fixture==='loading')row.finalSelection=hash(JSON.stringify([...checked].sort()));
+        if(fixture==='loading'||detail>=0)row.finalSelection=hash(JSON.stringify([...checked].sort()));
         if(readings){
           const options=await page.evaluate(()=>[...document.querySelectorAll('input,option')].map(el=>el.value));
           for(const policy of ['blind','brief'])Object.assign(row[policy],mentions(readings[policy],options,checked,targets));
@@ -328,4 +371,4 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   }finally{await browser.close()}
 }
 if(require.main===module)main(...process.argv.slice(2)).catch(()=>{console.error('Diagnostic interrupted');process.exitCode=1});
-module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions};
+module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions,detailImage};

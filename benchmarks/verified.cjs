@@ -175,6 +175,8 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     hz:1,quiet:true,omni:true,screenshotSlices,
     screenshotPolicy:screenshotPolicy==='bound'&&options?.slotGuidance?'slots':screenshotPolicy,
     emit(type,data){
+      if(options?.pointReview&&type==='wire'&&data.kind==='response.done'&&
+          ['cancelled','incomplete','failed'].includes(data.status))note('review.invalid',{});
       if(navigation&&(type==='input.rejected'||type==='argument.rejected'))navigation.invalidate();
       if(type==='tool.applied')review?.consumed(data.id);
       if(options?.reviewMixed&&type==='input.rejected'&&data.name==='finish'&&data.reason==='conflicting_actions')
@@ -183,6 +185,8 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       if(type==='ready'||type==='unit.done')next.resolve();
     },
     onCall(id,name,args){
+      if(options?.pointReview&&!closing&&!candidate&&name==='pointer'&&args.kind==='click'&&typeof args.point==='string')
+        options.pointReview(args.point);
       if(!candidate){candidate={id,name,args};return}
       if(options?.auditKeys&&candidate.name==='key'&&name==='key'){
         const a=linuxChord(candidate.args.key),b=linuxChord(args.key);

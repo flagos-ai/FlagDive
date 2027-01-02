@@ -694,6 +694,122 @@ test('a field-only inspection session cannot advertise any desktop action',()=>{
   assert.throws(()=>new Realtime({...options,tools:toolsFor('evidence')}),/invalid policy/);
 });
 
+test('a second look maps only visible pixels, even near clipped edges',()=>{
+  const {region,restore}=require('../FlagDive/plugins/computer/point-review.cjs');
+  const {point}=require('../FlagDive/plugins/computer/live-input.cjs');
+  for(const scale of [1,2])for(const x of [0,1,197,250,500,741,999,1000]){
+    const box=region(x+','+(1000-x),1920,1080,scale);
+    for(let n=0;n<=1000;n++){
+      const value=n+','+(1000-n);
+      const [cx,cy]=point(value,box.width,box.height);
+      const [fx,fy]=point(restore(value,box,1920,1080),1920,1080);
+      assert.ok(fx>=box.x&&fx<box.x+box.width&&fy>=box.y&&fy<box.y+box.height);
+      assert.ok(Math.abs(fx-box.x-cx)<=1&&Math.abs(fy-box.y-cy)<=1);
+    }
+  }
+  assert.throws(()=>region('1500,20',1920,1080,2));
+  assert.throws(()=>region('500,200',1920,1080,4));
+});
+
+test('the magnified proposal has no authority before ACK or after scene drift',async()=>{
+  const {PointReview}=require('../FlagDive/plugins/computer/point-review.cjs');
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const tap=point=>['pointer',{kind:'click',point}];
+  for(const [mode,second] of [['fresh',tap('750,250')],['full',tap('750,250')],['early',tap('750,250')],
+    ['missing',null],['key',['key',{key:'a'}]],['finish',['finish']],['mixed',[tap('100,100'),['wait']]],
+    ['bad',tap('x')],['cancel',null],['before',null],['after',null],['drift',tap('750,250')]]){
+    const controller=new AbortController(),streams=[],posts=[],log=[];
+    const {transport}=serialTransport(streams,[tap('500,500'),second]);
+    const observation={step:0,jpeg:'/9j/AA=='},signal=controller.signal;
+    let reads=0;
+    const opts={pointReview(){}};
+    const note=(t,d)=>{review.event(t,d);log.push(t)};
+    const review=new PointReview({width:1920,height:1080,scale:mode==='full'?1:2,signal,note,model,
+      render:async()=>{if(mode==='cancel')controller.abort();return '/9j/AQ=='},
+      match:async jpeg=>{assert.equal(jpeg,observation.jpeg);return ++reads!==({before:1,after:2,drift:3})[mode]}});
+    const actor=reviewedSession('private goal',note,controller,transport,4,opts);
+    if(mode==='early'){
+      let n=0;
+      actor.receiptFence=()=>++n===2?()=>false:()=>true;
+    }
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',opts)}]});
+    review.bind(actor,runtime);
+    await actor.connect();
+    const run=()=>decide({actor,runtime,signal,observation,bound:true,note,
+      step(input){posts.push(input);return {type:'observation',jpeg:'/9j/Ag==',step:1}}});
+    if(mode==='cancel'){await assert.rejects(run,/abort/i);assert.equal(posts.length,0);continue}
+    const outcome=await run();
+    assert.deepEqual(posts,mode==='fresh'?[{action:'CLICK',x:1199,y:406}]:
+      mode==='full'?[{action:'CLICK',x:1439,y:270}]:[],mode);
+    await actor.finish(outcome?.jpeg??observation.jpeg);
+    assert.equal(streams.length,1);
+    const results=streams[0].filter(e=>e.item?.type==='function_call_output').map(e=>JSON.parse(e.item.output));
+    assert.equal(results[0].posted,false);
+    assert.equal(results.filter(r=>r.posted).length,posts.length);
+    assert.equal(log.filter(t=>t==='tool_call').length,log.filter(t=>t==='tool.applied').length);
+  }
+});
+
+if(process.env.FD_POINT_PLAYWRIGHT)test('review pixels and actual clicks align under real browser cropping',async t=>{
+  const {chromium}=require(process.env.FD_POINT_PLAYWRIGHT);
+  const {detailImage,image,post}=require('./browser-options.cjs');
+  const {PointReview}=require('../FlagDive/plugins/computer/point-review.cjs');
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const browser=await chromium.launch();
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1920,height:1080},offline:true});
+  const click=value=>['pointer',{point:value.join(','),kind:'click'}];
+  for(let i=0;i<20;i++){
+    const x=120+(i*977)%1680,y=90+(i*613)%900;
+    const aim=[Math.round((x+(i%2?97:-97))*1000/1919),Math.round((y+50)*1000/1079)];
+    for(const scale of [1,2]){
+      await page.setContent('<body style="margin:0;background:#000"><div style="position:absolute;'+
+        'left:'+(x-18)+'px;top:'+(y-18)+'px;background:#0f0;width:36px;height:36px"></div>'+
+        '<script>window.hits=[];onpointerdown=e=>hits.push([e.clientX,e.clientY,e.isTrusted])</script>');
+      const first=await image(page,0),cancel=new AbortController(),opts={pointReview(){}};
+      let observed;
+      // Fixture only. Measure the patch on the encoded review image
+      // independently of the coordinate conversion under test.
+      const render=async(jpeg,box)=>{
+        const output=await detailImage(page,jpeg,box);
+        observed=await page.evaluate(async data=>{
+          const im=await createImageBitmap(new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))]));
+          const ctx=new OffscreenCanvas(im.width,im.height).getContext('2d');
+          ctx.drawImage(im,0,0);
+          const bytes=ctx.getImageData(0,0,im.width,im.height).data;
+          let sx=0,sy=0,count=0;
+          for(let j=0;j<bytes.length;j+=4)if(bytes[j+1]>200){
+            sx+=(j/4)%im.width;sy+=Math.floor((j/4)/im.width);count++;
+          }
+          return [Math.round(1000*sx/count/(im.width-1)),Math.round(1000*sy/count/(im.height-1))];
+        },output);
+        return output;
+      };
+      const {transport}=serialTransport([],(_,n)=>n===0?click(aim):n===1?click(observed):null);
+      const note=(type,data)=>review.event(type,data);
+      const review=new PointReview({width:1920,height:1080,scale,signal:cancel.signal,model,note,render,
+        match:async jpeg=>(await image(page,0)).jpeg===jpeg});
+      const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',opts)}]});
+      const actor=reviewedSession('fixture',note,cancel,transport,4,opts);
+      review.bind(actor,runtime);
+      try{
+        await actor.connect();
+        await decide({actor,runtime,signal:cancel.signal,observation:first,bound:true,note,step:async input=>{
+          await post(page,input);return {type:'ended'};
+        }});
+        await actor.finish(first.jpeg);
+        const events=await page.evaluate(()=>hits);
+        assert.equal(events.length,1);
+        const [[px,py,trusted]]=events;
+        assert.ok(trusted&&Math.abs(px-x)<=2&&Math.abs(py-y)<=2);
+      }finally{cancel.abort()}
+    }
+  }
+  t.diagnostic('20 pairs, full and detail both reached all marked test points within two pixels per axis');
+});
+
 function serialTransport(streams,script,textInput=true){
   let active=false;
   function transport(){
