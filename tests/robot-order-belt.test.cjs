@@ -51,8 +51,17 @@ test('fixed belt coordinates map to original rows before RGB tracking',async()=>
 
 test('a belt run cannot fall back to scripted selection or the default locator', async()=>{
   const {runPair}=await import('../scripts/rua/pair.mjs');
-  for(const invalid of [{dir:null},{beltAdapter:''},{parent:null},{skills:true},{queued:true}]){
+  for(const invalid of [{dir:null},{beltAdapter:''},{parent:null},{skills:true}]){
     await assert.rejects(runPair({beltAdapter:'unused',parent:{},dir:'unused',...invalid}),
-      /requires a live two-parcel order/);
+      /requires a live order/);
+  }
+});
+
+test('a desktop queue cannot silently replace the selected destinations or scenario',async()=>{
+  const {runPair}=await import('../scripts/rua/pair.mjs');
+  const queue={queued:true,parent:{},scoped:true,sequence:['order2B'],when:'transit',destinations:['A','A','C']};
+  for(const invalid of [{sequence:undefined},{sequence:['unknown']},{destinations:['A','B','C']},
+      {destinations:['A','A']},{when:'before_open'},{seed:53},{scoped:false}]){
+    await assert.rejects(runPair({...queue,...invalid}),/Invalid desktop queue/);
   }
 });

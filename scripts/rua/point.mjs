@@ -23,6 +23,17 @@ export async function selectOrder({jpeg,id,text},transport){
   return result;
 }
 
+// No voice correction or expected destinations are supplied to this session.
+export async function selectQueue({jpeg,text},transport){
+  const tool={name:'select_order',description:'Read REQUESTED bins for orders 1, 2 and 3, in order.',
+    parameters:{type:'object',properties:{order1:bin,order2:bin,order3:bin},
+      required:['order1','order2','order3'],additionalProperties:false}};
+  const taskPrompt='Read the REQUESTED column for orders 1, 2 and 3. Ignore completed rows. '+
+    'Call select_order once with order1, order2 and order3.\n'+text;
+  const {result}=await observe({jpeg,transport,unitMs:200,scope:'sorting-order',tool,taskPrompt});
+  return [result.order1,result.order2,result.order3];
+}
+
 export async function locate({jpeg,color},transport,unitMs=1000){
   const taskPrompt='Point to the center of the '+color+' parcel on the conveyor. Use robot_point now.';
   const {result,frames}=await observe({jpeg,transport,unitMs,scope:'robot',tool:point,taskPrompt});

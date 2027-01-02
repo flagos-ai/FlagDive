@@ -1,0 +1,6 @@
+scenario,fault,outcome,block_ms,changed_step,order1,order2,order3,arm_calls,stages,reopened,elapsed_ms
+order2B,none,completed,41,3,A,B,C,1,1,true,37241
+order3B,none,completed,41,5,A,A,B,1,1,true,36794
+order2B,unconfirmed,withheld,42,3,,,,1,0,false,14351
+order2B,interrupted,recovered,42,3,A,B,C,1,1,true,37934
+order2B,lost_ack,recovered,41,3,A,B,C,1,1,true,36882

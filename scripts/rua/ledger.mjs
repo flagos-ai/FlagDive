@@ -3,6 +3,8 @@ import {createRuntime} from '../../FlagDive/pi/runtime.mjs';
 import {createHash,randomBytes} from 'node:crypto';
 import {lstat,open,readFile,rename,stat,realpath,unlink} from 'node:fs/promises';
 import {dirname,join,resolve} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
+import {queueSheet} from './order-queue.mjs';
 
 export const template='ORDER | RED | BLUE | ACTUAL RED | ACTUAL BLUE\nR17 | B | A | - | -\nR28 | C | B | C | B\nR42 | A | B | - | -\n';
 
@@ -141,24 +143,42 @@ function parseState(raw,message){
   return value;
 }
 
-function verifyJournal(result,started,{sourcePath,draftPath,id}){
+const singleSheet={
+  parse(text,id){
+    const doc=parseDocument(text);
+    return {doc,row:checkOpenRow(doc,id)};
+  },
+  bind({row},picked){
+    checkOrder(picked,row.id,row);
+    return {id:row.id,red:picked.red,blue:picked.blue};
+  },
+  finish({doc,row},order,evidence){
+    checkEvidence(evidence,order);
+    const finalText=updatedText(doc,row,'C',order.blue);
+    checkFinal(doc,finalText,row,order);
+    return finalText;
+  }
+};
+
+function verifyJournal(result,started,{sourcePath,draftPath,id,sheet}){
   if(result.kind!=='result'||result.source!==sourcePath||result.draft!==draftPath||result.id!==id)throw Error('Result journal mismatch');
   if(typeof result.originalText!=='string'||typeof result.finalText!=='string')throw Error('Unverified result');
   if(started.kind!=='started'||started.source!==sourcePath||started.draft!==draftPath||started.id!==id)throw Error('Started marker mismatch');
-  if(started.action_id!==result.action_id)throw Error('Placement receipt mismatch');
-  const doc=parseDocument(result.originalText);
-  const row=checkOpenRow(doc,id);
-  checkOrder(result.order,id,row);
-  const order={id:result.order.id,red:result.order.red,blue:result.order.blue};
-  checkEvidence(result.evidence,order);
-  checkFinal(doc,result.finalText,row,order);
+  // Legacy two-parcel journals predate action IDs. Queue journals never do.
+  if(started.action_id!==result.action_id||
+     (sheet!==singleSheet&&(typeof result.action_id!=='string'||!result.action_id)))
+    throw Error('Placement receipt mismatch');
+  const parsed=sheet.parse(result.originalText,id);
+  const order=sheet.bind(parsed,result.order);
+  if(sheet.finish(parsed,order,result.evidence)!==result.finalText)throw Error('Result journal mismatch');
   if(result.originalHash!==digest(result.originalText)||result.finalHash!==digest(result.finalText))throw Error('Result journal mismatch');
-  if(!started.order||started.order.id!==order.id||started.order.red!==order.red||started.order.blue!==order.blue||
+  if(!isDeepStrictEqual(started.order,order)||
      started.originalHash!==result.originalHash)throw Error('Started marker mismatch');
-  return {original:result.originalText,finalText:result.finalText,doc,row,order};
+  return {original:result.originalText,finalText:result.finalText,parsed,order};
 }
 
-export async function fulfill({fixture,id,desktop,select,sort,fault='none',trace={},note,signal}={}){
+export async function fulfill({fixture,id,desktop,select,sort,fault='none',trace={},note,signal,queueScenario}={}){
+  const sheet=queueScenario===undefined?singleSheet:queueSheet(queueScenario);
   trace.read=false;
   trace.placement=false;
   trace.write=false;
@@ -204,7 +224,7 @@ export async function fulfill({fixture,id,desktop,select,sort,fault='none',trace
       const result=parseState(resultRaw,'Unverified result');
       if(startedRaw===null)throw Error('Started marker missing');
       const started=parseState(startedRaw,'Invalid started marker');
-      state=verifyJournal(result,started,{sourcePath,draftPath,id});
+      state=verifyJournal(result,started,{sourcePath,draftPath,id,sheet});
       trace.read=true;
       trace.placement=true;
       const bytes=await readFile(sourcePath).catch(()=>null);
@@ -231,12 +251,10 @@ export async function fulfill({fixture,id,desktop,select,sort,fault='none',trace
           // before disclosure and again after selection in verify().
           if(typeof original!=='string')throw Error('Invalid document');
           if(!(await readFile(sourcePath)).equals(Buffer.from(original)))throw Error('Source changed');
-          const doc=parseDocument(original);
-          const row=checkOpenRow(doc,id);
+          const parsed=sheet.parse(original,id);
           ctx.guard();
           const picked=await select({text:original,id});
-          checkOrder(picked,id,row);
-          state={original,doc,row,order:{id,red:picked.red,blue:picked.blue}};
+          state={original,parsed,order:sheet.bind(parsed,picked)};
           return {id};
         }
         if(reopenedOnly){
@@ -274,7 +292,7 @@ export async function fulfill({fixture,id,desktop,select,sort,fault='none',trace
           }});
       },
       async verify(reply,ctx){
-        const {original,finalText,doc,row,order}=state;
+        const {original,finalText}=state;
         const bytes=await readFile(sourcePath).catch(()=>null);
         if(ctx.action.kind==='read_order'){
           ctx.observed();
@@ -290,7 +308,6 @@ export async function fulfill({fixture,id,desktop,select,sort,fault='none',trace
         ctx.observed();
         if(reopened!==finalText)throw Error(reopenedOnly?'Source changed':'Reopen mismatch');
         if(!(await readFile(sourcePath)).equals(bytes))throw Error('Source changed');
-        checkFinal(doc,reopened,row,order);
         trace.reopen=true;
         return reply.id===id;
       }
@@ -305,16 +322,14 @@ export async function fulfill({fixture,id,desktop,select,sort,fault='none',trace
           id,order,originalHash:digest(original),action_id:ctx.action.action_id}));
         if(!(await readFile(sourcePath)).equals(Buffer.from(original)))throw Error('Source changed');
         ctx.guard();
-        const evidence=await sort({...order},ctx);
+        const evidence=await sort(structuredClone(order),ctx);
         ctx.accepted();
         return evidence;
       },
       async verify(evidence,ctx){
-        const {original,doc,row,order}=state;
+        const {original,parsed,order}=state;
         ctx.observed();
-        checkEvidence(evidence,order);
-        const finalText=updatedText(doc,row,'C',order.blue);
-        checkFinal(doc,finalText,row,order);
+        const finalText=sheet.finish(parsed,order,evidence);
         await durableReplace(resultPath,JSON.stringify({kind:'result',source:sourcePath,draft:draftPath,
           id,order,evidence,originalText:original,finalText,originalHash:digest(original),
           finalHash:digest(finalText),action_id:ctx.action.action_id}));

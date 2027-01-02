@@ -448,3 +448,81 @@ test('recovery preserves an edit made to the blank draft during the source reche
   assert.equal(await fsp.readFile(fx.source, 'utf8'), template);
   assert.deepEqual([sorts.length, desktop.stages], [1, 0]);
 });
+
+async function queueFixture(t, scenario = 'order2B') {
+  const {queueId, queueTemplate} = await import('../scripts/rua/order-queue.mjs');
+  const fixture = await fixtureFor(t);
+  await fsp.writeFile(fixture.source, queueTemplate);
+  const desktop = desktopFor(fixture), calls = [];
+  const selection = {id: queueId, scenario, destinations: ['A', 'A', 'C']};
+  const second = scenario === 'order2B';
+  const bins = second ? ['A', 'B', 'C'] : ['A', 'A', 'B'];
+  const receipt = {
+    colors: ['red', 'blue', 'red'], lifts: [0, 1, 2], releases: [0, 1, 2], held: null,
+    settled: [...bins], bins, intent: second ? 'order2:B' : 'order3:B',
+    changed: [second ? 3 : 5], disposition: 'order_redirected', stale: 0, stale_rejected: true
+  };
+  const options = {fixture, id: queueId, queueScenario: scenario, desktop,
+    select: () => selection, sort(order) { calls.push(order); return receipt; }};
+  return {options, calls, selection, receipt, queueTemplate};
+}
+
+for (const key of ['order2B', 'order3B']) {
+  test(key + ' changes only the requested pending destination and preserves the completed row', async t => {
+    const {options, calls, selection} = await queueFixture(t, key);
+    const expected = key === 'order2B'
+      ? '2 | blue | A | B\n3 | red | C | C'
+      : '2 | blue | A | A\n3 | red | C | B';
+    const text = await fulfill(options);
+    assert.equal(text, 'ORDER | COLOR | REQUESTED | ACTUAL\n1 | red | A | A\n' + expected + '\n4 | blue | B | B\n');
+    assert.equal(await fulfill(options), text);
+    assert.deepEqual(calls, [selection]);
+    assert.equal(options.desktop.stages, 1);
+  });
+}
+
+test('rejects a mismatched desktop queue before starting any pick', async t => {
+  const {options, selection, calls} = await queueFixture(t);
+  selection.destinations[1] = 'B';
+  await assert.rejects(fulfill(options), /Queue selection mismatch/);
+  assert.deepEqual(calls, []);
+  assert.equal(options.desktop.stages, 0);
+});
+
+test('an uncertain or wrong queue outcome blocks the entire sheet and any retry of the arm', async t => {
+  for (const patch of [{intent: 'order3:B'}, {changed: [3, 5]}, {held: 2}, {releases: [0, 1, 1]},
+    {settled: ['A', 'A', 'B']}, {stale: 1}, {stale_rejected: false}, {bins: ['A', 'B']}]) {
+    const {options, receipt, calls, queueTemplate} = await queueFixture(t);
+    Object.assign(receipt, patch);
+    await assert.rejects(fulfill(options), /Unverified queue evidence/);
+    await assert.rejects(fulfill({...options, queueScenario: 'order3B'}), /Started without verified result/);
+    assert.equal(await fsp.readFile(options.fixture.source, 'utf8'), queueTemplate);
+    assert.equal(calls.length, 1);
+    assert.equal(options.desktop.stages, 0);
+  }
+});
+
+test('a queued draft cannot be published under a different redirect on recovery', async t => {
+  const {options, calls, queueTemplate} = await queueFixture(t);
+  await assert.rejects(fulfill({...options, fault: 'interrupted'}), /Interrupted write/);
+  await assert.rejects(fulfill({...options, queueScenario: 'order3B'}), /Queue selection mismatch/);
+  assert.equal(await fsp.readFile(options.fixture.source, 'utf8'), queueTemplate);
+  assert.match(await fulfill(options), /2 \| blue \| A \| B/);
+  assert.equal(calls.length, 1);
+  assert.equal(options.desktop.stages, 1);
+});
+
+test('queue recovery cannot treat two missing action IDs as matching evidence', async t => {
+  const {options, calls, queueTemplate} = await queueFixture(t);
+  await assert.rejects(fulfill({...options, fault: 'interrupted'}), /Interrupted write/);
+  const {root, source} = options.fixture;
+  for (const name of (await fsp.readdir(root)).filter(n => n.endsWith('.json'))) {
+    const file = path.join(root, name);
+    const entry = JSON.parse(await fsp.readFile(file, 'utf8'));
+    delete entry.action_id;
+    await fsp.writeFile(file, JSON.stringify(entry));
+  }
+  await assert.rejects(fulfill(options), /Placement receipt mismatch/);
+  assert.equal(await fsp.readFile(source, 'utf8'), queueTemplate);
+  assert.equal(calls.length, 1);
+});
