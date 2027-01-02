@@ -209,6 +209,40 @@ def followups(events):
                 ack_to_call_p50_ms=p50, ack_to_call_p95_ms=p95)
 
 
+def receipt_order(events):
+    """Adjacent descents in proposal rank. Preserve gaps and ignore wall-clock ties."""
+    calls, sent, consumed = {}, {}, {}
+    latencies = []
+    def descents(ledger):
+        ranks = [calls[key][0] for key in ledger if key in calls]
+        return sum(a > b for a, b in zip(ranks, ranks[1:]))
+    repeats = reviews = 0
+    for event in events:
+        kind, key = event["type"], event.get("id")
+        if kind == "tool_call":
+            require(key not in calls and key not in sent and key not in consumed, "Invalid proposal order")
+            calls[key] = (len(calls), event["ms"])
+        if kind == "tool_result":
+            require(key not in sent, "Duplicate result")
+            sent[key] = True
+            outcome = event["result"]
+            if outcome.get("posted") is False and outcome.get("status") == "repeated_without_change":
+                repeats += 1
+                reviews += int(outcome.get("review") == "check_goal")
+            if key in calls:
+                elapsed = event["ms"] - calls[key][1]
+                require(elapsed >= 0, "Negative result interval")
+                latencies.append(elapsed)
+        if kind == "tool.applied":
+            require(key not in consumed, "Duplicate consumption")
+            consumed[key] = True
+    p50, p95 = quantiles(latencies)
+    return dict(ranked_results=len(latencies), unranked_results=len(sent)-len(latencies),
+                ranked_applied=len(calls.keys() & consumed.keys()), result_descents=descents(sent),
+                applied_descents=descents(consumed), reply_p50_ms=p50, reply_p95_ms=p95,
+                no_effect_refusals=repeats, no_effect_reviews=reviews)
+
+
 def metrics(events, entry=None):
     """Return allowlisted counts only. No action arguments or local paths."""
     grouped = collections.defaultdict(list)
@@ -315,7 +349,7 @@ def metrics(events, entry=None):
                 holds=kinds["hold"], releases=kinds["release"],
                 stable_region=sum(x["status"] == "stable_target" for x in grouped["target.review"]),
                 after_cutoff=late, actor_ms=summary.get("ms"), total_ms=last("result")["ms"],
-                **delivery(grouped["capture"], frames), **followups(events),
+                **delivery(grouped["capture"], frames), **followups(events), **receipt_order(events),
                 **source_clock(grouped["source.image"], grouped["source.pcm"], grouped["capture"], frames))
 
 

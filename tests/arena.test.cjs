@@ -75,6 +75,31 @@ test('Arena has a dedicated tool, prompt, clock and service policy',t=>{
   }
 });
 
+test('a live call arriving six frames into the next unit cannot use those frames as evidence',t=>{
+  const {DecisionFrames}=require('../FlagDive/plugins/computer/live-input.cjs');
+  for(const omni of [false,true]){
+    const views=new DecisionFrames(),calls=[];
+    let current;
+    const voice=new Realtime({scope:'live-input',taskPrompt:'Operate',hz:10,tools:tools(),transport(){},
+      omni,quiet:omni,onClose(){},emit(){},onCall:()=>calls.push(views.bind(voice,current))});
+    t.after(()=>voice.close());
+    voice.state='ready';
+    voice.ws={readyState:1,bufferedAmount:0,send(){},terminate(){}};
+    for(let i=0;i<16;i++){
+      current={serial:i+20,epoch:1};
+      views.observe(current,i);
+      voice.frames++;
+      voice.event({type:'sglang.input_image.accepted'});
+    }
+    const tap=call_id=>voice.event({type:'response.function_call_arguments.done',call_id,
+      name:'click',arguments:'{"point":"520,320"}'});
+    tap('first');
+    voice.event({type:'sglang.unit.done',unit_id:'unit_0',sglang:{media_time:{t_start_ms:0,duration_ms:1000}}});
+    tap('second');
+    assert.deepEqual(calls,[{unit:0,slot:9,serial:29},{unit:1,slot:15,serial:35}]);
+  }
+});
+
 test('Unchanged screen limits a repeated key without assuming a goal or new target',()=>{
   const {InputGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
   const guard=new InputGuard(),a={stamp:'a',epoch:1},b={stamp:'b',epoch:1};
@@ -231,11 +256,11 @@ test('Both live protocols preserve delivery uncertainty through the wire cutoff'
   for(const omni of [false,true]){
     const sent=[];
     const voice=new Realtime({scope:'live-input',taskPrompt:'Observe',hz:10,transport(){},
-      tools:tools(),omni,emit(){},onClose(){}});
+      tools:tools(),omni,emit(){},onCall(){},onClose(){}});
     t.after(()=>voice.close());
     voice.ws={readyState:1,bufferedAmount:0,send:line=>sent.push(JSON.parse(line)),terminate(){}};
     voice.state='ready';
-    voice.calls.set('a','waiting');
+    voice.event({type:'response.function_call_arguments.done',call_id:'a',name:'click',arguments:'{}'});
     voice.sealInputs();
     retirePending(voice,new Set(),'a');
     assert.equal(voice.respond('a',{posted:false,status:'cancelled'}),false);
