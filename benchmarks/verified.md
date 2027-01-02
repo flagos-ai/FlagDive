@@ -76,7 +76,7 @@ model unit. We retain the 2-second step pause of the original diagnostic
 runs, explicitly overriding the upstream CLI default of zero. We do not
 use the reference loop's optional recording or arbitrary Python actions.
 
-The actor gets the instruction once and the current 1920×1080 screenshot as JPEG. Only the operator sees
+The actor gets the instruction once per connection and the current 1920×1080 screenshot as JPEG. Only the operator sees
 evaluator inputs, task setup, screenshots before reset or final reward. The
 operator validates one `computer_13` command per step including WAIT, DONE and
 FAIL. It accepts no scripts. This interface is a restricted subset, including
@@ -90,7 +90,9 @@ on a private WebSocket. This is a step-based screenshot test, distinct from
 microphone, system audio, GUI-Owl, AX, DOM, terminal observation or secondary
 planner is involved. Pi validates the first complete proposal. The actor
 rejects competing calls and waits for a fresh observation. It can resubmit
-an unchanged observation up to twice when no usable action arrives. Missing
+an unchanged observation up to twice when no usable action arrives by default.
+The opt-in adaptive interface may request one further decision in a new
+context before the first post. This does not increase the step budget. Missing
 acknowledgment of a submitted step stops the run. Explicit FAIL comes only
 from the model. Thirty steps exhaust the budget and trigger normal evaluation.
 A silent timeout has no reward. Inputs are sealed before the optional last
@@ -134,6 +136,10 @@ Host-side fixture retrieval and evaluation are separate. This mode does
 not attest to an offline model deployment.
 
 ## Mac controller
+
+The optional [first-decision recovery experiment](opening.md) keeps
+the default grouped interface until a task stalls before its first
+step. It requires the bound policy and cannot stack with follow-up mode.
 
 Set FD_GUEST to an absolute, trusted SSH launcher for the dedicated operator
 that accepts a single command and preserves stdin and stdout. Set up a private
@@ -489,6 +495,57 @@ units add inference and wall time and do not post guest actions. The
 single-session comparison remains available through `focus`. Log session
 boundaries and count `inspect.*` calls separately from desktop proposals.
 
+### Writer-side screenshot check
+
+In the paired 50 + 50 traces at `377dbbe`, the three solo typing posts
+followed the source observation by 3466–4150 ms. The five posts with
+coordinate assistance followed it by 2934–4198 ms. These are controller
+timestamps. They show time for a focus change but cannot establish that
+one occurred.
+
+The revised `bound` profile records `checkTyping: true` at boot and starts the
+hash-pinned operator with `--check-typing`. Use matching client and
+operator revisions. After receiving a fresh typing proposal the writer
+compares the live screenshot with the reviewed JPEG, even after a pointer
+check. This uses one of the eight permitted auxiliary reads. Disclose the
+extra read when reporting results. The actor receives no new pixels.
+
+* A changed image or exhausted budget ends the attempt with zero reward
+  and no new environment step. The controller records a refusal without
+  adding a write to history. An unknown result is an error. Never replay it.
+* A matching image permits one submission. A change after the comparison
+  is possible. Treat `post`, environment step and successful task as
+  separate events.
+* After an explicit unclear role and an unchanged wait, one subsequent
+  typing request can be refused without repeating the review. Other input
+  or changed pixels clear that hint. Missing, malformed or multiple calls
+  are unavailable. No cached role authorizes a write.
+* `verified_stats.py --flow --stops` checks the verdict sequence and
+  reports withheld writes and terminal causes. Historical runs leave
+  these new counters empty because they lack that distinction.
+
+The isolated Chromium check uses scripted Pi proposals and keyboard input.
+Each arm starts with the same image for each of 20 layouts. A separate
+judge reads the fields after the actor closes. Reproduce with Playwright
+1.61.1 and its Chromium installed locally.
+
+```sh
+FD_FOCUS_PLAYWRIGHT="$(node -p 'require.resolve("playwright")')" \
+  node --test --test-name-pattern='writer-side view' tests/verified.test.cjs
+```
+
+| Disturbance before typing | Reference | With comparison |
+| --- | --- | --- |
+| None | 20/20 correct | 20/20 correct |
+| Tab with visible focus outline | 20/20 wrong field | 20/20 withheld |
+| Unrelated text changes | 20/20 correct | 20/20 withheld |
+| Tab without visible focus change | 20/20 wrong field | 20/20 wrong field |
+
+Across 80 checks on one Mac, local capture and comparison took 25.1 ms
+P50 and 40.7 ms P95. These controls measure the guard only. Identical
+pixels cannot prove field identity, and unrelated redraws can block valid
+input. Report both failures separately from live model and VM results.
+
 The actor also gets at most two fixed review prompts per context on two
 consecutive idle units with all receipts applied. On an identical image,
 the third ineffective combination is refused, as with clicks. Plain keys
@@ -516,6 +573,33 @@ next accepted guest step. The actor supplies the entire input string.
 The controller never assembles a path from task text. The diagnostic
 file-role prompt and file-only reminder have been retired. Treat previous
 development runs as separate from the uniform field policy.
+
+### Optional focus handoff
+
+Use `FD_OSWORLD_STEP_HISTORY=1` with `FD_OSWORLD_POLICY=bound` in a new
+run directory. This opt-in changes the actor fingerprint. On a focus
+review the replacement actor gets counts of confirmed inputs, waits,
+visible changes, declines and typing steps, the last typing step and role,
+and the pending destination role. The blind field reader gets none of this.
+The counters convey observed events only. A changed image cannot prove success.
+
+The first valid typing purpose stays fixed through refusal, passive waits
+and ineffective clicks. A completed typing step or a click or key that
+changes the image clears it. Every new write still needs independent
+review and a fresh proposal. An unrelated screen change can coincide with
+input, and two fields can share a role. This check cannot establish identity.
+
+With `--flow`, the frozen `377dbbe` pilot shows 13/37 solo and 5/22 assisted
+focus reviews after more than five steps. A prior typing step had disappeared
+entirely from the five labels in 0/37 and 1/22 respectively. The original
+logs do not reveal intent drift. `redirects_blocked` stays empty for runs
+without the feature. These counts measure how often the limit mattered.
+
+To repeat the scripted control, set `FD_HISTORY_PLAYWRIGHT` to an absolute
+Playwright module path with Chromium installed and run
+`node --test --test-name-pattern='offline Chromium focus handoff' tests/verified.test.cjs`.
+It alternates both settings over 20 pairs of identical starting screens
+with random text, using synthetic proposals and real browser input.
 
 ## Summarizing diagnostics
 

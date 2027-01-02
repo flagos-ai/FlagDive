@@ -1,0 +1,57 @@
+--- a/sglang_omni/models/minicpm_o/duplex_sampler.py
++++ b/sglang_omni/models/minicpm_o/duplex_sampler.py
+@@ -3,6 +3,7 @@
+ 
+ from __future__ import annotations
+ 
++import os
+ from dataclasses import dataclass, fields, replace
+ from functools import lru_cache
+ 
+@@ -323,6 +324,17 @@
+     fc = special.fc
+     assert fc is not None
+     phase = state.fc_non_spoken_state
++    # Optional isolated-worker experiment. A closed tool wrapper permits
++    # non_spoken_eos under the checkpoint grammar. Leave the next choice
++    # for a later observation. Never truncate a payload or a partial call.
++    if (
++        phase == "closed"
++        and state.fc_non_spoken_ids
++        and state.fc_non_spoken_ids[-1] == fc.tool_call_end
++        and os.getenv("FLAGDIVE_FC_YIELD_AFTER_TOOL") == "1"
++    ):
++        state.fc_non_spoken_state = "start"
++        return fc.non_spoken_eos
+     mask = fc_protocol_mask(special, phase, logits.shape[-1], logits.device)
+     token = fc_draw_token(
+         logits.masked_fill(mask, -torch.inf), state, forbidden_index=forbidden_index
+--- a/sglang_omni/serve/realtime/schema.py
++++ b/sglang_omni/serve/realtime/schema.py
+@@ -300,6 +300,7 @@
+     supports_cancel: bool
+     supports_resume: bool
+     tool_result_receipts: bool
++    fc_yield_after_tool: bool
+     supports_natural_finish: bool
+     supports_priority_output_control: bool
+     supports_tentative_barge_in: bool
+--- a/sglang_omni/serve/realtime/types.py
++++ b/sglang_omni/serve/realtime/types.py
+@@ -3,6 +3,7 @@
+ from __future__ import annotations
+ 
+ import math
++import os
+ from collections.abc import Awaitable, Callable
+ from dataclasses import asdict, dataclass
+ from typing import Literal, Protocol, get_args
+@@ -258,6 +259,8 @@
+ 
+         if self.tool_result_receipts:
+             granted["tool_result_receipts"] = True
++            if os.getenv("FLAGDIVE_FC_YIELD_AFTER_TOOL") == "1":
++                granted["fc_yield_after_tool"] = True
+         if self.supports_natural_finish:
+             granted["supports_natural_finish"] = True
+         else:
