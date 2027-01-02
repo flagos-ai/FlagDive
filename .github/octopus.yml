@@ -10,3 +10,4 @@ focus: "Pay special attention to media timing, cancellation, permissions, privac
 manualPaths: ["auth/", "permissions/"]
 pauseLabels: ["do-not-merge", "needs-human", "wip"]
 autoMerge: true
+fastFirstPass: true
