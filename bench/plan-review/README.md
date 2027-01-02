@@ -34,3 +34,17 @@ python3 bench/plan-review/score.py "$lab/run" >"$lab/trials.csv"
 - A positive receipt confirms a write. Passing also requires exactly one verified submission, exact independent DOM readback against a separately computed answer, both source receipts before writing and a successful final stream. The first-attempt column excludes all restarts. The stricter fresh-final column requires both receipts during the final attempt. Failures remain in the denominator.
 - Times start at the task boundary after Chromium setup. Switch time ends at the first successful focus receipt for a different tab. Write time ends at the first type submission. Episode time includes session setup, speech, any review, replay and final readback, including unsuccessful episodes. Blank values indicate events that did not occur. Counts span both attempts.
 - The scorer rejects incomplete matrices. Preserve any such runs as incomplete and report their coverage. Never silently select the best repeat.
+
+## Standard route results
+
+The fixed runtime was `0917072` and the driver was `e27e618`. This was the standard route with the AX-shaped adapter described above. See [all fifteen trials](trials.csv). Cases were separate from the single tuning fixture. Every first attempt stalled. All ten reviews were triggered by lack of progress during recovery. The model never chose the explicit planning tool here.
+
+| Configuration | First | After recovery | Requests | Submitted plans | Median review, all requests | Median episode, all trials |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| MiniCPM-o only | 0/5 | 4/5 | 0 | 0 | — | 74.82 s |
+| MiniCPM-o + MiniMax M4 | 0/5 | 0/5 | 5 | 3 | 5.69 s | 71.75 s |
+| MiniCPM-o + DeepSeek V4.1 Flash | 0/5 | 2/5 | 5 | 5 | 2.91 s | 69.44 s |
+
+All six passes received both complete tables during the last attempt and made one verified write. None of the nine failures wrote anything. Five failed episodes received both source tables before stalling. M4 requests in cases four and five timed out at 12 seconds. In case one a valid M4 plan reached the second session before an invalid function call ended the stream with one unacknowledged video frame. The other eight failures stopped for lack of progress. Median time among correct episodes was 75.36 s for solo and 73.88 s for DeepSeek. The all-trial times include early failures.
+
+There is no demonstrated gain over solo here. Keep the existing control as default. The planner variants also change the tool list and carry rechecked observations in the recovery prompt. These five pairs do not isolate planner quality. They provide no evidence of on-device weight residency or of improved full-duplex interaction. No planner data from these runs enters the independent SkyCUA evaluation.

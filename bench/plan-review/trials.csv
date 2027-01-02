@@ -1,0 +1,16 @@
+case,group,first,final,fresh_final,attempts,tool_calls,refused,requests,triggered,review,review_ms,submitted,retained,stops,read_sources,fresh_sources,writes,receipt,switch_ms,write_ms,episode_ms,audio_packets,frames,accepted,errors
+1,solo,0,1,1,2,6,0,0,,,,0,0,no_progress|verified,2,2,1,1,57459,79358,81432,1506,770,770,0
+1,minimax-m4,0,0,0,2,2,1,1,no_progress,validated,3698,1,1,no_progress|invalid_function_call,1,0,0,0,,,43909,310,363,362,1
+1,deepseek-v4.1-flash,0,0,0,2,2,0,1,no_progress,validated,3043,1,1,no_progress|no_progress,1,1,0,0,,,68372,312,610,610,0
+2,minimax-m4,0,0,0,2,3,0,1,no_progress,validated,5409,1,1,no_progress|no_progress,2,2,0,0,55727,,71746,510,620,620,0
+2,deepseek-v4.1-flash,0,1,1,2,8,2,1,no_progress,validated,2321,1,1,no_progress|verified,2,2,1,1,52714,62599,64696,834,580,580,0
+2,solo,0,1,1,2,6,0,0,,,,0,0,no_progress|verified,2,2,1,1,57141,68104,71819,1144,660,660,0
+3,deepseek-v4.1-flash,0,0,0,2,3,0,1,no_progress,validated,2913,1,1,no_progress|no_progress,2,2,0,0,53416,,69443,456,620,620,0
+3,solo,0,1,1,2,6,0,0,,,,0,0,no_progress|verified,2,2,1,1,59339,72315,75977,1108,700,700,0
+3,minimax-m4,0,0,0,2,2,0,1,no_progress,validated,5690,1,1,no_progress|no_progress,1,1,0,0,,,70995,734,610,610,0
+4,solo,0,1,1,2,6,0,0,,,,0,0,no_progress|verified,2,2,1,1,55180,71192,74744,1368,690,690,0
+4,minimax-m4,0,0,0,2,3,0,1,no_progress,timeout,12002,0,1,no_progress|no_progress,2,2,0,0,62553,,78538,490,620,620,0
+4,deepseek-v4.1-flash,0,0,0,2,2,0,1,no_progress,validated,4274,1,1,no_progress|no_progress,1,1,0,0,,,70534,312,620,620,0
+5,minimax-m4,0,0,0,2,3,0,1,no_progress,timeout,12003,0,1,no_progress|no_progress,2,2,0,0,63342,,79341,454,630,630,0
+5,deepseek-v4.1-flash,0,1,1,2,6,1,1,no_progress,validated,2422,1,1,no_progress|verified,2,2,1,1,61720,78790,83069,1138,740,740,0
+5,solo,0,0,0,2,4,0,0,,,,0,0,no_progress|no_progress,2,2,0,0,57356,,74816,1264,690,690,0
