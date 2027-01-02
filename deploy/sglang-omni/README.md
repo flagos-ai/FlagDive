@@ -62,6 +62,41 @@ before enabling this on a different workload.
 - Independently, after at least three idle seconds of processed media, the X11 controller may ask for a fresh decision once per session. It requires a consumed result, a current authorized window, an unchanged generation, and no outstanding action. A new proposal invalidates the previous reminder. The fixed system message supplies no answer, command arguments or recording. It cannot invoke Pi directly.
 - Older Omni deployments keep their unconfirmed submission state. Only an Omni trial profile with negotiated receipts and text injection can request the reminder.
 
+## Optional offline call counters
+
+For a **disposable, single-tenant test worker only**, apply
+`fc-counters.patch` after the two FC patches. Keep the original service
+running separately. Create an empty owner-only file on a private writable
+mount and set `FLAGDIVE_FC_COUNTERS` to its absolute path at worker launch.
+Leave the variable unset in normal operation. The observer runs after
+parsing and before projection. It does not change sampling or input grants.
+
+The counters record wrapper boundaries, aborts, budget stops, outstanding
+wrappers, explicit no-action decisions, parsed calls and consumed result
+counts for a native unit. They omit token IDs, operands, speech and pixels.
+A truncated digest of the ephemeral session ID pairs the two sides.
+Keep even the pseudonymous raw files private. Never write to a shared
+worker log or use these diagnostics as input to the model.
+
+On the [isolated transfer controller](../../benchmarks/cold-recovery.md#reproduction)
+set `FD_TRACE_SLOTS=1` and save each trial's stdout separately. After
+stopping the worker, copy its counters to the private lab and run:
+
+```sh
+python3 -B benchmarks/slot_audit.py "$LAB/counters.jsonl" "$LAB"/trial-*.jsonl
+```
+
+Equal tensor-parallel reports count once. Conflicting duplicates, missing
+units and reused client sessions invalidate the comparison. Compare the
+server's parsed count with all completed calls on the wire, including
+read-only focus checks and retired drain proposals. Counts in the primary
+actor log alone exclude those auxiliary sessions. Separately count Pi
+dispatches on a reserved observation following a withheld finish.
+`reserve_no_action` requires an applied result, matching wire counts and
+an explicit no-action mark without a new tool wrapper. A pending wrapper
+or a delivery mismatch has its own outcome. No receipt proves that a
+task is complete.
+
 ## Isolated native unit experiment
 
 Keep the 1000 ms service and receiver unchanged. Use **another** staged copy of the pinned tree with the two patches above, the same FC configuration and a read-only mount of the same weights. Reserve an independent GPU pair. In that copy:
