@@ -40,6 +40,68 @@ class Operator(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Finish verdict"):
             run(seal, done)
 
+    @patch("benchmarks.verified.time.sleep")
+    @patch("benchmarks.verified.screenshot", return_value="image")
+    def test_timeout_audit_cannot_advance_inform_or_score_the_actor(self, _, sleep):
+        from unittest.mock import Mock, call
+        from benchmarks.osworld import results
+        for value, expected in [(1, 1), (0, 0), (.25, .25), (float("nan"), "error"),
+                                (2, "error"), (RuntimeError("private"), "error")]:
+            judge, phases, sent = Mock(), [], []
+            judge._get_obs.return_value = dict(screenshot=b"image")
+            judge.step.return_value = (dict(screenshot=b"next"), 0, False, {})
+            judge.evaluate.side_effect = [value]
+            sleep.reset_mock()
+            stream = io.StringIO('{"step":0,"input":{"action":"PRESS","key":"tab"}}\n{"step":1,"stop":true}\n')
+            row = episode(judge, dict(instruction="test"), sent.append, stream, mark=phases.append, timeout_audit=True)
+            self.assertEqual(row, dict(reward=0, steps=1, status="timeout", timeout_check=expected))
+            self.assertEqual(phases, ["setup", "interaction", "settlement", "evaluation"])
+            self.assertEqual(sleep.call_args_list, [call(60), call(20)])
+            self.assertEqual([msg["type"] for msg in sent], ["observation", "observation"])
+            self.assertNotIn("timeout_check", json.dumps(sent))
+            judge.step.assert_called_once()
+            judge.evaluate.assert_called_once_with()
+            row.update(domain="app", id="test", guest_network="internal", profile={"timeoutAudit": True})
+            score = results({"app": ["test"]}, [row])
+            self.assertEqual((score["strict"], score["mean_reward"], score["fully_evaluated"]), (0, 0, False))
+            for change in [dict(status="evaluated"), dict(steps=0), dict(reward=1), dict(profile={}),
+                           dict(guest_network="user"), dict(timeout_check=True), dict(timeout_check="private")]:
+                with self.assertRaises(ValueError):
+                    results({"app": ["test"]}, [{**row, **change}])
+
+    @patch("benchmarks.verified.time.sleep")
+    @patch("benchmarks.verified.screenshot", return_value="image")
+    def test_timeout_audit_needs_real_input_and_a_final_unambiguous_stop(self, *_):
+        from unittest.mock import Mock
+        press = '{"step":0,"input":{"action":"PRESS","key":"tab"}}\n'
+        wait = '{"step":0,"input":{"action":"WAIT"}}\n'
+        stop = '{"step":1,"stop":true}\n'
+        for enabled, body, error in [(False, press + stop, None), (True, wait + stop, None),
+                                     (True, '{"step":0,"stop":true}\n', None),
+                                     (True, press, EOFError), (True, press + stop + stop, ValueError),
+                                     (True, press + '{"step":1,"stop":true,"input":{}}', ValueError)]:
+            judge = Mock()
+            judge._get_obs.return_value = dict(screenshot=b"image")
+            judge.step.return_value = (dict(screenshot=b"next"), 0, False, {})
+            def run():
+                return episode(judge, dict(instruction="test"), lambda _: None, io.StringIO(body),
+                               timeout_audit=enabled)
+            if error:
+                with self.assertRaises(error):
+                    run()
+            else:
+                self.assertNotIn("timeout_check", run())
+            judge.evaluate.assert_not_called()
+
+    def test_timeout_audit_rejects_external_guest_and_probe(self):
+        from contextlib import redirect_stderr
+        from benchmarks.verified import main
+        for flags in [["--case", "app/id"], ["--isolated", "--probe"]]:
+            with patch("sys.argv", ["operator", "disk", "--timeout-audit", *flags]), \
+                    redirect_stderr(io.StringIO()) as log, self.assertRaises(SystemExit):
+                main()
+            self.assertIn("requires an isolated assignment", log.getvalue())
+
     @patch("benchmarks.verified.screenshot", side_effect=["actor", "changed"])
     @patch("benchmarks.verified.time.sleep")
     def test_changed_pointer_context_supplies_only_a_verdict_and_cannot_post(self, _, capture):
@@ -248,6 +310,22 @@ class Operator(unittest.TestCase):
 
 
 class Diagnostics(unittest.TestCase):
+    def test_finish_conflict_windows_require_consumption_and_explicit_empty_decisions(self):
+        from benchmarks.verified_stats import finish_feedback
+        marker = dict(type="input.rejected", name="finish", reason="conflicting_actions", id="f")
+        receipt = dict(type="tool.applied", id="f", unit_id="u")
+        start = [marker, dict(type="unit.done", unit_id="previous"), receipt]
+        idle = [dict(type="unit.done", unit_id="u"), dict(type="no_call")]
+        close = [dict(type="closed")]
+        self.assertEqual(finish_feedback([marker] + idle * 3)["finish_conflict_units"], 0)
+        self.assertEqual(finish_feedback([marker] + close + [receipt] + idle * 3)["finish_conflict_units"], 0)
+        events = start + idle * 3 + close + start + idle + close + idle * 2
+        events += start + [dict(type="tool_call")] + idle[:1] + close
+        events += start + idle + [dict(type="argument.rejected")] + idle + close
+        events += start + idle[:1] + close + start + idle * 2
+        self.assertEqual(finish_feedback(events), dict(finish_conflict_units=6, finish_next_proposal=2,
+                                                     finish_three_idle=1, finish_incomplete=3))
+
     def test_wait_batches_separate_new_proposals_from_actual_input(self):
         from benchmarks.verified_stats import batch_evidence
 
@@ -328,6 +406,11 @@ class Diagnostics(unittest.TestCase):
         events[-1]["status"] = "timeout"
         events[-1]["operator_ms"] = dict(setup=1, interaction=1, cleanup=2)
         self.assertIsNone(summarize(events, flow=True)["operator_settlement_ms"])
+        events[-1].update(timeout_check=0, operator_ms={**clock.ms, "cleanup": 1})
+        self.assertEqual(summarize(events, flow=True)["operator_evaluation_ms"], 102000)
+        del events[-1]["timeout_check"]
+        with self.assertRaisesRegex(ValueError, "Invalid operator phase"):
+            summarize(events, flow=True)
 
     def test_receipt_flow_distinguishes_units_from_calls_and_drain(self):
         from benchmarks.verified_stats import receipt_flow
