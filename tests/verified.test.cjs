@@ -179,6 +179,38 @@ function browserLedger(name){
   });
 }
 
+test('pointer cue pairs preserve the schedule, initial pixels, outcomes and action budget',()=>{
+  const {createHash}=require('node:crypto');
+  const rows=browserLedger('pointer');
+  const plan=[];
+  assert.equal(rows.length,80);
+  for(const [i,r] of rows.entries()){
+    const pair=rows[i^1];
+    assert.equal(+r.index,i);
+    assert.equal(+r.order,i%2);
+    assert.equal(+r.group,Math.floor(i/4));
+    assert.match(r.fixture,/^(checks|lists)$/);
+    assert.match(r.mode,/^(plain|mark)$/);
+    assert.notEqual(pair.mode,r.mode);
+    for(const key of ['initial_sha256','seed','fixture','same_first_press','revision'])
+      assert.equal(pair[key],r[key]);
+    const presses=r.presses.split(' ').filter(Boolean);
+    const posts=r.posts.split(' ').filter(Boolean);
+    assert.ok(posts.length<=6);
+    assert.equal(r.first_hit,presses[0]??'none');
+    assert.ok(+r.distinct_presses<=presses.length);
+    assert.equal(+r.wrong_done,Number(posts.at(-1)==='DONE'&&r.exact==='0'));
+    assert.ok(+r.exact<=+r.ever_matched);
+    assert.ok(+r.tool_applied<=+r.tool_call);
+    const renders=r.render_ms.split(' ').filter(Boolean).length;
+    assert.ok(renders<=posts.filter(a=>a.endsWith('CLICK')).length);
+    plan.push({fixture:r.fixture,group:+r.group,mode:r.mode,order:+r.order,seed:r.seed});
+  }
+  assert.equal(new Set(plan.map(p=>p.seed)).size,40);
+  assert.equal(createHash('sha256').update(JSON.stringify(plan)+'\n').digest('hex'),
+    '1fd81bb75085de97bfaf806e62a9f1e46421c54b41dd5906849c14f0cd5d6850');
+});
+
 test('paired feedback trials separate an explicit finish, the final state and a receipt drain',()=>{
   const {form}=require('./browser-options.cjs');
   const rows=browserLedger('finish-feedback'),seeds=new Set();
@@ -1406,6 +1438,40 @@ test('goal-free readback omits the request and the audit omits the transcript',a
   assert.throws(()=>new (require('../FlagDive/solo/realtime.cjs').Realtime)({
     scope:'verified',screenshotPolicy:'readback',omni:true,quiet:true,transport:()=>{},taskPrompt:'read',tools:toolsFor('bound')
   }),/invalid policy/);
+});
+
+test('selection readback accepts only one bounded positive label set and has no action tool',async()=>{
+  const {inspectSelection,toolsFor}=require('../benchmarks/verified.cjs');
+  const valid=['Private test value','蓝色'];
+  const cases=[
+    [{labels:valid},valid],[{labels:[]},[]],[{labels:'["Example"]'}],[{labels:null}],
+    [{labels:['unchecked','unchecked']}],[{labels:['a',' b']}],[{labels:['x\ny']}],
+    [{labels:['']}],[{labels:[false]}],[{labels:['x'.repeat(1025)]}],
+    [{labels:Array.from({length:65},(_,i)=>String(i))}],[{labels:valid,action:'extra'}],
+    [null],['multiple']
+  ];
+  for(const [arg,expected] of cases){
+    const streams=[],log=[],call=['read_selection',arg];
+    const {transport,isActive}=serialTransport(streams,[arg==='multiple'?[call,call]:arg?call:null]);
+    const result=await inspectSelection('/9j/AA==',transport,4,new AbortController().signal,
+      (type,data)=>log.push({type,data}));
+    assert.deepEqual(result,expected);
+    assert.equal(isActive(),false);
+    assert.equal(streams.length,1);
+    const [read]=streams[0][0].session.tools;
+    assert.deepEqual(streams[0][0].session.tools.map(t=>t.name),['read_selection']);
+    assert.equal(read.parameters.properties.labels.type,'array');
+    assert.equal(read.parameters.properties.labels.items.type,'string');
+    for(const item of streams[0].map(e=>e.item).filter(i=>i?.type==='function_call_output'))
+      assert.equal(JSON.parse(item.output).posted,false);
+    assert.doesNotMatch(JSON.stringify([streams,log]),/Private test value|蓝色/);
+  }
+  const {Realtime}=require('../FlagDive/solo/realtime.cjs');
+  for(const [policy,tools] of [['selection','bound'],['bound','selection'],['selection','readback']]){
+    assert.throws(()=>new Realtime({scope:'verified',screenshotPolicy:policy,omni:true,quiet:true,
+      transport:assert.fail,taskPrompt:'read',tools:toolsFor(tools)}),/invalid policy/);
+  }
+  await assert.rejects(inspectSelection('/9j/AA==',assert.fail,4,AbortSignal.abort(Error('stopped'))),/stopped/);
 });
 
 test('a revoked observation cannot open a new model connection',async()=>{
