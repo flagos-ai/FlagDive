@@ -183,6 +183,51 @@ function readRows(name){
   });
 }
 
+test('frozen point review keeps all three first attempts and verifies the final selection independently',()=>{
+  const {createHash}=require('node:crypto');
+  const {form}=require('./browser-options.cjs');
+  const rows=browserLedger('point-detail'),plan=readRows('point-detail-plan');
+  assert.equal(plan.length,48);
+  assert.equal(rows.length,plan.length*3);
+  for(const [i,p] of plan.entries()){
+    const group=rows.slice(i*3,i*3+3);
+    const {targets}=form(p.seed,p.fixture);
+    const expected=createHash('sha256').update(JSON.stringify(targets.sort())).digest('hex');
+    const matched=group.every(r=>r.initial_sha256===group[0].initial_sha256&&
+      r.aim_sha256&&r.aim_sha256===group[0].aim_sha256);
+    for(const [j,r] of group.entries()){
+      assert.deepEqual([r.pair,r.seed,r.fixture,r.order,r.mode,r.revision],
+        [p.pair,p.seed,p.fixture,String(j+1),[p.first,p.second,p.third][j],'5ab42c3']);
+      assert.equal(r.failed,'none');
+      assert.match(r.initial_sha256,/^[0-9a-f]{64}$/);
+      assert.match(r.final_selection_sha256,/^[0-9a-f]{64}$/);
+      assert.equal(+r.matched,Number(matched));
+      assert.equal(+r.exact,Number(r.final_selection_sha256===expected));
+      const actions=r.posts.split(' ').filter(Boolean);
+      assert.ok(actions.length<=6);
+      assert.equal(+r.done,Number(actions.at(-1)==='DONE'));
+      assert.equal(+r.wrong_done,Number(+r.done===1&&+r.exact===0));
+      assert.equal(r.first_hit,r.presses.split(' ')[0]||'none');
+      assert.equal(r.calls,r.applied);
+      assert.equal(+r.offered,Number(Boolean(r.offer_ms)));
+      assert.equal(+r.reviewed,Number(Boolean(r.review_ms)));
+      if(r.mode==='direct')assert.equal(r.offered,'0');
+      if(+r.offered){
+        assert.ok(+r.review_bytes>0&&r.next_calls);
+        if(+r.reviewed){
+          assert.equal(r.next_calls,'pointer');
+          assert.equal(r.stop,'');
+        }else{
+          assert.ok(r.stop);
+          assert.deepEqual(actions,[]);
+          assert.equal(r.first_input_ms,'');
+          assert.equal(r.presses,'');
+        }
+      }else assert.equal(r.next_calls,'');
+    }
+  }
+});
+
 test('pointer cue pairs preserve the schedule, initial pixels, outcomes and action budget',()=>{
   const {createHash}=require('node:crypto');
   const rows=browserLedger('pointer');
