@@ -207,6 +207,31 @@ def batch_evidence(events):
                 next_unit_input_then_wait=counts["proposed_but_wait"])
 
 
+def handoff_evidence(events):
+    """Count review opportunities. Historical runs did not record requested destinations."""
+    actions, pending = [], None
+    longer = displaced = blocked = 0
+    enabled = False
+    for event in events:
+        kind = event["type"]
+        if kind == "post":
+            pending = event["action"]
+        elif kind == "stepped":
+            actions.append(pending)
+            pending = None
+        elif kind == "focus.read":
+            if pending is not None or event["step"] != len(actions):
+                raise ValueError("Unmatched focus review")
+            longer += len(actions) > 5
+            displaced += "TYPING" in actions[:-5] and "TYPING" not in actions[-5:]
+        elif kind == "focus.intent_changed":
+            blocked += 1
+        elif kind == "result":
+            enabled = event["profile"].get("stepHistory") is True
+    return dict(reviews_beyond_recent=longer, reviews_without_prior_typing_label=displaced,
+                redirects_blocked=blocked if enabled else None)
+
+
 def phase_times(by, result):
     # The client and operator have independent monotonic clocks. Never
     # subtract a timestamp from one machine from a timestamp on the other.
@@ -397,6 +422,7 @@ def summarize(events, flow=False, stops=False, batches=False):
         next_post_p95_ms=sorted(gaps)[math.ceil(.95 * len(gaps))-1] if gaps else None,
         elapsed_ms=int(result["ms"]), output_packets=sum(c["output_packets"] for c in closed) if closed else None,
         actor_contexts=len(by["closed"]), read_contexts=len(by["inspect.closed"]),
+        **(handoff_evidence(events) if flow else {}),
         **(decision_flow(events) if flow else {}),
         **(batch_evidence(events) if batches else {}),
         **(finish_feedback(events) if batches else {}),

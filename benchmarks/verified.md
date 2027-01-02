@@ -574,6 +574,33 @@ The controller never assembles a path from task text. The diagnostic
 file-role prompt and file-only reminder have been retired. Treat previous
 development runs as separate from the uniform field policy.
 
+### Optional focus handoff
+
+Use `FD_OSWORLD_STEP_HISTORY=1` with `FD_OSWORLD_POLICY=bound` in a new
+run directory. This opt-in changes the actor fingerprint. On a focus
+review the replacement actor gets counts of confirmed inputs, waits,
+visible changes, declines and typing steps, the last typing step and role,
+and the pending destination role. The blind field reader gets none of this.
+The counters convey observed events only. A changed image cannot prove success.
+
+The first valid typing purpose stays fixed through refusal, passive waits
+and ineffective clicks. A completed typing step or a click or key that
+changes the image clears it. Every new write still needs independent
+review and a fresh proposal. An unrelated screen change can coincide with
+input, and two fields can share a role. This check cannot establish identity.
+
+With `--flow`, the frozen `377dbbe` pilot shows 13/37 solo and 5/22 assisted
+focus reviews after more than five steps. A prior typing step had disappeared
+entirely from the five labels in 0/37 and 1/22 respectively. The original
+logs do not reveal intent drift. `redirects_blocked` stays empty for runs
+without the feature. These counts measure how often the limit mattered.
+
+To repeat the scripted control, set `FD_HISTORY_PLAYWRIGHT` to an absolute
+Playwright module path with Chromium installed and run
+`node --test --test-name-pattern='offline Chromium focus handoff' tests/verified.test.cjs`.
+It alternates both settings over 20 pairs of identical starting screens
+with random text, using synthetic proposals and real browser input.
+
 ## Summarizing diagnostics
 
 Run `python3 benchmarks/verified_stats.py --run trial-01 REVISION DIRECTORY`.
