@@ -164,9 +164,9 @@ async function trial(page,instruction,options,createRuntime,row,firstClick,io){
   const cancel=new AbortController(),start=performance.now();
   const counts=row.events={},calls=row.calls=[],posts=row.posts=[];
   const ends=row.unitEnds=[],postUnits=row.postUnits=[];
-  let closing=false,review;
+  let closing=false,firstPost,pointReview;
   function note(type,data){
-    review?.event(type,data);
+    pointReview?.event(type,data);
     if(type==='point.offer')row.offer_ms=Math.round(performance.now()-start);
     if(type==='point.review')row.review_ms=data.ms;
     if(type==='point.stop')row.stopped=data.status;
@@ -198,40 +198,58 @@ async function trial(page,instruction,options,createRuntime,row,firstClick,io){
   }
   const transport=()=>new WebSocket('ws://127.0.0.1:51284/v1/realtime?model='+model,
     {perMessageDeflate:false,followRedirects:false,handshakeTimeout:6000,maxPayload:2097152});
+  let locate;
   if(row.reobserve!==undefined){
     Object.assign(options,checkedView(page,()=>posts.length,row.reobserve,note,row.readOnly));
   }
   if(row.track==='owl4b'){
     row.lookups=[];
-    options.locate=require('../scripts/x11/owl/locate.cjs').screenshotLocator({
+    locate=require('../scripts/x11/owl/locate.cjs').screenshotLocator({
       note,encode:jpeg=>locatorImage(page,jpeg),read:async()=>(await image(page,0)).jpeg
     });
   }
   if(options.pointerView||options.reviewOutcome||options.followup||options.navigation||row.audit==='boundary')
     options.matchView=io?.matchView??(async jpeg=>jpeg===(await image(page,0)).jpeg);
-  const actor=reviewedSession(instruction,note,cancel,io?.transport??transport,row.slices,options);
-  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
-  if(row.detail!==undefined){
-    const match=async jpeg=>(await image(page,0)).jpeg===jpeg;
-    actor.checkPointer=match;
-    if(row.detail){
-      const {PointReview}=require('../FlagDive/plugins/computer/point-review.cjs');
-      review=new PointReview({signal:cancel.signal,width:1920,height:1080,scale:row.detail,
-        match,render:async(jpeg,box)=>{
-          const view=await detailImage(page,jpeg,box);
-          row.review_bytes=Buffer.byteLength(view,'base64');
-          return view;
-        },note,model});
-      review.bind(actor,runtime);
+  if(row.detail!==undefined&&row.repoint)throw Error('incompatible review modes');
+  const review=row.repoint&&new (require('../FlagDive/plugins/computer/repoint.cjs').FirstClickReview)({
+    signal:cancel.signal,match:async jpeg=>jpeg===(await image(page,0)).jpeg
+  });
+  let actor,runtime;
+  function bind(locator){
+    const config={...options,locate:locator,clickReview:review};
+    actor=reviewedSession(instruction,note,cancel,io?.transport??transport,row.slices,config);
+    runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',config)}],note});
+    if(row.detail!==undefined){
+      const match=async jpeg=>(await image(page,0)).jpeg===jpeg;
+      actor.checkPointer=match;
+      if(row.detail){
+        const {PointReview}=require('../FlagDive/plugins/computer/point-review.cjs');
+        pointReview=new PointReview({signal:cancel.signal,width:1920,height:1080,scale:row.detail,
+          match,render:async(jpeg,box)=>{
+            const view=await detailImage(page,jpeg,box);
+            row.review_bytes=Buffer.byteLength(view,'base64');
+            return view;
+          },note,model});
+        pointReview.bind(actor,runtime);
+      }
     }
   }
-  const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
-  let observation=await (io?.image??image)(page,0);
-  row.initial=hash(observation.jpeg);
-  row.contexts=0;
   try{
+    if(review)require('./browser-scope.cjs').watchPage(page,cancel);
+    bind(row.repoint==='renew'?undefined:locate);
+    const guard=new InputGuard(),shortcuts=new ShortcutGuard(),writes=new WriteFence();
+    if(review)await page.evaluate(()=>{
+      document.addEventListener('pointerdown',e=>{
+        if(e.button===0)window.firstPress??=[e.clientX,e.clientY,e.isTrusted];
+      },true);
+    });
+    let observation=await (io?.image??image)(page,0);
+    row.initial=hash(observation.jpeg);
+    row.contexts=0;
+    cancel.signal.throwIfAborted();
     await actor.connect();
     while(posts.length<row.limit){
+      let posted;
       const next=await decide({actor,runtime,guard,writes,shortcuts,bound:true,signal:cancel.signal,observation,note,
         async step(input){
           if(input.action==='TYPING'){
@@ -243,7 +261,12 @@ async function trial(page,instruction,options,createRuntime,row,firstClick,io){
           if(row.fixture==='loading'||row.fixture?.startsWith('keyboard'))
             (row.postTimes??=[]).push(Math.round(performance.now()-start));
           if(['DONE','FAIL'].includes(input.action))return {type:'ended'};
-          if(input.action!=='WAIT')row.first_input_ms??=Math.round(performance.now()-start);
+          if(input.action!=='WAIT'){
+            const now=performance.now();
+            row.first_input_ms??=Math.round(now-start);
+            if(review&&firstPost!==undefined)row.next_input_ms??=Math.round(now-firstPost);
+            firstPost??=now;
+          }
           if(input.action!=='WAIT'&&row.refresh_step!==undefined)
             row.after_refresh_ms??=Math.round(performance.now()-start)-row.offer_ms;
           if(input.action==='WAIT'&&row.observeWait){
@@ -258,12 +281,36 @@ async function trial(page,instruction,options,createRuntime,row,firstClick,io){
             return frame.next;
           }
           await (io?.post??post)(page,input);
+          if(review)posted=input;
           const next=await (io?.image??image)(page,posts.length);
           if(posts.length===1&&input.action==='CLICK')firstClick?.(observation.jpeg,next.jpeg);
           if(row.fixture==='loading')(row.frames??=[]).push(hash(next.jpeg));
           return next;
         }});
       if(!next||next.type==='ended'||next.type==='withheld')break;
+      if(review){
+        if(next.jpeg!==observation.jpeg)row.first_change_ms??=Math.round(performance.now()-start);
+        if(posts.length===1){
+          row.same=observation.jpeg===next.jpeg;
+          if(posted?.action==='CLICK')row.firstPoint=hash(JSON.stringify([posted.x,posted.y]));
+        }
+        const replace=row.repoint==='renew'?async()=>{
+          cancel.signal.throwIfAborted();
+          row.closedCalls=counts.tool_call??0;
+          row.closedApplied=counts['tool.applied']??0;
+          row.closedRetired=counts['tool.retired']??0;
+          bind(locate); // the old context was sealed, drained and closed
+          await actor.connect();
+        }:undefined;
+        if(posts.length<row.limit){
+          const t=performance.now();
+          const eligible=await review.reconsider({actor,input:posted,before:observation,after:next,replace});
+          if(eligible){
+            row.eligible=true;
+            if(replace)row.renew_ms=Math.round(performance.now()-t);
+          }
+        }
+      }
       observation=next;
     }
     const before=ends.length;
@@ -275,6 +322,11 @@ async function trial(page,instruction,options,createRuntime,row,firstClick,io){
     if(stats.report)row.boundary=stats.report;
     assert.equal(stats.errors,0);
     row.elapsed_ms=Math.round(performance.now()-start);
+    if(row.firstPoint){
+      const [x,y,trusted]=await page.evaluate(()=>window.firstPress);
+      assert.equal(trusted,true);
+      assert.equal(hash(JSON.stringify([x,y])),row.firstPoint);
+    }
     if(row.audit!=='none'){
       // The actor is closed. Readers have no actuator, history, result
       // labels or DOM. Neither reader sees the other reader's response.
@@ -329,8 +381,10 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   assert.match(rotation,/^(?:[0-3]|grouped)$/);
   assert.ok(['6','12'].includes(limit));
   assert.ok(['1','4','9'].includes(slices));
+  const repoint=effects==='control'||effects==='renew';
   const detail=['direct','full','zoom'].indexOf(effects);
   if(detail>=0)assert.ok(track==='solo'&&rotation==='grouped'&&audit==='none'&&['checks','lists'].includes(fixture));
+  else if(repoint)assert.ok(rotation==='grouped'&&audit==='none');
   else assert.ok(['off','review','outcome','followup','separate','mixed','nav','waitFeedback','observeWait','reviewKeys'].includes(effects));
   assert.ok(['solo','owl4b'].includes(track));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
@@ -356,6 +410,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
         reviewKeys:effects==='reviewKeys',
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       if(detail>=0)row.detail=detail;
+      if(repoint)row.repoint=effects;
       try{
         const page=await context.newPage();
         if(mode!==undefined){

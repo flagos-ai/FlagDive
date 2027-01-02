@@ -169,7 +169,11 @@ test('published keyboard contrast keeps the image fixed and verifies the request
 });
 
 function browserLedger(name){
-  const file=require.resolve('../benchmarks/browser-'+name+'.csv');
+  return readRows('browser-'+name);
+}
+
+function readRows(name){
+  const file=require.resolve('../benchmarks/'+name+'.csv');
   const raw=require('node:fs').readFileSync(file,'utf8').trim();
   assert.ok(!raw.includes('"'));
   const [fields,...rows]=raw.split(/\r?\n/).map(line=>line.split(','));
@@ -244,6 +248,65 @@ test('paired feedback trials separate an explicit finish, the final state and a 
       active.slice(j+1,j+4).every(u=>!u.length)).length);
   }
   assert.equal(seeds.size,20);
+});
+
+test('the desktop transfer audit retains both tracks and never treats missing evidence as unchanged',()=>{
+  const rows=readRows('repoint-reach');
+  assert.equal(rows.length,100);
+  for(const [i,r] of rows.entries()){
+    const id=String(i%50+1).padStart(3,'0');
+    assert.equal(r.trial,(i<50?'solo-':'owl4b-')+id);
+    assert.ok(['','0','1'].includes(r.first_change));
+    assert.equal(+r.eligible,Number(r.first==='CLICK'&&r.first_change==='0'));
+    if(r.first==='-'){
+      assert.equal(r.no_input,'1');
+      assert.equal(r.first_change,'');
+    }
+    assert.ok(+r.click_unchanged_anywhere<=+r.single_clicks);
+    assert.ok(+r.click_unchanged_anywhere<=+r.unchanged_inputs);
+    if(r.status!=='evaluated')assert.equal(r.strict,'0');
+  }
+});
+
+test('browser repoint ledger preserves the pre-run pairing, scope, and receipt boundaries',()=>{
+  const rows=browserLedger('repoint');
+  const plan=rows.map(r=>({block:+r.block,fixture:r.fixture,mode:r.mode,order:+r.order,seed:r.seed}));
+  const digest=require('node:crypto').createHash('sha256').update(JSON.stringify(plan)+'\n').digest('hex');
+  assert.equal(digest,'7996f78229d9481c1a401b0dbcc0041c760c180789d335fb0eea68886da31511');
+  assert.equal(rows.length,160);
+  assert.equal(new Set(rows.map(r=>r.seed)).size,40);
+  const modes=['assisted','direct','on-demand','reset'];
+  for(let i=0;i<rows.length;i+=4){
+    const block=rows.slice(i,i+4);
+    assert.deepEqual(block.map(r=>r.mode).sort(),modes);
+    for(const field of ['seed','fixture','initial_sha256','matched_direct_point'])
+      assert.equal(new Set(block.map(r=>r[field])).size,1);
+    for(const [j,r] of block.entries()){
+      assert.equal(+r.index,i+j);
+      assert.equal(+r.order,j);
+      assert.equal(r.revision,'5ffeb35');
+      assert.match(r.initial_sha256,/^[0-9a-f]{64}$/);
+      const posts=r.posts?r.posts.split(' '):[];
+      assert.ok(posts.length<=6);
+      if(+r.unchanged)assert.equal(posts[0],'CLICK');
+      const renew=+r.unchanged===1&&['reset','on-demand'].includes(r.mode);
+      assert.equal(+r.renewed,Number(renew));
+      assert.equal(+r.contexts,1+Number(renew));
+      assert.equal(Boolean(r.renew_ms),renew);
+      assert.equal(Boolean(r.closedCalls),renew);
+      if(renew)assert.ok(+r.closedCalls>0&&+r.closedCalls<=+r.tool_call);
+      assert.equal(r.closedApplied,r.closedCalls);
+      assert.equal(r.tool_call,r.tool_applied);
+      if(r.mode!=='assisted'&&!(r.mode==='on-demand'&&renew))assert.equal(+r.locates,0);
+      assert.ok(+r.points<=+r.locates);
+      assert.equal(+r.locates,r.locator_ms?r.locator_ms.split(' ').length:0);
+      assert.equal(+r.done,Number(posts.at(-1)==='DONE'));
+      assert.equal(+r.wrong_done,Number(+r.done===1&&+r.exact===0));
+      assert.ok(+r.ever>=+r.exact);
+      for(const key of ['first_input_ms','first_change_ms','renew_ms'])
+        if(r[key])assert.ok(+r[key]>=0&&+r[key]<=+r.elapsed_ms);
+    }
+  }
 });
 
 test('delayed option trials conserve actions, receipts and the independently checked selections',()=>{
@@ -417,6 +480,10 @@ test('profile freezes view checks, grounding authority and argument surface sepa
   const extra=JSON.parse(run('owl4b','bound','grouped','1').stdout);
   assert.equal(extra.followup,true);
   assert.notEqual(extra.actorHash,profiles[2]);
+  const restart=JSON.parse(run('owl4b','bound','grouped','cold').stdout);
+  assert.equal(restart.followup,'cold');
+  assert.notEqual(extra.actorHash,restart.actorHash);
+  assert.notEqual(run('solo','bound','grouped','cold').status,0);
   assert.equal(JSON.parse(run('solo').stdout).checkPointer,false);
   assert.equal(JSON.parse(run('owl4b').stdout).actorHash,profiles[2]);
   assert.notEqual(run('unknown').status,0);
@@ -1170,6 +1237,57 @@ function serialTransport(streams,script,textInput=true,deferAck=-1){
   return {transport,isActive:()=>active};
 }
 
+test('an unchanged click can hand over only after draining, with a new point vocabulary',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {FirstClickReview}=require('../FlagDive/plugins/computer/repoint.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const {InputGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
+  const guard=new InputGuard(),streams=[],posts=[],notes=[],cancel=new AbortController();
+  const frame=step=>({type:'observation',step,jpeg:step<2?'/9j/AA==':'/9j/AQ=='});
+  const review=new FirstClickReview({signal:cancel.signal,match:async jpeg=>jpeg===frame(0).jpeg});
+  const {transport,isActive}=serialTransport(streams,(index,unit)=>{
+    if(!index&&unit===0)return [['pointer',{kind:'click',point:'250,500'}],['key',{key:'a'}]];
+    if(!index&&unit===1)return ['key',{key:'b'}]; // generated during drain, never posted
+    if(index===1&&unit===0)return ['pointer',{kind:'click',point:'900,500'}]; // stale schema
+    if(index===1&&unit===1)return ['pointer',{kind:'click',target:'same'}];
+    if(index===1&&unit===2)return ['pointer',{kind:'click',target:'fresh'}];
+  });
+  let actor,runtime;
+  const open=async locate=>{
+    const options={locate,clickReview:review};
+    actor=reviewedSession('original user instruction',(type,d)=>notes.push([type,d]),cancel,transport,4,options);
+    runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}]});
+    await actor.connect();
+  };
+  const once=step=>decide({actor,runtime,guard,bound:true,observation:frame(step),signal:cancel.signal,
+    note(){},step:async input=>{posts.push(input);return frame(step+1)}});
+  await open();
+  const after=await once(0);
+  await review.reconsider({actor,input:posts[0],before:frame(0),after,replace:async()=>{
+    assert.equal(isActive(),false);
+    assert.equal(notes.filter(([type])=>type==='tool.applied').length,2);
+    assert.equal(notes.filter(([type])=>type==='tool.retired').length,1);
+    await open(async({target})=>target==='same'?'250,500':'750,500');
+  }});
+  const next=await once(1);
+  assert.deepEqual(next,frame(2));
+  assert.deepEqual(posts,[{action:'CLICK',x:480,y:540},{action:'CLICK',x:1439,y:540}]);
+  assert.throws(()=>actor.reply('unknown',{posted:true,status:'screen_changed'}),/unverified_receipt/);
+  assert.equal((await actor.finish(next.jpeg)).errors,0);
+  assert.equal(isActive(),false);
+  assert.equal(streams.length,2);
+  for(const [i,wire] of streams.entries()){
+    const pointer=wire[0].session.tools.find(t=>t.name==='pointer');
+    assert.deepEqual(pointer.parameters.required,['kind',i?'target':'point']);
+    const messages=wire.filter(e=>e.item?.type==='message').map(e=>e.item);
+    assert.equal(messages.filter(m=>m.role==='user').length,1);
+    assert.equal(messages[0].content[0].text,'original user instruction');
+    assert.equal(messages.filter(m=>m.role==='system').length,i);
+    const replies=wire.filter(e=>e.item?.type==='function_call_output').map(e=>JSON.parse(e.item.output));
+    assert.deepEqual(replies.map(r=>r.posted),i?[false,false,true]:[true,false]);
+  }
+});
+
 test('only a new solitary model wait can renew an expired view, once',async t=>{
   const {Reobserve}=require('../FlagDive/plugins/computer/reobserve.cjs');
   const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
@@ -1825,6 +1943,191 @@ test('a declined mixed finish can advance one reminder but cannot synthesize an 
   }
 });
 
+test('pre-input request controls keep the original language and passive cases in the denominator',()=>{
+  const {plan}=require('../benchmarks/request-probe.cjs');
+  const data=require('node:fs').readFileSync(require.resolve('../benchmarks/cold-requests.csv'),'utf8').trim();
+  const [columns,...rows]=data.split(/\r?\n/).map(line=>line.split(','));
+  const inputs=plan().filter(r=>!r.labeled);
+  assert.equal(rows.length,2*inputs.length);
+  for(const [index,values] of rows.entries()){
+    assert.equal(values.length,columns.length);
+    const r=Object.fromEntries(columns.map((k,i)=>[k,values[i]]));
+    const request=inputs[Math.floor(index/2)];
+    assert.equal(+r.request,request.i);
+    assert.equal(+r.passive,+request.passive);
+    assert.equal(r.mode,['base','cold'][(index+request.i)%2]);
+    assert.equal(Boolean(r.action),Boolean(r.proposal_ms));
+    assert.ok(+r.elapsed_ms>=+r.proposal_ms);
+    if(r.reopen_ms)assert.equal(r.mode,'cold');
+    if(request.passive)assert.equal(+r.applied,0);
+  }
+});
+
+test('one applied grant refusal can challenge a later finish once without replaying the input',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const mode of ['enabled','disabled','stale','intervening','again']){
+    const notes=[],posts=[],streams=[],cancel=new AbortController();
+    const note=(type,data)=>notes.push({type,...data});
+    const script=[['key',{key:'d'}],['finish'],['key',{key:'a'}],['finish']];
+    if(mode==='again')script[2]=['finish'];
+    if(mode==='intervening')script[1]=['key',{key:'a'}];
+    const {transport,isActive}=serialTransport(streams,script);
+    const actor=reviewedSession('private',note,cancel,transport,4,{
+      reviewDenied:mode!=='disabled',matchView:async()=>mode!=='stale',
+      checkGrant(input){if(input.key==='d')throw Error('outside_input_grant')}
+    });
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+    await actor.connect();
+    const jpeg='/9j/AA==';
+    const once=()=>decide({actor,runtime,note,signal:cancel.signal,bound:true,observation:{step:posts.length,jpeg},
+      step(input){posts.push(input.action);return {type:input.action==='DONE'?'ended':'observation',jpeg}}});
+    const first=await once();
+    if(first?.type==='observation')await once();
+    await actor.finish(jpeg);
+    const withheld=notes.filter(e=>e.type==='refused'&&e.status==='verify_after_rejected_input');
+    assert.equal(withheld.length,['disabled','intervening'].includes(mode)?0:1);
+    assert.equal(streams.length,1);
+    assert.equal(isActive(),false);
+    assert.deepEqual(posts,mode==='stale'?[]:mode==='enabled'?['PRESS','DONE']:
+      mode==='intervening'?['PRESS','PRESS']:['DONE']);
+  }
+});
+
+test('a last-slot finish challenge can reserve one fenced decision without repeating input',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const {keyDenial}=require('../FlagDive/plugins/computer/x11.cjs');
+  for(const mode of ['control','enabled','denied','idle','stale','late','unsettled','lateAck','cancel','ordinary']){
+    const notes=[],posts=[],streams=[],cancel=new AbortController();
+    const note=(type,data)=>notes.push({type,...data});
+    const next=['key',{key:'a'}],rejected=['key',{key:'d'}];
+    const script=[null,rejected,['finish'],mode==='denied'?rejected:mode==='idle'?null:next,next];
+    if(mode==='ordinary')script.shift();
+    const {transport}=serialTransport(streams,script,true,mode==='lateAck'?3:-1);
+    let checks=0;
+    const actor=reviewedSession('private',note,cancel,transport,4,{
+      reviewDenied:true,keyDenial,reserveReview:mode!=='control',
+      async matchView(){
+        if(++checks===2&&mode==='cancel')cancel.abort();
+        return !(mode==='stale'&&checks===2||mode==='late'&&checks===3);
+      },
+      checkGrant(input){if(input.key==='d')throw Error('outside_input_grant')}
+    });
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+    await actor.connect();
+    if(mode==='unsettled')actor.receiptFence=()=>()=>false;
+    const jpeg='/9j/AA==';
+    const run=()=>decide({actor,runtime,note,signal:cancel.signal,bound:true,observation:{step:0,jpeg},
+      step(input){posts.push(input);return {type:'observation',jpeg}}});
+    if(mode==='cancel')await assert.rejects(run(),{name:'AbortError'});
+    else{await run();await actor.finish(jpeg)}
+    assert.equal(streams.length,1);
+    const grants=streams[0].filter(e=>e.item?.type==='function_call_output')
+      .map(e=>JSON.parse(e.item.output)).filter(result=>result.status==='outside_input_grant');
+    assert.deepEqual(grants[0],keyDenial);
+    assert.equal(notes.find(e=>e.type==='decision.challenge').remaining,mode==='ordinary'?1:0);
+    if(mode==='lateAck')assert.ok(notes.some(e=>e.type==='decision.unsettled'));
+    assert.ok(notes.filter(e=>e.type==='decision.followup').length<=1);
+    assert.deepEqual(posts.map(p=>p.key),['enabled','ordinary'].includes(mode)?['a']:[]);
+  }
+});
+
+test('one new context may follow cold format errors, only after receipt drain and live checks',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const mode of ['recover','early','quiet','cancel','twice','stale','late','prePost','priorInput',
+      'refuse','veto','aborted','drainLost','error','default']){
+    const streams=[],notes=[],posts=[],cancel=new AbortController();
+    const note=(type,data)=>notes.push({type,...data});
+    const broken=['pointer',{point:'private-value'}],fresh=['key',{key:'backspace'}];
+    const {transport:make,isActive}=serialTransport(streams,(index,unit)=>{
+      if(index)return mode==='twice'?broken:fresh;
+      if(mode==='quiet')return;
+      if(mode==='priorInput'&&unit===0)return ['key',{key:'down'}];
+      if(mode==='early')return unit===0?broken:undefined;
+      if(mode==='refuse')return fresh;
+      if(unit===3&&mode!=='priorInput')return ['key',{key:'left'}]; // drain only
+      return broken;
+    });
+    const transport=()=>{
+      const ws=make();
+      if(mode==='drainLost'){
+        const emit=ws.emit;
+        ws.emit=function(kind,...args){
+          if(kind==='message'){
+            const e=JSON.parse(args[0]);
+            if(e.type==='conversation.item.done'&&e.item.call_id==='unit-2')return true;
+          }
+          return emit.call(this,kind,...args);
+        };
+      }
+      return ws;
+    };
+    let reads=0;
+    const actor=reviewedSession('task',note,cancel,transport,4,{
+      followup:mode==='default'?false:'cold',
+      checkGrant(){if(mode==='refuse')throw Error('outside_input_grant')},
+      matchView(){
+        reads++;
+        if(mode==='cancel'&&reads===1||mode==='aborted'&&reads===3)cancel.abort(Error('stop'));
+        return reads!==({stale:1,late:2,prePost:3})[mode];
+      }
+    });
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+    await actor.connect();
+    const jpeg='/9j/AA==',fence=actor.receiptFence();
+    const once=step=>decide({actor,runtime,note,signal:cancel.signal,bound:true,observation:{step,jpeg},
+      step(input){
+        if(mode==='veto')return {type:'not_posted'};
+        posts.push(input.key);
+        if(mode==='error')throw Error('unknown effect');
+        return {type:'observation',jpeg,step:step+1};
+      }});
+    if(['cancel','aborted','drainLost','error'].includes(mode)){
+      await assert.rejects(once(0),/stop|unknown effect|connection ended|[Aa]bort/);
+      cancel.abort();
+    }else{
+      if(mode==='priorInput')await once(0);
+      await once(mode==='priorInput'?1:0);
+      await actor.finish(jpeg);
+    }
+    assert.equal(isActive(),false);
+    const restarted=['recover','early','twice','late','prePost','aborted','veto','error'].includes(mode);
+    assert.equal(streams.length,restarted?2:1,mode);
+    assert.deepEqual(posts,mode==='priorInput'?['down']:['recover','early','error'].includes(mode)?['backspace']:[],mode);
+    if(restarted){
+      assert.equal(fence(),null);
+      assert.ok(!JSON.stringify(streams[1]).includes('private-value'));
+      const old=notes.slice(0,notes.findIndex(e=>e.type==='closed'));
+      assert.equal(old.filter(e=>e.type==='tool_call').length,old.filter(e=>e.type==='tool.applied').length);
+      assert.deepEqual(streams[1][0].session.tools,streams[0][0].session.tools);
+    }
+    if(mode==='veto'){
+      const receipt=streams[1].find(e=>e.item?.type==='function_call_output').item;
+      assert.deepEqual(JSON.parse(receipt.output),{posted:false,status:'operator_veto'});
+    }
+  }
+});
+
+test('disposable X11 capabilities only narrow the actor and never change the default vocabulary',()=>{
+  const {toolsFor}=require('../benchmarks/verified.cjs');
+  const {restrictTools}=require('../FlagDive/plugins/computer/x11.cjs');
+  const {grant,translate}=require('./x11-transfer.cjs');
+  const base=toolsFor('bound',{splitPointer:true}),prior=structuredClone(base);
+  const reduced=toolsFor('bound',{splitPointer:true,restrictTools});
+  assert.deepEqual(reduced.map(t=>t.name),['key','type','wait','finish','fail','click']);
+  assert.deepEqual(base,prior);
+  assert.deepEqual(toolsFor('bound',{splitPointer:true}),prior);
+  for(const key of ['alt+tab','backspace','ctrl+z','ctrl+s','ctrl+a'])
+    assert.doesNotThrow(()=>grant(command('key',{key})));
+  for(const key of ['ctrl+p','alt+f4','ctrl+v','tab','a'])
+    assert.throws(()=>grant(command('key',{key})),/outside_input_grant/);
+  assert.throws(()=>grant({action:'TYPING',text:'x'.repeat(65)}),/outside_input_grant/);
+  assert.throws(()=>grant({action:'DOUBLE_CLICK'}),/outside_input_grant/);
+  assert.deepEqual(translate({action:'CLICK',x:1919,y:1079}),{action:'click',x:1000,y:1000});
+});
+
 test('late feedback grants at most one fresh, live-checked decision in the same connection',async()=>{
   const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
@@ -2357,6 +2660,153 @@ test('serial review drains the first call, hides task and payload and requires a
   assert.equal(messages[0].content[0].text,'private goal');
   assert.match(messages[1].content[0].text,/focus estimate: search/);
   assert.equal(resumed.filter(e=>e.item?.role==='user').length,1);
+});
+
+test('a pending field role still needs a live view and a fresh decision, never a saved text payload',async()=>{
+  const {reviewedSession}=require('../benchmarks/verified.cjs');
+  for(const [purpose,same] of [['search',true],['file',true],['content',false],['private draft',true]]){
+    const streams=[],notes=[],cancel=new AbortController();
+    const {transport}=serialTransport(streams);
+    const actor=reviewedSession('goal',(t,d)=>notes.push([t,d]),cancel,transport,4,
+      {resumeField:true,matchView:async()=>same});
+    const jpeg='/9j/AA==';
+    await actor.connect();
+    const first=await actor.snapshot(jpeg);
+    actor.reply(first.id,{posted:false,status:'review_before_typing'});
+    const focus=await actor.inspect(jpeg,purpose);
+    if(!same){
+      assert.equal(focus,null);
+      assert.equal(streams.length,2);
+    }else{
+      assert.equal(focus,'search');
+      assert.equal(await actor.snapshot(jpeg),null);
+      const context=streams[2].find(e=>e.item?.role==='system').item.content[0].text;
+      assert.equal(context.includes('Pending intent: type into '+purpose),purpose!=='private draft');
+      assert.doesNotMatch(JSON.stringify(streams[2]),/private marker|private draft/);
+    }
+    assert.equal(notes.filter(([t])=>t==='field.resume').length,Number(purpose!=='private draft'));
+    assert.equal((await actor.finish(jpeg)).errors,0);
+  }
+});
+
+test('focus diagnostics separate abstention from ambiguous replies without retaining free text',async()=>{
+  const {inspectField}=require('../benchmarks/verified.cjs');
+  const field=role=>['field',{role}];
+  for(const [proposal,calls,valid,expected] of [
+    [undefined,0,false,'unavailable'],[field('content'),1,true,'content'],[field('none'),1,true,'none'],
+    [field('private text'),1,false,'unavailable'],[[field('file'),field('content')],2,true,'unavailable']
+  ]){
+    const {transport}=serialTransport([],(_index,unit)=>!unit&&proposal);
+    const samples=[];
+    const role=await inspectField('/9j/AA==',transport,4,new AbortController().signal,
+      (t,d)=>{if(t==='focus.sample')samples.push(d)});
+    assert.equal(role,expected);
+    assert.deepEqual(samples,[{calls,valid}]);
+  }
+});
+
+test('a matched field narrows a fresh decision for one step, then drains before restoring controls',async()=>{
+  const {reviewedSession,toolsFor,WriteFence}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const edit=text=>['type',{field:'content',purpose:'content',text}];
+  for(const scenario of ['edit','wait','stale','cancel','conflict','expired','mismatch']){
+    const cancel=new AbortController(),streams=[],checks=[],posts=[],events=[];
+    const role=scenario==='conflict'?'address':'content';
+    const {transport}=serialTransport(streams,(index,unit)=>unit?undefined:[
+      edit('rejected draft'),['field',{role}],
+      scenario==='wait'?['wait']:scenario==='mismatch'?['type',{field:'search',purpose:'search',text:'wrong'}]:edit('new proposal'),
+      ['key',{key:'tab'}]
+    ][index]);
+    const note=(type,data)=>events.push([type,data]);
+    const options={scopeField:true,restrictTools:tools=>tools.filter(t=>t.name!=='fail'),
+      async matchView(jpeg){
+        checks.push(jpeg);
+        if(scenario==='cancel'&&checks.length===2)cancel.abort();
+        return !(scenario==='stale'&&checks.length===2||scenario==='expired'&&checks.length===3);
+      }};
+    const actor=reviewedSession('goal',note,cancel,transport,4,options);
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
+    const before='/9j/AA==',after='/9j/AQ==',writes=new WriteFence();
+    const run=observation=>decide({actor,runtime,signal:cancel.signal,observation,note,bound:true,writes,
+      async step(input){
+        posts.push(input);
+        return {type:'observation',step:posts.length,jpeg:after};
+      }});
+    const names=i=>streams[i].find(e=>e.type==='session.update').session.tools.map(t=>t.name);
+    await actor.connect();
+    const first=run({step:0,jpeg:before});
+    if(scenario==='cancel'){
+      await assert.rejects(first,/abort/i);
+      assert.equal(posts.length,0);
+      continue;
+    }
+    const next=await first;
+    assert.doesNotMatch(JSON.stringify(streams.slice(1)),/rejected draft/);
+    if(scenario==='conflict'){
+      assert.deepEqual(names(2),names(0));
+      assert.equal(posts.length,0);
+    }else{
+      assert.deepEqual(names(2),['type','wait']);
+      if(['stale','mismatch'].includes(scenario)){
+        assert.equal(next,null);
+        assert.equal(posts.length,0);
+      }else{
+        assert.deepEqual(posts,[scenario==='wait'?{action:'WAIT'}:{action:'TYPING',text:'new proposal'}]);
+        assert.deepEqual(checks,[before,before]);
+        if(scenario==='expired'){
+          assert.equal(await run(next),null);
+          assert.equal(actor.atLimit(),true);
+          assert.equal(events.filter(([type])=>type==='field.stale').length,1);
+          assert.equal(streams.length,3);
+          assert.equal(posts.length,1);
+        }else{
+          assert.equal((await run(next)).step,2);
+          assert.deepEqual(checks,[before,before,after]);
+          assert.deepEqual(names(3),names(0));
+          assert.equal(posts[1].action,'PRESS');
+          assert.equal(events.filter(([type])=>type==='field.restored').length,1);
+          assert.doesNotMatch(JSON.stringify(streams[3]),/new proposal|rejected draft/);
+        }
+      }
+    }
+    assert.equal((await actor.finish(after)).errors,0);
+  }
+});
+
+test('ending a scoped session fences pending and in-flight restoration',async()=>{
+  const {reviewedSession}=require('../benchmarks/verified.cjs');
+  const jpeg='/9j/AA==';
+  for(const during of [false,true]){
+    const streams=[],cancel=new AbortController(),checking=Promise.withResolvers(),resume=Promise.withResolvers();
+    const {transport}=serialTransport(streams,(i,u)=>u?undefined:i===0?
+      ['type',{purpose:'search',field:'search',text:'unsubmitted'}]:i===1?['field',{role:'search'}]:['wait']);
+    let checks=0;
+    const actor=reviewedSession('goal',()=>{},cancel,transport,4,{scopeField:true,
+      async matchView(){
+        if(++checks===1)return true;
+        checking.resolve();
+        return resume.promise;
+      }});
+    await actor.connect();
+    const first=await actor.snapshot(jpeg);
+    actor.reply(first.id,{posted:false,status:'review_before_typing'});
+    assert.equal(await actor.inspect(jpeg,'search'),'search');
+    const wait=await actor.snapshot(jpeg);
+    assert.equal(wait.name,'wait');
+    actor.record({action:'WAIT'});
+    assert.equal(actor.reply(wait.id,{action:'wait',posted:true,status:'screen_unchanged'}),true);
+    const next=during?actor.snapshot(jpeg):null;
+    if(during){
+      await checking.promise;
+      assert.throws(()=>actor.snapshot(jpeg),/restoration in progress/);
+    }
+    await actor.finish(jpeg);
+    resume.resolve(true);
+    if(during)assert.equal(await next,null);
+    assert.throws(()=>actor.snapshot(jpeg),/closing/);
+    assert.equal(streams.length,3);
+    cancel.abort();
+  }
 });
 
 test('handoff facts are bounded, step-checked and independent of action payloads',()=>{

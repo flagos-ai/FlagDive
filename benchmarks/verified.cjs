@@ -7,7 +7,7 @@ const {spawn}=require('node:child_process');
 const {createInterface}=require('node:readline');
 const {WebSocket}=require('ws');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
-const {ScreenReview,OutcomeReview}=require('../FlagDive/plugins/computer/guards.cjs');
+const {ScreenReview,OutcomeReview,DecisionGuard}=require('../FlagDive/plugins/computer/guards.cjs');
 const {WaitTurn}=require('../FlagDive/plugins/computer/wait-turn.cjs');
 const {linuxChord}=require('../FlagDive/plugins/computer/key-name.cjs');
 const {KeyProgress}=require('../FlagDive/plugins/computer/key-progress.cjs');
@@ -30,7 +30,7 @@ const declarations=[
   tool('finish','Stop after checking the result.'),
   tool('fail','Stop if the task is impossible.')
 ];
-function toolsFor(policy,{splitPointer=false,locate,separateWait=false,describeKeys=false}={}){
+function toolsFor(policy,{splitPointer=false,locate,separateWait=false,describeKeys=false,restrictTools}={}){
   if(policy==='readback')return [tool('readback','Read visible controls without acting.',{
     values:'Current label and displayed value pairs, or unknown if unclear.'
   })];
@@ -60,7 +60,8 @@ function toolsFor(policy,{splitPointer=false,locate,separateWait=false,describeK
     .map(t=>locate?tool(t.name,t.description,position):t):[pointer];
   const rest=declarations.filter(t=>['wait','finish','fail','scroll'].includes(t.name))
     .map(t=>separateWait&&t.name==='wait'?tool('wait','Only while the screen is loading. Call alone. Each input already returns a new screen.'):t);
-  return [key,type,...rest,...pointing];
+  const inputs=[key,type,...rest,...pointing];
+  return restrictTools?restrictTools(inputs):inputs;
 }
 
 // Syntax recognition alone does not authorize a key. Keep the Linux
@@ -127,7 +128,8 @@ function refusal(proposal,error,descriptive=false){
   if(['repeated_without_change','duplicate_input_check_focus','field_mismatch_refocus','verify_unchanged_pointer_effect',
       'focus_unclear_refocus',
       'scene_changed','target_unconfirmed','locator_unavailable','previous_shortcut_already_sent',
-      'terminal_review_only','visible_conflict','expired_input'].includes(error.message))return error.message;
+      'terminal_review_only','visible_conflict','expired_input','outside_input_grant',
+      'verify_after_rejected_input'].includes(error.message))return error.message;
   if(name==='pointer'||Object.hasOwn(mouse,name)){
     if(name==='pointer'&&(typeof args?.kind!=='string'||!Object.hasOwn(mouse,args.kind)))
       return descriptive?'pointer_requires_kind_and_target':'pointer_requires_kind_and_point';
@@ -200,7 +202,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     throw Error('Wait turn requires isolated bound decisions with live checks');
   let next=Promise.withResolvers(),candidate,summary,idle=0,reminders=0;
   let reminderAt=-Infinity,repair,conflictId,reviewAt,closing=false;
-  let waitConflict,observationWindow;
+  let waitConflict,checkPrior,observationWindow;
   const keys=screenshotPolicy==='bound'?new KeyProgress():null;
   let pressed,scene;
   const closed=Promise.withResolvers();
@@ -208,6 +210,12 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     hz:1,quiet:true,omni:true,screenshotSlices,
     screenshotPolicy:screenshotPolicy==='bound'&&options?.slotGuidance?'slots':screenshotPolicy,
     emit(type,data){
+      // A delayed receipt can arrive between a proposal and unit.done.
+      // It cannot retroactively inform the model's earlier proposal.
+      if(checkPrior&&(type==='tool_call'||type==='argument.rejected')){
+        checkPrior();
+        checkPrior=undefined;
+      }
       if(options?.pointReview&&type==='wire'&&data.kind==='response.done'&&
           ['cancelled','incomplete','failed'].includes(data.status))note('review.invalid',{});
       observationWindow?.event(type,data);
@@ -328,6 +336,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
   }
   return {
     async connect(context){
+      context??=options?.clickReview?.reminder;
       cancel.signal.throwIfAborted();
       voice.connect();
       await next.promise;
@@ -367,7 +376,10 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
     receiptFence(){
       // Only earlier calls can block a proposal on this connection.
       const ids=[...voice.calls.keys()];
-      return ()=>ids.every(id=>voice.calls.get(id)==='applied');
+      const applied=()=>ids.every(id=>voice.calls.get(id)==='applied');
+      let late=false;
+      checkPrior=()=>{late=!applied()};
+      return ()=>!late&&applied();
     },
     check(input){
       if(keys&&input.action==='PRESS')pressed=input;
@@ -377,7 +389,10 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       }
     },
     reply(id,facts){
-      if(voice.calls.get(id)!=='waiting')return false;
+      if(voice.calls.get(id)!=='waiting'){
+        if(options?.clickReview&&facts.posted)throw Error('unverified_receipt');
+        return false;
+      }
       const waited=id===waitConflict&&facts.posted===true&&facts.action==='wait'&&
         ['screen_changed','screen_unchanged'].includes(facts.status);
       const reminder=review?.sent(id,facts);
@@ -387,6 +402,7 @@ function session(instruction,note,cancel,transport,screenshotSlices,screenshotPo
       const hint=prompt?'same_key_twice_no_visible_change_reassess':
         waited?'wait_only_no_input_sent_choose_one_on_current_screen':reminder;
       const sent=voice.respond(id,hint?{...facts,review:hint}:facts);
+      if(options?.clickReview&&facts.posted&&!sent)throw Error('unverified_receipt');
       if(sent&&effect)note('key.effect',{...effect,unit:voice.units,prompt});
       if(navigation&&(!sent||!facts.posted||facts.status!=='screen_changed'))declineTail();
       if(sent&&id===conflictId&&facts.posted===true&&facts.action!=='wait'&&
@@ -444,6 +460,11 @@ async function inspectScreen(policy,prompt,jpeg,transport,slices,signal,note){
     const stats=await reader.finish(jpeg);
     signal.throwIfAborted();
     const arity=policy==='confirm'?0:1;
+    if(policy==='inspect'){
+      const label=p?.name==='field'?p.args.role:undefined;
+      note('focus.sample',{calls,valid:!!p&&Object.keys(p.args).length===1&&
+        (roles.includes(label)||label==='none'||fieldLabels.includes(label))});
+    }
     if(stats.errors||calls!==1||!p||Object.keys(p.args).length!==arity)return;
     return p;
   }finally{
@@ -494,43 +515,133 @@ async function inspectSelection(jpeg,transport,slices,signal,note=()=>{}){
 function reviewedSession(instruction,note,cancel,transport,slices,options){
   const outcome=options?.reviewOutcome?new OutcomeReview():null;
   let followup=options?.followup===true;
-  if((outcome||followup)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
+  let cold=options?.followup==='cold',reason;
+  const denied=options?.reviewDenied?new DecisionGuard():null;
+  const scoped=options?.scopeField===true;
+  const resume=options?.resumeField===true||scoped;
+  if((outcome||followup||cold||denied||resume)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
   const history=options?.stepHistory?new StepHistory():null;
   const actorNote=history?(kind,data)=>{
     if(kind==='tool_result')history.result(data.result);
     note(kind,data);
   }:note;
-  const open=()=>session(instruction,actorNote,cancel,transport,slices,'bound',options);
+  let generation=0,editing=false,restore=false,stale=false;
+  let ended=false,restoring=false;
+  function open(edit=false){
+    if(ended)throw Error('session closing');
+    editing=edit;
+    const owner=++generation;
+    // A temporary vocabulary can only narrow the operator's existing grant.
+    // WAIT returns control to the full actor without sending a keystroke.
+    const profile=edit?{...options,restrictTools(tools){
+      const granted=options.restrictTools?options.restrictTools(tools):tools;
+      return granted.filter(t=>['type','wait','fail'].includes(t.name));
+    }}:options;
+    return session(instruction,(type,data)=>{
+      if(denied&&owner===generation&&type==='tool.applied')denied.consumed(data.id);
+      if(owner===generation)actorNote(type,data);
+      else note(type,data);
+    },cancel,transport,slices,'bound',profile);
+  }
   let current=open();
   const recent=[];
   let reviewed;
+  async function restoreControls(jpeg){
+    const owner=current,settled=owner.receiptFence(),stats=await owner.finish(jpeg);
+    cancel.signal.throwIfAborted();
+    if(ended||owner!==current)return null;
+    if(stats.errors||!settled())throw Error('unconfirmed field result');
+    const same=await options.matchView(jpeg);
+    cancel.signal.throwIfAborted();
+    if(ended||owner!==current)return null;
+    if(same!==true){
+      stale=true;
+      note('field.stale',{});
+      return null;
+    }
+    current=open();
+    restore=false;
+    await current.connect('Continue the original request. Already sent: '+recent.join(', ')+
+      '. Inspect the current view and decide what remains. Do not repeat completed changes.');
+    if(ended)return null;
+    note('field.restored',{});
+    return current.snapshot(jpeg);
+  }
   return {
     recovery:options?.recovery,
     passive:jpeg=>current.passive(jpeg),
     locate:options?.locate,
+    clickReview:options?.clickReview,
     checkPointer:options?.checkPointer,
+    keyDenial:options?.checkGrant&&options.keyDenial,
+    reserveReview:!!denied&&options.reserveReview===true,
     checkFinish:options?.checkFinish,
     outcome,
     history,
     matchView:options?.matchView,
     pointerView:options?.pointerView,
-    atLimit:()=>current.atLimit(),
+    atLimit:()=>ended||stale||current.atLimit(),
     receiptFence(){
       const owner=current,settled=owner.receiptFence();
       // null means the proposal no longer has a live return address.
       return ()=>current===owner?settled():null;
     },
     opportunity(){
+      if(cold&&reason&&!recent.length){
+        cold=false;
+        const owner=current,refusal=reason;
+        return {reason:refusal,async renew(jpeg){
+          // This is a dead end before the first step. Close and retire all
+          // old proposals. No call IDs or argument values cross contexts.
+          if(current!==owner||recent.length)return false;
+          const settled=owner.receiptFence(),stats=await owner.finish(jpeg);
+          cancel.signal.throwIfAborted();
+          if(stats.errors||!settled()||current!==owner||recent.length)return false;
+          current=open();
+          await current.connect('No input was sent. The previous attempt was refused: '+refusal+
+            '. Reassess the original request on the current screen. Use a different permitted approach if needed.');
+          return true;
+        }};
+      }
       if(!followup||outcome?.needsView)return;
       const ticket=current.opportunity();
       if(ticket)followup=false;
       return ticket;
     },
     connect:()=>current.connect(),
-    snapshot:jpeg=>current.snapshot(jpeg),
-    reply:(id,result)=>current.reply(id,result),
-    finish:(jpeg,observer)=>current.finish(jpeg,observer),
+    fieldOnly:()=>editing,
+    snapshot(jpeg){
+      if(ended)throw Error('session closing');
+      if(restoring)throw Error('restoration in progress');
+      if(stale)return null;
+      if(!restore)return current.snapshot(jpeg);
+      restoring=true;
+      return restoreControls(jpeg).finally(()=>{restoring=false});
+    },
+    reply(id,result){
+      const sent=current.reply(id,result);
+      if(sent&&denied){
+        if(result.posted)denied.posted();
+        else if(result.status==='outside_input_grant')denied.rejected(generation,id);
+      }
+      if(cold){
+        // A permission, focus, delivery or unknown failure is terminal for
+        // this recovery route. Silence alone cannot arm a restart.
+        if(sent&&result.posted===false&&['pointer_requires_kind_and_point','pointer_requires_kind_and_target',
+          'describe_one_visible_target','use_one_normalized_x_y_point','unsupported_key_choose_another_control',
+          'modifier_only_send_complete_shortcut_in_one_key_call','target_unconfirmed'].includes(result.status))
+          reason=result.status;
+        else cold=false;
+      }
+      return sent;
+    },
+    finish(jpeg,observer){
+      ended=true;
+      return current.finish(jpeg,observer);
+    },
     record(input){
+      cold=false;
+      if(editing)restore=true;
       // Retain only trusted action names and validated shortcut identifiers.
       recent.push(input.keys?.join('+')??input.action);
       if(recent.length>5)recent.shift();
@@ -539,6 +650,8 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     check(input){
       if(reviewed&&input.keys?.join('+')===reviewed)throw Error('previous_shortcut_already_sent');
       current.check(input);
+      options?.checkGrant?.(input);
+      if(input.action==='DONE'&&denied?.reviewFinish(generation))throw Error('verify_after_rejected_input');
     },
     async reviewGoal(jpeg){
       const stats=await current.finish(jpeg);
@@ -546,6 +659,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
       cancel.signal.throwIfAborted();
       const state=await inspectOutcome(instruction,jpeg,transport,slices,cancel.signal,note);
       cancel.signal.throwIfAborted();
+      if(ended)throw Error('session closing');
       outcome.bind(state,screenHash(jpeg));
       if(outcome.unresolved)return state;
       // On a visual match there is no legal edit. Remove the write tools
@@ -558,16 +672,35 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
         '. A screen check found a possible conflict. Recheck what remains. Do not repeat completed changes.');
       return state;
     },
-    async inspect(jpeg){
+    async inspect(jpeg,purpose){
       const stats=await current.finish(jpeg);
       if(stats.errors)throw Error('failed to close before review');
       const role=await inspectField(jpeg,transport,slices,cancel.signal,note);
-      current=open();
+      // Carry a validated destination category only. No draft, coordinates,
+      // deferred call or authorization crosses the connection boundary.
+      const pending=resume&&roles.includes(purpose);
+      if(pending){
+        const same=await options.matchView(jpeg);
+        cancel.signal.throwIfAborted();
+        note('field.resume',{same:same===true,agrees:role===purpose,purpose,role});
+        if(same!==true)return null;
+      }
+      current=open(scoped&&pending&&role===purpose);
       reviewed=recent.at(-1);
-      await current.connect('Continue the task. '+(history?history.describe()+'Recent steps were ':'Already sent: ')+
-        (recent.join(', ')||'none')+
-        '. Do not repeat the last shortcut. Typing was withheld. Current focus estimate: '+role+
-        '. Decide again from the image. Change focus first if it does not match the intended destination.');
+      const facts='Continue the task. '+(history?history.describe()+'Recent steps were ':'Already sent: ')+(recent.join(', ')||'none')+
+        '. Do not repeat the last shortcut. Typing was withheld. Current focus estimate: '+role+'.';
+      if(editing){
+        note('field.scoped',{});
+        await current.connect(facts+' Pending destination: '+purpose+
+          '. Recheck the screen. If the edit is still appropriate, propose the text afresh using type. '+
+          'Use wait for normal controls or fail if impossible.');
+        if(history)note('focus.handoff',history.counts());
+        return role;
+      }
+      await current.connect(facts+(pending?
+        ' Pending intent: type into '+purpose+'. Recheck the screen. If already focused, avoid refocusing. '+
+        'Make a fresh proposal using the original task and current view. Otherwise reassess the destination.':
+        ' Decide again from the image. Change focus first if it does not match the intended destination.'));
       if(history)note('focus.handoff',history.counts());
       return role;
     }
@@ -581,6 +714,10 @@ async function resolveInput(actor,proposal,args,jpeg,signal,authorize){
     const grouped=proposal.name==='pointer';
     if(grouped&&(typeof args.kind!=='string'||!Object.hasOwn(mouse,args.kind)))throw Error('invalid pointer kind');
     let point;
+    if(actor.clickReview){
+      await actor.clickReview.fresh(jpeg);
+      authorize();
+    }
     try{
       point=await actor.locate({jpeg,target:args.target,id:proposal.id,signal});
     }catch(err){
@@ -593,6 +730,11 @@ async function resolveInput(actor,proposal,args,jpeg,signal,authorize){
     args=grouped?{kind:args.kind,point}:{point};
   }
   const input=command(proposal.name,args);
+  if(actor.clickReview){
+    await actor.clickReview.fresh(jpeg);
+    authorize();
+    actor.clickReview.check(input,jpeg);
+  }
   if(actor.checkPointer&&(proposal.name==='pointer'||Object.hasOwn(mouse,proposal.name))){
     if(!await actor.checkPointer(jpeg))throw Error('scene_changed');
     authorize();
@@ -601,7 +743,7 @@ async function resolveInput(actor,proposal,args,jpeg,signal,authorize){
 }
 
 async function decide({actor,runtime,signal,observation,step,note,guard,writes,shortcuts,bound=false,opening}){
-  let focus,reviewed=false,extra,passive=false;
+  let focus,reviewed=false,extra,reserve=false,passive=false;
   if(!bound||observation.step!==0)opening=undefined;
   for(let attempt=1;;attempt++){
     if(actor.atLimit?.()){
@@ -611,7 +753,8 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
     // A conflicting wait uses the normal refusal budget. Other recovery
     // tickets can grant one extra unit.
     const reconsider=extra?.reason==='wait_conflict';
-    if(!passive&&attempt>3+Number(!!focus)+Number(reviewed)+Number(!!extra&&!reconsider)){
+    const budget=3+Number(!!focus)+Number(reviewed)+Number(!!extra&&!reconsider);
+    if(!passive&&attempt>budget){
       if(reconsider)note('wait.exhausted',{step:observation.step,attempt});
       if(extra||!bound)return null;
       if(opening){
@@ -621,13 +764,22 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         signal.throwIfAborted();
         extra={reason:'opening'};
       }else{
-        extra=actor.opportunity?.();
+        extra=reserve?{reason:'finish.review'}:actor.opportunity?.();
         if(!extra)return null;
         signal.throwIfAborted();
         const same=await actor.matchView(observation.jpeg);
         signal.throwIfAborted();
         note('decision.followup',{step:observation.step,attempt,reason:extra.reason,same});
         if(same!==true)return null;
+        if(extra.renew){
+          const start=performance.now();
+          if(!await extra.renew(observation.jpeg))return null;
+          signal.throwIfAborted();
+          const matched=await actor.matchView(observation.jpeg);
+          signal.throwIfAborted();
+          note('decision.restart',{step:observation.step,ms_reopen:Math.round(performance.now()-start),matched});
+          if(matched!==true)return null;
+        }
       }
     }
     // A focus or outcome review drains the old session and opens a new
@@ -697,7 +849,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         shortcuts?.check(input,before.stamp);
         if(guarded)guard?.check(input,before);
         sealing=input.action==='DONE'&&actor.checkFinish!==undefined;
-        if(sealing||extra||actor.outcome?.needsView||proposal.heldUntil!==undefined||actor.pointerView){
+        if(sealing||extra||actor.fieldOnly?.()||actor.outcome?.needsView||proposal.heldUntil!==undefined||actor.pointerView){
           const same=sealing?await actor.checkFinish(observation.jpeg):await actor.matchView?.(observation.jpeg);
           if(same!==true)throw Error('scene_changed');
           authorize();
@@ -708,6 +860,9 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         opening?.stop();
         posted=true;
         next=await step(input);
+        // A trusted operator can explicitly veto a dispatch before OS
+        // input. Missing or exceptional replies have unknown effects.
+        if(next?.type==='not_posted')return {posted:false,status:'operator_veto'};
         if(passive&&(!['observation','ended'].includes(next?.type)||next.step!==observation.step+1||
             (next.type==='observation'&&!next.jpeg)))throw Error('Unknown wait outcome');
         if(next.type==='withheld'){
@@ -735,12 +890,13 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
           status:pending?'field_pending':status};
       }});
       const acknowledged=actor.reply(proposal.id,facts);
-      if(passive){
+      if(passive&&facts.posted){
         if(!acknowledged)throw Error('missing wait receipt');
         note('reobserve.wait',{step:observation.step});
         if(next.type==='observation')actor.recovery.observe(next.step,actor.receiptFence());
       }
-      return next;
+      // A writer refusal already ended the operator. Do not send a second stop.
+      return facts.posted||next?.type==='withheld'?next:null;
     }catch(err){
       if(posted||signal.aborted)throw err; // unknown side effects must never be replayed
       if(sealing&&err.message!=='scene_changed')throw err; // no more proposals after a terminal comparison
@@ -771,7 +927,8 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         if(!actor.reply(proposal.id,{posted:false,status:'review_before_typing'}))throw Error('review receipt missing');
         const start=performance.now();
         note('focus.defer',{step:observation.step,attempt});
-        focus=await actor.inspect(observation.jpeg);
+        focus=await actor.inspect(observation.jpeg,proposal.args.purpose);
+        if(focus===null)return null;
         writes?.remember(observation.jpeg,focus);
         signal.throwIfAborted();
         note('focus.read',{step:observation.step,role:focus,ms_read:Math.round(performance.now()-start)});
@@ -787,8 +944,19 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         passive=true;
         continue;
       }
-      const sent=actor.reply(proposal.id,{posted:false,status});
+      const keyDenied=proposal.name==='key'&&status==='outside_input_grant'&&actor.keyDenial;
+      const sent=actor.reply(proposal.id,keyDenied||{posted:false,status});
       opening?.rejected(status,sent);
+      if(status==='verify_after_rejected_input'){
+        const same=sent&&await actor.matchView(observation.jpeg)===true;
+        note('decision.challenge',{step:observation.step,attempt,remaining:Math.max(0,budget-attempt),sent,same});
+        if(!same)return null;
+        signal.throwIfAborted();
+        // A challenge at the boundary would otherwise spend the last
+        // decision on a refusal. Use the existing single follow-up lease,
+        // including its ACK and current-view fences. Never replay input.
+        reserve=!!actor.reserveReview&&attempt===budget&&!extra;
+      }
       if(status==='scene_changed'||status==='expired_input')return null; // no further decisions on this stale observation
     }
   }
@@ -847,9 +1015,10 @@ function screenshotProfile(slices){
   const checkFinish=process.env.FD_OSWORLD_CHECK_FINISH==='1';
   if(!['0','1'].includes(process.env.FD_OSWORLD_CHECK_FINISH??'0')||checkFinish&&!checkPointer)
     throw Error('Finish comparison requires the bound profile with live checks');
-  const followup=process.env.FD_OSWORLD_FOLLOWUP==='1';
+  const followupMode=process.env.FD_OSWORLD_FOLLOWUP??'0';
+  const followup=followupMode==='cold'?'cold':followupMode==='1';
   if(layout==='adaptive'&&followup)throw Error('Choose a single recovery policy');
-  if(!['0','1'].includes(process.env.FD_OSWORLD_FOLLOWUP??'0')||followup&&!checkPointer)
+  if(!['0','1','cold'].includes(followupMode)||followup&&!checkPointer)
     throw Error('Follow-up requires the bound profile with live checks');
   const waitTurn=process.env.FD_OSWORLD_WAIT_TURN==='1';
   if(!['0','1'].includes(process.env.FD_OSWORLD_WAIT_TURN??'0')||
@@ -1030,12 +1199,12 @@ async function main(){
         };
       }
       if(profile.followup){
-        options.followup=true;
+        options.followup=profile.followup;
         let first=true;
         options.matchView=async jpeg=>{
           // Preserve the guest's existing ceiling of eight read-only
           // requests. Reserve both checks plus any locator conversion.
-          if(viewReads>(first?4:7)){
+          if(viewReads>(first?(profile.followup==='cold'?3:4):7)){
             note('followup.exhausted',{step:steps});
             return false;
           }
