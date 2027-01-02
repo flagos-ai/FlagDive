@@ -159,6 +159,100 @@ The controller does not log typing payloads. Operator logs can include them. Kee
 Retain errors and blocked cases. Only a valid upstream reward of 1 counts
 as strict success.
 
+### Repeated key observations
+
+The bound actor records a comparison for posted plain key presses that
+have a following screenshot. The comparison never exports a key, label,
+hash or image. Only a named non-printing key on a previously unchanged
+view is compared with its predecessor. A different tool, an unknown
+effect, an empty decision or a fresh connection clears the history.
+Letters, digits and space are excluded. The existing hotkey guard is
+independent.
+
+Set `FD_OSWORLD_REVIEW_KEYS=1` with `FD_OSWORLD_POLICY=bound` for a
+separate run. Leave follow-up disabled. Unset the review flag to keep
+measurement without changing any receipts. The profile pins this choice.
+The optional feedback uses the existing LivePilot recovery history. It
+adds a fixed review hint to the second unchanged result when the same
+named key was pressed on the same pixels and earlier calls had applied
+receipts at the next proposal. A late receipt never qualifies retroactively.
+There is at most one hint per run of identical unchanged presses. This
+does not add calls, replay input, revoke a key or claim the task failed.
+
+Use `python3 benchmarks/verified_stats.py --keys --run solo-001 377dbbe "$RUN/solo/001"`
+for a private trace. The [archived coverage](press-effects.csv) includes
+all 100 first attempts from [the paired pilot](https://github.com/flagos-ai/FlagDive/pull/39).
+These are the original MiniCPM-o 5.5 patched-service screenshot runs
+with four image slices. The assisted arm added coordinate localization
+only. The old logs cannot distinguish the keys in a sequence, so
+identity and review counts are blank. The final guest step can lack
+an observation and is counted as unknown.
+
+| Track | Presses | Changed | Unchanged | Unknown | Trials with ≥2 consecutive unchanged presses | Longest run |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Solo | 196 | 139 | 50 | 7 | 5/50 | 4 |
+| Assisted | 205 | 150 | 49 | 6 | 3/50 | 12 |
+
+The pixel flag does not measure goal progress. In a local Chromium
+control, three left-arrow presses produced identical screenshots both
+at a field boundary and while moving the hidden caret from position
+six to three. Both received one hint. A visible list selection and
+printable input received none. All presses were sent. Run with
+`FD_KEY_PLAYWRIGHT="$PW" node --test tests/verified.test.cjs` where
+`PW` is the absolute path to Playwright 1.61.1. This control uses
+scripted proposals through Pi and real browser input.
+
+#### Paired model test
+
+Use the [frozen order](key-review-plan.csv) in fresh browser contexts
+on one dedicated patched service. The actor gets the instruction and
+screenshots. A separate check reads both selections after shutdown.
+The layouts are new draws from existing fixtures. Keep all attempts
+and compare exact final keyboard-only success, incorrect completion
+claims, eligible reviews, prompts, time to first input and session
+duration. Check for identical initial images within every pair. Report
+timeouts and missing calls with their original denominators. No model
+effect is established by either the archived traces or the controls.
+
+```sh
+tail -n +2 benchmarks/key-review-plan.csv |
+while IFS=, read -r pair seed fixture first second; do
+  for arm in "$first" "$second"; do
+    node tests/browser-options.cjs "$PW" "$seed" grouped 4 "$arm" solo "$fixture" 12 none || exit 1
+  done
+done
+```
+
+#### Live keyboard result
+
+All [40 attempts](key-review-results.csv) at `b1f24a6` completed on the
+patched solo service in plan order. Each pair started with identical
+screenshots. Both sides received the same written request and four-slice
+screenshots. No voice, locator, secondary model or post-run reader was
+enabled. The independent DOM check ran only after actor shutdown.
+
+| Metric | Reference | Review hint |
+| --- | ---: | ---: |
+| Exact final selections with keyboard only | 3/20 | 3/20 |
+| Exact at any point | 4/20 | 4/20 |
+| DONE with incorrect final state / all DONE | 2/2 | 0/2 |
+| Reached 12 steps without a terminal post | 14/20 | 14/20 |
+| Eligible reviews / hints sent | 13 / 0 | 14 / 14 |
+| Tool calls / applied results | 482 / 482 | 502 / 502 |
+| First input P50 / P95 in ms | 843 / 929 | 840.5 / 886 |
+| Through actor drain P50 / P95 in ms | 7,234 / 7,490 | 7,269 / 8,358 |
+
+Both sides passed two pairs. Each passed one more on its own. Both
+failed the remaining 16. Each scored 1/10 on the first instruction
+variant and 2/10 on the second. No run timed out or lacked input. Clocks
+start before the initial capture and connection (20 observations per arm,
+median and nearest-rank P95). The `idle` column counts decisions without
+a call. The `limit` flag excludes terminal posts at the step cap.
+
+The hint reached 13/20 sessions. The difference in two completion claims
+per arm is weak evidence. The final success rate was unchanged and the
+tail grew. Leave the hint off by default.
+
 ### Reproducible batch operation
 
 Use a frozen checkout and one dedicated model slot. The controller uses
