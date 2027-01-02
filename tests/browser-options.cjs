@@ -167,7 +167,7 @@ async function trial(page,instruction,options,createRuntime,row,firstClick,io){
     if(type==='refused'&&['scene_changed','target_unconfirmed','locator_unavailable'].includes(data.status))
       counts[data.status]=(counts[data.status]||0)+1;
     if(['tool_call','tool.applied','tool.retired','argument.rejected','no_call','idle.review','refused',
-        'finish.review','finish.reconsider','wait.review','wait.conflict'].includes(type))
+        'finish.review','finish.reconsider','wait.review','wait.conflict','decision.reobserved'].includes(type))
       counts[type]=(counts[type]||0)+1;
     if(type==='tool_call')calls.push([data.name,data.shape||'-']);
     if(type==='ready')row.contexts++;
@@ -184,7 +184,18 @@ async function trial(page,instruction,options,createRuntime,row,firstClick,io){
       note,encode:jpeg=>locatorImage(page,jpeg),read:async()=>(await image(page,0)).jpeg
     });
   }
-  if(options.pointerView||options.reviewOutcome||options.followup||options.navigation||row.audit==='boundary')
+  if(row.refresh){
+    let revoked=false;
+    const revoke=()=>{revoked=true};
+    page.on('framenavigated',revoke);
+    page.context().on('page',revoke);
+    options.refreshView=async()=>{
+      if(revoked)return null;
+      const fresh=await image(page,0);
+      return revoked?null:fresh.jpeg;
+    };
+    options.matchView=async jpeg=>jpeg===await options.refreshView();
+  }else if(options.pointerView||options.reviewOutcome||options.followup||options.navigation||row.audit==='boundary')
     options.matchView=io?.matchView??(async jpeg=>jpeg===(await image(page,0)).jpeg);
   const review=row.repoint&&new (require('../FlagDive/plugins/computer/repoint.cjs').FirstClickReview)({
     signal:cancel.signal,match:async jpeg=>jpeg===(await image(page,0)).jpeg
@@ -344,7 +355,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   assert.ok(['1','4','9'].includes(slices));
   const repoint=effects==='control'||effects==='renew';
   if(repoint)assert.ok(rotation==='grouped'&&audit==='none');
-  else assert.ok(['off','review','outcome','followup','separate','mixed','nav','waitFeedback','observeWait','reviewKeys'].includes(effects));
+  else assert.ok(['off','review','outcome','followup','separate','mixed','nav','waitFeedback','observeWait','reviewKeys','refresh'].includes(effects));
   assert.ok(['solo','owl4b'].includes(track));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const {chromium}=require(resolve(folder));
@@ -365,7 +376,8 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
       const context=await browser.newContext({viewport:{width:1920,height:1080},offline:true,
         serviceWorkers:'block',acceptDownloads:false,permissions:[]});
       const row={seed,arm,track,fixture,audit,limit:Number(limit),navigation:effects==='nav',separateWait:effects==='separate',reviewMixed:effects==='mixed',reviewWait:effects==='waitFeedback',
-        slices:Number(slices),observeWait:effects==='observeWait',reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
+        slices:Number(slices),observeWait:['observeWait','refresh'].includes(effects),refresh:effects==='refresh',
+        reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
         reviewKeys:effects==='reviewKeys',
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       if(repoint)row.repoint=effects;
