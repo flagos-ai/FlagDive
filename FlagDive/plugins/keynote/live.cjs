@@ -163,7 +163,7 @@ function permit(edit,limits,pages){
   }
 }
 
-async function perform({edit,driver,queue,note,progress,pages,limits,visible,check,preview}){
+async function perform({edit,driver,queue,note,progress,pages,limits,visible,check,preview,admit}){
   permit(edit,limits,pages);
   if(preview.active){
     check();
@@ -173,9 +173,14 @@ async function perform({edit,driver,queue,note,progress,pages,limits,visible,che
   }
   for(const op of edit.edits){
     const index=op.kind==='insert'?pages.length:pages.length-1;
+    if(admit){await admit();check()}
     await queue.dispatch(op.kind,index,async(mark,transition,active)=>{
       const old=pages[index];
       if(pages.length&&!(await driver.matches(pages)))throw Error('文稿已由用户修改');
+      if(admit)while(await admit()){
+        await driver.check();
+        if(pages.length&&!await driver.matches(pages))throw Error('Document changed while listening');
+      }
       active();
       permit({edits:[op],exportFile:edit.exportFile},limits,pages);
       const page=op.kind==='insert'?op.page:{...old,[op.key]:op.value};
@@ -200,7 +205,9 @@ async function perform({edit,driver,queue,note,progress,pages,limits,visible,che
     });
   }
   if(!edit.exportFile)return {ok:true,pages:pages.length,exported:false};
+  if(admit){await admit();check()}
   await queue.dispatch('save',pages.length,async()=>{
+    if(admit){await admit();check()}
     permit({edits:[],exportFile:true},limits,pages);
     note('save.request',{pages:pages.length});
     driver.uncertain='save';
@@ -208,7 +215,9 @@ async function perform({edit,driver,queue,note,progress,pages,limits,visible,che
     driver.uncertain=null;
     note('save.readback',{pages:pages.length});
   });
+  if(admit){await admit();check()}
   return queue.dispatch('export',pages.length,async(_mark,transition,active)=>{
+    if(admit){await admit();check()}
     permit({edits:[],exportFile:true},limits,pages);
     note('export.request',{pages:pages.length});
     driver.uncertain='export';

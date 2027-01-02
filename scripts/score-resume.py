@@ -101,6 +101,31 @@ def score(path, pages, expect_titles):
                end_to_export_ms=delta(verified, one("speech.end", clip=last).get("unix_ms")),
                corrections=[])
 
+    # Keep the document verdict independent of the optional conversation
+    # probe. Missing probes are not evidence of zero false interruptions.
+    probe = one("side.start")
+    if probe:
+        after_page = probe["after"]
+        gen = probe["generation"]
+        def following(event, **attrs):
+            return next((e for e in find(event, **attrs) if e["_seq"] > probe["_seq"]), {})
+        finish = following("side.end")
+        report = following("progress.local", generation=gen)
+        resume = following("edit.request", kind="insert", index=after_page, generation=gen)
+        cut = following("interrupt", old=gen)
+        prior = one("edit.readback", kind="insert", index=after_page-1, ok=True)
+        held = following("admission.held")
+        interrupted = bool(cut and (not resume or ordered(cut, resume)))
+        if interrupted:
+            resume = {}
+        row["side"] = dict(
+            complete=bool(finish), admission_ms=held.get("blocked_ms"),
+            interrupted=interrupted,
+            correct_progress=bool(ordered(prior, probe, report) and report.get("confirmed") == after_page),
+            continued=bool(ordered(probe, finish, resume)),
+            end_to_report_ms=delta(report, finish.get("unix_ms")),
+            end_to_continue_ms=delta(resume, finish.get("unix_ms")))
+
     # Link each plan/continuation to a typed dispatch, including cancelled
     # batches whose unexecuted suffix must not be counted as a failed call.
     calls, intents = [], []

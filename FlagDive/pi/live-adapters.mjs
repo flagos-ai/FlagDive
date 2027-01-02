@@ -6,8 +6,8 @@ export function miniForeground(task,{respond,onCorrection}){
   const grant=task.token();
   const kinds=['query','stop_speech','pause','cancel','revise'];
   const tools=[{name:'background_task',description:'Query verified progress, mute speech, pause, cancel or request a correction. Never resume.',
-    parameters:{type:'object',required:['kind'],additionalProperties:false,
-      properties:{kind:{type:'string',enum:kinds},change:{type:'string'}}}}];
+    parameters:{type:'object',required:['kind'],
+      properties:{kind:{type:'string',description:kinds.join(' | ')},change:{type:'string'}}}}];
   async function onCall(id,name,args){
     let result;
     try{
