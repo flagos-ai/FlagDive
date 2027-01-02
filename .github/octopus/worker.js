@@ -1,3 +1,4 @@
+import { diagnostic } from "./review.js";
 import {
   commands,
   repo,
@@ -61,9 +62,20 @@ export async function processRepo({ gh, install, since, review, key }) {
             r.body?.startsWith(marker),
         )
         .at(-1);
+      const failed = previous?.body.startsWith(marker + "error -->");
+      if (
+        failed &&
+        Date.now() - Date.parse(previous.submitted_at) < 30 * 60 * 1000
+      )
+        continue;
       let ok = previous?.body.split("\n")[0] === marker + "pass -->";
       const controls = (cs) =>
-        commands(cs, since, previous?.submitted_at || "9999", p.user.id);
+        commands(
+          cs,
+          since,
+          failed ? "9999" : previous?.submitted_at || "9999",
+          p.user.id,
+        );
       const cmd = controls(ownComments);
       if (cmd.hold) continue;
       const same = (q) =>
@@ -71,21 +83,26 @@ export async function processRepo({ gh, install, since, review, key }) {
         q.head.sha === sha &&
         q.base.sha === p.base.sha &&
         q.user.id === p.user.id;
-      if (!previous) {
+      if (!previous || failed) {
         const files = await list(pr + "/files");
         if (!same(await get(pr))) continue;
         let r;
         try {
           validateFiles(p, files);
           r = await review(files, key);
-        } catch {
+        } catch (error) {
           errors++;
-          r = {
-            verdict: "block",
-            summary:
-              "评审未完成，请检查补丁大小或模型状态。修复后由 lvyufeng 评论 /review 重试。",
-            findings: [],
-          };
+          console.error("PR", n, "review failed", diagnostic(error));
+          if (!failed && same(await get(pr))) {
+            await request("POST", pr + "/reviews", {
+              event: "COMMENT",
+              commit_id: sha,
+              body:
+                marker +
+                "error -->\n\nOctopus 未能完成评审，已暂停合入。30 分钟后自动重试，也可由 lvyufeng 评论 /review 立即重试。",
+            });
+          }
+          continue;
         }
         if (!same(await get(pr))) continue;
         const manual = sensitive(files);
@@ -97,23 +114,30 @@ export async function processRepo({ gh, install, since, review, key }) {
             " · " +
             (passes(r) ? "评审通过" : "暂停合入"),
           sha,
-          plain(r.summary),
-          manual
-            ? "敏感路径需要人工合入。"
-            : p.user.id === owner
-              ? "CI 和合入条件满足后自动 squash。"
-              : "等待 lvyufeng 评论 /automerge 授权本次提交。",
-          ...r.findings.map(
-            (f) =>
-              "**" +
-              f.severity +
-              "** " +
-              plain(f.path) +
-              " L" +
-              f.line +
-              " " +
-              plain(f.body),
-          ),
+          plain(r.summary).slice(0, 12000),
+          !passes(r)
+            ? "请处理阻断问题后重新评审。"
+            : manual
+              ? "敏感路径需要人工合入。"
+              : p.user.id === owner
+                ? "CI 和合入条件满足后自动 squash。"
+                : "等待 lvyufeng 评论 /automerge 授权本次提交。",
+          ...(r.findings.length > 20
+            ? ["仅展示前 20 条，合入判断包含全部发现。"]
+            : []),
+          ...r.findings
+            .slice(0, 20)
+            .map(
+              (f) =>
+                "**" +
+                f.severity +
+                "** " +
+                plain(f.path).slice(0, 300) +
+                " L" +
+                f.line +
+                " " +
+                plain(f.body),
+            ),
         ].join("\n\n");
         const inline = r.findings
           .filter((f) => files.some((x) => x.filename === f.path))

@@ -10,6 +10,10 @@ async function fixture({
   hold = false,
   cached = false,
   fake = false,
+  marker = "pass",
+  submitted = "2024",
+  fail = false,
+  writes = [],
 } = {}) {
   const p = {
     number: 4,
@@ -48,7 +52,7 @@ async function fixture({
     status: "completed",
     conclusion: "success",
   };
-  const writes = [];
+
   let reads = 0,
     comments = 0;
   const gh = {
@@ -80,8 +84,11 @@ async function fixture({
                 user: { login: fake ? "stranger" : "app[bot]", type: "Bot" },
                 state: "COMMENTED",
                 commit_id: "abc",
-                submitted_at: "2024",
-                body: "<!-- octopus:v1:abc:main:0:deepseek-v4.1-flash:pass -->",
+                submitted_at: submitted,
+                body:
+                  "<!-- octopus:v1:abc:main:0:deepseek-v4.1-flash:" +
+                  marker +
+                  " -->",
               },
             ]
           : [],
@@ -110,11 +117,15 @@ async function fixture({
     gh,
     install: { app_slug: "app" },
     since: "2020",
-    review: async () => ({
-      summary: "ok",
-      verdict: blocked ? "block" : "pass",
-      findings: [],
-    }),
+    review: fail
+      ? async () => {
+          throw Error("private provider data");
+        }
+      : async () => ({
+          summary: "ok",
+          verdict: blocked ? "block" : "pass",
+          findings: [],
+        }),
   });
   return writes;
 }
@@ -149,4 +160,30 @@ test("fresh runners reuse only authentic review and require subsequent owner gra
       ["POST /pulls/4/reviews"],
     );
   assert.deepEqual(await fixture({ author: 5, cached: true }), []);
+});
+test("transient errors never merge and retry without duplicating notices", async () => {
+  const writes = [];
+  await assert.rejects(fixture({ fail: true, writes }), /incomplete/);
+  assert.equal(writes.length, 1);
+  assert.match(writes[0][1].body, /:error -->/);
+  assert.doesNotMatch(writes[0][1].body, /private/);
+  const failed = { cached: true, marker: "error" };
+  await assert.rejects(
+    fixture({ ...failed, fail: true, writes }),
+    /incomplete/,
+  );
+  assert.equal(writes.length, 1);
+  assert.deepEqual(
+    await fixture({ ...failed, submitted: new Date().toISOString() }),
+    [],
+  );
+  assert.deepEqual(await fixture({ cached: true, marker: "block" }), []);
+  assert.deepEqual(
+    (await fixture(failed)).map((w) => w[0]),
+    ["POST /pulls/4/reviews", "PUT /pulls/4/merge"],
+  );
+  assert.equal(
+    (await fixture({ ...failed, author: 5, grant: true })).length,
+    1,
+  );
 });
