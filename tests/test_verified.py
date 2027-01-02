@@ -489,6 +489,25 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual(finish_feedback(events), dict(finish_conflict_units=6, finish_next_proposal=2,
                                                      finish_three_idle=1, finish_incomplete=3))
 
+    def test_hidden_keys_never_become_repetition_claims(self):
+        from benchmarks.verified_stats import key_evidence
+        posts = [dict(action=k, key="private") for k in ("PRESS", "PRESS", "WAIT", "PRESS", "PRESS", "PRESS")]
+        steps = [dict(changed=c) for c in (False, False, False, True, False, None)]
+        row = key_evidence(posts, steps, [], False)
+        self.assertEqual((row["presses"], row["press_changed"], row["press_unchanged"], row["press_unknown"]),
+                         (5, 1, 3, 1))
+        self.assertEqual(row["longest_flat_press_run"], 2)
+        self.assertIsNone(row["adjacent_same"])
+        self.assertIsNone(row["key_prompts"])
+        effects = [dict(relation=r, unchanged=c, review=i == 1, prompt=False)
+                   for i, (r, c) in enumerate(zip(("first", "same", "first", "different"), (True, True, False, True)))]
+        measured = key_evidence(posts, steps, effects, True)
+        self.assertEqual((measured["adjacent_same"], measured["adjacent_different"]), (1, 1))
+        self.assertEqual((measured["eligible_reviews"], measured["key_prompts"]), (1, 0))
+        self.assertNotIn("private", str(measured))
+        with self.assertRaises(ValueError):
+            key_evidence(posts, steps, effects[:-1], True)
+
     def test_wait_batches_separate_new_proposals_from_actual_input(self):
         from benchmarks.verified_stats import batch_evidence
 
