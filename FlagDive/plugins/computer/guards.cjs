@@ -1,5 +1,6 @@
 'use strict';
 const {resolve}=require('../../../third_party/desktop-feedback/guard.cjs');
+const {sameActions}=require('../../../third_party/desktop-feedback/stream.cjs');
 
 // Local facts only. The same boundary governs new input and requests for
 // another decision. Neither tool arguments nor the user brief enter here.
@@ -14,12 +15,29 @@ function barriers({closed,retired,pending,fresh,unseen,batch,release}){
   ];
 }
 
+// A short repeating sequence can change every frame. Check only completed
+// blocks of fixed-width digests. The next action must also match the phase.
+function repeats(history,next){
+  if(history.length>=4&&history.slice(-4).every(e=>e.key===next))return true;
+  for(let width=2;width<=4;width++){
+    const start=history.length-3*width;
+    if(start<0)break;
+    if(history[start].key!==next)continue;
+    const blocks=[];
+    for(let i=start;i<history.length;i+=width)
+      blocks.push(history.slice(i,i+width).map(e=>e.key).join(''));
+    if(sameActions(blocks))return true;
+  }
+  return false;
+}
+
 class DecisionGuard {
   #reminded=false;
   #retried=false;
   #refusal;
   #unposted;
-  #series;
+  #history=[];
+  #pending;
   get canRetry(){return !this.#retried}
   rejected(generation,inputId){
     this.#refusal=generation;
@@ -39,35 +57,41 @@ class DecisionGuard {
     this.#retried=true;
     return true;
   }
-  resetSeries(){this.#series=undefined}
+  resetSeries(){this.#history=[];this.#pending=undefined}
   // A changing screen may be animated. Repeated, confirmed inputs warrant
   // at most one advisory in a real result, never a synthetic action or denial.
   changed(id,input,unit){
     if(this.#reminded)return false;
+    if(!Number.isSafeInteger(unit)||unit<0){this.resetSeries();return false}
     const key=require('node:crypto').createHash('sha256').update(JSON.stringify(input)).digest('hex');
-    if(this.#series?.key!==key||unit-this.#series.unit>4)
-      this.#series={key,pending:new Set(),count:0,unit};
-    const s=this.#series;
-    s.latest=unit;
-    if(s.count>=4){
+    const previous=this.#history.at(-1);
+    if(this.#pending||previous&&(unit<previous.unit||unit-previous.unit>4))this.resetSeries();
+    if(repeats(this.#history,key)){
       this.#reminded=true;
       this.resetSeries();
       return true;
     }
-    s.pending.add(id);
-    if(s.pending.size>4)s.pending.delete(s.pending.values().next().value);
+    this.#pending={id,key,unit};
     return false;
   }
-  consumed(id,unit){
+  consumed(id,unit,receipt){
     if(this.#unposted?.id===id&&id){
       this.#unposted.seen=true;
       delete this.#unposted.id;
     }
-    const s=this.#series;
-    if(!s?.pending.delete(id)||!Number.isSafeInteger(unit)||unit<s.latest||unit<s.unit)return;
-    if(s.count&&unit===s.unit)return;
-    s.count=unit-s.unit>4?1:s.count+1;
-    s.unit=unit;
+    const pending=this.#pending;
+    if(!pending||id!==pending.id)return;
+    this.#pending=undefined;
+    if(!Number.isSafeInteger(unit)||unit<pending.unit||unit-pending.unit>4||
+        (receipt!==undefined&&receipt!=='unit_'+unit))return this.resetSeries();
+    const previous=this.#history.at(-1);
+    if(previous?.unit===unit){
+      if(previous.key!==pending.key)this.resetSeries();
+      return;
+    }
+    if(previous&&unit-previous.unit>4)this.resetSeries();
+    this.#history.push({key:pending.key,unit});
+    if(this.#history.length>12)this.#history.shift();
   }
   // A blocked hint spends neither budget.
   request(generation,{idle,cycle,receipt},snapshot){

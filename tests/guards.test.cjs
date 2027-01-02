@@ -114,6 +114,56 @@ test('a different input, stale receipt, long silence, or lost frame cancels repe
   }
 });
 
+test('a consumed short cycle gets one advisory without choosing the next action',()=>{
+  const commands=[{action:'key',key:'ArrowUp'},{action:'click',at:[79,15]},
+    {action:'move',at:[8,39]},{action:'key',key:'ArrowDown'}];
+  for(const size of [2,3,4]){
+    const g=new DecisionGuard();
+    for(let i=0;i<size*3;i++){
+      assert.equal(g.changed('p'+i,commands[i%size],i),false);
+      g.consumed('denied'+i,i,'unit_'+i);
+      g.consumed('p'+i,i+1,'unit_'+(i+1));
+    }
+    assert.equal(g.changed('check',commands[0],size*3),true);
+    assert.equal(g.changed('later',commands[1],size*3+1),false);
+    assert.equal(g.canRetry,true);
+    assert.equal(g.request(1,{idle:true},()=>({fresh:true})),undefined);
+    assert.equal(JSON.stringify(g),'{}');
+  }
+});
+
+test('a cycle cannot bridge an unconfirmed action, a mismatched receipt, or a context boundary',()=>{
+  const inputs=[{action:'move',at:[10,75]},{action:'move',at:[47,26]}];
+  for(const mode of ['gap','late','unconfirmed','stale','coalesced','reordered','different','log-only']){
+    const g=new DecisionGuard();
+    for(let i=0;i<6;i++){
+      const unit=mode==='coalesced'?1:i;
+      assert.equal(g.changed(i,inputs[i%2],unit),false);
+      if(mode==='log-only')continue;
+      if(i===3&&mode==='unconfirmed')continue;
+      const receipt=i===3&&mode==='stale'?1:unit;
+      g.consumed(i,i===3&&mode==='reordered'?0:unit,'unit_'+receipt);
+      if(i===3&&mode==='gap')g.resetSeries();
+      if(i===4&&mode==='unconfirmed')g.consumed(3,4,'unit_4');
+    }
+    assert.equal(g.changed('next',mode==='different'?inputs[1]:inputs[0],mode==='late'?12:6),false,mode);
+  }
+});
+
+test('replay counts effects up to result and does not export commands',()=>{
+  const {replay}=require('./replay-reviews.cjs');
+  const events=Array.from({length:9},(_,i)=>[
+    {type:'input.request',id:i,action:'type',text:'private'+i%2},
+    {type:'input.posted',id:i},{type:'input.review',changed:true,id:i,ms:i*1000},
+    {type:'tool.applied',id:i,unit_id:'unit_'+i},{type:'unit.done'}
+  ]).flat();
+  assert.throws(()=>replay(events),/Incomplete/);
+  events.push({type:'result'},{type:'input.posted'});
+  assert.deepEqual(replay(events),{unit:9,posted:9,changed:9,applied:9,advisory:{post:7,ms:6000}});
+  assert.equal(replay([{type:'decision.request',retry:false},...events]).advisory,null);
+  assert.throws(()=>replay(events.slice(1)),/Unmatched/);
+});
+
 test('a changed-screen review requires confirmed delivery and a constant value',()=>{
   const {receipt}=require('../FlagDive/solo/omni.cjs');
   const r={posted:true,status:'screen_changed',review:'check_goal',action:'key'};

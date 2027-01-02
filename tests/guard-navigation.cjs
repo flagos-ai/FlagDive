@@ -66,31 +66,34 @@ async function run(){
     }
     console.log('12 stale and 12 conflicting clicks withheld, 12 fresh clicks posted, 0 unintended clicks');
     // Legitimate repeated inputs should continue even after the review hint.
-    const page=tabs[0],input=new InputGuard(),decisions=new DecisionGuard(),checks=[];
+    const page=tabs[0],input=new InputGuard(),decisions=new DecisionGuard();
     await page.setContent('<input type="range" min="0" max="20" value="0" style="width:80vw">');
     const range=page.locator('input');
     await range.focus();
     await sample(page);
-    for(let i=0;i<12;i++){
-      const id=randomUUID();
-      await pi.dispatch({id,name:'key',args:{key:'ArrowRight'},model:'test-driver',
-        signal:new AbortController().signal,preflight:()=>barriers({fresh:tab===page}),
-        execute:async args=>{
-          const command=action('key',args),before={stamp,epoch:1};
-          input.check(command,before);
-          await page.keyboard.press(command.key);
-          input.posted(command);
-          await sample(page);
-          assert.notEqual(stamp,before.stamp);
-          input.record(command,before,{stamp,epoch:1});
-          if(decisions.changed(id,command,i))checks.push(i+1);
-          return {posted:true};
-        }});
-      decisions.consumed(id,i);
-      assert.equal(await range.inputValue(),String(i+1));
+    for(const alternate of [false,true]){
+      const series=alternate?new DecisionGuard():decisions,checks=[];
+      for(let i=0;i<12;i++){
+        const id=randomUUID(),key=alternate&&i%2===0?'ArrowLeft':'ArrowRight';
+        await pi.dispatch({id,name:'key',args:{key},model:'test-driver',
+          signal:new AbortController().signal,preflight:()=>barriers({fresh:tab===page}),
+          execute:async args=>{
+            const command=action('key',args),before={stamp,epoch:1};
+            input.check(command,before);
+            await page.keyboard.press(command.key);
+            input.posted(command);
+            await sample(page);
+            assert.notEqual(stamp,before.stamp);
+            input.record(command,before,{stamp,epoch:1});
+            if(series.changed(id,command,i))checks.push(i+1);
+            return {posted:true};
+          }});
+        series.consumed(id,i,'unit_'+i);
+        assert.equal(await range.inputValue(),String(alternate?11+i%2:i+1));
+      }
+      assert.deepEqual(checks,[alternate?7:5]);
+      console.log('12/12 intentional slider inputs confirmed, one advisory on post',checks[0]);
     }
-    assert.deepEqual(checks,[5]);
-    console.log('12/12 intentional slider advances confirmed, one advisory on post 5');
     // At the limit, the very same input becomes a no-op. Simulate only
     // receipt timing. Chromium determines the actual visible effect.
     await page.keyboard.press('End');

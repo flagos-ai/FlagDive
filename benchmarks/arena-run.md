@@ -390,16 +390,23 @@ change and did not involve model decisions.
   identical changed-screen result may carry `review: "check_goal"`.
   This uses the existing idle reminder allowance. It adds no action,
   rejection, extra message or model call. It requires the negotiated
-  feedback channel. A different posted input, a media interruption,
-  an inconclusive or unchanged review, or over four units of inactivity
-  clears the evidence. Only a command digest and at most four pending
-  IDs are retained for this comparison.
+  feedback channel. The same budget covers periodic actions on animated
+  screens. Three successive blocks of two, three or four inputs must
+  match using the existing Freefall comparison. The newly confirmed
+  input must also match the start of the next block. A media interruption,
+  an inconclusive or unchanged review, a missing or mismatched receipt,
+  or a gap over four units clears the evidence. Only the latest twelve
+  command digests and their unit numbers, plus one pending digest and
+  receipt ID, are needed. An advisory does not establish that the task
+  has stalled. Deliberate repetitive work can produce the same pattern.
   To exercise the same Pi gate offline, run
   `node tests/guard-navigation.cjs /absolute/path/to/playwright` with the
   Playwright JS module directory. This checks a two-tab switch and return
   with identical final pixels, without running a decision model. An
   independent range control also verifies that twelve intentional identical
   key presses all advance the slider with one advisory on the fifth post.
+  Twelve intentional alternating key presses also reached their expected
+  positions with a single advisory on the seventh post.
   At the limit the control remains unchanged for two posts. The next nine
   repeats are refused, one annotated. A new direction still works. The
   test simulates acknowledgment timing and reads actual browser state.
@@ -412,6 +419,24 @@ change and did not involve model decisions.
   These are repeated checks on one page, without speech, inference,
   network transport, playback or an in-flight desktop write. They cannot
   establish the end-to-end interruption target.
+- [Offline cycle replay](action-cycles.csv) uses only historical events
+  through the first terminal result. To reproduce, run
+  `node tests/replay-reviews.cjs path/to/events.jsonl` on each private
+  trace. For the reference, copy only that script to a checkout of
+  `3226871`. The replay respects earlier idle reminders and resets. It
+  assumes the feedback channel is enabled and never sends a receipt or
+  executes a command. Ordinals follow sorted directory names in each
+  cohort. Blank fields mean no advisory. Times are relative to runner start.
+  Among five earlier coordinate-assisted cohorts of 13 attempts each,
+  the reference and candidate would both flag 11 traces. The candidate
+  alone would flag nine more (1, 1, 0, 4 and 3 by cohort). These are
+  repeated environments across different controller versions. Keep the
+  counts separate from strict scores and from live model outcomes.
+  A separate frozen solo trace had 479 posted inputs with 479 changed
+  observations and no exported result. The candidate would annotate
+  post 20 at 33,624 ms. The reference would issue no such advisory.
+  This trace motivated the change. Replay cannot measure recovery or
+  determine whether a repeated action was intentional.
 - The operator watches only for the final log download control. Its appearance
   irrevocably blocks browser inputs. No score or hint is sent to the actor.
   A model finish must stand alone in its native unit, with prior tool results

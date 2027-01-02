@@ -266,7 +266,7 @@ async function run(){
         }
         if(type==='tool.applied'){
           lastAck=voice.units;
-          decisions.consumed(data.id,voice.units);
+          decisions.consumed(data.id,voice.units,data.unit_id);
           denials.consumed(data.id,voice.units,data.unit_id);
         }
         // ACKs arrive before proposals in the same output unit. Never
