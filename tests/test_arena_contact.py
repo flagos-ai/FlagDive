@@ -1,0 +1,44 @@
+import hashlib
+from unittest import TestCase
+from unittest.mock import Mock
+
+from benchmarks.arena_contact import first_click, hit_test
+
+
+class Contact(TestCase):
+    def setUp(self):
+        self.log = [
+            dict(type='capture', id=0, epoch=0, serial=3, stamp='still'),
+            dict(type='frame', capture_id=0, index=0, app='Chromium'),
+            dict(type='image.accepted', index=0),
+            dict(type='tool_call', id='a', name='click', args=dict(point='[500, 500]')),
+            dict(type='capture', id=1, epoch=0, serial=4, stamp='still'),
+            dict(type='input.request', id='a', action='click', seq=1, frame=1, at=[640,400],
+                 observed=4, decision=dict(unit=0, slot=0, serial=3)),
+            dict(type='input.posted', id='a', seq=1, through=4),
+            dict(type='result')]
+
+    def test_only_the_original_decision_can_bind(self):
+        self.assertEqual(first_click(self.log), dict(at=[640,400],digest='still',through=4))
+        with self.assertRaises(ValueError):
+            first_click(self.log[:-1])
+        for i,kwargs in [(1,dict(retired=True)),(1,dict(app='Mask')),(3,dict(args=dict(point='200,300'))),
+                         (4,dict(stamp='different')),(4,dict(epoch=2)),(5,dict(observed=5)),
+                         (5,dict(decision=dict(unit=1,slot=0,serial=3))),(6,dict(seq=2))]:
+            events = list(self.log)
+            events[i] = dict(events[i],**kwargs)
+            self.assertIsNone(first_click(events))
+        late = list(self.log)
+        late[2],late[3] = late[3],late[2]
+        self.assertIsNone(first_click(late))
+        self.assertIsNone(first_click(self.log[:4]+[dict(type='rtc.gap')]+self.log[4:]))
+
+    def test_pre_and_post_pixels_must_match(self):
+        record = dict(at=[640,400],digest=hashlib.sha256(b'A').hexdigest())
+        for pair,expected in [(b'BA','unmatched'),(b'AB','unstable'),(b'AA','control')]:
+            page,view = Mock(),Mock()
+            view.capture.side_effect = [(bytes([x]),0) for x in pair]
+            page.evaluate.return_value='control'
+            self.assertEqual(hit_test(page,view,record),expected)
+            self.assertEqual(page.evaluate.call_count,int(expected!='unmatched'))
+            page.click.assert_not_called()

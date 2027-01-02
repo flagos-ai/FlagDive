@@ -1,6 +1,7 @@
 """Local transport control. Real browser, pipes and H.264 peers, without a model or guest."""
 import asyncio
 import base64
+import io
 import json
 import sys
 import threading
@@ -33,21 +34,72 @@ def fixture(page, *_):
     return "Offline transport control"
 
 
-def operator():
-    with host.live_driver() as driver, driver.chromium.launch() as browser, patch.object(host, "lobby", fixture):
+def pixel_fixture(page, *_):
+    # A disposable page. Never load Arena or produce a score or task report.
+    page.set_content("""<style>body{margin:0}div{position:absolute;background:black;
+        width:48px;height:48px}</style><div></div>
+        <a id="download" hidden style="color:#888" download="probe.json">Save</a><script>
+        window.points=[];
+        const box=document.querySelector('div'),link=document.querySelector('a');
+        function place(){
+          const n=points.length;
+          box.style.left=(30+(743*n)%1150)+'px';
+          box.style.top=(28+(323*n)%685)+'px';
+        }
+        place();
+        addEventListener('pointerup', e=>{
+          if(e.target===link)return;
+          if(!e.isTrusted || e.target!==box){points.push(null);return}
+          points.push([e.clientX,e.clientY]);
+          place();
+          if(points.length===6){
+            link.href='data:application/json,'+encodeURIComponent(JSON.stringify({kind:'offline-control'}));
+            link.hidden=false;
+          }
+        });
+        </script>""")
+    return "Offline pixel control"
+
+
+def center(data, size=(1280,800)):
+    from PIL import Image
+    with Image.open(io.BytesIO(data)) as image:
+        assert image.size == size
+        bounds = image.convert('L').point(lambda x: 255 if x < 48 else 0).getbbox()
+        assert bounds, "Marker missing"
+        left, top, right, bottom = bounds
+        scale = 1280 / image.width
+        assert abs((right-left)*scale-48) <= 2 and abs((bottom-top)*scale-48) <= 2, "Unexpected marker dimensions"
+        return [round((left+right)*scale/2), round((top+bottom)*scale/2)]
+
+
+def operator(pixels=False):
+    originals = []
+    encode = host.encode
+    def remember(raw, enc, decoder, number, started):
+        assert number == len(originals) < 256
+        originals.append(raw)
+        return encode(raw, enc, decoder, number, started)
+    with host.live_driver() as driver, driver.chromium.launch() as browser, \
+            patch.object(host, "lobby", pixel_fixture if pixels else fixture), \
+            patch.object(host, "encode", remember if pixels else encode):
         host.host("offline", None, browser, threading.Event())
         host.send("points", value=browser.contexts[0].pages[0].evaluate("window.points"))
+        if pixels:
+            host.send("centers", value=list(map(center, originals)))
 
 
-async def control(captures):
+async def control(captures, pixels=False, standard=False):
     proc = await asyncio.create_subprocess_exec(sys.executable, "-Bu", __file__, "--operator",
+        *(["--pixels"] if pixels else []),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=2**21)
     left, right = [RTCPeerConnection(RTCConfiguration(iceServers=[])) for _ in range(2)]
     surface = SimpleNamespace(stdin=proc.stdin, stdout=asyncio.StreamReader())
     failed = asyncio.get_running_loop().create_future()
     tx = peer.Desktop(surface, peer.line(dict(type="frame")), failed)
-    rx = peer.Latest(arena=True)
+    rx = peer.Latest(arena=True, standard=standard)
     receipts, slots, points, ends, tasks = [], [], [], [], []
+    originals, observed, dispositions = [], [], []
     ready = asyncio.Event()
 
     async def bridge():
@@ -63,6 +115,20 @@ async def control(captures):
                 receipts.append(msg["through"])
             elif kind == "points":
                 points.extend(msg["value"])
+            elif pixels and kind == "centers":
+                originals.extend(msg["value"])
+            elif pixels and kind == "terminal":
+                assert not dispositions
+                dispositions.append(kind)
+                # The host must revoke input even if a request was already in transit.
+                proc.stdin.write(peer.line(dict(type="input", seq=7, action="click",
+                                                at=[100, 100], observed=rx.previous, basis=rx.previous)))
+            elif pixels and kind == "retired":
+                assert msg["seq"] == 7 and dispositions == ["terminal"]
+                dispositions.append(kind)
+            elif pixels and kind == "export":
+                assert msg["report"] == {"kind":"offline-control"}
+                dispositions.append(kind)
             elif kind == "lobby":
                 ready.set()
             elif kind in ("blocked", "retired"):
@@ -104,12 +170,17 @@ async def control(captures):
             if pump.done():
                 pump.result()
                 raise AssertionError("operator closed before the last video slot")
-            await rx.at_slot(dc, i, i*100)
+            append = await rx.at_slot(dc, i, i*100)
+            if pixels:
+                assert append["sglang"]["t_ms"] == i*100
+                observed.append(center(base64.b64decode(append["image"]), rx.model_size))
             if i in range(5, 90, 15):
                 assert len(receipts) == len(ends) and rx.previous > max(receipts, default=-1)
-                ends.append([900, 200 + 40*len(ends)])
-                proc.stdin.write(peer.line(dict(type="input", seq=len(ends), action="drag",
-                    at=[100, 120], end=ends[-1], observed=rx.previous, basis=rx.previous)))
+                ends.append(observed[-1] if pixels else [900, 200 + 40*len(ends)])
+                action = dict(action="click", at=ends[-1]) if pixels else dict(
+                    action="drag", at=[100, 120], end=ends[-1])
+                proc.stdin.write(peer.line(dict(type="input", seq=len(ends), **action,
+                                                observed=rx.previous, basis=rx.previous)))
         for _ in range(100):
             if len(slots) >= 100:
                 break
@@ -123,6 +194,14 @@ async def control(captures):
         proc.stdin.write(peer.line(dict(type="end")))
         await pump
         assert await proc.wait() == 0 and points == ends
+        if pixels:
+            assert dispositions == ["terminal", "retired", "export"]
+            assert len(set(map(tuple, originals))) == 7
+            errors = [max(abs(a-b) for a,b in zip(originals[slot["capture_id"]], actual))
+                      for slot,actual in zip(slots, observed)]
+            assert len(errors)==100 and max(errors)<=1
+            print(json.dumps(dict(model_size=rx.model_size, comparisons=len(errors), max_axis_error=max(errors),
+                                  controls=dispositions)))
         print(json.dumps(dict(slots=len(slots), held=sum(s["held"] for s in slots),
             capture_max_ms=max(c["capture_ms"] for c in captures),
             receiver_age_max_ms=max(s["rx_age_ms"] for s in slots),
@@ -139,9 +218,17 @@ async def control(captures):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--operator"]:
-        operator()
+    from argparse import ArgumentParser
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument('--operator',action='store_true')
+    parser.add_argument('--pixels',action='store_true')
+    parser.add_argument('--standard',action='store_true')
+    args = parser.parse_args()
+    if args.standard and not args.pixels:
+        parser.error('--standard requires --pixels')
+    if args.operator:
+        operator(args.pixels)
     else:
         captures = []
         with patch.object(peer, "emit", captures.append):
-            asyncio.run(asyncio.wait_for(control(captures), 30))
+            asyncio.run(asyncio.wait_for(control(captures, args.pixels, args.standard), 30))

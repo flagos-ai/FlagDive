@@ -37,6 +37,38 @@ a frozen surface. A new sample does not prove that Chromium rendered a
 change. A blocked Playwright call can still delay interruption and receipt
 delivery. This experiment changes both windowing and image acquisition.
 
+## Post-run contact audit
+
+`python3 -Bm benchmarks.arena_contact --summary DIR` reads only attempts
+with an exit file under the operator's cohort directory. It requires the
+frozen display profile with solo decisions. It binds the first confirmed
+delivery to a matching initial click proposal, accepted slot in the
+producing unit, capture epoch, source digest, original point conversion
+and host receipt. A changed admission image rules out this comparison.
+The digest covers the source JPEG before H.264 encoding. The `different`
+count includes every later source capture, including intermediate or
+unsampled images. A new capture ID can contain identical pixels.
+These checks cannot establish where the model attended, whether a
+control was activated or why the page changed.
+
+Once **all attempts have exited**, the independent operator can use
+`--private DIR` to prepare input for `arena_contact.py --guest`.
+Keep that JSONL stream private and isolated from model sessions. It
+contains historical points and hashes. The private mode requires a
+matching final cohort audit. Run the guest script with the same pinned
+operator files, asset tree, Chromium, dedicated user and fresh Xvfb
+settings as above. Feed the stream on stdin with the script next to
+`host.py`, from the directory containing `skydive-arena`.
+
+Only the normal lobby configuration runs. No recorded press is replayed.
+The guest reads a generic hit test at the old point only between two
+exact full-frame matches, and requires a matching browser version and
+prompt digest. The output excludes labels, points, selectors and alternative
+targets. A control may have the wrong purpose. An unmarked surface may
+still handle input, for example on a canvas. A recreated focused window
+cannot establish original focus. Dynamic or nonmatching images remain
+unresolved. These diagnostics do not change the upstream score.
+
 ## Controlled pressure check
 
 Run from a checkout on the isolated guest as the unprivileged operator.
