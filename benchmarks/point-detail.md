@@ -210,3 +210,116 @@ A historical comparison includes changes since the frozen revision.
 Compare against direct in the same pass first. Only full vs zoom within
 a pass controls for the additional decision and recovery policy, and the
 two receipts still describe different image frames.
+
+## Recovery results at 252cb73
+
+**Retain direct dispatch.** All 144 scheduled attempts posted a click,
+up from 81/144. Exact final selection rose from 1 to 4 for full review
+and from 2 to 4 for zoom. Direct stayed at 11. Both review paths were
+7/48 behind direct. Their exact scores were tied, with only one success
+in common. On the 47 layouts where both reviews actually offered another
+image, each finished 3 correctly. The shared success on layout 4 did not
+use review.
+
+[Second ledger](browser-point-recovery.csv) · [First ledger](browser-point-detail.csv).
+All 48 triples matched on opening image and first candidate point digests.
+All 144 also matched those digests in the corresponding first pass.
+There were no retries, missing rows or connection errors. Each path
+contributed 48 first attempts. The matched and scheduled groups coincide.
+The initial candidate may precede a different executed click.
+
+| Arm | Prior hit | Hit | Prior absent | Absent | Prior exact | Exact | Δ exact pp | New only / prior only / tied |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| direct | 14 | 14 | 0 | 0 | 11 | 11 | +0.00 | 1 / 1 / 46 |
+| full | 1 | 17 | 35 | 0 | 1 | 4 | +6.25 | 3 / 0 / 45 |
+| zoom | 0 | 12 | 28 | 0 | 2 | 4 | +4.17 | 3 / 1 / 44 |
+
+Same-pass paired comparisons use the exploratory exact test described
+above. Results on two form families do not estimate general desktop
+performance.
+
+| Arm | Reference | Outcome | Arm only | Reference only | Tied | Δ pp | Paired p |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| full | direct | first hit | 7 | 4 | 37 | +6.25 | 0.5488 |
+| full | direct | exact | 2 | 9 | 37 | -14.58 | 0.0654 |
+| zoom | direct | first hit | 4 | 6 | 38 | -4.17 | 0.7539 |
+| zoom | direct | exact | 1 | 8 | 39 | -14.58 | 0.0391 |
+| zoom | full | first hit | 0 | 5 | 43 | -10.42 | 0.0625 |
+| zoom | full | exact | 3 | 3 | 42 | +0.00 | 1.0000 |
+
+### Where progress stopped
+
+The first press hit a requested item in 17 full and 12 zoom attempts.
+Of those hits, only 2 and 0, respectively, ended with both selections
+correct. Direct converted 9/14 first hits to exact results. A miss below
+is an actual first press on another item or outside the options.
+
+| Fixture | Arm | First hit | Other | Outside | Absent | Exact after hit | Exact after miss | Exact | Wrong DONE / DONE |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| checks | direct | 10 | 6 | 8 | 0 | 6 | 0 | 6 | 4 / 9 |
+| checks | full | 12 | 3 | 9 | 0 | 1 | 0 | 1 | 2 / 3 |
+| checks | zoom | 9 | 8 | 7 | 0 | 0 | 1 | 1 | 4 / 5 |
+| lists | direct | 4 | 5 | 15 | 0 | 3 | 2 | 5 | 2 / 3 |
+| lists | full | 5 | 6 | 13 | 0 | 1 | 2 | 3 | 0 / 0 |
+| lists | zoom | 3 | 4 | 17 | 0 | 0 | 3 | 3 | 1 / 2 |
+
+All 841 admitted calls received applied receipts. After the last post,
+23 direct, 36 full and 27 zoom attempts ended with incorrect selections
+and three further decision units with no recorded tool call. This
+includes 3, 12 and 8 initial hits respectively. These counts exclude
+the receipt drain. They do not by themselves distinguish model output,
+service behavior or tool feedback. The next question is whether the
+model can resume a partially completed goal on a fresh view after the
+receipt, without replaying an edit.
+
+### Recovery audit
+
+“With tails” counts attempts with a validated leading click and refused
+passive calls. “Tails” counts those calls individually. Retired calls
+were outside the admission window. A finish check is a challenge to a
+claim after an unchanged pointer action.
+
+| Arm | Offers | Confirmed | With tails | Tails | Fallback | New point | Calls | Applied | Retired | Finish checks |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| direct | 0 | 0 | 0 | 0 | 0 | 0 | 259 | 259 | 26 | 0 |
+| full | 47 | 46 | 36 | 46 | 1 | 1 | 267 | 267 | 21 | 3 |
+| zoom | 47 | 46 | 27 | 36 | 1 | 1 | 315 | 315 | 26 | 1 |
+
+The first five numeric columns below are attempts with that event /
+exact final outcomes among them. Groups overlap. Repeat blocks count
+events. “Moved” means that after an unchanged click, another location
+was clicked before any visible transition. A pixel difference can reflect
+focus or animation. No target labels informed the recovery.
+
+| Arm | With tails | Fallback | Unchanged | Moved | Moved with change | Repeat blocks |
+| --- | --- | --- | --- | --- | --- | --- |
+| full | 36 / 2 | 1 / 0 | 19 / 1 | 10 / 1 | 9 / 1 | 5 |
+| zoom | 27 / 1 | 1 / 0 | 25 / 2 | 11 / 2 | 11 / 2 | 12 |
+
+Both fallback attempts occurred on layout 8. A typing proposal on the
+review image was refused. A new click was proposed on the full image
+and executed in each case. Neither reached the requested state. These
+two attempts took 16,021 and 19,246 ms including focus checks.
+On the other 46 reviewed layouts per path, the replacement click was
+accepted directly. None of the original coarse clicks was replayed.
+
+Times are nearest-rank P50 / P95 in milliseconds. First input covers
+all 48 cases per path. Review times cover 46 confirmed proposals per
+review path. Earlier elapsed times included many zero-input stops,
+so a reduction in elapsed time alone would not establish improvement.
+
+| Arm | n | First input | Review | Prior elapsed | Elapsed | Elapsed when exact |
+| --- | --- | --- | --- | --- | --- | --- |
+| direct | 48 | 893 / 969 | — | 3016 / 6137 | 2859 / 5752 | 2743 / 16589 |
+| full | 48 | 1463 / 1591 | 565 / 625 | 1877 / 5006 | 2692 / 7279 | 5054 / 16571 |
+| zoom | 48 | 1488 / 1632 | 584 / 623 | 1923 / 4771 | 3168 / 7724 | 5409 / 16680 |
+
+For offline inspection, `point_steps` is an ordered list of events
+suffixed by the number of posts so far. `fallback` requests a full view
+and `proposed` records a fresh proposal. `unchanged` records no visible
+change and `blocked` a refused repeat. `moved` and `changed` record a new
+location without and with a visible effect. `later_units` and
+`later_calls` count post-action decisions and calls before draining.
+The ledger test checks the frozen schedule, cross-run opening images,
+receipt totals and result digests against independently regenerated
+targets. No review path was enabled by default.

@@ -183,10 +183,10 @@ function readRows(name){
   });
 }
 
-test('frozen point review keeps all three first attempts and verifies the final selection independently',()=>{
+function checkPointLedger(name,revision){
   const {createHash}=require('node:crypto');
   const {form}=require('./browser-options.cjs');
-  const rows=browserLedger('point-detail'),plan=readRows('point-detail-plan');
+  const rows=browserLedger(name),plan=readRows('point-detail-plan');
   assert.equal(plan.length,48);
   assert.equal(rows.length,plan.length*3);
   for(const [i,p] of plan.entries()){
@@ -197,7 +197,7 @@ test('frozen point review keeps all three first attempts and verifies the final 
       r.aim_sha256&&r.aim_sha256===group[0].aim_sha256);
     for(const [j,r] of group.entries()){
       assert.deepEqual([r.pair,r.seed,r.fixture,r.order,r.mode,r.revision],
-        [p.pair,p.seed,p.fixture,String(j+1),[p.first,p.second,p.third][j],'5ab42c3']);
+        [p.pair,p.seed,p.fixture,String(j+1),[p.first,p.second,p.third][j],revision]);
       assert.equal(r.failed,'none');
       assert.match(r.initial_sha256,/^[0-9a-f]{64}$/);
       assert.match(r.final_selection_sha256,/^[0-9a-f]{64}$/);
@@ -215,15 +215,46 @@ test('frozen point review keeps all three first attempts and verifies the final 
       if(+r.offered){
         assert.ok(+r.review_bytes>0&&r.next_calls);
         if(+r.reviewed){
-          assert.equal(r.next_calls,'pointer');
+          if(revision==='5ab42c3')assert.equal(r.next_calls,'pointer');
+          else{
+            assert.match(r.next_calls,/^pointer( wait)?( finish)?$/);
+            assert.equal(+r.passive_tails,r.next_calls.split(' ').length-1);
+          }
           assert.equal(r.stop,'');
-        }else{
+        }else if(!Number(r.fresh_point)){
           assert.ok(r.stop);
           assert.deepEqual(actions,[]);
           assert.equal(r.first_input_ms,'');
           assert.equal(r.presses,'');
         }
       }else assert.equal(r.next_calls,'');
+    }
+  }
+  return rows;
+}
+
+test('frozen point reviews retain every scheduled attempt and independently verifiable selections',()=>{
+  const prior=checkPointLedger('point-detail','5ab42c3');
+  const next=checkPointLedger('point-recovery','252cb73');
+  for(const [i,r] of next.entries()){
+    assert.equal(r.initial_sha256,prior[i].initial_sha256);
+    assert.ok(+r.fresh_point<=+r.fallback&&+r.fallback<=1&&!(+r.reviewed&&+r.fallback));
+    if(r.mode==='direct')assert.equal(r.point_steps,'');
+    assert.ok(+r.later_units>=0&&+r.later_calls>=0&&+r.later_calls<=+r.calls);
+    if(!+r.later_units)assert.equal(+r.later_calls,0);
+    if(+r.fresh_point)assert.equal(+r.reviewed,0);
+    const steps=r.point_steps.split(' ').filter(Boolean);
+    const count=name=>steps.filter(s=>s.startsWith(name+'.')).length;
+    assert.equal(+r.blocked_repeat,count('blocked'));
+    assert.equal(+r.unchanged,count('unchanged'));
+    assert.equal(+r.fallback,count('fallback'));
+    assert.equal(+r.fresh_point,count('proposed'));
+    assert.equal(+r.relocated_change,count('changed'));
+    assert.equal(+r.relocated,count('changed')+count('moved'));
+    const actions=r.posts.split(' ');
+    for(const step of steps){
+      const [event,at]=step.split('.');
+      if(['unchanged','moved','changed'].includes(event))assert.equal(actions[+at-1],'CLICK');
     }
   }
 });
@@ -1204,12 +1235,24 @@ test('review keeps one click, retires passive tails and reacquires only from ful
     ['declined',[a,['fail'],c],[]],
     ['conflicting first',[[key,a],c],[]],
     ['late ack',[a,[b,key],c],[],2],
+    ['cancelled',[a,[b,wait,finish],c],[]],
+    ['incomplete',[a,b,c],[]],
+    ['failed',[a,b,c],[]],
     ['drift',[a,key,c],[]],
     ['repeat',[a,a,a,c],[[961,541],[192,971]]],
     ['late relocation',[a,a,c],[[961,541]],2]
   ]){
     const controller=new AbortController(),signal=controller.signal,streams=[],posted=[],events=[];
-    const {transport}=serialTransport(streams,script,true,late);
+    const {transport:connect}=serialTransport(streams,script,true,late);
+    const transport=()=>{
+      const socket=connect();
+      if(['cancelled','incomplete','failed'].includes(name))socket.prependListener('message',raw=>{
+        const e=JSON.parse(raw);
+        if(e.type==='sglang.unit.done'&&e.unit_id==='unit_1')
+          socket.emit('message',JSON.stringify({type:'response.done',response:{status:name}}),false);
+      });
+      return socket;
+    };
     const opts={pointReview(){}};
     const note=(type,data)=>{review.event(type,data);events.push(type)};
     let reads=0;
