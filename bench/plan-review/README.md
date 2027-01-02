@@ -27,6 +27,17 @@ node bench/plan-review/paired.cjs "$lab/run" "$lab/brief.wav" --allow-both-plann
 python3 bench/plan-review/score.py "$lab/run" >"$lab/trials.csv"
 ```
 
+### Separate enhanced transport
+
+The optional `--action-only` switch selects the enhanced service and requests action-only sampling and explicit ordered acknowledgments. It changes the backend and control instructions as well as speech generation. Missing capabilities stop the run. For the single-arm check, `--solo` excludes planner tools and needs no provider configuration.
+
+```sh
+node bench/plan-review/paired.cjs "$lab/check" "$lab/brief.wav" --solo --action-only
+python3 bench/plan-review/score.py --solo "$lab/check"
+node bench/plan-review/paired.cjs "$lab/enhanced" "$lab/brief.wav" --allow-both-planners --action-only
+python3 bench/plan-review/score.py "$lab/enhanced"
+```
+
 ## Reading the results
 
 - Each block rotates the starting condition. The solo control is unchanged. Each planner condition also exposes an optional request tool and can revalidate previously seen read-only material during recovery. The differences cannot be attributed to the planner alone. Each trial permits up to one safe restart with audio replay.

@@ -106,3 +106,49 @@ test('a fresh session can carry Chinese advice and rechecked text within FC byte
   assert.ok(!tools.some(t=>t.description.includes('ignored')));
   assert.throws(()=>attachReview([{description:''}],'语'.repeat(200)),/capacity/);
 });
+
+test('action-only structured control requires the enhanced contract at 10 Hz and preserves ordered data',t=>{
+  const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
+  const {EventEmitter}=require('node:events');
+  const tools=[{name:'observe',description:'Observe',parameters:{type:'object',properties:{}}}];
+  const base={scope:'computer',omni:true,quiet:true,hz:10,tools,transport:()=>null};
+  for(const patch of [{unitMs:200},{hz:1},{quiet:false},{omni:false},{transport:undefined}]){
+    assert.throws(()=>new Realtime({...base,...patch}));
+  }
+  for(const grant of ['no_ack','no_quiet','both']){
+    const sent=[],events=[],ws=new EventEmitter();
+    Object.assign(ws,{readyState:1,bufferedAmount:0,terminate(){},
+      send(line){sent.push(JSON.parse(line))}});
+    const r=new Realtime({...base,transport:()=>ws,onClose(){},onCall(){},emit(type){events.push(type)}});
+    t.after(()=>r.close());
+    r.connect();
+    r.event({type:'session.created',session:{model}});
+    const config=sent[0].session;
+    assert.equal(config.sglang.stack_frames,10);
+    assert.ok(config.sglang.sampling.force_listen_count>65);
+    const granted={native_full_duplex:true,native_unit_ms:1000,tool_result_receipts:grant!=='no_ack',
+      sampling_parameters:grant==='no_quiet'?[]:['force_listen_count'],
+      input_image_format:{types:['image/jpeg'],max_stack_frames:10,max_frames_per_unit:10}};
+    const confirm=()=>r.event({type:'session.updated',session:{model,tools,sglang:{...config.sglang,granted},
+      audio:{input:{format:{rate:16000}},output:{format:{rate:24000}}}}});
+    if(grant!=='both'){
+      assert.throws(confirm,/missing/);
+      assert.ok(!events.includes('ready'));
+      continue;
+    }
+    confirm();
+    for(const id of ['a','b'])r.event({type:'response.function_call_arguments.done',
+      call_id:id,name:'observe',arguments:'{}'});
+    r.respond('b',{ok:false,reason:'busy'});
+    assert.equal(sent.length,1);
+    const result={ok:true,elements:[{text:'local data'}]};
+    r.respond('a',result);
+    assert.deepEqual(sent.slice(1).map(x=>x.item.call_id),['a','b']);
+    assert.deepEqual(JSON.parse(sent[1].item.output),result);
+    assert.ok(!events.includes('tool.applied'));
+    const item=sent[1].item;
+    r.event({type:'conversation.item.added',item});
+    r.event({type:'conversation.item.done',item:{...item,status:'completed'},sglang:{unit_id:'unit_1'}});
+    assert.equal(events.at(-1),'tool.applied');
+  }
+});

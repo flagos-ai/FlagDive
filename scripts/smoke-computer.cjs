@@ -11,8 +11,8 @@ const {setTimeout:wait}=require('node:timers/promises');
 const {createComputer}=require('../FlagDive/plugins/computer/index.cjs');
 
 async function main(review=false){
-  const {values:{out,browser,wav,brief,excerpt,replace,planner:model,'plan-brief':synopsis}}=parseArgs({options:{out:{type:'string'},browser:{type:'boolean'},
-    ...(review?{planner:{type:'string'},'plan-brief':{type:'string'}}:{}),
+  const {values:{out,browser,wav,brief,excerpt,replace,planner:model,'plan-brief':synopsis,'action-only':actionOnly}}=parseArgs({options:{out:{type:'string'},browser:{type:'boolean'},
+    ...(review?{planner:{type:'string'},'plan-brief':{type:'string'},'action-only':{type:'boolean'}}:{}),
     wav:{type:'string'},brief:{type:'string'},excerpt:{type:'boolean'},replace:{type:'boolean'}}});
   if(review){
     if(!model||!synopsis||!wav)throw Error('--planner requires --plan-brief and a speech task');
@@ -66,11 +66,11 @@ async function main(review=false){
   const sessionAX=require('../FlagDive/plugins/computer/native-session.cjs').nativeSession(root);
   try{
     const pc=await createComputer({root,targets,note,planner,invoke:sessionAX.invoke});
-    await run({pc,root,targets,note,planner,now,started,browser,wav,brief,excerpt,replace,initial,token,filename,code});
+    await run({pc,root,targets,note,planner,actionOnly,now,started,browser,wav,brief,excerpt,replace,initial,token,filename,code});
   }finally{sessionAX.close()}
 }
 
-async function run({pc,root,targets,note,planner,now,started,browser,wav,brief,excerpt,replace,initial,token,filename,code}){
+async function run({pc,root,targets,note,planner,actionOnly,now,started,browser,wav,brief,excerpt,replace,initial,token,filename,code}){
   let serial=0;
   async function call(name,target,extra={}){
     const args={target,...extra},id=String(++serial);
@@ -104,7 +104,7 @@ async function run({pc,root,targets,note,planner,now,started,browser,wav,brief,e
       const labels={inbox:'访达',draft:excerpt?'文本编辑空白文稿':'文本编辑'};
       if(replace){delete labels.inbox;labels.draft='文本编辑'}
       if(browser)labels.page='Safari';
-      const session=await runComputer({pc,planner,brief,wav:fs.readFileSync(wav),targets:labels,signal:controller.signal,note,recover:true});
+      const session=await runComputer({pc,planner,actionOnly,brief,wav:fs.readFileSync(wav),targets:labels,signal:controller.signal,note,recover:true});
       controller.signal.throwIfAborted();
       const after=await call('readback','draft');
       controller.signal.throwIfAborted();

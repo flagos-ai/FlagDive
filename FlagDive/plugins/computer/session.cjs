@@ -64,7 +64,7 @@ async function review({planner,task,generation,pc,signal,history,reason}){
   if(pc.generation!==generation)throw Error('Superseded turn');
   return advice;
 }
-function runAttempt({pc,brief,wav,targets,signal,note,transport,planner,task,attempt,before,history,advice,views}){
+function runAttempt({pc,brief,wav,targets,signal,note,transport,planner,task,attempt,before,history,advice,views,actionOnly=false}){
   const pcm=wavPCM(wav);
   const source=attempt>1?pc.sourceObservation:undefined;
   const tools=structuredClone(pc.declarations.filter(t=>source===undefined||t.name!=='open_text'));
@@ -131,11 +131,12 @@ function runAttempt({pc,brief,wav,targets,signal,note,transport,planner,task,att
       if(signal.aborted&&pc.generation===generation)pc.takeover();
       voice.close('stopped');
     };
-    const voice=new Realtime({scope:'computer',hz:10,tools,
+    const voice=new Realtime({scope:'computer',hz:10,tools,omni:actionOnly,quiet:actionOnly,
       transport:transport||(()=>new RTCTransport({binary:resolve('.build/SurfaceRTC'),doc:'-',image:'-',
-        test:true,note(){},shown(){}})),
+        test:true,omni:actionOnly,note(){},shown(){}})),
       emit(type,data){
         if(type==='unit.done')units++;
+        if(actionOnly&&['tool.received','tool.applied'].includes(type))note(type,data);
         if(type==='failure')failure=data.message;
         if(['tool_call','tool_result','failure','ready','text'].includes(type))note(type,data);
         if(type==='tool.applied'&&written===data.id){completed=true;finishedAt=units}

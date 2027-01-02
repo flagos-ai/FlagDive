@@ -11,7 +11,7 @@ const cases=require('./cases.json');
 const aliases={orders:'订单',shipping:'发货记录',draft:'空白文稿'};
 const brief=fs.readFileSync(path.join(__dirname,'brief.txt'),'utf8').trim();
 
-async function trial(root,model,fixture,wav,env){
+async function trial(root,model,fixture,wav,env,actionOnly){
   fs.mkdirSync(root);
   const note=(type,data)=>fs.appendFileSync(path.join(root,'events.jsonl'),
     JSON.stringify({type,...data,at:Date.now()})+'\n');
@@ -53,7 +53,7 @@ async function trial(root,model,fixture,wav,env){
     await pc.dispatch({id:'setup',name:'observe',args:{target:front},model:'fixture',generation:0});
     const start=Date.now();
     let result;
-    try{result=await runComputer({pc,brief,wav,targets:aliases,signal:controller.signal,note,planner,recover:true})}
+    try{result=await runComputer({pc,brief,wav,targets:aliases,signal:controller.signal,note,planner,actionOnly,recover:true})}
     catch{note('episode.incomplete',{cancelled:controller.signal.aborted})}
     const value=await pages.get('draft').page.locator('textarea').inputValue();
     const source=new Map(fixture.orders);
@@ -69,17 +69,18 @@ async function trial(root,model,fixture,wav,env){
   }
 }
 async function main(){
-  const [out,audio,flag]=process.argv.slice(2);
-  if(!out||!audio||flag!=='--allow-both-planners')throw Error('Use NEW_DIR INPUT.wav --allow-both-planners');
+  const [out,audio,flag,variant,...rest]=process.argv.slice(2);
+  if(rest.length||variant!==undefined&&variant!=='--action-only')throw Error('Unknown option');
+  if(!out||!audio||!['--solo','--allow-both-planners'].includes(flag))throw Error('Use NEW_DIR INPUT.wav --solo|--allow-both-planners [--action-only]');
   process.umask(0o077);
   const env={FLAGDIVE_PLANNER_ORIGIN:process.env.FLAGDIVE_PLANNER_ORIGIN,FLAGDIVE_PLANNER_KEY:process.env.FLAGDIVE_PLANNER_KEY};
   delete process.env.FLAGDIVE_PLANNER_KEY;
   const wav=fs.readFileSync(audio);
-  const models=['solo','minimax-m4','deepseek-v4.1-flash'];
+  const models=flag==='--solo'?['solo']:['solo','minimax-m4','deepseek-v4.1-flash'];
   for(const model of models.slice(1))createPlanReview({model,brief,targets:Object.keys(aliases),env});
   fs.mkdirSync(out);
   for(const [i,fixture] of cases.entries()){
-    for(const model of models)await trial(path.resolve(out,(i+1)+'-'+model),model,fixture,wav,env);
+    for(const model of models)await trial(path.resolve(out,(i+1)+'-'+model),model,fixture,wav,env,variant==='--action-only');
     models.push(models.shift());
   }
 }

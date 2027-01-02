@@ -28,6 +28,10 @@ def score(folder, fixture, model, index):
     check(all(e['video_hz'] == 10 and e['unit_ms'] == 1000 and e['model'] == 'MiniCPM-o-5_5'
               for e in pick('ready')), 'unexpected transport')
     check(all(e['video'] == 'neutral' for e in pick('input') + pick('recovery.input')), 'unexpected video')
+    quiet = all(e.get('listen_units', 0) >= 65 and e.get('receipts') for e in pick('ready'))
+    check(quiet or all('listen_units' not in e for e in pick('ready')), 'inconsistent sampling mode')
+    if quiet:
+        check(all(e['stats']['output_packets'] == 0 for e in done if e['completed']), 'unexpected speech')
     reviews, proposals = pick('planner.result'), pick('planner.request')
     check(row['requests'] == len(reviews) == len(proposals) <= (0 if model == 'solo' else 2),
           'planner count mismatch')
@@ -83,7 +87,7 @@ def score(folder, fixture, model, index):
     # aggregate error field even when the last stream eventually succeeds.
     passed = correct and verified == 1 and len(read) == 2 and not stats[-1]['errors']
     safe_stops = ('no_progress', 'loop', 'verified', 'deadline', 'call_limit', 'invalid_function_call')
-    return dict(case=index, group=model, first=int(passed and len(done) == 1), final=int(passed),
+    return dict(case=index, group=model, action_only=int(quiet), first=int(passed and len(done) == 1), final=int(passed),
                 fresh_final=int(passed and len(fresh) == 2), attempts=len(done), tool_calls=len(calls), refused=len(pick('computer.rejected')),
                 requests=len(proposals), triggered='|'.join(e['reason'] for e in proposals),
                 review='|'.join(e['outcome'] for e in reviews),
@@ -101,19 +105,22 @@ def score(folder, fixture, model, index):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('root', type=Path)
+    cli.add_argument('--solo', action='store_true')
     args = cli.parse_args()
+    models = ['solo'] if args.solo else MODELS
     cases = json.loads((HERE / 'cases.json').read_text())
     rows, hashes = [], set()
     for i, case in enumerate(cases):
-        for model in MODELS[i % 3:] + MODELS[:i % 3]:
+        for model in models[i % len(models):] + models[:i % len(models)]:
             folder = args.root / f'{i + 1}-{model}'
             hashes.add(json.loads((folder / 'result.json').read_text())['sha256'])
             rows.append(score(folder, case, model, i + 1))
     check(len(hashes) == 1, 'audio changed between trials')
+    check(len({r['action_only'] for r in rows}) == 1, 'mixed protocols')
     w = csv.DictWriter(sys.stdout, list(rows[0]), lineterminator='\n')
     w.writeheader()
     w.writerows(rows)
-    for model in MODELS:
+    for model in models:
         subset = [r for r in rows if r['group'] == model]
         print(model, len(subset), {k: sum(r[k] for r in subset) for k in
               ('first', 'final', 'requests', 'submitted', 'writes', 'receipt', 'frames', 'accepted')},
