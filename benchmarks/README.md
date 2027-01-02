@@ -77,7 +77,9 @@ denominator. No personal accounts or shared desktop.
 
 See the [isolated screenshot runner](verified.md) and
 [first frozen pilot](verified.md#first-frozen-pilot). That pilot had 0/50
-strict passes, including 35 local timeouts. The full cohort remains unscored.
+strict passes, including 35 local timeouts. A separate [paired pilot](verified.md#paired-pilot-results)
+scored 0/50 solo and 1/50 with coordinate assistance. Only 11 assignments
+per arm reached evaluation. The full cohort remains unscored.
 For each cohort use `python3 benchmarks/osworld.py "$out/OSWorld" --score trials.jsonl`
 (add `--full` for 360). Each line has domain, id, steps, status and reward.
 Use evaluated for official rewards and zero for error, timeout or blocked.

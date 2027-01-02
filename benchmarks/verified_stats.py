@@ -207,12 +207,37 @@ def batch_evidence(events):
                 next_unit_input_then_wait=counts["proposed_but_wait"])
 
 
+def handoff_evidence(events):
+    """Count review opportunities. Historical runs did not record requested destinations."""
+    actions, pending = [], None
+    longer = displaced = blocked = 0
+    enabled = False
+    for event in events:
+        kind = event["type"]
+        if kind == "post":
+            pending = event["action"]
+        elif kind == "stepped":
+            actions.append(pending)
+            pending = None
+        elif kind == "focus.read":
+            if pending is not None or event["step"] != len(actions):
+                raise ValueError("Unmatched focus review")
+            longer += len(actions) > 5
+            displaced += "TYPING" in actions[:-5] and "TYPING" not in actions[-5:]
+        elif kind == "focus.intent_changed":
+            blocked += 1
+        elif kind == "result":
+            enabled = event["profile"].get("stepHistory") is True
+    return dict(reviews_beyond_recent=longer, reviews_without_prior_typing_label=displaced,
+                redirects_blocked=blocked if enabled else None)
+
+
 def phase_times(by, result):
     # The client and operator have independent monotonic clocks. Never
     # subtract a timestamp from one machine from a timestamp on the other.
     phases = result.get("operator_ms", {})
     expected = {"setup", "interaction", "cleanup"}
-    if result["status"] == "evaluated":
+    if result["status"] == "evaluated" or "timeout_check" in result:
         expected.update(("settlement", "evaluation"))
     if "operator_ms" in result and (not isinstance(phases, dict) or set(phases) != expected or
                                     any(type(v) is not int or v < 0 for v in phases.values())):
@@ -226,6 +251,33 @@ def phase_times(by, result):
     times["desktop_to_closed_ms"] = closed - desktop if closed is not None and desktop is not None else None
     times["closed_to_result_ms"] = result["ms"] - closed if closed is not None else None
     return times
+
+
+def typing_evidence(sequence, result):
+    """Bind writer checks to the next post in log order, even on equal millisecond timestamps."""
+    pending = None
+    withheld = checks = posted = 0
+    for event in sequence:
+        if event["type"] == "typing.checked":
+            checks += 1
+            status = event.get("status")
+            if (pending or withheld or type(event.get("step")) is not int or event["step"] != posted
+                    or status not in ("matched", "view_limit", "scene_changed")):
+                raise ValueError("Invalid typing check")
+            if status == "matched":
+                pending = event
+            else:
+                withheld += 1
+        else:
+            if (withheld or bool(pending) != (event["action"] == "TYPING")
+                    or (pending and pending["step"] != event["step"])):
+                raise ValueError("Unmatched typing check")
+            pending = None
+            posted += 1
+    if result["status"] != "error" and (pending or (withheld and (
+            result["status"] != "timeout" or result["reward"] != 0))):
+        raise ValueError("Invalid typing outcome")
+    return dict(typing_checks=checks, typing_withheld=withheld)
 
 
 def stop_evidence(events):
@@ -246,6 +298,8 @@ def stop_evidence(events):
                 raise ValueError("Invalid follow-up budget")
             extension = e
             tail.append("fresh_check" if e["same"] else "view_mismatch")
+        elif kind == "typing.checked" and e.get("status") in ("scene_changed", "view_limit"):
+            tail.append("typing_" + e["status"])
         elif kind == "refused":
             reason = e.get("status")
             # Fixed categories only. Never export argument values or messages.
@@ -256,7 +310,7 @@ def stop_evidence(events):
                             "unsupported_key_choose_another_control"):
                 tail.append("key_format")
             elif reason in ("scene_changed", "target_unconfirmed", "locator_unavailable",
-                            "repeated_without_change", "duplicate_input_check_focus"):
+                            "repeated_without_change", "duplicate_input_check_focus", "focus_unclear_refocus"):
                 tail.append(reason)
             else:
                 tail.append("other_refusal")
@@ -299,11 +353,13 @@ def summarize(events, flow=False, stops=False, batches=False, keys=False):
     if flow or stops or batches:
         events = list(events)
     by = defaultdict(list)
-    batch, pending = [], {}
+    batch, pending, writer = [], {}, []
     early = overtaking = multi = 0
     for event in events:
         kind, call = event["type"], event.get("id")
         by[kind].append(event)
+        if kind in ("typing.checked", "post"):
+            writer.append(event)
         if kind in {"tool_call", "argument.rejected"} and call:
             batch.append(call)
             pending[call] = None
@@ -349,6 +405,18 @@ def summarize(events, flow=False, stops=False, batches=False, keys=False):
     last = result["steps"]
     timed_out = result["status"] == "timeout"
     evidence = stop_evidence(events) if stops else {}
+    if flow:
+        # Keep one CSV schema when comparing old and new revisions.
+        evidence.update(typing_checks=None, typing_withheld=None, focus_deferred=None,
+                        focus_abstentions=None, focus_unavailable=None)
+    if by["boot"][0].get("checkTyping") is True:
+        audit = typing_evidence(writer, result)
+        if flow:
+            evidence.update(audit, focus_deferred=len(by["focus.deferred"]),
+                            focus_abstentions=sum(e.get("role") == "none" for e in by["focus.read"]),
+                            focus_unavailable=sum(e.get("role") == "unavailable" for e in by["focus.read"]))
+    elif by["typing.checked"]:
+        raise ValueError("Unexpected typing evidence")
     if stops and not timed_out:
         evidence["stop_marker"] = None
     return dict(
@@ -376,6 +444,7 @@ def summarize(events, flow=False, stops=False, batches=False, keys=False):
         next_post_p95_ms=sorted(gaps)[math.ceil(.95 * len(gaps))-1] if gaps else None,
         elapsed_ms=int(result["ms"]), output_packets=sum(c["output_packets"] for c in closed) if closed else None,
         actor_contexts=len(by["closed"]), read_contexts=len(by["inspect.closed"]),
+        **(handoff_evidence(events) if flow else {}),
         **(decision_flow(events) if flow else {}),
         **(batch_evidence(events) if batches else {}),
         **(finish_feedback(events) if batches else {}),
