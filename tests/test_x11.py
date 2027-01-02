@@ -6,6 +6,170 @@ surface = runpy.run_path(str(Path(__file__).parents[1] / "scripts/x11/surface.py
 
 
 class X11GuardTests(unittest.TestCase):
+    def load_rows(self, name):
+        import csv
+        filename = Path(__file__).parents[1] / 'benchmarks' / name
+        with filename.open(encoding='utf-8') as stream:
+            return list(csv.DictReader(stream))
+
+    def verify_files(self, rows):
+        import hashlib
+        import random
+        cities = runpy.run_path(str(Path(__file__).parents[1] / 'scripts' / 'x11' / 'fixture.py'))['CITIES']
+        digest = lambda text: hashlib.sha256(text.encode()).hexdigest()
+        for row in rows:
+            self.assertRegex(row['initial'], r'^[0-9a-f]{64}$')
+            self.assertRegex(row['final'], r'^[0-9a-f]{64}$')
+            rng = random.Random(row['seed'])
+            labels = rng.sample(cities, len(cities))
+            codes = rng.sample(range(10000, 100000), len(cities))
+            wanted = str(codes[labels.index(row['city'])])
+            self.assertEqual(digest(wanted), row['expected'])
+            exact = row['final'] in [digest(wanted), digest(wanted + '\n')]
+            self.assertEqual(int(row['exact']), int(exact))
+            if exact:
+                self.assertIn(int(row['size']), [5, 6])
+            if not int(row['size']):
+                self.assertEqual(row['final'], digest(''))
+            self.assertEqual(int(row['calls']) + int(row['invalid']), int(row['applied']))
+            posts = row['posts'].split()
+            self.assertLessEqual(len(posts), 8)
+            self.assertEqual(bool(set(posts) - {'WAIT', 'DONE', 'FAIL'}), bool(row['first_ms']))
+            if row['first_ms']:
+                self.assertLessEqual(int(row['first_ms']), int(row['elapsed_ms']))
+            if row['change_ms']:
+                self.assertTrue(int(row['first_ms']) <= int(row['change_ms']) <= int(row['elapsed_ms']))
+
+    def test_scoped_field_diagnostics(self):
+        rows = self.load_rows("focus-scope.csv")
+        self.verify_files(rows)
+        self.assertEqual(len(rows), 60)
+        conditions = [("ordinary", "resume"), ("ordinary", "scoped"), ("yield", "scoped")]
+        for n, row in enumerate(rows):
+            self.assertEqual((row["service"], row["arm"]), conditions[n // 20])
+            self.assertEqual(int(row["pair"]), n % 20)
+            self.assertEqual(int(row["wire"]), int(row["wire_applied"]) + int(row["retired"]))
+            self.assertLessEqual(int(row["restores"]), int(row["scopes"]))
+            self.assertLessEqual(int(row["scopes"]), int(row["agree"]))
+            if row["service"] == "ordinary":
+                for k in ("seed", "city", "initial", "expected"):
+                    self.assertEqual(row[k], rows[n % 20][k])
+                self.assertFalse(row["active"] or row["fields"])
+                continue
+            steps = [p for p in row["posts"].split() if p not in ("FAIL", "DONE")]
+            self.assertEqual(len(steps) + 1, len(row["active"]))
+            self.assertRegex(row["active"], "^0[01]*$")
+            fields = row["fields"].split()
+            self.assertEqual(len(fields), int(row["reads"]))
+            agrees = 0
+            for entry in fields:
+                step, purpose, role, calls, valid = entry.split("/")
+                self.assertTrue(0 <= int(step) <= len(steps))
+                if valid != "1" or calls != "1":
+                    self.assertEqual(role, "none")
+                agrees += purpose == role
+            self.assertEqual(agrees, int(row["agree"]))
+        for r in self.load_rows("focus-replay.csv"):
+            old = rows[20+int(r["pair"])]
+            for k in ("initial", "seed"):
+                self.assertEqual(old[k], r[k])
+            self.assertIn(r["editor"], ("0", "1"))
+
+    def test_focus_controls_change_only_the_reader(self):
+        controls = self.load_rows("focus-controls.csv") + self.load_rows("focus-one.csv")
+        images = {}
+        observations = set()
+        for r in controls:
+            key = (int(r["pair"]), r["control"])
+            self.assertRegex(r["digest"], "^[a-f0-9]{64}$")
+            pair = (r["seed"], r["digest"])
+            self.assertEqual(images.setdefault(key, pair), pair)
+            observations.add((*key, int(r["slices"])))
+        self.assertEqual(len(observations), len(controls))
+        self.assertEqual(len({v[1] for v in images.values()}), 20)
+        self.assertEqual(observations, {(i, kind, n) for i in range(10)
+                         for kind in ("source", "document") for n in (1, 4, 9)})
+        for file in ("focus-prompt.csv", "focus-compact.csv"):
+            seen = set()
+            for r in self.load_rows(file):
+                key = (int(r["pair"]), r["control"])
+                self.assertNotIn(key, seen)
+                self.assertEqual(images[key], (r["seed"], r["digest"]))
+                self.assertEqual(int(r["slices"]), 4)
+                seen.add(key)
+            self.assertEqual(seen, set(images))
+
+    def test_transfer_rows_match_the_seeded_file_and_grant_boundary(self):
+        rows = self.load_rows('x11-transfer.csv')
+        self.verify_files(rows)
+        self.assertEqual(len(rows), 100)
+        self.assertEqual(len(set(r['seed'] for r in rows)), 20)
+        for i, row in enumerate(rows):
+            posts = row['posts'].split()
+            pair = i % 40 // 2 if i < 80 else i - 80
+            self.assertEqual(int(row['pair']), pair)
+            self.assertEqual(row['scope'], 'broad' if i < 40 else 'seat')
+            self.assertEqual(row['mode'], ('base', 'cold')[(i + pair) % 2] if i < 80 else 'review')
+            for field in ['seed', 'city', 'expected']:
+                self.assertEqual(row[field], rows[2 * pair][field])
+            failures = row['failures'].split()
+            if row['mode'] == 'review':
+                self.assertEqual(len(row['denials'].split()), failures.count('outside_input_grant'))
+                self.assertEqual(int(bool(row['withheld'])), failures.count('verify_after_rejected_input'))
+                if row['withheld']:
+                    self.assertTrue(row['denials'])
+                    self.assertTrue(0 <= int(row['withheld']) <= len(posts))
+            else:
+                self.assertFalse(row['denials'] or row['withheld'])
+            if row['recovery']:
+                self.assertEqual(row['mode'], 'cold')
+                self.assertIn(row['match'], ['0', '1'])
+            if row['reopen_ms']:
+                self.assertEqual(row['match'], '1')
+                self.assertGreaterEqual(int(row['contexts']), 2)
+                if row['fresh'] == '0':
+                    self.assertFalse(posts)
+
+    def test_feedback_triplets_reconcile_grants_challenges_and_exact_bytes(self):
+        original = {r['seed']: r['city'] for r in self.load_rows('x11-transfer.csv')}
+        rows = self.load_rows('x11-feedback.csv')
+        self.verify_files(rows)
+        self.assertEqual(len(rows), 120)
+        self.assertEqual(len({r['seed'] for r in rows}), 40)
+        self.assertEqual({r['seed'] for r in rows if r['group'] == 'prior'}, set(original))
+        for i, row in enumerate(rows):
+            self.assertEqual(int(row['index']), i)
+            group = rows[i // 3 * 3:i // 3 * 3 + 3]
+            self.assertEqual({r['mode'] for r in group}, {'review', 'limits', 'reserve'})
+            for key in ('group', 'seed', 'city', 'expected', 'initial'):
+                self.assertEqual(len({r[key] for r in group}), 1)
+            if row['seed'] in original:
+                self.assertEqual(row['group'], 'prior')
+                self.assertEqual(row['city'], original[row['seed']])
+            else:
+                self.assertEqual(row['group'], 'new')
+            failures = row['failures'].split()
+            self.assertEqual(len(row['denials'].split()), failures.count('outside_input_grant'))
+            self.assertEqual(int(bool(row['challenge_step'])), failures.count('verify_after_rejected_input'))
+            if row['extra'] == '1':
+                self.assertEqual((row['mode'], row['remaining']), ('reserve', '0'))
+                self.assertEqual((row['sent'], row['matched']), ('1', '1'))
+                self.assertTrue(int(row['next_proposals']) or int(row['next_idle']) or row['stop'])
+            if not row['challenge_step']:
+                self.assertFalse(row['remaining'] or row['sent'] or row['matched'] or row['after'])
+                continue
+            posts = row['posts'].split()
+            step = int(row['challenge_step'])
+            self.assertTrue(0 <= step <= len(posts))
+            self.assertEqual(row['after'].split(), posts[step:])
+            self.assertGreaterEqual(int(row['next_proposals']), int(row['next_refusals']))
+            if row['remaining'] == '0' and row['mode'] != 'reserve':
+                self.assertEqual(row['next_proposals'], '0')
+                self.assertFalse(row['after'])
+            if row['after']:
+                self.assertEqual((row['sent'], row['matched']), ('1', '1'))
+                self.assertGreater(int(row['next_proposals']), 0)
+
     def test_keyboard_focus_requires_mapped_descendant_of_current_grant(self):
         from unittest.mock import Mock
         app = surface["Desktop"].__new__(surface["Desktop"])

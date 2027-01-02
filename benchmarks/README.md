@@ -9,9 +9,10 @@ black-box tracks. Keep patched and standard services separate. Record negotiated
 features, tool permissions, model revision, client commit and hardware per run.
 Do not select the best of multiple attempts. Report failures and interrupted runs.
 
-Compare the [speech and tool-slot probes](slot-probe.md) with the
+Compare the [speech and tool-slot probes](slot-probe.md), the
+[offline browser click recovery experiment](repoint.md),
 [live desktop diagnostics](verified.md) and [Arena runs](arena-run.md).
-Only the latter two involve desktop or browser actions.
+The speech probes have no executor.
 
 The [live receipt audit](receipt-order.md) follows a tool proposal through
 result submission and server acknowledgment. It includes both rejected

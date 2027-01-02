@@ -1,6 +1,23 @@
 'use strict';
 const {linuxChord}=require('./key-name.cjs');
-const keys=['ctrl+a','ctrl+z','ctrl+s','backspace'];
+const keys=Object.freeze(['ctrl+a','ctrl+z','ctrl+s','backspace']);
+// Only a pre-dispatch keyboard policy refusal can request this receipt.
+// It describes the writable editor's ceiling, never the current focus.
+const keyDenial=Object.freeze({posted:false,status:'outside_input_grant',editor_keys:keys});
+// Project the screenshot interface onto this seat's existing input grant.
+// No application name, request, target, or preferred sequence is needed.
+function restrictTools(declarations){
+  const subset=declarations.filter(t=>['click','key','type','wait','finish','fail'].includes(t.name));
+  return structuredClone(subset).map(tool=>{
+    const fields=tool.parameters.properties;
+    if(tool.name==='key')fields.key.description='Only alt+tab to switch windows. In the writable editor only: '+keys.join(', ')+'.';
+    if(tool.name==='type'){
+      tool.description='Type in the focused writable editor only.';
+      fields.text.description='Up to 64 ASCII letters, digits, spaces or basic punctuation (.,;:_+/-).';
+    }
+    return tool;
+  });
+}
 // All native actions have zero or one required argument. No task text,
 // application identity or target coordinates in the tool definitions.
 function tools(locate=false){
@@ -72,4 +89,4 @@ function receipt(action,changed,denied=false){
   return {action,posted:!denied,window_changed:changed,
     request:denied?'未执行。看当前画面重新选择可用操作。':'查看新画面，任务未完成就立即调用下一步工具，已完成则调用 finish。'};
 }
-module.exports={tools,command,receipt,ClickReview,clickReceipt};
+module.exports={tools,command,receipt,ClickReview,clickReceipt,restrictTools,keyDenial};

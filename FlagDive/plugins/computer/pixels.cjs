@@ -543,6 +543,8 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
             return reply(denied('no_edit','未保存。当前窗口没有已执行的编辑，请先检查输入是否成功。'));
           if(review&&['Near miss','Click limit'].includes(e.message))
             return reply({posted:false,status:e.message==='Click limit'?'click_limit':'near_miss'});
+          if(omni&&linux&&!submitted&&name==='key'&&e.message==='Unsupported X11 input')
+            return reply(linux.keyDenial);
           if(linux)return reply(linux.receipt(name,false,true));
           const reason=['Repeated selection','Repeated route'].includes(e.message)?
             '重复操作被拦截，请重新观察，换用不同操作或位置。':
