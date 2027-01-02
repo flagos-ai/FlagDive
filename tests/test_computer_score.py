@@ -93,6 +93,20 @@ class ComputerScoreTests(unittest.TestCase):
         del self.events[-1]["plannerRequests"]
         self.assertEqual(self.run_score()["m4_requests"], "unknown")
 
+    def test_separate_approved_planners_and_never_count_deepseek_as_m4(self):
+        for name in ("minimax-m4", "deepseek-v4.1-flash"):
+            with self.subTest(name=name):
+                self.events[-1].update(group="octopus-" + name, plannerRequests=1)
+                self.events.insert(1, dict(type="planner.request", model=name, ms=1510))
+                self.events.insert(2, dict(type="planner.result", outcome="timeout", ms=1670))
+                row = self.run_score()
+                self.assertEqual(row["m4_requests"], int(name == "minimax-m4"))
+                self.assertEqual(row["planner_outcomes"], {"timeout": 1})
+                self.assertEqual(row["planner_submissions"], 0)
+                self.assertEqual(summary([row])["groups"][0]["delegated_trials"], 1)
+                del self.events[1:3]
+                self.assertEqual(self.run_score()["m4_requests"], "unknown")
+
     def test_no_claim_of_self_recovery_without_counter(self):
         self.events[-3].update(group="solo", plannerRequests=0)
         self.assertTrue(self.run_score()["self_recovered"])

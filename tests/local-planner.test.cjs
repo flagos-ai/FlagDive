@@ -166,3 +166,63 @@ test('a changed foreground document prevents restarting a failed solo turn',asyn
   assert.ok(events.includes('recovery.blocked'));
   assert.equal(events.filter(e=>e==='attempt.start').length,1);
 });
+
+test('opt-in advice crosses Pi as data only, voice remains active and the device is rechecked',async t=>{
+  const {createPlanReview}=require('../FlagDive/solo/plan-review.cjs');
+  const wait=Promise.withResolvers(),notes=[],operations=[],control=new AbortController();
+  const note=(type,data)=>notes.push({type,...data});
+  const planner=createPlanReview({model:'minimax-m4',brief:'Read source',targets:['src'],note,
+    env:{FLAGDIVE_PLANNER_ORIGIN:'https://planner.invalid',FLAGDIVE_PLANNER_KEY:'offline'},
+    request:()=>wait.promise});
+  const pc=await createComputer({root:'/lab',targets:{src:{path:'/lab/a',app:'reader'}},planner,note,
+    async invoke(root,r){
+      operations.push(r.action);
+      return {app:r.app,path:r.path,ok:true,pid:4,window:'7',front:true,text:'restricted',elements:[]};
+    }});
+  await pc.dispatch({id:'setup',name:'observe',args:{target:'src'},model:'test',generation:0});
+  const w=wire();
+  const done=runComputer({pc,planner,signal:control.signal,brief:'Read source',wav:silentTestWave(),recover:true,
+    targets:{src:'source'},transport:()=>w.ws,note});
+  t.after(()=>control.abort());
+  w.configure();w.unit(0);w.unit(1);
+  w.call('query','request_plan',{reason:'complex'});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(planner.requests,1);
+  w.unit(2);w.unit(3);
+  assert.equal(notes.some(e=>e.type==='tool_result'&&e.id==='query'),false);
+  const advice=[{goal:'Read source',target:'src',method:'inspect'}];
+  wait.resolve(response({plan:advice}));
+  await new Promise(r=>setImmediate(r));
+  const result=notes.find(e=>e.type==='tool_result'&&e.id==='query').result;
+  assert.deepEqual(result.advice,advice);
+  assert.equal(result.executed,false);
+  assert.deepEqual(operations,['observe','observe']);
+  assert.ok(notes.some(e=>e.type==='pi.dispatch'&&e.name==='request_plan'));
+  control.abort();
+  await assert.rejects(done,/No verified/);
+});
+
+test('a device takeover stops a pending review even if the host has not signalled',async()=>{
+  const {createPlanReview}=require('../FlagDive/solo/plan-review.cjs');
+  const wait=Promise.withResolvers(),notes=[],controller=new AbortController();
+  const note=(type,data)=>notes.push({type,...data});
+  const planner=createPlanReview({model:'minimax-m4',brief:'Read source',targets:['src'],note,
+    env:{FLAGDIVE_PLANNER_ORIGIN:'https://planner.invalid',FLAGDIVE_PLANNER_KEY:'offline'},
+    request:()=>wait.promise});
+  const pc=await createComputer({root:'/lab',targets:{src:{path:'/lab/a',app:'reader'}},planner,note,
+    invoke:async()=>{throw Error('Unexpected device call')}});
+  const w=wire();
+  const done=runComputer({pc,planner,signal:controller.signal,brief:'Read source',wav:silentTestWave(),recover:true,
+    targets:{src:'source'},transport:()=>w.ws,note});
+  w.configure();w.unit(0);w.unit(1);
+  w.call('plan','request_plan',{reason:'complex'});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(planner.requests,1);
+  pc.takeover();
+  await assert.rejects(done,/No verified/);
+  wait.resolve(response({plan:[{goal:'Read source',target:'src',method:'verify'}]}));
+  await new Promise(r=>setImmediate(r));
+  assert.equal(pc.generation,1);
+  assert.ok(notes.some(e=>e.type==='planner.result'&&e.outcome==='cancelled'));
+  assert.ok(!notes.some(e=>['planner.submitted','tool_result'].includes(e.type)));
+});
