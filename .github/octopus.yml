@@ -1,0 +1,12 @@
+repository: "flagos-ai/FlagDive"
+repositoryId: 1517757071
+branch: "main"
+ownerId: 12846585
+ownerLogin: "lvyufeng"
+workflowId: 474044114
+check: "logic"
+model: "deepseek-v4.1-flash"
+focus: "Pay special attention to media timing, cancellation, permissions, privacy, experiment metrics, failure handling and tests."
+manualPaths: ["auth/", "permissions/"]
+pauseLabels: ["do-not-merge", "needs-human", "wip"]
+autoMerge: true
