@@ -11,16 +11,27 @@ async function main() {
     APP_PRIVATE_KEY,
     OCTOPUS_API_KEY,
     ENABLED_SINCE,
+    PHASE,
+    PR_NUMBERS,
+    REVIEW_STATE_KEY,
   } = process.env;
   if (GITHUB_REPOSITORY !== repo || GITHUB_REF !== "refs/heads/main")
     throw Error("Unexpected target");
   if (
     !APP_ID ||
     !APP_PRIVATE_KEY ||
-    !OCTOPUS_API_KEY ||
+    !["review", "merge"].includes(PHASE) ||
+    (PHASE === "review" && (!OCTOPUS_API_KEY || !REVIEW_STATE_KEY)) ||
     !Number.isFinite(Date.parse(ENABLED_SINCE))
   )
     throw Error("Incomplete configuration");
+  const numbers = JSON.parse(PR_NUMBERS);
+  if (
+    !Array.isArray(numbers) ||
+    !numbers.length ||
+    numbers.some((n) => !Number.isSafeInteger(n) || n <= 0)
+  )
+    throw Error("No valid PR target");
   const app = new App({ appId: APP_ID, privateKey: APP_PRIVATE_KEY });
   const { data: install } = await app.octokit.request(
     "GET /repos/" + repo + "/installation",
@@ -41,6 +52,9 @@ async function main() {
     since: new Date(ENABLED_SINCE).toISOString().replace(/\.\d+Z/, "Z"),
     review,
     key: OCTOPUS_API_KEY,
+    numbers,
+    phase: PHASE,
+    stateKey: REVIEW_STATE_KEY,
   });
 }
 main().catch((e) => {
