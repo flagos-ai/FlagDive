@@ -13,10 +13,20 @@ struct PixelWindow: Equatable {
         let titleHash: String
         let pid: pid_t
         let number: CGWindowID?
+        var inputStamp: String?
     }
     let kind: String, pid: pid_t, number: CGWindowID, frame: CGRect
     static func digest(_ text:String)->String {
         SHA256.hash(data:Data(text.utf8)).map{String(format:"%02x",$0)}.joined()
+    }
+    // Local only. Capture a generation, not the keys, mouse paths or event
+    // stream. Session-tap events from this writer stay out of the HID counts.
+    private static func inputStamp() -> String {
+        let types:[CGEventType]=[.keyDown,.keyUp,.flagsChanged,.mouseMoved,.scrollWheel,
+            .leftMouseDown,.leftMouseUp,.leftMouseDragged,.rightMouseDown,.rightMouseUp,
+            .rightMouseDragged,.otherMouseDown,.otherMouseUp,.otherMouseDragged,.tabletPointer]
+        return digest(types.map { String(CGEventSource.counterForEventType(.hidSystemState,eventType:$0)) }
+            .joined(separator:"/"))
     }
     static func allowed(_ path:String) throws -> [Grant] {
         try JSONDecoder().decode([Grant].self,from:Data(contentsOf:URL(fileURLWithPath:path)))
@@ -143,7 +153,7 @@ extension PixelWindow {
         let hash=digest(expected)
         let g=Grant(kind:kind,titleHash:hash,pid:app.processIdentifier,number:id)
         _=try front([g])
-        return ["kind":kind,"pid":g.pid,"number":id,"titleHash":hash]
+        return ["kind":kind,"pid":g.pid,"number":id,"titleHash":hash,"inputStamp":inputStamp()]
     }
 }
 
@@ -151,6 +161,7 @@ extension PixelWindow {
     // Only report a policy refusal before the first event. Losing focus,
     // cancellation and partially posted sequences remain terminal.
     struct DeniedBeforeInput: Error {}
+    enum InputStop: Error { case inputChanged, modifierHeld, missingBinding }
     struct Input: Decodable {
         var stamp:String, action:String
         var x:Int?, y:Int?, lines:Int?, text:String?, key:String?
@@ -167,20 +178,29 @@ extension PixelWindow {
         guard CGPreflightPostEventAccess() else {throw GuardError.permission}
         let stop=URL(fileURLWithPath:path).deletingLastPathComponent().appendingPathComponent("stop")
         func cancelled() -> Bool {interrupted != 0 || FileManager.default.fileExists(atPath:stop.path)}
+        // A not-yet-opened source can have a title-only grant. It cannot
+        // establish or refresh permission for the rest of this session.
+        let bound=grants.filter{$0.number != nil}
+        guard !bound.isEmpty,bound.allSatisfy({$0.inputStamp != nil}) else {throw InputStop.missingBinding}
+        func checkGeneration() throws {
+            guard !cancelled() else {throw GuardError.changed}
+            let current=inputStamp()
+            guard bound.allSatisfy({$0.inputStamp==current}) else {throw InputStop.inputChanged}
+        }
         func checkInput() throws {
-            guard !cancelled(),(SystemInputEvents().idleTime(.all) ?? 0)>0.45 else {throw GuardError.notFocused}
+            try checkGeneration()
+            guard (SystemInputEvents().idleTime(.all) ?? 0)>0.45 else {throw GuardError.notFocused}
+            guard CGEventSource.flagsState(.combinedSessionState)
+                .intersection([.maskCommand,.maskControl,.maskAlternate,.maskShift]).isEmpty
+                else {throw InputStop.modifierHeld}
         }
         try checkInput()
-        guard let source=CGEventSource(stateID:.combinedSessionState),
-              CGEventSource.flagsState(.combinedSessionState)
-                .intersection([.maskCommand,.maskControl,.maskAlternate,.maskShift]).isEmpty
-            else {throw GuardError.notFocused}
+        guard let source=CGEventSource(stateID:.combinedSessionState) else {throw GuardError.capture}
         // A signal can interrupt a chord. Always balance down/up and never
         // start another key or mouse pair once cancellation is observed.
         let previous=signal(SIGTERM,{ _ in interrupted=1 })
         defer {signal(SIGTERM,previous)}
         func key(_ code:CGKeyCode,_ flags:CGEventFlags=[],_ value:String?=nil) throws {
-            guard !cancelled() else {throw GuardError.changed}
             guard let down=CGEvent(keyboardEventSource:source,virtualKey:code,keyDown:true),
                   let up=CGEvent(keyboardEventSource:source,virtualKey:code,keyDown:false) else {throw GuardError.capture}
             for event in [down,up] {
@@ -189,8 +209,9 @@ extension PixelWindow {
                     let units=Array(value.utf16)
                     event.keyboardSetUnicodeString(stringLength:units.count,unicodeString:units)
                 }
+                if event === down {try checkGeneration()}
                 event.timestamp=DispatchTime.now().uptimeNanoseconds
-                event.post(tap:.cghidEventTap)
+                event.post(tap:.cgSessionEventTap)
                 Thread.sleep(forTimeInterval:0.035)
             }
         }
@@ -214,15 +235,15 @@ extension PixelWindow {
                 // Give it a fresh Quartz timestamp at the point of posting.
                 release.timestamp=DispatchTime.now().uptimeNanoseconds
                 release.flags=[]
-                release.post(tap:.cghidEventTap)
+                release.post(tap:.cgSessionEventTap)
                 Thread.sleep(forTimeInterval:0.08)
             }
             do {
                 command.timestamp=DispatchTime.now().uptimeNanoseconds
-                command.post(tap:.cghidEventTap)
+                command.post(tap:.cgSessionEventTap)
                 defer {
                     lift()
-                    if held() {lift()}
+                    if held(), (try? checkGeneration()) != nil {lift()}
                 }
                 Thread.sleep(forTimeInterval:0.035)
                 for _ in 0..<count {try key(code,.maskCommand)}
@@ -238,6 +259,7 @@ extension PixelWindow {
             try checkInput()
             try key(0,[],text)
         case "key":
+            guard try front(grants)==win else {throw GuardError.changed}
             switch cmd.key {
             case "cmd+tab", "cmd+tab+tab":
                 // Only a standard system application-switch shortcut. Never
@@ -259,15 +281,17 @@ extension PixelWindow {
             let point=CGPoint(x:rect.minX+CGFloat(x)*(rect.width-1)/1000,y:rect.minY+CGFloat(y)*(rect.height-1)/1000)
             let hit=CGPoint(x:point.x,y:CGDisplayBounds(CGMainDisplayID()).height-point.y)
             func checkPoint() throws {
-                guard !cancelled(),NSWindow.windowNumber(at:hit,belowWindowWithWindowNumber:0)==Int(win.number),
+                try checkGeneration()
+                guard NSWindow.windowNumber(at:hit,belowWindowWithWindowNumber:0)==Int(win.number),
                       try front(grants,pinned:win)==win else {throw GuardError.foreignWindow}
             }
-            try checkPoint()
             if cmd.action=="scroll" {
                 guard let lines=cmd.lines,(-5...5).contains(lines),lines != 0,
                       let e=CGEvent(scrollWheelEvent2Source:nil,units:.line,wheelCount:1,
                                     wheel1:Int32(lines),wheel2:0,wheel3:0) else {throw GuardError.changed}
-                e.location=point;e.post(tap:.cghidEventTap)
+                e.location=point
+                try checkPoint()
+                e.post(tap:.cgSessionEventTap)
             } else {
                 let group=Int64.random(in:1...30000)
                 for index in 1...(cmd.action=="click" ? 1 : 2) {
@@ -276,11 +300,12 @@ extension PixelWindow {
                     let up=try SystemPointerInput.event(.leftMouseUp,source:nil,at:point,button:.left,
                         group:group,flags:[],clickState:Int64(index))
                     try checkPoint()
-                    down.post(tap:.cghidEventTap)
-                    up.post(tap:.cghidEventTap)
+                    down.post(tap:.cgSessionEventTap)
+                    up.post(tap:.cgSessionEventTap)
                 }
             }
         default:throw GuardError.changed
         }
+        try checkGeneration()
     }
 }

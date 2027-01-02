@@ -15,13 +15,15 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm test
-      - name: Test X11 input guards without a display
+      - name: Test X11 input guards and E4 belt images offline
         run: |
           python3 -m venv "$RUNNER_TEMP/x11-tests"
           python="$RUNNER_TEMP/x11-tests/bin/python"
           "$python" -m pip install --only-binary=:all: -c FlagDive/rtc/requirements.txt Pillow
           "$python" -B -m unittest discover -s tests -p 'test_x11.py'
           "$python" -B -m unittest discover -s tests -p 'test_arena_input.py'
+          "$python" -B -m unittest discover -s tests -p 'test_rua_belt.py'
+          "$python" -B -m unittest discover -s tests -p 'test_followups.py'
       - name: Check PowerPoint XML and trial scoring
         run: |
           python3 -B -m unittest discover -s tests -p 'test_verify_pptx.py'
@@ -32,7 +34,7 @@ jobs:
           python3 -B -m unittest discover -s tests -p 'test_rtc_score.py'
           python3 -B -m unittest discover -s tests -p "test_pixels_score.py"
           python3 -B -m unittest discover -s tests -p "test_goal1.py"
-          python3 -B -m unittest discover -s tests -p "test_verified.py"
+          python3 -B -m unittest discover -s tests -p "test_verified*.py"
       - name: Check Python and shell syntax
         run: |
           python3 -m compileall -q FlagDive/rtc bench benchmarks scripts/x11 tests
