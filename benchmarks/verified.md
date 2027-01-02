@@ -681,3 +681,26 @@ input, 71 had another input proposal in the next unit. The next post
 was an input in 43 cases, a wait in 31 and terminal or absent in three.
 Blindly retrying a write after silence would miss this distinction.
 The operator and judge remain unchanged.
+
+### A rejected finish and the following decision window
+
+`--batches` also reports `finish_conflict_units`. A unit enters this
+denominator only when the same connection records a rejected finish
+with reason `conflicting_actions` and applies its receipt by call ID.
+Starting with the receiving unit, count up to three decision units.
+`finish_next_proposal` includes malformed proposals. `finish_three_idle`
+requires three explicit `no_call` markers without proposals. A drain,
+context boundary or early stop before either is `finish_incomplete`.
+This measures observable events. It cannot establish token ordering
+inside a decode unit, or prove the model understood the receipt.
+
+Through the first 33 paired assignments at `377dbbe`, the solo track
+had two such windows (15 and 17) and the coordinate-assisted track
+had one (17). All three had three idle decisions. There were 840 and
+955 applied actor receipts respectively. This pattern has limited
+coverage. Across these 66 assignments, nine started with no proposals,
+16 made proposals without a post, one posted only a wait and one had
+a setup error. The independent guest checks awarded full credit to
+zero solo and one assisted attempt. This fixed interim slice includes
+every attempt in order. It is separate from the [controlled browser
+comparison](finish-feedback.md).
