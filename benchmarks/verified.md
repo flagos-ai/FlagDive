@@ -652,6 +652,19 @@ assisted row by their one-based suffix. This is a separate pilot from
 `aff8cbd`. It includes the previously reported prefixes at `377dbbe`.
 Do not add those prefixes to the denominator.
 
+The trial CSV uses schema version 2. It preserves the original 23 columns
+in order and appends `guest_network`, `typing_posts`, `view_mismatches`
+and `schema_version`. The `revision` field identifies the frozen actor.
+Both tracks use the same actor revision. Join on `trial` within this
+export and avoid counting the earlier 25 pairs twice. Empty latency
+fields indicate a missing event. A numeric zero is a measured latency.
+
+The event counter in `verified_stats.decision_flow` counts
+`pointer.checked` events with `same=false` for `view_mismatches`.
+A check can fail before the first input. In this sample the nonzero
+counts coincide with the `scene_changed` stop marker. Count each
+affected trial once when reporting these failures.
+
 Both tracks used MiniCPM-o 5.5 on the patched service, Pi, a new Ubuntu
 guest with 2 GB RAM per attempt, 1920×1080 screenshots, four slices, the
 bound policy, write checks and a live pointer check. The assisted track

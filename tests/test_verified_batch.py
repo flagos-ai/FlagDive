@@ -26,7 +26,16 @@ class Batch(unittest.TestCase):
                 applied[row["trial"]] += int(row["receipts"])
                 self.assertEqual(int(row["units"]), sum(int(row[k]) for k in ("proposed","retired","unmarked")))
         with (base / "verified-starts.csv").open() as stream:
-            attempts = list(csv.DictReader(stream))
+            reader = csv.DictReader(stream)
+            legacy = (
+                "trial revision status reward steps input_steps changed_input_steps waits terminal_posts "
+                "proposals results applied early_results overtaking_results no_candidate stop_marker "
+                "waits_with_input next_unit_proposed_input next_post_input next_post_wait "
+                "next_post_stop_or_none desktop_to_first_input_ms desktop_to_changed_input_obs_ms"
+            ).split()
+            self.assertEqual(reader.fieldnames, legacy + [
+                "guest_network", "typing_posts", "view_mismatches", "schema_version"])
+            attempts = list(reader)
         self.assertEqual([r["trial"] for r in attempts], expected)
         self.assertEqual(set(applied), set(expected))
         for row in attempts:
@@ -34,7 +43,13 @@ class Batch(unittest.TestCase):
             self.assertEqual(int(row["applied"]), applied[row["trial"]])
             self.assertLessEqual(int(row["applied"]), int(row["results"]))
             self.assertEqual(int(row["steps"]), sum(int(row[k]) for k in ("input_steps","waits","terminal_posts")))
-            self.assertEqual(bool(row["desktop_to_first_input_ms"]), int(row["input_steps"]) > 0)
+            self.assertEqual(row["schema_version"], "2")
+            for field, steps in (("desktop_to_first_input_ms", "input_steps"),
+                                 ("desktop_to_changed_input_obs_ms", "changed_input_steps")):
+                if int(row[steps]) == 0:
+                    self.assertEqual(row[field], "")
+                else:
+                    self.assertGreaterEqual(int(row[field]), 0)
             self.assertLessEqual(int(row["typing_posts"]), int(row["input_steps"]))
             if row["status"] != "evaluated":
                 self.assertEqual(float(row["reward"]), 0)
@@ -112,9 +127,14 @@ class Batch(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "disagree"):
             audit()
         report.unlink()
+        before = self.snapshot()
         with self.assertRaises(FileNotFoundError):
             audit()
-        self.assertFalse(report.exists())
+        self.assertEqual(self.snapshot(), before)
+
+    def snapshot(self):
+        return {p.relative_to(self.root): p.read_bytes() if p.is_file() else None
+                for p in self.root.rglob("*")}
 
     def test_resume_retains_prior_attempt_and_blocked_denominator(self):
         self.plan["review"][self.keys[-1]] = "permission"
