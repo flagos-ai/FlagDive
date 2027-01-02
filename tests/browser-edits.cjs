@@ -123,7 +123,7 @@ async function run(seed,task,mode){
   }
   try{
     assert.equal((await exchange({seed,task})).ready,true);
-    await trial(null,requests[task],{describeKeys:mode==='keys',navigation},createRuntime,row,{
+    await trial(null,requests[task],{describeKeys:mode==='keys',navigation},createRuntime,row,undefined,{
       async image(_,step){
         const {jpeg}=await exchange({read:true});
         assert.equal(typeof jpeg,'string');
