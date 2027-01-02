@@ -7,7 +7,7 @@ const {once}=require('node:events');
 const {createInterface}=require('node:readline');
 const {Realtime,model}=require('../FlagDive/solo/realtime.cjs');
 const {RTCTransport}=require('../FlagDive/rtc/transport.cjs');
-const {tools,action,FrameBoundary,EffectReview,InputGuard,retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
+const {tools,action,DecisionFrames,FrameBoundary,EffectReview,InputGuard,retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
 const {SerialActions,DenialLoop,recoverableDenial}=require('../FlagDive/plugins/computer/serial.cjs');
 const {barriers,DecisionGuard}=require('../FlagDive/plugins/computer/guards.cjs');
 const revision='55382bfa4b0734debf00c2dde039a44ac342f878';
@@ -19,6 +19,9 @@ async function run(){
     [null,null,args[1],'600',...args.slice(2)]:args;
   const guest=process.env.FD_GUEST,seconds=Number(limit);
   const owl=track==='owl4b';
+  const source=process.env.FD_BROWSER_CAPTURE??'browser';
+  if(!['browser','display'].includes(source))throw Error('Unsupported browser capture');
+  const display=source==='display';
   if(process.env.FD_ARENA_POLICY)throw Error('Per-task control selection is disabled. Remove FD_ARENA_POLICY.');
   const policy='uniform';
   const assignment=dir&&/^(?:A[12]|B[123]|C[12]|D[12]|E[1234])$/.test(code)&&path.isAbsolute(guest||'');
@@ -27,7 +30,9 @@ async function run(){
     throw Error('Set FD_GUEST and pass task, fresh directory, upstream|patched, seconds (5–600), optional solo|owl4b');
   const controls=tools(owl);
   const operatorHash=createHash('sha256').update(fs.readFileSync(path.join(__dirname,'host.py'))).digest('hex');
+  const viewHash=display?createHash('sha256').update(fs.readFileSync(path.join(__dirname,'private_view.py'))).digest('hex'):null;
   const policyHash=createHash('sha256').update(JSON.stringify(controls));
+  policyHash.update(JSON.stringify([source,viewHash]));
   for(const src of [__filename,require.resolve('../FlagDive/solo/realtime.cjs'),
       require.resolve('../FlagDive/gateway.cjs'),require.resolve('../FlagDive/duplex.cjs'),
       ...(owl?[require.resolve('../scripts/x11/owl/locate.cjs')]:[]),
@@ -43,7 +48,7 @@ async function run(){
       require.resolve('../FlagDive/plugins/computer/serial.cjs'),require.resolve('../FlagDive/pi/runtime.mjs'),
       path.join(__dirname,'host.py')])policyHash.update(fs.readFileSync(src));
   const actor_sha256=policyHash.digest('hex');
-  const omni=service==='patched',config={revision,model,track,policy,actor_sha256,quiet:omni,service,lang:'en',viewport:[1280,800],
+  const omni=service==='patched',config={revision,model,track,policy,actor_sha256,quiet:omni,service,source,lang:'en',viewport:[1280,800],
     model_size:omni?[1280,800]:[1024,640],
     actions:'mouse+keyboard',input:'screen+audio',hz:10,unit_ms:1000,seconds};
   if(profile)return console.log(JSON.stringify({config,content}));
@@ -63,7 +68,8 @@ async function run(){
     sha256:createHash('sha256').update(JSON.stringify(runtime.declarations)).digest('hex')});
   const priv=fs.mkdtempSync('/tmp/fd-arena-'),sock=path.join(priv,'video');
   let surface,voice,rtc,seq=0,pending,shown,done,summary,finish,ended=false,bytes=0,sound=0;
-  const host=spawn(guest,["sudo -n -Hu fdtrial sh -c 'cd ~/goal1 && pw/bin/python -Bu host.py "+code+" "+content+"'"],
+  const launch=display?'xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" ':'';
+  const host=spawn(guest,["sudo -n -Hu fdtrial sh -c 'cd ~/goal1 && "+launch+"pw/bin/python -Bu host.py "+code+" "+content+(display?" display":"")+"'"],
     {stdio:['pipe','pipe','inherit']});
   const closed=once(host,'close');
   const post=obj=>host.stdin.write(JSON.stringify(obj)+'\n');
@@ -130,6 +136,7 @@ async function run(){
     return !signal.aborted&&!rtc.lagging&&shown&&performance.now()-shown.captured<600;
   }
   const inputGuard=new InputGuard(),denials=new DenialLoop(),decisions=new DecisionGuard();
+  const views=new DecisionFrames();
   let captureSerial=-1,review,draining,recovery;
   function refuse(id,name,reason,generation=serial.generation,hint){
     note('input.rejected',{id,name,reason});
@@ -146,6 +153,7 @@ async function run(){
   function invalidate(){
     // Transport catch-up can precede the model's first post-gap image.
     recovery=new FrameBoundary(captureSerial);
+    views.reset();
     denials.reset();
     decisions.resetSeries();
     serial.invalidate();
@@ -162,12 +170,13 @@ async function run(){
   function onCall(id,name,args){
     lastCall=voice.units;
     // Freeze the model's horizon before Pi yields to a later media unit.
-    if(name!=='release'&&unseen(voice.units,name==='finish'))
+    const decision=views.bind(voice,shown);
+    if(name!=='release'&&(!decision||unseen(voice.units,name==='finish')))
       return refuse(id,name,'await_fresh_view');
-    const started=serial.enqueue(id,name,args,voice.finishReview?.batch);
+    const started=serial.enqueue(id,name,args,voice.finishReview?.batch,decision);
     if(started)draining=started.catch(()=>stop('scheduler failed'));
   }
-  async function dispatch(id,name,args,generation,batch,origin){
+  async function dispatch(id,name,args,generation,batch,origin,decision){
     try{
       const preflight=()=>barriers({...state(generation),batch,release:name==='release'});
       const result=await runtime.dispatch({id,name,args,model,signal,preflight,execute:async(data,_,authorize)=>{
@@ -196,11 +205,11 @@ async function run(){
         inputGuard.check(cmd,before);
         const n=++seq;
         const observed=origin?.serial;
-        note('input.request',{id,seq:n,frame:before.id,observed,...cmd});
+        note('input.request',{id,seq:n,frame:before.id,observed,decision,...cmd});
         const through=await new Promise((resolve,reject)=>{
           const alarm=setTimeout(()=>stop('input result unknown'),1500);
           pending={seq:n,id,resolve,reject,alarm};
-          post({type:'input',seq:n,...cmd,reference,observed});
+          post({type:'input',seq:n,...cmd,reference,observed,basis:decision?.serial});
         });
         issued.add(id);
         denials.reset();
@@ -249,14 +258,16 @@ async function run(){
   function connect(msg){
     if(stopped())return cancel();
     if(voice)throw Error('duplicate lobby');
-    if(msg.protocol!==5||msg.operator_hash!==operatorHash)throw Error('input operator revision mismatch');
+    if(msg.protocol!==(display?6:5)||msg.operator_hash!==operatorHash||(msg.view_hash??null)!==viewHash)
+      throw Error('input operator revision mismatch');
     note('lobby',{browser:msg.browser,prompt_sha256:createHash('sha256').update(msg.prompt).digest('hex')});
     voice=new Realtime({scope:'live-input',taskPrompt:msg.prompt,hz:10,omni,quiet:omni,
-      finishVisible:()=>!!fresh()&&!unseen(voice.units,true),
+      finishVisible:()=>!!fresh()&&!!views.bind(voice,shown)&&!unseen(voice.units,true),
       tools:runtime.declarations,onCall,
       transport:()=>rtc=new RTCTransport({arena:true,binary:path.join(__dirname,'relay.cjs'),
         doc:sock,image:'arena',omni,shown:(f,slot)=>{
           shown=f;
+          views.observe(f,slot);
           review?.observe(f,slot);
           recovery?.observe(f,slot);
         },note:(type,data)=>{

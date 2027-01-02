@@ -3,11 +3,11 @@ import {project} from './camera.mjs';
 import {runPick,prepare} from './transfer.mjs';
 
 const speed=.03; // nominal mm/ms, fixed before the trial
-const lead=51;   // 1.7 s from dispatch to contact
-export function advance(point,age){
+const contactMs=1700;
+export function advance(point,age,rate=speed){
   if(!Number.isFinite(age)||age<0||age>3000)throw Error('Track expired');
   const {x,y}=project(point);
-  return {x:Math.round(x+speed*age),y};
+  return {x:Math.round(x+rate*age),y};
 }
 
 export function checkTrack(expected,point){
@@ -17,7 +17,7 @@ export function checkTrack(expected,point){
 
 // No simulator or judge handle. The model locates once. Two later crops
 // must independently reacquire a nearby parcel before approaching and picking.
-export function visualAim({clock,camera,predict,center,color,row,initial}){
+export function visualAim({clock,camera,predict,center,color,row,initial,rate=speed}){
   return async({capture,move,now})=>{
     const origin=initial?.frame.captured_ms??now();
     async function observe(prior){
@@ -35,7 +35,7 @@ export function visualAim({clock,camera,predict,center,color,row,initial}){
           row.model_ms=now()-frame.captured_ms;
           point=await center(jpeg,row.raw);
         }else{
-          const expected=advance(prior.point,time-prior.time);
+          const expected=advance(prior.point,time-prior.time,rate);
           const anchor={x:Math.round(500+expected.x/1.28),y:Math.round(500-(expected.y+50)/.64)};
           point=await center(jpeg,anchor);
           checkTrack(expected,point);
@@ -47,7 +47,7 @@ export function visualAim({clock,camera,predict,center,color,row,initial}){
       const {frame,point,time}=observation;
       const age=now()-frame.captured_ms;
       row.views.push({time,age,point});
-      return advance(point,age);
+      return advance(point,age,rate);
     }
     row.views=[];
     const first=await observe();
@@ -59,7 +59,7 @@ export function visualAim({clock,camera,predict,center,color,row,initial}){
     await move(staged.x,20,240,second.frame);
     const final=await observe(second);
     const current=record(final);
-    return {frame:final.frame,x:current.x+lead,y:current.y};
+    return {frame:final.frame,x:current.x+Math.round(rate*contactMs),y:current.y};
   };
 }
 
@@ -82,7 +82,7 @@ export async function compare(create,{seed,ticks,color,views,clearView},mode){
       else if(mode==='predict')target=advance(first.point,now()-origin-first.time);
       else if(mode==='refresh')target=advance(last.point,last.age);
       else throw Error('Unknown replay mode');
-      return {frame:capture(),x:target.x+lead,y:target.y};
+      return {frame:capture(),x:target.x+Math.round(speed*contactMs),y:target.y};
     }});
     return 'delivered';
   }catch(e){

@@ -19,10 +19,39 @@ def sample(name, rect=None, created=5):
 
 class BrowserControls(TestCase):
     def frames(self):
+        return self.make_frames(None)
+
+    def make_frames(self, view):
         with mock.patch.dict("sys.modules", {"av": mock.Mock()}), mock.patch("benchmarks.host.encoder"):
             queue = mock.Mock()
             queue.revoked.return_value = False
-            return BrowserFrames(mock.Mock(), queue, mock.Mock(return_value=True))
+            queue.demand.return_value = False
+            return BrowserFrames(mock.Mock(), queue, mock.Mock(return_value=True), view)
+
+    def test_display_scope_loss_is_permanent_even_if_a_popup_closes_during_drag(self):
+        frames = self.make_frames(mock.Mock())
+        held = HeldInput(frames.page, frames.checkpoint)
+        frames.n = 1
+        frames.cache.append(("first", b"", 1))
+        event, popup = frames.page.context.on.call_args.args
+        self.assertEqual(event, "page")
+        frames.page.mouse.down.side_effect = popup
+        with mock.patch("benchmarks.host.time.monotonic", return_value=1.1):
+            with self.assertRaises(InterruptedError):
+                frames.dispatch(held, dict(action="drag", at=[0, 1], end=[100, 101], observed=0, basis=0))
+        frames.page.mouse.up.assert_called_once()
+        frames.page.mouse.move.assert_called_once_with(0, 1)
+        with self.assertRaisesRegex(ValueError, "Lost display scope"):
+            frames.read()
+        frames.view.capture.assert_not_called()
+
+    def test_display_rechecks_exclusive_geometry_before_input(self):
+        frames = self.make_frames(mock.Mock())
+        frames.view.verify.side_effect = RuntimeError("new window")
+        held = mock.Mock()
+        with self.assertRaisesRegex(RuntimeError, "new window"):
+            frames.dispatch(held, dict(action="click", at=[12, 3], observed=0, basis=0))
+        held.dispatch.assert_not_called()
 
     def test_inflight_images_need_demand_and_cannot_authorize_input(self):
         frames = self.frames()
@@ -74,7 +103,7 @@ class BrowserControls(TestCase):
              mock.patch("benchmarks.host.time.monotonic", return_value=1.1), \
              mock.patch("benchmarks.host.encode", side_effect=ValueError("wrong size")):
             with self.assertRaisesRegex(ValueError, "wrong size"):
-                frames.dispatch(held, dict(action="drag", at=[0, 1], end=[100, 101], observed=0))
+                frames.dispatch(held, dict(action="drag", at=[0, 1], end=[100, 101], observed=0, basis=0))
         frames.page.mouse.up.assert_called_once()
         frames.page.mouse.move.assert_called_once_with(0, 1)
         self.assertIsNone(frames.start)
@@ -96,6 +125,26 @@ class BrowserControls(TestCase):
             sender.close()
             self.assertTrue(q.revoked())
             self.assertTrue(q.closed)
+
+    def test_display_demand_preserves_order_and_never_overtakes_revocation(self):
+        for stop in ("end", "settle", "release", None):
+            with self.subTest(stop=stop):
+                r, w = os.pipe()
+                with os.fdopen(r, "rb"), os.fdopen(w, "wb", buffering=0) as sender:
+                    q = Requests(r)
+                    sender.write(b'{"type":"input"}\n{"type":"frame"}\n{"type":"snapshot"}\n')
+                    self.assertTrue(q.demand())
+                    self.assertFalse(q.demand())
+                    self.assertEqual([m["type"] for m in q.queue], ["input", "snapshot"])
+                    sender.write(b'{"type":"frame"}\n')
+                    q.read(0)
+                    if stop:
+                        sender.write(('{"type":"' + stop + '"}\n').encode())
+                    else:
+                        sender.close()
+                    self.assertFalse(q.demand())
+                    self.assertEqual([m["type"] for m in q.queue][:3], ["input", "snapshot", "frame"])
+                    self.assertTrue(q.revoked())
 
     def test_only_screenshot_timeouts_retry_within_the_original_budget(self):
         api = mock.Mock(TimeoutError=TimeoutError)
@@ -127,6 +176,35 @@ class BrowserControls(TestCase):
             cmd = dict(action="key", key="x", observed=1)
             self.assertIsNone(dispatch_current(writer, cmd, cache, 7))
             writer.dispatch.assert_called_once_with(cmd)
+
+    def test_live_admission_cannot_replace_the_original_contact_or_either_drag_endpoint(self):
+        first = sample("before", created=4.9)
+        held = mock.Mock(deadline=None, key=None)
+        held.dispatch.return_value = None
+        click = dict(action="click", at=[200, 200], observed=8, basis=0)
+        drag = dict(click, action="drag", end=[650, 400])
+        changed = sample("near", (200, 200, 214, 230), 5.7)
+        destination = sample("end", (650, 400, 662, 420), 5.7)
+        far = sample("other", (1020, 490, 1030, 500), 5.7)
+        def send(cmd, last):
+            return dispatch_current(held, cmd, [first]*8 + [last], 9)
+        with mock.patch("benchmarks.host.time.monotonic", return_value=5.8):
+            for wrong in (None, True, 0.0, -1, 9):
+                self.assertEqual(send(dict(click, basis=wrong), far), "expired_input")
+            for cmd in (click, drag, dict(click, action="hold")):
+                self.assertEqual(send(cmd, changed), "target_changed")
+            self.assertEqual(send(drag, destination), "target_changed")
+            held.deadline = 6
+            self.assertEqual(send(dict(click, action="move"), changed), "target_changed")
+            held.dispatch.assert_not_called()
+            held.deadline = None
+            self.assertIsNone(send(drag, far))
+            held.dispatch.assert_called_once_with(drag)
+        # The original basis must still be inside the lease, even after
+        # comparison and even if an identical capture just arrived.
+        with mock.patch("benchmarks.host.time.monotonic", return_value=6.2):
+            self.assertEqual(send(click, sample("before", created=6.15)), "expired_input")
+            held.dispatch.assert_called_once_with(drag)
 
     def test_only_verified_clicks_have_the_original_locator_budget(self):
         writer = mock.Mock()

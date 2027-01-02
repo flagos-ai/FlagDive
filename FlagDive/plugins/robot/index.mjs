@@ -41,8 +41,8 @@ function stepQueue(driver,generation,note){
   };
 }
 
-export function createRobot({driver,note=()=>{}}){
-  return armSession(driver,note,plugin,(name,args)=>name==='robot_grip'&&!args.closed);
+export function createRobot({driver,note=()=>{},guard}){
+  return armSession(driver,note,plugin,(name,args)=>name==='robot_grip'&&!args.closed,guard);
 }
 
 // Simulation-only keyboard/pointer transport. A Space press is a release
@@ -53,7 +53,7 @@ export function createPanelRobot({driver,tools,note=()=>{}}){
     (name,args,live)=>name==='press_space'&&live.closed);
 }
 
-function armSession(driver,note,capability,opens){
+function armSession(driver,note,capability,opens,guard){
   const pi=createRuntime({plugins:[capability],note});
   const seen=new Set();
   let serial=0,busy=false;
@@ -77,6 +77,7 @@ function armSession(driver,note,capability,opens){
       let frame=null,pending=false,accepting=true,uncertain=false;
       const check=()=>{
         ctx.guard();
+        guard?.();
         if(!accepting)throw Error('Expired robot executor');
       };
       function capture(){

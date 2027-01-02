@@ -35,6 +35,8 @@ function receipt({action,posted,window_changed,point,local_change,status,verific
     const denial={posted:false,status:status||'rejected'};
     if(posted===false&&review==='check_goal'&&require('../plugins/computer/serial.cjs').recoverableDenial(status))
       denial.review=review;
+    if(posted===false&&status==='conflicting_actions'&&review==='recheck_goal_one_call_only')
+      denial.review=review;
     return denial;
   }
   const facts={action,posted,window_changed,point,local_change,status};
