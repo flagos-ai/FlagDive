@@ -104,8 +104,12 @@ function session({host,plugin,pi,gen,signal,driver,source,play,note,done}){
         host.arm();
       }
       write('intent',{id,kinds:edit.edits.map(e=>e.kind),exportFile:edit.exportFile});
-      return plugin.perform({edit,driver,queue,note:write,progress,pages:host.pages,
-        limits:host.limits(),visible,check:guard,preview:host.preview});
+      const ctx={edit,driver,queue,note:write,progress,pages:host.pages,
+        limits:host.limits(),visible,check:guard,preview:host.preview};
+      if(!host.batch)return plugin.perform(ctx);
+      return host.batch({signal,guard,note:(type,meta)=>write(type,{...meta,batch_generation:meta.generation,generation:gen}),
+        run:check=>plugin.perform({...ctx,check,admit:()=>host.floor.wait(check)}),
+        verify:async result=>result.ok&&await driver.matches(host.pages)});
     }}).then(result=>{
       guard();
       if(result.exported)host.exported=id;

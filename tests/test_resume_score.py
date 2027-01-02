@@ -123,6 +123,23 @@ class ResumeScoreTests(unittest.TestCase):
         self.assertIsNone(self.audit()["corrections"][0]["onset_to_flush_ms"])
         self.assertEqual(self.audit({1: "Different", 3: "Three"})["status"], "failed")
 
+    def test_probe_is_separate_from_the_document_score(self):
+        self.assertNotIn("side", self.audit())
+        pos = self.log.index(self.get("edit.request", index=4))
+        when = self.log[pos]["unix_ms"]
+        self.log[pos:pos] = [
+            dict(type="side.start", generation=2, unix_ms=when-3, after=4),
+            dict(type="side.end", generation=2, unix_ms=when-2),
+            dict(type="progress.local", generation=2, unix_ms=when-1, confirmed=4)]
+        row = self.audit()
+        self.assertEqual(row["status"], "resume_verified")
+        self.assertTrue(row["side"]["correct_progress"])
+        self.assertTrue(row["side"]["continued"])
+        self.assertEqual(row["side"]["end_to_continue_ms"], 2)
+        self.log[pos+2].update(type="interrupt", old=2, generation=3)
+        self.assertTrue(self.audit()["side"]["interrupted"])
+        self.assertFalse(self.audit()["side"]["continued"])
+
     def test_observe_and_title_provenance(self):
         for kind, attrs in [("plan.accepted", {}), ("pi.before", {}), ("plan.resume", {"generation": 2}),
                             ("keynote.reply", {"verb": "observe"}), ("tool.applied", {}), ("reopen.readback", {})]:

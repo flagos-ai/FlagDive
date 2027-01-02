@@ -37,7 +37,7 @@ async function main(){
     at:{type:'string',default:'edit.readback'},play:{type:'boolean'},snapshots:{type:'boolean'},
     reopen:{type:'boolean'},fullscreen:{type:'boolean'},compose:{type:'boolean'},single:{type:'boolean'},
     'first-text':{type:'string'},'revision-text':{type:'string',multiple:true,default:[]},term:{type:'string',multiple:true},waves:{type:'boolean'},
-    cover:{type:'boolean'}
+    'side-wav':{type:'string'},'side-after':{type:'string'},cover:{type:'boolean'}
   }});
   const planned=opt['plan-pages']!==undefined;
   const count=Number(opt['plan-pages']),after=opt['after-page'].map(Number);
@@ -52,6 +52,11 @@ async function main(){
     opt['revision-text'].length>opt.interrupt.length||!opt.out||opt.single&&opt.compose||Boolean(opt.mic)===Boolean(opt.wav)||opt.mic&&opt.interrupt.length||
     !['edit.readback','playback','edit.request'].includes(opt.at))
     throw Error('Use --out NEW_DIR and either --mic or --wav FILE [--interrupt FILE] [--play]');
+  const sideAfter=Number(opt['side-after']);
+  const side=opt['side-wav']&&wavPCM(fs.readFileSync(opt['side-wav']));
+  if((side||opt['side-after'])&&(!side||!planned||opt.mic||!Number.isInteger(sideAfter)||
+     sideAfter<1||sideAfter>=count||after.includes(sideAfter)||!side.length||side.length>32000*8))
+    throw Error('Provide a short interjection on a separate page of a replay');
   gateway();
   const pi=await import('../FlagDive/pi/runtime.mjs');
   const base=await pi.loadPlugin('keynote');
@@ -74,7 +79,9 @@ async function main(){
   driver.snapshots=opt.snapshots;driver.snapshotId=0;
   const result=Promise.withResolvers();
   let lastVoice=0,sentVoice=0,requiredUnit=0;
+  let sideTick,sideDone=false,neutral=false,admissionStart,hypothesis;
   const host={
+    ...(side?{batch:(await import('../FlagDive/pi/live-window.mjs')).runWindowBatch}:{}),
     pages:[],preview:{active:false},
     playbackEnabled:!!(opt.play||opt.mic),
     link:new TurnLink({driver,note}),
@@ -101,7 +108,24 @@ async function main(){
       bar?.send({mode:'listening',label:turns.id?'继续听取新指令':'正在听 · 当前窗口'});
     }
   };
-  const gate=new SpeechGate({pause,finish:stop,change:()=>{if(!finished&&!turns.id)current?.preview()}});
+  const floor=side?require('../FlagDive/solo/speech-floor.cjs').speechFloor({note,
+    interrupt:onset=>pause('speech',onset),
+    progress(){
+      neutral=true;
+      gate.armed=true;
+      const confirmed=host.pages.length;
+      note('progress.local',{confirmed,count});
+      bar.send({label:'已核验 '+confirmed+' / '+count+' 页',mode:'acting'});
+    }
+  }):null;
+  host.floor=floor;
+  const gate=new SpeechGate({pause(reason,onset){
+    if(!floor)return pause(reason,onset);
+    admissionStart=micFrames;
+    floor.begin(onset);flush();
+    neutral=false;hypothesis=null;listen();
+    for(const frame of staging.slice(-6))recognizer.input(frame.buf);
+  },finish:stop,change:()=>{if(!finished&&!turns.id)current?.preview()}});
   function note(type,data={}){
     const e={unix_ms:Date.now(),generation:turns.id,...data,type};
     fs.writeSync(log,JSON.stringify(e)+'\n');
@@ -116,6 +140,8 @@ async function main(){
       'edit.failure':'操作未通过校验','tool.wait':'未收到新操作 · 可改口',
       'frame.wait':'等候窗口画面','frame.recovered':'已重新核对窗口'})[type];
     if(label)bar?.send({label,mode:type==='ready'||type==='preview.readback'?'listening':'acting'});
+    if(side&&sideTick===undefined&&!sideDone&&type==='edit.readback'&&data.ok&&
+       data.kind==='insert'&&data.index+1===sideAfter)sideTick=0;
     if(type===opt.at&&clips[clipIndex+1]&&turns.id===clipIndex&&
        (!plan||(data.kind==='insert'&&data.ok&&data.index+1===after[clipIndex]))){
       clipIndex++;
@@ -131,7 +157,8 @@ async function main(){
       if(finished)return;
       note('asr',{text:raw,end});
       if(!transcript())bar?.send({transcript:raw});
-      gate.hypothesis(raw,end);
+      if(floor?.held){hypothesis={raw,end};floor.hear(raw)}
+      else if(!neutral)gate.hypothesis(raw,end);
     });
     recognizer.begin();
   }
@@ -145,6 +172,7 @@ async function main(){
     why=reason;if(failed)error=reason;
     note(reason==='voice_stop'?'voice_stop':'stop',{reason});
     turns.next(reason);flush();
+    floor?.discard();
     terminal.abort(Error(reason));
     bar?.send({label:failed?'执行失败':'已停止',mode:failed?'error':'paused'});
     if(!current)result.resolve({});
@@ -156,11 +184,18 @@ async function main(){
     note('interrupt',{reason,onset_ms:onset,old:prev,blocked_ms:Date.now()-onset});
     bar?.send({label:'旧操作已暂停 · 正在听',mode:'paused',transcript:''});
     if(host.exported||prev>=5){stop('已导出或达到改口次数上限');return}
-    pending=reason==='speech'?staging.slice(-8):[];
+    pending=reason==='speech'?(floor?staging.filter(p=>p.seq>admissionStart-7):staging.slice(-8)):[];
+    neutral=false;floor?.discard();
     lastVoice=sentVoice=requiredUnit=0;
     gate.reset();voiceTime=0;hasSpeech=reason==='speech';
-    listen();
-    for(const frame of pending)recognizer.input(frame.buf);
+    if(floor&&reason==='speech'){
+      // The live recognizer already owns the audio from the admission hold.
+      // Do not burst a second copy of its PCM into a newly opened pipe.
+      if(hypothesis)gate.hypothesis(hypothesis.raw,hypothesis.end);
+    }else{
+      listen();
+      for(const frame of pending)recognizer.input(frame.buf);
+    }
   }
   function audioFrame(buf){
     if(finished||!started)return;
@@ -171,10 +206,11 @@ async function main(){
     const packet={buf,seq:micFrames+1,voiced:gate.listening};
     if(packet.voiced)lastVoice=packet.seq;
     staging.push(packet);
-    if(staging.length>12)staging.shift();
+    if(staging.length>(floor?180:12))staging.shift();
     recognizer.input(buf);voiceTime+=20;
     if(++micFrames%3===0)bar?.send({level});
     pending.push(packet);
+    floor?.tick(gate.listening);
     if(pending.length>320)stop('音频等待超过上限',true);
   }
 
@@ -259,6 +295,14 @@ async function main(){
       if(offset<clip.length){
         clip.copy(frame,0,offset,offset+640);
         if(offset+640>=clip.length)note('speech.end',{clip:clipIndex});
+      }
+      if(sideTick!==undefined){
+        if(offset<clip.length)return stop('Overlapping input clips',true);
+        const pos=sideTick++*640;
+        if(!pos)note('side.start',{after:sideAfter,duration_ms:side.length/32,
+          pcm_sha256:createHash('sha256').update(side).digest('hex')});
+        side.copy(frame,0,pos,pos+640);
+        if(pos+640>=side.length){sideTick=undefined;sideDone=true;note('side.end')}
       }
       audioFrame(frame);
     },5);
