@@ -813,7 +813,7 @@ test('a field-only inspection session cannot advertise any desktop action',()=>{
   assert.throws(()=>new Realtime({...options,tools:toolsFor('evidence')}),/invalid policy/);
 });
 
-function serialTransport(streams,script,textInput=true){
+function serialTransport(streams,script,textInput=true,deferAck=-1){
   let active=false;
   function transport(){
     assert.equal(active,false);
@@ -840,10 +840,12 @@ function serialTransport(streams,script,textInput=true){
             fire('sglang.input_audio.accepted',{seq,accepted_end_ms:20*(seq+1)});
             if((seq+1)%50)return;
             const unit=Math.floor(seq/50),unit_id='unit_'+unit;
-            for(const call_id of ids.splice(0)){
+            const replies=ids.splice(0);
+            const acknowledge=()=>replies.forEach(call_id=>{
               const item={type:'function_call_output',call_id,status:'completed'};
               fire('conversation.item.added',{item});fire('conversation.item.done',{item,sglang:{unit_id}});
-            }
+            });
+            if(unit!==deferAck)acknowledge();
             if(script){
               const proposal=typeof script==='function'?script(index,unit):script[unit];
               if(proposal){
@@ -854,6 +856,7 @@ function serialTransport(streams,script,textInput=true){
             }else if(!unit&&index!==2)fire('response.function_call_arguments.done',
               {name:index?'field':'type',call_id:'call-'+index,
                arguments:JSON.stringify(index?{role:'search for a query'}:{text:'private marker',field:'file',purpose:'file'})});
+            if(unit===deferAck)acknowledge();
             fire('sglang.unit.done',{unit_id,sglang:{media_time:{t_start_ms:unit*1000,duration_ms:1000}}});
           });
         }
@@ -1932,4 +1935,157 @@ test('The actor fingerprint binds the screenshot policy independent of the task'
   assert.match(fingerprint('bound'),/^[a-f0-9]{64}$/);
   assert.equal(fingerprint('bound'),fingerprint('bound'));
   assert.notEqual(fingerprint('bound'),fingerprint('focus'));
+});
+
+test('wait arbitration freezes the receipt fence before the first proposal and forgets stale turns',()=>{
+  const {WaitTurn}=require('../FlagDive/plugins/computer/wait-turn.cjs');
+  for(const mode of ['ok','late','noTailAck','noResult','malformed','terminal','noCall','otherScreen','unknown','notDenied']){
+    const turn=new WaitTurn();
+    const offer=(id,name)=>turn.observe('tool_call',{id,name});
+    offer('a','wait');
+    offer('b','key');
+    assert.equal(turn.end('screen').repeat,false);
+    if(mode!=='noResult')turn.observe('tool_result',{id:'a',result:{posted:true,action:'wait',
+      status:mode==='unknown'?'stepped':'screen_unchanged'}});
+    if(mode!=='notDenied')turn.observe('tool_result',{id:'b',result:{posted:false,status:'one_action_per_step'}});
+    turn.observe('tool.applied',{id:'a'});
+    if(!['late','noTailAck'].includes(mode))turn.observe('tool.applied',{id:'b'});
+    if(mode==='noCall')turn.end('screen');
+    offer('c','wait');
+    if(mode==='late')turn.observe('tool.applied',{id:'b'});
+    if(mode==='malformed')turn.observe('argument.rejected',{id:'x'});
+    if(mode==='terminal')offer('y','finish');
+    offer('d','pointer');
+    const verdict=turn.end(mode==='otherScreen'?'other':'screen');
+    assert.equal(verdict.repeat,mode==='ok',mode);
+    assert.equal(verdict.late,['late','noTailAck'].includes(mode));
+  }
+});
+
+test('only adjacent, confirmed mixed waits require a new decision within the existing budget',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const batch=[['wait'],['key',{key:'a'}]],fresh=['key',{key:'b'}];
+  for(const mode of ['fresh','solo','normal','off','changed','staleBefore','staleAfter','cancel','loop','silent','invalid','late']){
+    const streams=[],posts=[],notes=[],cancel=new AbortController();
+    const choice={solo:['wait'],loop:batch,silent:null,invalid:['key',{key:'alt'}]};
+    const {transport}=serialTransport(streams,[batch,mode==='normal'?['wait']:batch,
+      Object.hasOwn(choice,mode)?choice[mode]:fresh,mode==='loop'?batch:mode==='invalid'?fresh:null],true,mode==='late'?2:-1);
+    let reads=0;
+    const actor=reviewedSession('private task',t=>notes.push(t),cancel,transport,4,{
+      waitTurn:mode!=='off',matchView:()=>{
+        reads++;
+        if(mode==='cancel'&&reads===2)cancel.abort();
+        return !(mode==='staleBefore'||mode==='staleAfter'&&reads===2);
+      }});
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+    await actor.connect();
+    let obs={step:0,jpeg:'/9j/AA=='};
+    const run=()=>decide({actor,runtime,signal:cancel.signal,bound:true,observation:obs,
+      note:t=>notes.push(t),step:input=>{
+        posts.push(input);
+        return {type:'observation',step:posts.length,jpeg:mode==='changed'?'/9j/AQ==':obs.jpeg};
+      }});
+    obs=await run();
+    assert.deepEqual(posts,[{action:'WAIT'}]);
+    if(mode==='cancel')await assert.rejects(run,/abort/i);
+    else{
+      const after=await run();
+      assert.equal(!!after,!['staleBefore','staleAfter','loop','silent','late'].includes(mode),mode);
+      await actor.finish(obs.jpeg);
+    }
+    const normal=['off','normal','changed'].includes(mode),key=['invalid','fresh'].includes(mode);
+    assert.deepEqual(posts.slice(1),key?[{action:'PRESS',key:'b'}]:
+      normal||mode==='solo'?[{action:'WAIT'}]:[],mode);
+    assert.equal(notes.filter(t=>t==='wait.reconsider').length,normal?0:mode==='loop'?3:1);
+    assert.equal(notes.includes('wait.exhausted'),mode==='silent'||mode==='loop');
+    assert.equal(notes.includes('decision.unsettled'),mode==='late');
+    assert.equal(reads,normal?0:['staleBefore','late'].includes(mode)?1:mode==='invalid'?3:2);
+    if(mode==='fresh'){
+      const answers=streams[0].filter(e=>e.item?.call_id).map(e=>[e.item.call_id,JSON.parse(e.item.output)]);
+      assert.deepEqual(answers.map(([id,r])=>[id,r.posted]),[
+        ['unit-0',true],['unit-0-1',false],['unit-1',false],['unit-1-1',false],['unit-2',true]]);
+      assert.equal(answers[2][1].status,'wait_must_be_alone_reassess_next_screen');
+    }
+  }
+});
+
+test('offline wait coverage stops at the first divergence, even before a delayed change',()=>{
+  const {audit}=require('../benchmarks/wait-audit.cjs');
+  const mixed=n=>[{type:'tool_call',id:n+'w',name:'wait'},
+    {type:'tool_call',id:n+'i',name:'key'},{type:'unit.done'}];
+  const prefix=[...mixed(1),{type:'post',step:0,action:'WAIT',ms:1},
+    {type:'stepped',step:1,changed:false,ms:11},
+    {type:'tool_result',id:'1w',result:{action:'wait',posted:true,status:'screen_unchanged'}},
+    {type:'tool_result',id:'1i',result:{posted:false,status:'one_action_per_step'}},
+    {type:'tool.applied',id:'1w'},{type:'tool.applied',id:'1i'}];
+  const after=[{type:'post',action:'WAIT',step:1,ms:20},{type:'stepped',changed:true,step:2,ms:33}];
+  assert.equal(audit([...prefix,{type:'closed'},...mixed(2)]),null);
+  assert.equal(audit([...prefix,{type:'unit.done'},...mixed(2)]),null);
+  assert.deepEqual(audit([...prefix,...mixed(2)]),{step:1,effect:'unknown',ms:''});
+  assert.deepEqual(audit([...prefix,...mixed(2),...after,...mixed(3)]),{step:1,effect:'changed',ms:13});
+});
+
+test('wait arbitration requires a checked profile, is fingerprinted and cannot stack with extra attempts',()=>{
+  const {profileFor}=require('../benchmarks/verified.cjs');
+  const probe=(wait,check='1',extra='0')=>require('node:child_process').spawnSync(process.execPath,
+    [require.resolve('../benchmarks/verified.cjs'),'--profile'],{env:{...process.env,FD_OSWORLD_TRACK:'solo',
+      FD_OSWORLD_POLICY:'bound',FD_OSWORLD_INTERFACE:'grouped',FD_OSWORLD_WAIT_TURN:wait,
+      FD_OSWORLD_CHECK_POINTER:check,FD_OSWORLD_FOLLOWUP:extra}});
+  assert.equal(profileFor().waitTurn,false);
+  const enabled=JSON.parse(probe('1').stdout);
+  assert.equal(enabled.waitTurn,true);
+  assert.notEqual(enabled.actorHash,JSON.parse(probe('0').stdout).actorHash);
+  for(const result of [probe('1','0'),probe('1','1','1'),probe('on')])assert.notEqual(result.status,0);
+});
+
+if(process.env.FD_WAIT_PLAYWRIGHT)test('mixed wait arbitration on isolated Chromium (scripted proposals)',async()=>{
+  const {chromium}=require(process.env.FD_WAIT_PLAYWRIGHT);
+  const {image,post}=require('./browser-options.cjs');
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const browser=await chromium.launch({headless:true});
+  try{
+    for(const mode of ['control','retry','delayed','changed','late']){
+      const page=await browser.newPage({viewport:{width:1920,height:1080},offline:true});
+      try{
+        await page.setContent('<style>body{margin:0}button{height:100vh;width:50%;font-size:32px}</style>'+
+          '<button>Left</button><button>Right</button>');
+        await page.evaluate(()=>{
+          window.changes=[];
+          document.onclick=e=>{window.changes.push(e.target.textContent);e.target.textContent='Posted'};
+        });
+        const click=x=>['pointer',{kind:'click',point:x+',500'}];
+        const batch=[['wait'],click(250)],posts=[],streams=[],cancel=new AbortController();
+        const {transport}=serialTransport(streams,[batch,batch,click(750)]);
+        let reads=0;
+        const match=async jpeg=>{
+          const n=++reads;
+          if((mode==='delayed'&&n===1)||(mode==='late'&&n===3))
+            await page.evaluate(()=>{document.body.style.opacity='0.7'});
+          return (await image(page,0)).jpeg===jpeg;
+        };
+        const actor=reviewedSession('Fixture',()=>{},cancel,transport,4,{
+          waitTurn:mode!=='control',checkPointer:match,matchView:match});
+        const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+        await actor.connect();
+        let obs=await image(page,0);
+        for(let i=0;i<2;i++){
+          const next=await decide({actor,runtime,signal:cancel.signal,observation:obs,bound:true,note(){},
+            async step(input){
+              posts.push(input.action);
+              await post(page,input);
+              if(mode==='changed'&&!i)await page.evaluate(()=>{document.body.style.opacity='0.7'});
+              return image(page,i+1);
+            }});
+          if(!next)break;
+          obs=next;
+        }
+        await actor.finish(obs.jpeg);
+        assert.deepEqual(posts,mode==='retry'?['WAIT','CLICK']:
+          ['control','changed'].includes(mode)?['WAIT','WAIT']:['WAIT'],mode);
+        assert.deepEqual(await page.evaluate(()=>window.changes),mode==='retry'?['Right']:[],mode);
+      }finally{await page.close()}
+    }
+  }finally{await browser.close()}
 });
