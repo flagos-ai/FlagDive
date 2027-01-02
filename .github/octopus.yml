@@ -11,3 +11,4 @@ manualPaths: ["auth/", "permissions/"]
 pauseLabels: ["do-not-merge", "needs-human", "wip"]
 autoMerge: true
 fastFirstPass: true
+advisoryUncertainP1: true
