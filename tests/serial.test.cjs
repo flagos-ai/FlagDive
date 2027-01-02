@@ -40,21 +40,44 @@ test('The Freefall cycle check survives argument order but respects progress and
   }
 });
 
+test('live proposals bind only acknowledged slots inside the producing unit',()=>{
+  const {DecisionFrames}=require('../FlagDive/plugins/computer/live-input.cjs');
+  const views=new DecisionFrames();
+  const media={units:0,stack:10,accepted:16},latest={serial:115,epoch:0};
+  const at=accepted=>views.bind({...media,accepted},latest);
+  for(let i=0;i<16;i++)views.observe({serial:100+i,epoch:0},i);
+  assert.deepEqual(at(16),{unit:0,slot:9,serial:109});
+  assert.deepEqual(at(9),{unit:0,slot:8,serial:108});
+  assert.equal(at(0),undefined);
+  assert.equal(views.bind(media,{...latest,epoch:1}),undefined);
+  assert.equal(views.bind(media,{...latest,serial:108}),undefined);
+  media.units=1;
+  assert.equal(at(10),undefined);
+  assert.deepEqual(at(16),{unit:1,slot:15,serial:115});
+  views.reset();
+  assert.equal(at(16),undefined);
+  views.observe(latest,17);
+  assert.equal(at(17),undefined);
+  assert.deepEqual(at(18),{unit:1,slot:17,serial:115});
+  for(let i=18;i<60;i++)views.observe(latest,i);
+  assert.equal(at(18),undefined);
+});
+
 test('live dispatch keeps the original source serial despite a newer identical frame',async()=>{
   const gate=Promise.withResolvers(),seen=[];
   let frame={id:25,serial:21,stamp:'identical',epoch:2};
   const serial=new SerialActions({live:true,signal:new AbortController().signal,
     note(){},snapshot:()=>frame,refuse:()=>assert.fail('valid dependent action'),
-    execute:async(id,name,args,generation,batch,origin)=>{
-      seen.push([id,origin.serial]);await gate.promise;
+    execute:async(id,name,args,generation,batch,origin,decision)=>{
+      seen.push([id,origin.serial,decision.serial]);await gate.promise;
     }});
-  const active=serial.enqueue('one','move',{});
+  const active=serial.enqueue('one','move',{},undefined,{serial:13});
   frame={...frame,id:26,serial:22};
-  serial.enqueue('two','key',{});
+  serial.enqueue('two','key',{},undefined,{serial:14});
   frame={...frame,id:28,serial:24};
   gate.resolve();
   await active;
-  assert.deepEqual(seen,[['one',21],['two',22]]);
+  assert.deepEqual(seen,[['one',21,13],['two',22,14]]);
 });
 
 test('A live up event follows the owned down even if a drag preview changes pixels',async()=>{

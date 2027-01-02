@@ -70,6 +70,23 @@ test('uncertain input closes the session and blocks later writes',async t=>{
   assert.equal((await f.result).stats.errors,1);
 });
 
+for(const reason of ['inputChanged','modifierHeld','missingBinding']){
+  test('native '+reason+' retires the session without a retry or success receipt',async t=>{
+    const f=await setup(t,{code:1},reason+'\n');
+    await f.call('old','type',{text:'first'});
+    await f.call('late','type',{text:'second'});
+    const result=await f.result;
+    assert.equal(f.voice.state,'closed');
+    assert.equal(result.stop,reason);
+    assert.equal(result.stats.errors,1);
+    assert.equal(result.done,false);
+    assert.equal(f.commands.length,1);
+    assert.equal(f.replies.length,0);
+    assert.ok(f.log.includes('input.stopped'));
+    assert.ok(!f.log.includes('input.sent'));
+  });
+}
+
 test('speaking, repeated refusals and a late call never cross the dispatch limit',async t=>{
   const f=await setup(t,{code:77},'not-posted');
   f.voice.samples=16000;

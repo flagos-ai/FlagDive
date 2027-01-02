@@ -83,6 +83,9 @@ function post(manifest,command,signal,executable=binary){
       if(command.seen!==undefined&&err?.code===77&&!err.signal&&!err.killed&&out.trim()==='not-posted:obstructed')
         reject(Error('Obstructed input'));
       else if(deniedBeforeInput(err,out))reject(Error('Input denied before posting'));
+      else if(executable===binary&&err?.code===1&&!err.killed&&!err.signal&&
+              ['inputChanged','modifierHeld','missingBinding'].includes(out.trim()))
+        reject(Object.assign(Error('Native input stopped'),{inputStop:out.trim()}));
       else if(err)reject(Error('Input not confirmed: '+out.trim().slice(0,32)));
       else accept(out);
     });
@@ -360,7 +363,8 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
     async function dispatch(id,name,args,generation){
         awaitingWrite=undefined;
         const reply=r=>voice.respond(id,r);
-        if(active.aborted||voice.state!=='ready'||done||verification||busy||count>=12||errors>=3||stop)
+        if(active.aborted||voice.state!=='ready')return;
+        if(done||verification||busy||count>=12||errors>=3||stop)
           return reply({ok:false,reason:'操作已暂停'});
         if(interruption?.holding){
           note('input.rejected',{id,name,reason:'Revision in progress'});
@@ -517,6 +521,13 @@ async function runPixels({manifest,cuePCM,wav,observe,signal,note,recover=false,
           note('input.rejected',{id,name,reason:e.message});
           if(active.aborted)return;
           if(plus)return voice.close('Unverified scoped action');
+          // Activity can arrive midway through a chord. End this grant
+          // without classifying the action as unposted or inviting a retry.
+          if(submitted&&e.inputStop){
+            stop=e.inputStop;
+            note('input.stopped',{id,name,reason:stop});
+            return voice.close('Native input stopped');
+          }
           if(linux&&e.message==='Obstructed input')
             return reply(denied('obstructed','窗口前有遮挡，未发送按键。看最新画面，先解除遮挡再操作。'));
           if(submitted){

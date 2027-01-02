@@ -4,6 +4,58 @@ const {EventEmitter}=require('node:events');
 const {session,command,decide,declarations}=require('../benchmarks/verified.cjs');
 const {model}=require('../FlagDive/solo/realtime.cjs');
 
+test('only isolated audit mode defers the timeout signal until a clean drain',async()=>{
+  const {closeEpisode}=require('../benchmarks/verified.cjs');
+  for(const mode of ['default','evaluated','audit','cancel','drain-error']){
+    const events=[],ctl=new AbortController(),pipe={end:msg=>events.push(msg?JSON.parse(msg):'eof')};
+    const actor={async finish(jpeg){
+      events.push(jpeg);
+      if(mode==='cancel')ctl.abort();
+      return {errors:Number(mode==='drain-error')};
+    }};
+    const closing=closeEpisode(actor,'drain',pipe,ctl.signal,mode!=='evaluated',2,mode!=='default');
+    if(['cancel','drain-error'].includes(mode)){
+      await assert.rejects(closing,/abort|incomplete drain/i);
+      assert.deepEqual(events,['drain']);
+    }else{
+      await closing;
+      const stop={step:2,stop:true};
+      assert.deepEqual(events,mode==='default'?[stop,'drain']:mode==='audit'?['drain',stop]:['eof','drain']);
+    }
+  }
+});
+
+test('late terminal checks cannot commit after cancellation',async()=>{
+  const {terminalResult}=require('../benchmarks/verified.cjs');
+  const {getEventListeners}=require('node:events');
+  const ctl=new AbortController(),ok=new AbortController();
+  const row={status:'timeout',reward:0,timeout_check:1};
+  let finish;
+  const pending=terminalResult(()=>new Promise(resolve=>{finish=resolve}),ctl.signal);
+  ctl.abort(Error('cancelled during settlement'));
+  await assert.rejects(pending,/cancelled during settlement/);
+  finish(row);
+  await assert.rejects(terminalResult(()=>assert.fail('already aborted'),ctl.signal),/cancelled/);
+  assert.deepEqual(await terminalResult(async()=>row,ok.signal),row);
+  assert.equal(getEventListeners(ok.signal,'abort').length,0);
+});
+
+test('timeout diagnostics require a separate explicit profile',()=>{
+  const {profileFor}=require('../benchmarks/verified.cjs');
+  const key='FD_OSWORLD_TIMEOUT_AUDIT',before=process.env[key];
+  try{
+    delete process.env[key];
+    assert.equal(profileFor().timeoutAudit,false);
+    process.env[key]='1';
+    assert.equal(profileFor().timeoutAudit,true);
+    process.env[key]='yes';
+    assert.throws(()=>profileFor(),/Invalid timeout audit/);
+  }finally{
+    if(before===undefined)delete process.env[key];
+    else process.env[key]=before;
+  }
+});
+
 test('diagnostic pointer shapes carry no argument values or executable guesses',()=>{
   const {proposalInfo}=require('../benchmarks/verified.cjs');
   for(const [args,shape] of [
@@ -126,6 +178,41 @@ function browserLedger(name){
     return Object.fromEntries(fields.map((k,i)=>[k,row[i]]));
   });
 }
+
+test('paired feedback trials separate an explicit finish, the final state and a receipt drain',()=>{
+  const {form}=require('./browser-options.cjs');
+  const rows=browserLedger('finish-feedback'),seeds=new Set();
+  assert.equal(rows.length,40);
+  for(const [i,r] of rows.entries()){
+    assert.equal(r.track,'owl4b');
+    assert.equal(r.mode,[0,3].includes(i%4)?'off':'explain');
+    assert.equal(+r.pair,Math.floor(i/2));
+    const other=rows[i^1];
+    assert.equal(r.seed,other.seed);
+    assert.equal(r.initial_sha256,other.initial_sha256);
+    seeds.add(r.seed);
+    const {targets}=form(r.seed,'loading');
+    const digest=require('node:crypto').createHash('sha256').update(JSON.stringify(targets.sort())).digest('hex');
+    assert.equal(+r.exact,Number(digest===r.final_selection_sha256));
+    assert.ok(+r.exact<=+r.ever_matched);
+    const posts=r.posts?r.posts.split(' '):[];
+    const ids=r.post_units?r.post_units.split(' ').map(Number):[];
+    const units=r.batches.split('|').map(u=>u==='-'?[]:u.split(' '));
+    assert.equal(+r.applied,units.flat().length+Number(r.invalid));
+    const active=units.slice(0,units.length-Number(r.drain));
+    assert.equal(+r.no_candidate,active.filter(u=>!u.length).length);
+    assert.equal(posts.length,ids.length);
+    assert.ok(posts.length<=6&&ids.every((id,j)=>active[id]?.length&&(!j||id>ids[j-1])));
+    assert.equal(+r.done,Number(posts.at(-1)==='DONE'));
+    if(+r.done)assert.deepEqual(active[ids.at(-1)],['finish']);
+    const mixed=active.flatMap((u,j)=>u.length>1&&u.includes('finish')?[j]:[]);
+    assert.equal(+r.mixed,mixed.length);
+    assert.equal(+r.explained,r.mode==='off'?0:mixed.length);
+    assert.equal(+r.empty_three,mixed.filter(j=>j+3<active.length&&
+      active.slice(j+1,j+4).every(u=>!u.length)).length);
+  }
+  assert.equal(seeds.size,20);
+});
 
 test('delayed option trials conserve actions, receipts and the independently checked selections',()=>{
   const {form}=require('./browser-options.cjs');
@@ -864,6 +951,75 @@ function serialTransport(streams,script,textInput=true){
   return {transport,isActive:()=>active};
 }
 
+test('only a fresh, separately validated proposal can leave a stalled opening',async()=>{
+  const {toolsFor,reviewedSession}=require('../benchmarks/verified.cjs');
+  const {OpeningDecision}=require('../FlagDive/plugins/computer/opening.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const mode of ['refusal','idle','permission','stale','late','cancel','invalid','typed','unknown']){
+    const streams=[],seen=[],posted=[],cancel=new AbortController();
+    const signal=cancel.signal;
+    const observation={type:'observation',step:0,jpeg:'/9j/AA=='};
+    const {transport,isActive}=serialTransport(streams,(i,u)=>{
+      if(!i){
+        if(mode==='idle')return;
+        if(u===2)return ['pointer',{point:'250,500'}];
+        if(u===3)return ['key',{key:'a'}]; // old drain
+      }
+      if(i===1&&!u){
+        if(mode==='invalid')return ['click',{point:'750,500',kind:'click'}];
+        if(mode==='typed')return ['type',{text:'draft',field:'content',purpose:'content'}];
+        return ['click',{point:'750,500'}];
+      }
+      if(mode==='typed'&&i===2&&!u)return ['field',{role:'none if unclear'}];
+    });
+    let actor,runtime,reads=0;
+    const note=(name,event)=>seen.push([name,event]);
+    const connect=async splitPointer=>{
+      assert.equal(isActive(),false);
+      const options={splitPointer,matchView:async()=>mode!=='late',checkPointer:async()=>true};
+      actor=reviewedSession('request',note,cancel,transport,4,options);
+      runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
+      await actor.connect();
+      return {actor,runtime};
+    };
+    const opening=new OpeningDecision({signal,note,replace:()=>connect(true),match:async()=>{
+      reads++;
+      if(reads===2&&mode==='cancel')cancel.abort(Error('takeover'));
+      return mode!=='stale'||reads!==2;
+    }});
+    await connect(false);
+    if(mode==='permission')opening.rejected('operator_veto',true);
+    const pending=decide({actor,runtime,opening,bound:true,signal,note,observation,
+      step:async input=>{
+        posted.push(input);
+        if(mode==='unknown')throw Error('unknown effect');
+        return {...observation,step:1};
+      }});
+    if(mode==='cancel'||mode==='unknown'){
+      await assert.rejects(pending,mode==='cancel'?/takeover/:/unknown effect/);
+      cancel.abort();
+    }else{
+      const outcome=await pending;
+      assert.equal(outcome?.step,['refusal','idle'].includes(mode)?1:undefined);
+      assert.equal((await actor.finish(observation.jpeg)).errors,0);
+    }
+    if(mode==='typed')assert.ok(seen.some(([type])=>type==='focus.read'));
+    assert.equal(posted.length,['refusal','idle','unknown'].includes(mode)?1:0);
+    if(posted.length)assert.deepEqual(posted[0],{action:'CLICK',x:1439,y:540});
+    assert.equal(seen.filter(([type])=>type==='opening.ready').length,
+      ['permission','stale','cancel'].includes(mode)?0:1);
+    if(streams.length>1){
+      const declared=i=>streams[i][0].session.tools.map(t=>t.name);
+      assert.ok(declared(0).includes('pointer')&&!declared(0).includes('click'));
+      assert.ok(!declared(1).includes('pointer')&&declared(1).includes('click'));
+      assert.deepEqual(streams[1].filter(m=>m.item?.type==='message').map(m=>m.item.content[0].text),['request']);
+      if(mode!=='idle')assert.ok(seen.some(([t])=>t==='tool.retired'));
+    }
+    assert.equal(isActive(),false);
+    assert.equal(await opening.renew(actor,observation),undefined);
+  }
+});
+
 test('mixed waits never grant a second input or reuse one from a previous screen',async()=>{
   const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
@@ -1373,6 +1529,138 @@ test('Pi withholds an isolated finish once, preserving the single posted click a
   }
 });
 
+test('only a single explicit abstention can defer one new focus review on unchanged pixels',async()=>{
+  const {WriteFence,inspectField}=require('../benchmarks/verified.cjs');
+  const frame='/9j/AA==',signal=new AbortController().signal;
+  for(const [call,expected] of [[['field',{role:'none'}],'none'],[['field',{role:'none if unclear'}],'none'],
+    [['field',{role:'private'}],'unavailable'],[['field',{role:'file',extra:'error'}],'unavailable'],
+    [null,'unavailable'],[[['field',{role:'none'}],['field',{role:'none'}]],'unavailable']]){
+    const {transport}=serialTransport([],[call]);
+    assert.equal(await inspectField(frame,transport,4,signal),expected);
+  }
+  for(const [role,action,changed,image,unused] of [
+    ['none','WAIT',false,frame,true],['none','WAIT',true,frame,false],['none','WAIT',false,'other',false],
+    ['none','CLICK',false,frame,false],['none','PRESS',false,frame,false],
+    ['unavailable','WAIT',false,frame,false],['content','WAIT',false,frame,false]]){
+    const fence=new WriteFence();
+    fence.remember(frame,role);
+    fence.record({action},changed);
+    assert.equal(fence.defer(image),unused);
+    assert.equal(fence.defer(frame),false);
+  }
+});
+
+test('a passive handoff never grants typing or reuses a withheld payload',async()=>{
+  const {WriteFence,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+  const signal=new AbortController().signal,writes=new WriteFence(),replies=[],posts=[];
+  const queue=['first','wait','second','third','fresh'];
+  let inspected=0,observation={type:'observation',step:0,jpeg:'view'};
+  const actor={
+    snapshot(){
+      const text=queue.shift();
+      return text==='wait'?{id:text,name:text,args:{}}:
+        {id:text,name:'type',args:{field:'content',purpose:'content',text}};
+    },
+    inspect:()=>++inspected===1?'none':'content',
+    reply(id,r){replies.push([id,r.status]);return true}
+  };
+  for(let i=0;i<2;i++)observation=await decide({actor,runtime,signal,observation,bound:true,writes,note(){},
+    step(input){posts.push(input);return {...observation,step:observation.step+1}}});
+  assert.equal(inspected,2);
+  assert.deepEqual(replies,[['first','review_before_typing'],['wait','screen_unchanged'],
+    ['second','focus_unclear_refocus'],['third','review_before_typing'],['fresh','field_pending']]);
+  assert.deepEqual(posts,[{action:'WAIT'},{action:'TYPING',text:'fresh'}]);
+});
+
+test('only an explicit operator verdict can withhold typing without recording a write',async()=>{
+  const {WriteFence,toolsFor,typingCheck}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+  const verdict={type:'typing.checked',step:3,same:true};
+  assert.equal(typingCheck(verdict,3),undefined);
+  for(const bad of [undefined,{...verdict,same:1},{...verdict,type:'match'},{...verdict,step:4}])
+    assert.throws(()=>typingCheck(bad,3),/Unknown typing outcome/);
+  for(const same of [false,null,'unknown']){
+    const writes=new WriteFence(),answers=[];
+    let attempts=0,submitted=0;
+    const actor={snapshot:()=>({id:String(++attempts),name:'type',args:{text:'marker',field:'value',purpose:'value'}}),
+      inspect:()=> 'value',reply(id,r){answers.push(r);return true},record:assert.fail};
+    const run=()=>decide({actor,runtime,bound:true,writes,signal:new AbortController().signal,
+      observation:{step:3,jpeg:'view'},note(){},step(){submitted++;return typingCheck({...verdict,same},3)}});
+    if(same==='unknown'){
+      await assert.rejects(run,/Unknown typing outcome/);
+      assert.equal(answers.length,1);
+    }else{
+      assert.equal((await run()).type,'withheld');
+      assert.deepEqual(answers[1],{posted:false,status:same===false?'scene_changed':'view_limit'});
+    }
+    assert.equal(submitted,1);
+    assert.equal(attempts,2);
+    assert.deepEqual(writes.recent,[]);
+  }
+});
+
+if(process.env.FD_FOCUS_PLAYWRIGHT)test('writer-side view comparison in isolated Chromium with scripted proposals',async t=>{
+  const {chromium}=require(process.env.FD_FOCUS_PLAYWRIGHT);
+  const {image,post,checkTyping}=require('./browser-options.cjs');
+  const {reviewedSession,toolsFor,WriteFence}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const browser=await chromium.launch();
+  const totals={},durations=[],initials=new Map();
+  try{
+    for(let i=0;i<20;i++)for(const mode of ['stable','switch','unrelated','invisible']){
+      for(const guarded of [Boolean(i%2),!Boolean(i%2)]){
+        const page=await browser.newPage({viewport:{width:1920,height:1080},offline:true});
+        try{
+          await page.setContent('<style>body{margin:'+(45+i*13)+'px}input{font:32px sans-serif;'+
+            'caret-color:transparent;width:440px;margin:22px}input:focus{outline:'+
+            (mode==='invisible'?'none':'6px solid #3456cd')+'}</style>'+
+            '<input placeholder="First"><input placeholder="Second"><p id="badge">Ready</p>');
+          await page.keyboard.press('Tab');
+          const obs=await image(page,0),key=i+'-'+mode;
+          if(!initials.has(key))initials.set(key,obs.jpeg);
+          else{assert.equal(obs.jpeg,initials.get(key));initials.delete(key)}
+          const streams=[],cancel=new AbortController(),writes=new WriteFence();
+          const {transport}=serialTransport(streams,(connection,unit)=>unit?null:
+            connection===1?['field',{role:'content'}]:['type',{field:'content',purpose:'content',
+              text:connection?'current':'discarded'}]);
+          const actor=reviewedSession('Private fixture',()=>{},cancel,transport,4);
+          const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+          await actor.connect();
+          const next=await decide({actor,runtime,bound:true,writes,signal:cancel.signal,
+            observation:obs,note(){},step:async input=>{
+              // Fixture disturbance between independent review and commit.
+              if(['switch','invisible'].includes(mode))await page.keyboard.press('Tab');
+              if(mode==='unrelated')await page.evaluate(()=>{document.querySelector('p').textContent='Updated'});
+              if(guarded){
+                const start=performance.now(),held=await checkTyping(page,obs);
+                durations.push(performance.now()-start);
+                if(held)return held;
+              }
+              await post(page,input);
+              return image(page,1);
+            }});
+          assert.equal((await actor.finish(next.jpeg??obs.jpeg)).errors,0);
+          // Only the independent judge inspects controls, after the actor closes.
+          const values=await page.evaluate(()=>[...document.querySelectorAll('input')].map(e=>e.value));
+          const outcome=values[0]==='current'?'correct':values[1]==='current'?'wrong':'empty';
+          const held=next.type==='withheld';
+          assert.deepEqual(values,held?['','']:outcome==='correct'?['current','']:['','current']);
+          assert.equal(held,guarded&&['switch','unrelated'].includes(mode));
+          assert.equal(writes.recent.length,held?0:1);
+          const result=mode+' '+(guarded?'checked':'reference')+' '+outcome;
+          totals[result]=(totals[result]??0)+1;
+        }finally{await page.close()}
+      }
+    }
+  }finally{await browser.close()}
+  assert.equal(initials.size,0);
+  durations.sort((a,b)=>a-b);
+  t.diagnostic(JSON.stringify({totals,checks:durations.length,p50:durations[39],p95:durations[75]}));
+});
+
 test('serial review drains the first call, hides task and payload and requires a fresh proposal',async()=>{
   const {reviewedSession}=require('../benchmarks/verified.cjs');
   const streams=[],notes=[];
@@ -1408,6 +1696,169 @@ test('serial review drains the first call, hides task and payload and requires a
   assert.equal(messages[0].content[0].text,'private goal');
   assert.match(messages[1].content[0].text,/focus estimate: search/);
   assert.equal(resumed.filter(e=>e.item?.role==='user').length,1);
+});
+
+test('handoff facts are bounded, step-checked and independent of action payloads',()=>{
+  const {StepHistory}=require('../FlagDive/plugins/computer/step-history.cjs');
+  const h=new StepHistory();
+  h.confirmed('TYPING',{step:1,changed:true,purpose:'content',text:'private draft'});
+  h.result({posted:false,status:'private error'});
+  h.result({posted:true});
+  h.result({status:'posting_unknown'});
+  for(let i=2;i<=10;i++)h.confirmed(i%2?'CLICK':'WAIT',{step:i,changed:true,purpose:'private'});
+  for(const step of [9,10,12,null,NaN])assert.throws(()=>h.confirmed('TYPING',{step,changed:true}));
+  assert.throws(()=>h.confirmed('PRESS',{step:11}));
+  assert.deepEqual(h.counts(),{inputs:5,changed:5,waits:5,declined:1,typed:1,lastWriteStep:1});
+  assert.equal(h.accepts('private'),false);
+  assert.match(h.describe(),/last at step 1 for content/);
+  assert.doesNotMatch(h.describe(),/private/);
+  assert.ok(h.describe().length<320);
+  assert.equal(JSON.stringify(h),'{}');
+  assert.equal(new StepHistory().counts().inputs,0);
+});
+
+test('an idle frame or ineffective input cannot redirect a pending write',()=>{
+  const {StepHistory}=require('../FlagDive/plugins/computer/step-history.cjs');
+  const h=new StepHistory();
+  assert.ok(h.accepts('content'));
+  for(const [step,action] of ['WAIT','MOVE_TO','CLICK'].entries()){
+    h.confirmed(action,{step:step+1,changed:action!=='CLICK'});
+    assert.equal(h.accepts('search'),false);
+  }
+  h.confirmed('PRESS',{step:4,changed:true});
+  assert.equal(h.accepts('search'),true);
+  h.confirmed('TYPING',{step:5,changed:false,purpose:'search'});
+  assert.equal(h.accepts('content'),true);
+});
+
+// A scripted actor tries to redirect an edit to a search field after the
+// blind observer reports a mismatch. A fresh Tab and new proposal follow.
+function redirectScript(text,final=text){
+  const payload=(role,value)=>['type',{field:role,purpose:role,text:value}];
+  return (index,unit)=>{
+    if(index===0&&unit===0)return [payload('content',text),['key',{key:'enter'}]];
+    if(index===1&&unit===0)return ['field',{role:'search for a query'}];
+    if(index===2&&unit===0)return payload('search',text);
+    if(index===2&&unit===1)return ['key',{key:'tab'}];
+    if(index===2&&unit===2)return payload('content',text);
+    if(index===3&&unit===0)return ['field',{role:'content for a document'}];
+    if(index===4&&unit===0)return payload('content',final);
+  };
+}
+
+test('a focus handoff retains earlier sends but never grants a new destination or replays typing',async()=>{
+  const {reviewedSession,toolsFor}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  for(const history of [false,true]){
+    const streams=[],notes=[],posted=[],cancel=new AbortController();
+    const {transport,isActive}=serialTransport(streams,redirectScript('sensitive draft','new draft'));
+    const note=(t,d)=>notes.push([t,d]);
+    const actor=reviewedSession('private request',note,cancel,transport,4,{stepHistory:history});
+    const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+    const jpeg='/9j/AA==';
+    await actor.connect();
+    for(let step=1;step<=7;step++){
+      const action=step===1?'TYPING':'WAIT';
+      actor.record({action,text:'old payload'});
+      actor.history?.confirmed(action,{step,changed:step===1,purpose:'value'});
+    }
+    let observation={type:'observation',step:7,jpeg};
+    const run=()=>decide({actor,runtime,note,signal:cancel.signal,bound:true,observation,step(input){
+      posted.push(input);
+      return {type:'observation',step:observation.step+1,jpeg:'/9j/AQ=='};
+    }});
+    observation=await run();
+    if(history)observation=await run();
+    await actor.finish(observation.jpeg);
+    assert.equal(isActive(),false);
+    const text=JSON.stringify(streams[2].filter(e=>e.item?.role==='system'));
+    assert.doesNotMatch(text,/old payload|sensitive draft|private request/);
+    assert.doesNotMatch(JSON.stringify(streams[1]),/sensitive draft|old payload|private request|last at step/);
+    if(history){
+      assert.match(text,/last at step 1 for value/);
+      assert.match(text,/2 proposals were declined/);
+      assert.match(text,/withheld request was for content/);
+      assert.deepEqual(posted,[{action:'PRESS',key:'tab'},{action:'TYPING',text:'new draft'}]);
+      assert.equal(notes.filter(([k])=>k==='focus.intent_changed').length,1);
+      assert.deepEqual(notes.filter(([k])=>k==='focus.handoff').map(([,d])=>[d.inputs,d.declined]),[[1,2],[2,4]]);
+    }else{
+      assert.doesNotMatch(text,/last at step/);
+      assert.deepEqual(posted,[{action:'TYPING',text:'sensitive draft'}]);
+    }
+  }
+});
+
+test('step history is bound to an explicit reviewed profile and actor fingerprint',()=>{
+  const read=(policy,history)=>require('node:child_process').spawnSync(process.execPath,
+    [require.resolve('../benchmarks/verified.cjs'),'--profile','4'],{encoding:'utf8',env:{
+      ...process.env,FD_OSWORLD_POLICY:policy,FD_OSWORLD_STEP_HISTORY:history}});
+  const on=JSON.parse(read('bound','1').stdout),off=JSON.parse(read('bound','0').stdout);
+  assert.equal(on.stepHistory,true);
+  assert.equal(off.stepHistory,false);
+  assert.notEqual(on.actorHash,off.actorHash);
+  assert.notEqual(read('bound','yes').status,0);
+  assert.notEqual(read('baseline','1').status,0);
+});
+
+if(process.env.FD_HISTORY_PLAYWRIGHT)test('offline Chromium focus handoff with scripted proposals',async t=>{
+  const {chromium}=require(process.env.FD_HISTORY_PLAYWRIGHT);
+  const {image,post}=require('./browser-options.cjs');
+  const {reviewedSession,toolsFor,WriteFence}=require('../benchmarks/verified.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const browser=await chromium.launch({headless:true});
+  t.after(()=>browser.close());
+  for(let pair=0;pair<20;pair++){
+    const text=require('node:crypto').randomBytes(10).toString('hex');
+    let initial;
+    for(const stepHistory of [!!(pair%2),!(pair%2)]){
+      const page=await browser.newPage({viewport:{width:1920,height:1080},offline:true});
+      const cancel=new AbortController(),note=()=>{};
+      try{
+        await page.setContent('<style>body{margin:'+(10+pair*13)+'px}</style><input type=search><textarea></textarea>');
+        await page.focus('input');
+        let observation=await image(page,0);
+        initial??=observation.jpeg;
+        assert.ok(initial===observation.jpeg,'unmatched starting pixels');
+        const {transport}=serialTransport([],redirectScript(text));
+        const actor=reviewedSession('Edit the document.',note,cancel,transport,4,{stepHistory});
+        const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+        const writes=new WriteFence();
+        await actor.connect();
+        let writesSent=0;
+        for(let i=0;i<2&&!writesSent;i++){
+          observation=await decide({actor,runtime,note,signal:cancel.signal,bound:true,observation,writes,
+            async step(input){
+              await post(page,input);
+              if(input.action==='TYPING')writesSent++;
+              return image(page,observation.step+1);
+            }});
+          assert.ok(observation);
+        }
+        await actor.finish(observation.jpeg);
+        assert.equal(writesSent,1);
+        assert.equal(await page.inputValue('input'),stepHistory?'':text);
+        assert.equal(await page.inputValue('textarea'),stepHistory?text:'');
+      }finally{cancel.abort();await page.close()}
+    }
+  }
+});
+
+test('a cached focus conflict cannot turn a refused write into a search',async()=>{
+  const {toolsFor,WriteFence}=require('../benchmarks/verified.cjs');
+  const {StepHistory}=require('../FlagDive/plugins/computer/step-history.cjs');
+  const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
+  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound')}]});
+  const writes=new WriteFence(),replies=[];
+  writes.remember('screen','search');
+  let seq=0;
+  const actor={history:new StepHistory(),snapshot(){
+    const purpose=seq++?'search':'content';
+    return {id:String(seq),name:'type',args:{purpose,field:purpose,text:'private'}};
+  },reply:(_,r)=>replies.push(r.status),inspect:()=>assert.fail('no new destination')};
+  const result=await decide({actor,runtime,writes,signal:new AbortController().signal,bound:true,
+    observation:{jpeg:'screen',step:0},note(){},step:()=>assert.fail('no side effects')});
+  assert.equal(result,null);
+  assert.deepEqual(replies,Array(3).fill('field_mismatch_refocus'));
 });
 
 test('screenshot sessions stop before sending task or media if text input is not granted',async()=>{
