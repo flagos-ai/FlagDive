@@ -29,29 +29,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     environment: octopus-reviewer
-    defaults:
-      run:
-        working-directory: .github/octopus
     steps:
-      # Never check out a PR, consume its artifacts or restore shared caches.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: lvyufeng/octopus-reviewer@f4457e33e270efef22aceaa411058154ff7a06d0
         with:
-          ref: refs/heads/main
-          persist-credentials: false
-          sparse-checkout: .github/octopus
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '22'
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm test
-      - name: Test model connectivity
-        if: github.event_name == 'workflow_dispatch' && inputs.test_model
-        env:
-          OCTOPUS_API_KEY: ${{ secrets.OCTOPUS_API_KEY }}
-          OCTOPUS_URL: ${{ vars.OCTOPUS_URL }}
-        run: node smoke.js
+          mode: ${{ inputs.test_model && 'smoke' || 'test' }}
+          policy-file: "true"
+          github-token: ${{ github.token }}
+          api-url: ${{ vars.OCTOPUS_URL }}
+          api-key: ${{ inputs.test_model && secrets.OCTOPUS_API_KEY || '' }}
 
   plan:
     if: >-
@@ -68,27 +53,14 @@ jobs:
       prs: ${{ steps.select.outputs.prs }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    defaults:
-      run:
-        working-directory: .github/octopus
     steps:
-      # Never check out a PR, consume its artifacts or restore shared caches.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: refs/heads/main
-          persist-credentials: false
-          sparse-checkout: .github/octopus
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '22'
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts --no-audit --no-fund
       - id: select
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ENABLED_SINCE: ${{ vars.OCTOPUS_ENABLED_SINCE }}
-        run: node plan.js
+        uses: lvyufeng/octopus-reviewer@f4457e33e270efef22aceaa411058154ff7a06d0
+        with:
+          mode: plan
+          policy-file: "true"
+          github-token: ${{ github.token }}
+          enabled-since: ${{ vars.OCTOPUS_ENABLED_SINCE }}
 
   review:
     needs: plan
@@ -104,34 +76,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     environment: octopus-reviewer
-    defaults:
-      run:
-        working-directory: .github/octopus
     steps:
-      # Never check out a PR, consume its artifacts or restore shared caches.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: lvyufeng/octopus-reviewer@f4457e33e270efef22aceaa411058154ff7a06d0
         with:
-          ref: refs/heads/main
-          persist-credentials: false
-          sparse-checkout: .github/octopus
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '22'
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm test
-      - name: Review one PR
-        env:
-          PHASE: review
-          PR_NUMBERS: '[${{ matrix.pr }}]'
-          APP_ID: ${{ vars.OCTOPUS_APP_ID }}
-          APP_PRIVATE_KEY: ${{ secrets.OCTOPUS_APP_PRIVATE_KEY }}
-          OCTOPUS_API_KEY: ${{ secrets.OCTOPUS_API_KEY }}
-          OCTOPUS_URL: ${{ vars.OCTOPUS_URL }}
-          REVIEW_STATE_KEY: ${{ secrets.OCTOPUS_STATE_KEY }}
-          ENABLED_SINCE: ${{ vars.OCTOPUS_ENABLED_SINCE }}
-        run: node main.js
+          mode: review
+          policy-file: "true"
+          github-token: ${{ github.token }}
+          enabled-since: ${{ vars.OCTOPUS_ENABLED_SINCE }}
+          pr-numbers: '[${{ matrix.pr }}]'
+          app-id: ${{ vars.OCTOPUS_APP_ID }}
+          app-private-key: ${{ secrets.OCTOPUS_APP_PRIVATE_KEY }}
+          state-key: ${{ secrets.OCTOPUS_STATE_KEY }}
+          api-url: ${{ vars.OCTOPUS_URL }}
+          api-key: ${{ secrets.OCTOPUS_API_KEY }}
 
   merge:
     needs: [plan, review]
@@ -144,28 +101,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     environment: octopus-reviewer
-    defaults:
-      run:
-        working-directory: .github/octopus
     steps:
-      # Never check out a PR, consume its artifacts or restore shared caches.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: lvyufeng/octopus-reviewer@f4457e33e270efef22aceaa411058154ff7a06d0
         with:
-          ref: refs/heads/main
-          persist-credentials: false
-          sparse-checkout: .github/octopus
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '22'
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm test
-      - name: Recheck authorization and CI before squash
-        env:
-          PHASE: merge
-          PR_NUMBERS: ${{ needs.plan.outputs.prs }}
-          APP_ID: ${{ vars.OCTOPUS_APP_ID }}
-          APP_PRIVATE_KEY: ${{ secrets.OCTOPUS_APP_PRIVATE_KEY }}
-          ENABLED_SINCE: ${{ vars.OCTOPUS_ENABLED_SINCE }}
-        run: node main.js
+          mode: merge
+          policy-file: "true"
+          github-token: ${{ github.token }}
+          enabled-since: ${{ vars.OCTOPUS_ENABLED_SINCE }}
+          pr-numbers: ${{ needs.plan.outputs.prs }}
+          app-id: ${{ vars.OCTOPUS_APP_ID }}
+          app-private-key: ${{ secrets.OCTOPUS_APP_PRIVATE_KEY }}
