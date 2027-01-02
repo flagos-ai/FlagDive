@@ -161,7 +161,7 @@ class Navigation {
 
 // The driver sees only a fresh page and a user instruction. The desired
 // selection is not passed to it. The caller reads the DOM after shutdown.
-async function trial(page,instruction,options,createRuntime,row){
+async function trial(page,instruction,options,createRuntime,row,firstClick){
   const cancel=new AbortController(),start=performance.now();
   const counts=row.events={},calls=row.calls=[],posts=row.posts=[];
   const ends=row.unitEnds=[],postUnits=row.postUnits=[];
@@ -203,7 +203,7 @@ async function trial(page,instruction,options,createRuntime,row){
       note,encode:jpeg=>locatorImage(page,jpeg),read:async()=>(await image(page,0)).jpeg
     });
   }
-  if(options.reviewOutcome||options.followup||options.navigation||row.audit==='boundary')
+  if(options.pointerView||options.reviewOutcome||options.followup||options.navigation||row.audit==='boundary')
     options.matchView=async jpeg=>jpeg===(await image(page,0)).jpeg;
   const actor=reviewedSession(instruction,note,cancel,transport,row.slices,options);
   const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor('bound',options)}],note});
@@ -240,6 +240,7 @@ async function trial(page,instruction,options,createRuntime,row){
           }
           await post(page,input);
           const next=await image(page,posts.length);
+          if(posts.length===1&&input.action==='CLICK')firstClick?.(observation.jpeg,next.jpeg);
           if(row.fixture==='loading')(row.frames??=[]).push(hash(next.jpeg));
           return next;
         }});
@@ -301,7 +302,9 @@ function judge(targets,checked,changes,hits=[],posts=[]){
   return {exact,first_change_correct:changes.length?targets.includes(changes[0]):null,
     changes:changes.length,pointer,unverified_done:posts.at(-1)==='DONE'&&!exact};
 }
-async function main(folder,seed,rotation,slices='4',effects='off',track='solo',fixture='checks',limit='6',audit='none'){
+async function main(folder,seed,rotation,slices='4',effects='off',track='solo',fixture='checks',limit='6',audit='none',cue='off'){
+  assert.ok(['off','plain','mark'].includes(cue));
+  assert.ok(cue==='off'||(effects==='off'&&track==='solo'&&audit==='none'));
   assert.ok(['none','confirm','evidence','blind','brief','boundary'].includes(audit));
   assert.match(seed,/^[a-f0-9]{16}$/);
   assert.match(rotation,/^(?:[0-3]|grouped)$/);
@@ -323,6 +326,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   const arms=rotation==='grouped'?[0]:[0,1,3,2].map(n=>(n+Number(rotation))%4);
   let initial;
   try{
+    const renderer=cue==='off'?null:await browser.newPage({offline:true,permissions:[],serviceWorkers:'block'});
     for(const arm of arms){
       const context=await browser.newContext({viewport:{width:1920,height:1080},offline:true,
         serviceWorkers:'block',acceptDownloads:false,permissions:[]});
@@ -336,13 +340,15 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
           row.readOnly=mode==='readonly';
         }
         await page.setContent(content);
-        await page.evaluate(()=>{
+        await page.evaluate(recordPresses=>{
           for(const list of document.querySelectorAll('select'))list.selectedIndex=0;
           document.querySelector('select')?.focus();
           window.changes=[];
           window.selections=[];
           window.hits=[];
+          if(recordPresses)window.presses=[];
           document.addEventListener('pointerdown',e=>{
+            if(recordPresses&&e.button===0)window.presses.push([e.clientX,e.clientY,e.isTrusted]);
             if(e.button===0)window.hits.push(e.target.closest('option')?.value??
               e.target.closest('label')?.querySelector('input')?.value??null);
           },true);
@@ -351,8 +357,21 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
             window.selections.push([...document.querySelectorAll('input:checked,select')].map(el=>el.value));
           });
           for(const name of ['paste','copy','cut'])document.addEventListener(name,e=>e.preventDefault());
-        });
-        const readings=await trial(page,instruction,{splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,separateWait:row.separateWait,
+        },!!renderer);
+        let pointerView;
+        if(renderer){
+          const feedback=require('../benchmarks/pointer-view.cjs');
+          row.cue=cue;
+          row.render_ms=[];
+          pointerView=feedback.pointerView(async input=>{
+            assert.equal(renderer.url(),'about:blank');
+            const start=performance.now();
+            const jpeg=await renderer.evaluate(feedback.render,{...input,mark:cue==='mark'});
+            row.render_ms.push(Math.round(performance.now()-start));
+            return jpeg;
+          });
+        }
+        const readings=await trial(page,instruction,{pointerView,splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,separateWait:row.separateWait,
           reviewMixed:row.reviewMixed,reviewWait:row.reviewWait,auditKeys:true,navigation:row.navigation?new Navigation():undefined,
           reviewEffects:row.reviewEffects,reviewOutcome:row.reviewOutcome,followup:row.followup},createRuntime,row);
         initial??=row.initial;
@@ -360,6 +379,17 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
         const [checked,changes,hits,selections]=await page.evaluate(()=>[
           [...document.querySelectorAll('input:checked,select')].map(el=>el.value),window.changes,window.hits,window.selections]);
         Object.assign(row,judge(targets,checked,changes,hits,row.posts));
+        if(renderer){
+          // Only the independent judge reads the page's pointer log, after
+          // the actor is closed. These fields never enter the click overlay.
+          const presses=await page.evaluate(()=>window.presses);
+          assert.ok(presses.every(([, ,trusted])=>trusted===true));
+          assert.equal(presses.length,hits.length);
+          row.firstPress=presses.length?hash(JSON.stringify(presses[0])):null;
+          row.distinctPresses=new Set(presses.map(p=>JSON.stringify(p))).size;
+          row.revisited=selections.some((s,i)=>i>0&&selections.slice(0,i).some(p=>
+            JSON.stringify(p)===JSON.stringify(s)));
+        }
         if(fixture==='loading')row.finalSelection=hash(JSON.stringify([...checked].sort()));
         if(readings){
           const options=await page.evaluate(()=>[...document.querySelectorAll('input,option')].map(el=>el.value));
@@ -385,4 +415,4 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   }finally{await browser.close()}
 }
 if(require.main===module)main(...process.argv.slice(2)).catch(()=>{console.error('Diagnostic interrupted');process.exitCode=1});
-module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions,checkedView,checkTyping};
+module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions,checkedView,checkTyping,trial};

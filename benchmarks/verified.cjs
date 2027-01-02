@@ -32,6 +32,9 @@ function toolsFor(policy,{splitPointer=false,locate,separateWait=false}={}){
   if(policy==='readback')return [tool('readback','Read visible controls without acting.',{
     values:'Current label and displayed value pairs, or unknown if unclear.'
   })];
+  if(policy==='selection')return [{name:'read_selection',description:'Read visible selection without taking action.',
+    parameters:{type:'object',properties:{labels:{type:'array',items:{type:'string'},
+      description:'Exact labels of selected items only. Empty array if none.'}},required:['labels'],additionalProperties:false}}];
   if(policy==='confirm')return declarations.filter(t=>t.name==='finish'||t.name==='fail');
   if(policy==='evidence')return [tool('evidence','Judge the visible result only.',{
     state:'satisfied if all requested outcomes are visible, contradicted if any visible detail conflicts, uncertain otherwise.'
@@ -438,6 +441,16 @@ async function inspectValues(brief,jpeg,transport,slices,signal,note=()=>{}){
   if(typeof text==='string'&&text.length<=1024&&text.trim())return text;
 }
 
+// A separate, goal-free observation. Never infer active state by matching
+// words in a sentence that may also describe inactive controls.
+async function inspectSelection(jpeg,transport,slices,signal,note=()=>{}){
+  const p=await inspectScreen('selection','Read the current selection.',jpeg,transport,slices,signal,note);
+  const labels=p?.name==='read_selection'?p.args.labels:undefined;
+  if(Array.isArray(labels)&&labels.length<=64&&new Set(labels).size===labels.length&&
+      labels.every(v=>typeof v==='string'&&v.length>0&&v===v.trim()&&!/\p{Cc}/u.test(v))&&
+      JSON.stringify(labels).length<=1024)return labels;
+}
+
 function reviewedSession(instruction,note,cancel,transport,slices,options){
   const outcome=options?.reviewOutcome?new OutcomeReview():null;
   let followup=options?.followup===true;
@@ -460,6 +473,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     outcome,
     history,
     matchView:options?.matchView,
+    pointerView:options?.pointerView,
     atLimit:()=>current.atLimit(),
     receiptFence(){
       const owner=current,settled=owner.receiptFence();
@@ -575,7 +589,12 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
     // A focus or outcome review drains the old session and opens a new
     // one. Capture the live connection on each attempt, even after review.
     const settled=actor.recovery?.fence(observation.step)||(extra&&actor.receiptFence());
-    const proposal=passive?await actor.passive(observation.jpeg):await actor.snapshot(observation.jpeg);
+    // The model alone may see a one-shot derivative. Keep original pixels
+    // for geometry, guards, locator, readback, terminal audit and retry.
+    const project=!passive&&actor.pointerView?.take(observation);
+    const jpeg=project?await project():observation.jpeg;
+    if(project)signal.throwIfAborted();
+    const proposal=passive?await actor.passive(observation.jpeg):await actor.snapshot(jpeg);
     const ready=!settled||settled();
     if(!ready){
       if(ready===false&&proposal)actor.reply(proposal.id,{posted:false,status:'receipt_pending'});
@@ -619,8 +638,8 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         shortcuts?.check(input,before.stamp);
         if(guarded)guard?.check(input,before);
         sealing=input.action==='DONE'&&actor.checkFinish!==undefined;
-        if(sealing||extra||actor.outcome?.needsView||proposal.heldUntil!==undefined){
-          const same=sealing?await actor.checkFinish(observation.jpeg):await actor.matchView(observation.jpeg);
+        if(sealing||extra||actor.outcome?.needsView||proposal.heldUntil!==undefined||actor.pointerView){
+          const same=sealing?await actor.checkFinish(observation.jpeg):await actor.matchView?.(observation.jpeg);
           if(same!==true)throw Error('scene_changed');
           authorize();
           if(proposal.heldUntil!==undefined&&!(performance.now()<proposal.heldUntil))throw Error('expired_input');
@@ -638,6 +657,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
           return {posted:false,status:next.status};
         }
         actor.record?.(input);
+        actor.pointerView?.posted(input,next);
         const seen=next.type==='observation';
         const changed=seen&&next.jpeg!==before.stamp;
         if(actor.history&&next.type!=='ended'){
@@ -1021,4 +1041,4 @@ async function main(){
   }
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,inspectOutcome,inspectFinish,inspectValues,reviewedSession,proposalInfo,typingCheck,closeEpisode,terminalResult};
+module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,inspectOutcome,inspectFinish,inspectValues,inspectSelection,reviewedSession,proposalInfo,closeEpisode,terminalResult,typingCheck};
