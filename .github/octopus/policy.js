@@ -3,7 +3,7 @@ export const owner = 12846585;
 export const repo = "flagos-ai/FlagDive";
 export const model = "deepseek-v4.1-flash";
 // Catch regressions to Chinese prose without restricting repository paths.
-const reviewText = z
+export const reviewText = z
   .string()
   .trim()
   .min(1)
@@ -11,6 +11,7 @@ const reviewText = z
   .regex(/[a-z]/i)
   .refine((text) => !/\p{Script=Han}/u.test(text));
 export const result = z.strictObject({
+  complete: z.boolean().optional(),
   verdict: z.enum(["pass", "block"]),
   summary: reviewText,
   findings: z
@@ -26,6 +27,7 @@ export const result = z.strictObject({
 });
 export function passes(review) {
   return (
+    review.complete !== false &&
     review.verdict === "pass" &&
     !review.findings.some((f) => f.severity !== "P2")
   );
@@ -48,7 +50,8 @@ export function commands(comments, since, observed, author) {
     }
     if (cmd === "/resume") hold = false;
     if (cmd === "/automerge" && c.created_at > observed && !hold) grant = true;
-    if (cmd === "/review" || cmd === "/review full") retry = c.id;
+    if (["/review", "/review full", "/review retry"].includes(cmd))
+      retry = c.id;
   }
   return { hold, allowed: !hold && (author === owner || grant), retry };
 }
