@@ -42,6 +42,8 @@ function receipt({action,posted,window_changed,point,local_change,status,verific
   const facts={action,posted,window_changed,point,local_change,status};
   if(review==='no_visible_progress_reassess'&&status==='screen_unchanged'&&
       ['move','click','drag','key','type','hold','release'].includes(action))facts.review=review;
+  if(action==='key'&&status==='screen_unchanged'&&review==='same_key_twice_no_visible_change_reassess')
+    facts.review=review;
   if(review==='check_goal'&&(status==='screen_changed'||(status==='screen_unchanged'&&action==='wait')))
     facts.review=review;
   if(action==='wait'&&['screen_changed','screen_unchanged'].includes(status)&&

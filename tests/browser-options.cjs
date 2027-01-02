@@ -138,6 +138,7 @@ async function trial(page,instruction,options,createRuntime,row,firstClick){
   const ends=row.unitEnds=[],postUnits=row.postUnits=[];
   let closing=false;
   function note(type,data){
+    if(type==='key.effect')(row.keyEffects??=[]).push({...data,post:posts.length,ms:Math.round(performance.now()-start)});
     if(closing&&type==='tool.retired')row.drain.push(data.name);
     if(type==='key.compared')counts[data.relation]=(counts[data.relation]||0)+1;
     if(type==='refused'&&data.status==='expired_input')counts.expired=(counts.expired||0)+1;
@@ -197,7 +198,8 @@ async function trial(page,instruction,options,createRuntime,row,firstClick){
           }
           postUnits.push(ends.length-1);
           posts.push(input.action);
-          if(row.fixture==='loading')(row.postTimes??=[]).push(Math.round(performance.now()-start));
+          if(row.fixture==='loading'||row.fixture.startsWith('keyboard'))
+            (row.postTimes??=[]).push(Math.round(performance.now()-start));
           if(['DONE','FAIL'].includes(input.action))return {type:'ended'};
           if(input.action!=='WAIT')row.first_input_ms??=Math.round(performance.now()-start);
           if(input.action==='WAIT'&&row.observeWait){
@@ -283,7 +285,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   assert.match(rotation,/^(?:[0-3]|grouped)$/);
   assert.ok(['6','12'].includes(limit));
   assert.ok(['1','4','9'].includes(slices));
-  assert.ok(['off','review','outcome','followup','separate','mixed','nav','waitFeedback','observeWait','refresh'].includes(effects));
+  assert.ok(['off','review','outcome','followup','separate','mixed','nav','waitFeedback','observeWait','reviewKeys','refresh'].includes(effects));
   assert.ok(['solo','owl4b'].includes(track));
   const {createRuntime}=await import('../FlagDive/pi/runtime.mjs');
   const {chromium}=require(resolve(folder));
@@ -300,6 +302,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
       const row={seed,arm,track,fixture,audit,limit:Number(limit),navigation:effects==='nav',separateWait:effects==='separate',reviewMixed:effects==='mixed',reviewWait:effects==='waitFeedback',
         slices:Number(slices),observeWait:['observeWait','refresh'].includes(effects),refresh:effects==='refresh',
         reviewEffects:effects==='review',reviewOutcome:effects==='outcome',
+        reviewKeys:effects==='reviewKeys',
         followup:effects==='followup',splitPointer:!!(arm&1),slotGuidance:!!(arm&2)};
       try{
         const page=await context.newPage();
@@ -336,6 +339,7 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
           });
         }
         const readings=await trial(page,instruction,{pointerView,splitPointer:row.splitPointer,slotGuidance:row.slotGuidance,separateWait:row.separateWait,
+          reviewKeys:row.reviewKeys,
           reviewMixed:row.reviewMixed,reviewWait:row.reviewWait,auditKeys:true,navigation:row.navigation?new Navigation():undefined,
           reviewEffects:row.reviewEffects,reviewOutcome:row.reviewOutcome,followup:row.followup},createRuntime,row);
         initial??=row.initial;
