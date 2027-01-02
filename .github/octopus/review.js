@@ -89,7 +89,9 @@ export async function review(
             },
             { role: "user", content },
           ],
-          response_format: { type: "json_object" },
+          // Some providers return an empty answer with JSON mode enabled.
+          // On retry ask for plain JSON and still validate the entire payload.
+          response_format: attempt === 1 ? { type: "json_object" } : undefined,
           max_tokens: 32768,
         }),
       });
@@ -120,7 +122,14 @@ export async function review(
         throw Error("empty response");
       }
       if (reason !== "stop") throw Error("incomplete review");
-      reviews.push(result.parse(JSON.parse(answer)));
+      const fenced = answer.trim().match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+      try {
+        reviews.push(result.parse(JSON.parse(fenced?.[1] ?? answer)));
+      } catch (error) {
+        if (attempt === 3) throw error;
+        console.warn("Octopus retry", diagnostic(error));
+        continue;
+      }
       return;
     }
   }

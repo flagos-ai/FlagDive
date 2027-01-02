@@ -11,9 +11,11 @@ const block = JSON.stringify({
 });
 function mock(outputs) {
   const requests = [];
+  const formats = [];
   const send = async (_, opts) => {
     const q = JSON.parse(opts.body);
     assert.equal(q.max_tokens, 32768);
+    formats.push(q.response_format?.type);
     requests.push(q.messages[1].content);
     const next = outputs.shift();
     if (next === null) return new Response("");
@@ -28,6 +30,7 @@ function mock(outputs) {
   };
   return {
     requests,
+    formats,
     run: () => review(files, "test", { send, base: "https://example.invalid" }),
   };
 }
@@ -54,7 +57,10 @@ test("truncation splits one file and retains a blocking child", async () => {
   );
 });
 test("partial results never pass", async () => {
-  await assert.rejects(mock(["length", pass, "bad"]).run, SyntaxError);
+  await assert.rejects(
+    mock(["length", pass, "bad", "bad", "bad"]).run,
+    SyntaxError,
+  );
   await assert.rejects(mock(["length", "length"]).run, /indivisible/);
 });
 test("batch limits include escaped JSON and separators and preserve line numbers", () => {
@@ -79,4 +85,10 @@ test("diagnostics exclude provider output", () => {
   assert.equal(diagnostic(new SyntaxError("secret")), "invalid JSON");
   assert.equal(diagnostic(Error("Octopus 401")), "Octopus 401");
   assert.ok(!diagnostic(Error("secret")).includes("secret"));
+});
+test("retry changes provider mode but still requires a single validated object", async () => {
+  const m = mock(["", "```json\n" + pass + "\n```"]);
+  assert.ok(passes(await m.run()));
+  assert.deepEqual(m.formats, ["json_object", undefined]);
+  await assert.rejects(mock(["", "{}", "prefix " + pass]).run, SyntaxError);
 });
