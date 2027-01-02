@@ -222,6 +222,22 @@ class Operator(unittest.TestCase):
 
 
 class Diagnostics(unittest.TestCase):
+    def test_finish_conflict_windows_require_consumption_and_explicit_empty_decisions(self):
+        from benchmarks.verified_stats import finish_feedback
+        marker = dict(type="input.rejected", name="finish", reason="conflicting_actions", id="f")
+        receipt = dict(type="tool.applied", id="f", unit_id="u")
+        start = [marker, dict(type="unit.done", unit_id="previous"), receipt]
+        idle = [dict(type="unit.done", unit_id="u"), dict(type="no_call")]
+        close = [dict(type="closed")]
+        self.assertEqual(finish_feedback([marker] + idle * 3)["finish_conflict_units"], 0)
+        self.assertEqual(finish_feedback([marker] + close + [receipt] + idle * 3)["finish_conflict_units"], 0)
+        events = start + idle * 3 + close + start + idle + close + idle * 2
+        events += start + [dict(type="tool_call")] + idle[:1] + close
+        events += start + idle + [dict(type="argument.rejected")] + idle + close
+        events += start + idle[:1] + close + start + idle * 2
+        self.assertEqual(finish_feedback(events), dict(finish_conflict_units=6, finish_next_proposal=2,
+                                                     finish_three_idle=1, finish_incomplete=3))
+
     def test_wait_batches_separate_new_proposals_from_actual_input(self):
         from benchmarks.verified_stats import batch_evidence
 

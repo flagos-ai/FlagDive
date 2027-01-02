@@ -59,6 +59,9 @@ def results(cases, rows):
             raise ValueError(f"Duplicate or unassigned trial {pair}")
         pending.remove(pair)
         value, steps = row["reward"], row["steps"]
+        if (current.get("timeoutAudit") and row["status"] != "blocked" and
+                row.get("guest_network") != "internal"):
+            raise ValueError("Timeout audit requires an isolated guest")
         if "timeout_check" in row:
             check = row["timeout_check"]
             if (row["status"] != "timeout" or not steps or row.get("guest_network") != "internal" or
