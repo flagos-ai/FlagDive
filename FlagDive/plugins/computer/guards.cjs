@@ -34,26 +34,34 @@ function repeats(history,next){
 class DecisionGuard {
   #reminded=false;
   #retried=false;
+  #advisory;
   #refusal;
   #unposted;
   #history=[];
   #pending;
   get canRetry(){return !this.#retried}
-  rejected(generation,inputId){
+  rejected(generation,inputId,unit){
     this.#refusal=generation;
-    if(inputId)this.#unposted={generation,id:inputId};
+    if(inputId)this.#unposted={generation,id:inputId,unit};
   }
-  posted(){this.#refusal=this.#unposted=undefined}
+  posted(){this.#refusal=this.#unposted=this.#advisory=undefined}
   // A response can end within one uninterrupted task. Carry only the
   // consumed negative fact. Never transfer a retry or a queued command.
   responseEnded(previous,current){
     const fact=this.#unposted;
     if(fact?.seen&&fact.generation===previous)fact.generation=current;
+    this.#advisory=undefined;
   }
   // Called only for an isolated model finish after Pi preflight. A failed
   // optional action does not prove failure of the goal. Check at most once.
   reviewFinish(generation){
-    if(!this.canRetry||!this.#unposted?.seen||this.#unposted.generation!==generation)return false;
+    const fact=this.#unposted;
+    if(!fact?.seen||fact.generation!==generation)return false;
+    // An inline review may itself be ignored. Only a *later* refusal
+    // consumed in this generation can justify one fresh terminal check.
+    if(!this.canRetry&&!(this.#advisory?.generation===generation&&
+      fact.unit>this.#advisory.applied&&fact.applied>fact.unit))return false;
+    this.#advisory=undefined;
     this.#retried=true;
     return true;
   }
@@ -90,8 +98,14 @@ class DecisionGuard {
     return false;
   }
   consumed(id,unit,receipt){
+    const confirmed=Number.isSafeInteger(unit)&&unit>=0&&receipt==='unit_'+unit;
+    if(id&&this.#advisory?.id===id){
+      if(confirmed)this.#advisory.applied=unit;
+      delete this.#advisory.id;
+    }
     if(this.#unposted?.id===id&&id){
       this.#unposted.seen=true;
+      if(confirmed)this.#unposted.applied=unit;
       delete this.#unposted.id;
     }
     const pending=this.#pending;
@@ -109,7 +123,7 @@ class DecisionGuard {
     if(this.#history.length>12)this.#history.shift();
   }
   // A blocked hint spends neither budget.
-  request(generation,{idle,cycle,receipt},snapshot){
+  request(generation,{idle,cycle,receipt,id},snapshot){
     const retry=this.canRetry&&this.#refusal===generation;
     if(receipt&&!cycle)return;
     const remind=!receipt&&idle&&!this.#reminded;
@@ -123,7 +137,10 @@ class DecisionGuard {
     const {reason,owner}=result.hints[0];
     if(reason==='retry')this.#retried=true;
     else {this.#reminded=true;this.resetSeries()}
-    if(receipt)return {review:'check_goal',owner,retry:true};
+    if(receipt){
+      if(id)this.#advisory={generation,id};
+      return {review:'check_goal',owner,retry:true};
+    }
     return {type:'rtc.'+reason,owner,retry:reason==='retry'};
   }
 }

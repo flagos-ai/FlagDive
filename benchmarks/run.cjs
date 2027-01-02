@@ -18,6 +18,8 @@ async function run(){
   const guest=process.env.FD_GUEST,seconds=Number(limit);
   const owl=track==='owl4b';
   const sustained=process.env.FD_LIVE_REPEAT_GUARD??'0';
+  const recoveryMode=process.env.FD_LIVE_RECOVERY??'inline';
+  if(!['inline','boundary'].includes(recoveryMode))throw Error('Invalid recovery mode');
   if(!['0','1'].includes(sustained))throw Error('Invalid repeat guard profile');
   if(process.env.FD_ARENA_POLICY)throw Error('Per-task control selection is disabled. Remove FD_ARENA_POLICY.');
   const policy='uniform';
@@ -32,7 +34,7 @@ async function run(){
   const note=(type,data={})=>fs.writeSync(log,JSON.stringify({...data,type,ms:Math.round(performance.now()-t0)})+'\n');
   const controls=tools(owl);
   const operatorHash=createHash('sha256').update(fs.readFileSync(path.join(__dirname,'host.py'))).digest('hex');
-  const policyHash=createHash('sha256').update(JSON.stringify(controls)).update(sustained);
+  const policyHash=createHash('sha256').update(JSON.stringify(controls)).update(sustained).update(recoveryMode);
   for(const src of [__filename,require.resolve('../FlagDive/solo/realtime.cjs'),
       require.resolve('../FlagDive/rtc/transport.cjs'),require.resolve('../FlagDive/rtc/peer.py'),
       require.resolve('./relay.cjs'),
@@ -47,7 +49,7 @@ async function run(){
   const actor_sha256=policyHash.digest('hex');
   const omni=service==='patched',config={revision,model,track,policy,actor_sha256,quiet:omni,service,lang:'en',viewport:[1280,800],
     model_size:omni?[1280,800]:[1024,640],
-    actions:'mouse+keyboard',input:'screen+audio',hz:10,unit_ms:1000,seconds,sustained:sustained==='1'};
+    actions:'mouse+keyboard',input:'screen+audio',hz:10,unit_ms:1000,seconds,sustained:sustained==='1',recoveryMode};
   note('trial',{...config,code,content});
   const abort=new AbortController(),signal=abort.signal;
   // Bind tools before the operator starts or supplies any instructions.
@@ -129,7 +131,7 @@ async function run(){
     const status=recoverableDenial(reason)||['await_fresh_view','expired_input','conflicting_actions',
       'verify_after_rejected_input'].includes(reason)?reason:'rejected';
     if(voice.respond(id,{posted:false,status,review:hint?.review})&&generation===serial.generation){
-      decisions.rejected(generation,name==='finish'?undefined:id);
+      decisions.rejected(generation,name==='finish'?undefined:id,voice.units);
       if(hint)note('decision.review',{id,unit:voice.units,owner:hint.owner});
     }
   }
@@ -227,10 +229,10 @@ async function run(){
       else{
         let hint;
         if(voice.canRemind&&decisions.canRetry&&generation===serial.generation&&!ended&&!terminal&&
-          denials.rejected(id,name,args,e.message,voice.units,serial.queue[0])){
+          denials.rejected(id,name,args,e.message,voice.units,serial.queue[0])&&recoveryMode==='inline'){
           // A fresh refusal can carry the advisory even when a stream of
           // proposals leaves no idle gap between negative receipts.
-          hint=decisions.request(generation,{cycle:true,receipt:true},()=>({
+          hint=decisions.request(generation,{cycle:true,receipt:true,id},()=>({
             ...state(generation),batch,unseen:unseen(voice.units-1,true)
           }));
         }
@@ -277,15 +279,17 @@ async function run(){
         const cycle=type==='unit.done'&&denials.atBoundary(data.index,data.unit_id);
         const idle=type==='unit.done'&&voice.units-Math.max(lastCall,lastAck)>=4;
         if((cycle||idle)&&voice.canRemind){
+          const deniedOnly=recoveryMode==='boundary'&&cycle&&decisions.canRetry&&
+            denials.onlyDeniedRepeats(data.index,data.unit_id,voice.calls);
           const hint=decisions.request(serial.generation,{idle,cycle},()=>({
             ...state(serial.generation),
-            pending:!!pending||serial.running||[...voice.calls.values()].some(v=>v!=='applied'),
+            pending:!!pending||serial.running||(!deniedOnly&&[...voice.calls.values()].some(v=>v!=='applied')),
             unseen:unseen(voice.units-1,true)
           }));
           if(hint){
             lastCall=voice.units;
             voice.post({type:hint.type});
-            note('decision.request',{unit:voice.units,retry:hint.retry,cycle,owner:hint.owner});
+            note('decision.request',{unit:voice.units,retry:hint.retry,cycle,owner:hint.owner,deniedOnly});
           }
         }
         if(type==='ready')post({type:'listen'});

@@ -376,7 +376,13 @@ change and did not involve model decisions.
   to reminders. An owned release remains possible after transport recovery.
   On a service with explicit feedback, a standalone model finish following
   a consumed negative input receipt can use the remaining retry
-  allowance. The actor reports `verify_after_rejected_input` and requires
+  allowance. If an inline advisory already spent it, one terminal check
+  is still possible after the service explicitly consumed the advisory,
+  a later unit proposed another input that was denied and a still later
+  unit consumed that refusal. Both unit receipts must match the local
+  clock. A successful post or a change of generation clears this extra
+  evidence. This exception never renews the action retry allowance.
+  The actor reports `verify_after_rejected_input` and requires
   a later capture inside the next decision's media horizon. Unchanged pixels
   are acceptable. There is no forced alternative or automatic retry of the
   input. When only the model response ends within the same live task, the
@@ -474,6 +480,56 @@ change and did not involve model decisions.
   after the advisory are retained. Deferring on **any** backlog in a
   preliminary replay delayed eligibility by about 56 seconds on one
   assisted trace. That variant is excluded. No live benefit is established.
+
+### After an acknowledged refusal
+
+The default `FD_LIVE_RECOVERY=inline` puts one review in a negative
+tool result. The optional `boundary` mode uses the existing one-shot
+`rtc.retry` system request instead. The actor hash includes the mode.
+Both require negotiated feedback and text injection. No new tool, model,
+or task-specific prompt is involved.
+
+At a matching consumed refusal cycle's unit boundary, pending ACKs normally
+block a retry. In boundary mode a pending result is exempt only if it
+was sent or received, the action was definitively refused and its digest
+matches the repeating cycle. A changed strategy, pending delivery,
+unresolved proposal, running writer or missing fresh view still blocks
+the request. The ledger still requires the actual ACKs. No inputs are
+replayed. A session may end without an eligible boundary.
+
+Use `node tests/replay-reviews.cjs --recovery path/to/events.jsonl` on
+closed traces. The fields are zero-based unit indices for the actual
+advisory, its explicit consumption, the first matching blocked boundary
+and the extra terminal review candidate. Null means no matching evidence.
+This replay cannot reconstruct async writer state or predict a new action.
+
+The first eight closed solo display trials on frozen actor `960b080`
+had no export. Five contained an inline refusal advisory. The table counts
+all input rejections and posts strictly after that ACK in event order.
+The same unit can contain proposals already generated before the ACK.
+
+| Trial | Inline | Applied | Later refusals | Later posts | Boundary candidate | Terminal candidate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| B1 | 5 | 6 | 1404 | 0 | 6 | — |
+| B2 | 4 | 5 | 1407 | 0 | 5 | — |
+| C1 | 4 | 5 | 1407 | 0 | 7 | — |
+| C2 | 5 | 6 | 208 | 0 | — | 107 |
+| D1 | 11 | 12 | 1056 | 0 | 12 | — |
+
+C2 closed its media session at 118.2 s. The operator waited for a report
+until 606.9 s. That wait is outside model decision time. Across five
+earlier archives (13 traces each), 47 had a report file, but only two
+of those also had both the inline cue and a posted finish. Neither
+triggered the extra terminal check. Three report-bearing traces had a
+boundary candidate. These are different actor revisions. The small
+overlap cannot rule out regressions.
+
+The offline Chromium slider test in `tests/guard-navigation.cjs` runs
+the two signal paths against the same real effects with simulated receipt
+timing. Nine repetitions were refused at the limit. A single boundary
+request was eligible at attempt six. The inline path challenged one
+later finish and the scripted change of direction worked. This diagnostic
+cannot establish live recovery or score improvement.
 
 ### Negative control for long periods of unchanged pixels
 

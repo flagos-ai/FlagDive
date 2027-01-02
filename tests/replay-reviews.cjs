@@ -135,14 +135,71 @@ function sustained(events){
   throw Error('Incomplete trace');
 }
 
+// Reconstruct receipt eligibility, not the actor's asynchronous preflight.
+// In particular a decision after an earlier cue is not a paired outcome.
+function recovery(events){
+  const {DenialLoop}=require('../FlagDive/plugins/computer/serial.cjs');
+  const loop=new DenialLoop(),guard=new DecisionGuard(),calls=new Map(),states=new Map();
+  let generation=0,unit=0,cue,accepted,boundary,terminal,proposal,closed=false;
+  for(const e of events){
+    const {type,id}=e;
+    if(type==='result')return {inline:cue?.unit??null,confirmed:accepted??null,
+      boundary:boundary??null,terminal:terminal??null};
+    if(type==='operator.cutoff'||type==='input.end'||type==='revoked'||
+        type==='decision.request'&&e.retry||type==='finish.review')closed=true;
+    if(closed)continue;
+    if(type==='rtc.gap'||type==='rtc.backpressure'||
+        type==='wire'&&e.kind==='response.done'&&e.status==='cancelled'){
+      loop.reset();
+      guard.posted();
+      generation++;
+    }
+    if(type==='tool_call'){
+      states.set(id,'waiting');
+      calls.set(id,e);
+    }
+    if(type==='input.posted'){guard.posted();loop.reset()}
+    if(type==='input.rejected'&&calls.has(id)&&e.name!=='finish'){
+      const call=calls.get(id);
+      loop.rejected(id,call.name,call.args,e.reason,unit);
+      guard.rejected(generation,id,unit);
+    }
+    if(type==='decision.review'&&!cue){
+      guard.request(generation,{cycle:true,receipt:true,id},()=>({fresh:true}));
+      cue={id,unit};
+    }
+    if(type==='tool_result'){
+      states.set(id,'sent');
+      if(id===proposal?.id&&e.result?.action==='finish'&&e.result.posted===true)
+        terminal=proposal.unit;
+    }
+    if(type==='tool.received')states.set(id,'received');
+    if(type==='tool.applied'){
+      states.delete(id);calls.delete(id);
+      if(cue?.id===id&&e.unit_id==='unit_'+unit)accepted=unit;
+      guard.consumed(id,unit,e.unit_id);
+      loop.consumed(id,unit,e.unit_id);
+    }
+    if(type==='pi.dispatch'&&e.name==='finish'&&cue&&guard.reviewFinish(generation))
+      proposal={id,unit};
+    if(type==='unit.done'){
+      if(e.index!==unit)throw Error('Broken clock');
+      if(loop.onlyDeniedRepeats(unit,e.unit_id,states))boundary??=unit;
+      unit++;
+    }
+  }
+  throw Error('Incomplete trace');
+}
+
 if(require.main===module){
   const fs=require('node:fs');
   const views=process.argv[2]==='--views';
   const refused=process.argv[2]==='--denials';
   const longer=process.argv[2]==='--sustained';
-  for(const path of process.argv.slice(views||refused||longer?3:2)){
+  const cues=process.argv[2]==='--recovery';
+  for(const path of process.argv.slice(views||refused||longer||cues?3:2)){
     const events=fs.readFileSync(path,'utf8').trim().split('\n').map(JSON.parse);
-    console.log(JSON.stringify(longer?sustained(events):refused?denials(events):replay(events,views)));
+    console.log(JSON.stringify(cues?recovery(events):longer?sustained(events):refused?denials(events):replay(events,views)));
   }
 }
-module.exports={replay,denials,sustained};
+module.exports={replay,denials,sustained,recovery};

@@ -185,6 +185,34 @@ test('replay stops at the first additional possible veto and requires a closed t
   assert.equal(sustained(events),null);
 });
 
+test('recovery replay separates a result hint from a subsequent finish claim',()=>{
+  const {recovery}=require('./replay-reviews.cjs');
+  const events=[];
+  for(let index=0;index<7;index++){
+    const unit_id='unit_'+index;
+    if(index>0&&index<=5)events.push({type:'tool.applied',id:'call'+(index-1),unit_id});
+    if(index<=4){
+      const id='call'+index,name='key';
+      events.push({type:'tool_call',id,name,args:{key:'r'}},
+        {type:'input.rejected',id,name,reason:'repeated_without_change'},
+        {type:'tool_result',id,result:{posted:false,status:'repeated_without_change',
+          ...(index===2?{review:'check_goal'}:{})}});
+      if(index===2)events.push({type:'decision.review',id});
+    }
+    events.push({type:'unit.done',unit_id,index});
+  }
+  events.push({type:'pi.dispatch',name:'finish',id:'end'},
+    {type:'tool_result',id:'end',result:{posted:true,action:'finish'}});
+  assert.throws(()=>recovery(events),/Incomplete trace/);
+  events.push({type:'result'});
+  assert.deepEqual(recovery(events),{inline:2,confirmed:3,boundary:3,terminal:7});
+  for(const type of ['rtc.gap','operator.cutoff','input.posted','finish.review']){
+    assert.equal(recovery([...events.slice(0,-3),{type},...events.slice(-3)]).terminal,null,type);
+  }
+  assert.equal(recovery(events.filter(e=>e.type!=='tool.applied')).terminal,null);
+  assert.equal(recovery(events.filter(e=>e.type!=='tool_result'||e.id!=='end')).terminal,null);
+});
+
 test('Revocation preserves a dispatched input when review was cut short',()=>{
   const {retirePending}=require('../FlagDive/plugins/computer/live-input.cjs');
   const results=[];

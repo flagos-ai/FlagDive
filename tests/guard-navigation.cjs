@@ -129,9 +129,18 @@ async function run(){
     await page.keyboard.press('End');
     await sample(page);
     const loop=new DenialLoop(),blocked=[],advisories=[];
+    const boundary=new DecisionGuard(),requests=[];
     for(let i=0;i<12;i++){
       const id=randomUUID(),args={key:i===11?'ArrowLeft':'ArrowRight'};
-      if(blocked.length)loop.consumed(blocked.at(-1),i,'unit_'+i);
+      if(blocked.length){
+        const previous=blocked.at(-1);
+        loop.consumed(previous,i,'unit_'+i);
+        decisions.consumed(previous,i,'unit_'+i);
+      }
+      if(i===11){
+        assert.equal(decisions.reviewFinish(1),true);
+        assert.equal(decisions.reviewFinish(1),false);
+      }
       try{
         await pi.dispatch({id,name:'key',args,model:'test-driver',
           signal:new AbortController().signal,preflight:()=>barriers({fresh:tab===page}),
@@ -145,20 +154,29 @@ async function run(){
           }});
         loop.reset();
         decisions.posted();
+        boundary.posted();
       }catch(e){
         assert.equal(e.message,'repeated_without_change');
         blocked.push(id);
         const cycle=loop.rejected(id,'key',args,e.message,i);
-        const hint=decisions.request(1,{cycle,receipt:true},()=>({fresh:tab===page}));
+        const hint=decisions.request(1,{cycle,receipt:true,id},()=>({fresh:tab===page}));
         if(receipt({posted:false,status:e.message,review:hint?.review}).review)advisories.push(i+1);
-        decisions.rejected(1);
+        decisions.rejected(1,id,i);
+        boundary.rejected(1,id,i);
+        // Shadow the alternate signaling route. No second desktop input.
+        const pending=!loop.onlyDeniedRepeats(i,'unit_'+i,new Map([[id,'sent']]));
+        const retry=boundary.request(1,{cycle:loop.atBoundary(i,'unit_'+i)},
+          ()=>({pending,fresh:tab===page}));
+        if(retry)requests.push([i+1,retry.type]);
       }
       assert.equal(await range.inputValue(),i===11?'19':'20');
     }
     assert.equal(blocked.length,9);
     assert.deepEqual(advisories,[6]);
+    assert.deepEqual(requests,[[6,'rtc.retry']]);
     assert.equal(loop.stalled,false);
     console.log('9 ineffective repeats refused, one negative review on attempt 6, new direction accepted');
+    console.log('Shadow boundary retry on attempt 6, one isolated terminal check after later refusals');
     // Stop after handing a real screenshot request to Chromium. Measure
     // guard rejection only. The browser may still finish its passive read.
     const latencies=[];

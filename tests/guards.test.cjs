@@ -458,6 +458,63 @@ test('a denied input warrants one finish review, never another action or a secon
   assert.equal(prior.reviewFinish(5),false);
 });
 
+test('a boundary cue may pass only sent unposted duplicates, never unresolved inputs',()=>{
+  const d=new DenialLoop();
+  const refuse=(id,key='v')=>d.rejected(id,'key',{key},'repeated_without_change',3);
+  const calls=new Map([['older','applied'],['duplicate','sent']]);
+  const check=()=>d.onlyDeniedRepeats(3,'unit_3',calls);
+  for(let unit=1;unit<=3;unit++){
+    refuse('denied'+unit);
+    d.consumed('denied'+unit,unit,'unit_'+unit);
+    assert.equal(check(),false);
+  }
+  refuse('duplicate');
+  assert.equal(check(),true);
+  assert.equal(calls.get('duplicate'),'sent');
+  assert.equal(d.onlyDeniedRepeats(2,'unit_3',calls),false);
+  assert.equal(d.onlyDeniedRepeats(3,'unit_2',calls),false);
+  for(const state of ['unconfirmed','queued','waiting','unknown','applied']){
+    calls.set('duplicate',state);
+    assert.equal(check(),false,state);
+  }
+  calls.set('duplicate','received');
+  assert.equal(check(),true);
+  calls.set('other','sent');
+  assert.equal(check(),false);
+  refuse('other','p');
+  assert.equal(check(),false);
+  calls.set('other','applied');
+  assert.equal(check(),true);
+  d.reset();
+  assert.equal(check(),false);
+});
+
+test('a consumed inline retry cannot hide a later failed input at finish',()=>{
+  for(const mode of ['later','same unit','posted','rotated','missing','unrelated','early','bad cue','bad ack','gap']){
+    const g=new DecisionGuard();
+    const cue={receipt:true,cycle:true,id:'hint'};
+    g.rejected(0,'prior',1);
+    g.consumed('prior',2,'unit_2');
+    assert.equal(g.request(0,cue,()=>({fresh:true})).review,'check_goal');
+    g.rejected(0,'hint',2);
+    if(mode!=='missing')g.consumed('hint',3,mode==='bad cue'?'unit_2':'unit_3');
+    assert.equal(g.reviewFinish(0),false);
+    g.rejected(0,'later',mode==='same unit'?3:4);
+    const unit=mode==='early'?4:5;
+    g.consumed(mode==='unrelated'?'other':'later',unit,mode==='bad ack'?'unit_4':'unit_'+unit);
+    if(mode==='posted')g.posted();
+    if(mode==='rotated')g.responseEnded(0,1);
+    assert.equal(g.reviewFinish(['rotated','gap'].includes(mode)?1:0),mode==='later',mode);
+    assert.equal(g.canRetry,false);
+    assert.equal(g.request(0,cue,()=>({fresh:true})),undefined);
+    if(mode==='later'){
+      g.rejected(0,'third',6);
+      g.consumed('third',7,'unit_7');
+      assert.equal(g.reviewFinish(0),false);
+    }
+  }
+});
+
 test('response rotation retains a consumed refusal as a finish check only',()=>{
   for(const mode of ['same task','late receipt','unrelated receipt','new input','takeover']){
     const guard=new DecisionGuard();

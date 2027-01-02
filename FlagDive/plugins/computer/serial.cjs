@@ -134,6 +134,20 @@ class DenialLoop {
   atBoundary(unit,receipt){
     return unit===this.#unit&&receipt===this.#receipt&&this.stalled;
   }
+  // A pending server ACK for an already refused duplicate cannot turn
+  // into a desktop write. Everything else, including a changed strategy,
+  // still blocks the request. Never clear the actual receipt ledger.
+  onlyDeniedRepeats(unit,receipt,calls){
+    if(receipt!=='unit_'+unit||!this.atBoundary(unit,receipt))return false;
+    let matching=false;
+    const cycle=this.#recent.slice(-2);
+    for(const [id,state] of calls){
+      if(state==='applied')continue;
+      if((state!=='sent'&&state!=='received')||!cycle.includes(this.#waiting.get(id)))return false;
+      matching=true;
+    }
+    return matching;
+  }
   consumed(id,unit,receipt=unit){
     const key=this.#waiting.get(id);
     this.#waiting.delete(id);
