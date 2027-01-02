@@ -32,6 +32,9 @@ function toolsFor(policy,{splitPointer=false,locate,separateWait=false}={}){
   if(policy==='readback')return [tool('readback','Read visible controls without acting.',{
     values:'Current label and displayed value pairs, or unknown if unclear.'
   })];
+  if(policy==='selection')return [{name:'read_selection',description:'Read visible selection without taking action.',
+    parameters:{type:'object',properties:{labels:{type:'array',items:{type:'string'},
+      description:'Exact labels of selected items only. Empty array if none.'}},required:['labels'],additionalProperties:false}}];
   if(policy==='confirm')return declarations.filter(t=>t.name==='finish'||t.name==='fail');
   if(policy==='evidence')return [tool('evidence','Judge the visible result only.',{
     state:'satisfied if all requested outcomes are visible, contradicted if any visible detail conflicts, uncertain otherwise.'
@@ -411,6 +414,16 @@ async function inspectValues(brief,jpeg,transport,slices,signal,note=()=>{}){
   const p=await inspectScreen('readback',prompt,jpeg,transport,slices,signal,note);
   const text=p?.name==='readback'?p.args.values:undefined;
   if(typeof text==='string'&&text.length<=1024&&text.trim())return text;
+}
+
+// A separate, goal-free observation. Never infer active state by matching
+// words in a sentence that may also describe inactive controls.
+async function inspectSelection(jpeg,transport,slices,signal,note=()=>{}){
+  const p=await inspectScreen('selection','Read the current selection.',jpeg,transport,slices,signal,note);
+  const labels=p?.name==='read_selection'?p.args.labels:undefined;
+  if(Array.isArray(labels)&&labels.length<=64&&new Set(labels).size===labels.length&&
+      labels.every(v=>typeof v==='string'&&v.length>0&&v===v.trim()&&!/\p{Cc}/u.test(v))&&
+      JSON.stringify(labels).length<=1024)return labels;
 }
 
 function reviewedSession(instruction,note,cancel,transport,slices,options){
@@ -949,4 +962,4 @@ async function main(){
   }
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,inspectOutcome,inspectFinish,inspectValues,reviewedSession,proposalInfo,typingCheck,closeEpisode,terminalResult};
+module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,inspectOutcome,inspectFinish,inspectValues,inspectSelection,reviewedSession,proposalInfo,closeEpisode,terminalResult,typingCheck};

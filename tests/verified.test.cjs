@@ -1358,6 +1358,40 @@ test('goal-free readback omits the request and the audit omits the transcript',a
   }),/invalid policy/);
 });
 
+test('selection readback accepts only one bounded positive label set and has no action tool',async()=>{
+  const {inspectSelection,toolsFor}=require('../benchmarks/verified.cjs');
+  const valid=['Private test value','蓝色'];
+  const cases=[
+    [{labels:valid},valid],[{labels:[]},[]],[{labels:'["Example"]'}],[{labels:null}],
+    [{labels:['unchecked','unchecked']}],[{labels:['a',' b']}],[{labels:['x\ny']}],
+    [{labels:['']}],[{labels:[false]}],[{labels:['x'.repeat(1025)]}],
+    [{labels:Array.from({length:65},(_,i)=>String(i))}],[{labels:valid,action:'extra'}],
+    [null],['multiple']
+  ];
+  for(const [arg,expected] of cases){
+    const streams=[],log=[],call=['read_selection',arg];
+    const {transport,isActive}=serialTransport(streams,[arg==='multiple'?[call,call]:arg?call:null]);
+    const result=await inspectSelection('/9j/AA==',transport,4,new AbortController().signal,
+      (type,data)=>log.push({type,data}));
+    assert.deepEqual(result,expected);
+    assert.equal(isActive(),false);
+    assert.equal(streams.length,1);
+    const [read]=streams[0][0].session.tools;
+    assert.deepEqual(streams[0][0].session.tools.map(t=>t.name),['read_selection']);
+    assert.equal(read.parameters.properties.labels.type,'array');
+    assert.equal(read.parameters.properties.labels.items.type,'string');
+    for(const item of streams[0].map(e=>e.item).filter(i=>i?.type==='function_call_output'))
+      assert.equal(JSON.parse(item.output).posted,false);
+    assert.doesNotMatch(JSON.stringify([streams,log]),/Private test value|蓝色/);
+  }
+  const {Realtime}=require('../FlagDive/solo/realtime.cjs');
+  for(const [policy,tools] of [['selection','bound'],['bound','selection'],['selection','readback']]){
+    assert.throws(()=>new Realtime({scope:'verified',screenshotPolicy:policy,omni:true,quiet:true,
+      transport:assert.fail,taskPrompt:'read',tools:toolsFor(tools)}),/invalid policy/);
+  }
+  await assert.rejects(inspectSelection('/9j/AA==',assert.fail,4,AbortSignal.abort(Error('stopped'))),/stopped/);
+});
+
 test('a revoked observation cannot open a new model connection',async()=>{
   const {inspectOutcome}=require('../benchmarks/verified.cjs');
   await assert.rejects(inspectOutcome('private task','/9j/AA==',assert.fail,4,

@@ -132,7 +132,7 @@ class Navigation {
 
 // The driver sees only a fresh page and a user instruction. The desired
 // selection is not passed to it. The caller reads the DOM after shutdown.
-async function trial(page,instruction,options,createRuntime,row){
+async function trial(page,instruction,options,createRuntime,row,firstClick){
   const cancel=new AbortController(),start=performance.now();
   const counts=row.events={},calls=row.calls=[],posts=row.posts=[];
   const ends=row.unitEnds=[],postUnits=row.postUnits=[];
@@ -202,6 +202,7 @@ async function trial(page,instruction,options,createRuntime,row){
           }
           await post(page,input);
           const next=await image(page,posts.length);
+          if(posts.length===1&&input.action==='CLICK')firstClick?.(observation.jpeg,next.jpeg);
           if(row.fixture==='loading')(row.frames??=[]).push(hash(next.jpeg));
           return next;
         }});
@@ -366,4 +367,4 @@ async function main(folder,seed,rotation,slices='4',effects='off',track='solo',f
   }finally{await browser.close()}
 }
 if(require.main===module)main(...process.argv.slice(2)).catch(()=>{console.error('Diagnostic interrupted');process.exitCode=1});
-module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions,checkTyping};
+module.exports={form,judge,key,image,post,locatorImage,Navigation,mentions,trial,checkTyping};
