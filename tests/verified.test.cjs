@@ -127,6 +127,41 @@ function browserLedger(name){
   });
 }
 
+test('paired feedback trials separate an explicit finish, the final state and a receipt drain',()=>{
+  const {form}=require('./browser-options.cjs');
+  const rows=browserLedger('finish-feedback'),seeds=new Set();
+  assert.equal(rows.length,40);
+  for(const [i,r] of rows.entries()){
+    assert.equal(r.track,'owl4b');
+    assert.equal(r.mode,[0,3].includes(i%4)?'off':'explain');
+    assert.equal(+r.pair,Math.floor(i/2));
+    const other=rows[i^1];
+    assert.equal(r.seed,other.seed);
+    assert.equal(r.initial_sha256,other.initial_sha256);
+    seeds.add(r.seed);
+    const {targets}=form(r.seed,'loading');
+    const digest=require('node:crypto').createHash('sha256').update(JSON.stringify(targets.sort())).digest('hex');
+    assert.equal(+r.exact,Number(digest===r.final_selection_sha256));
+    assert.ok(+r.exact<=+r.ever_matched);
+    const posts=r.posts?r.posts.split(' '):[];
+    const ids=r.post_units?r.post_units.split(' ').map(Number):[];
+    const units=r.batches.split('|').map(u=>u==='-'?[]:u.split(' '));
+    assert.equal(+r.applied,units.flat().length+Number(r.invalid));
+    const active=units.slice(0,units.length-Number(r.drain));
+    assert.equal(+r.no_candidate,active.filter(u=>!u.length).length);
+    assert.equal(posts.length,ids.length);
+    assert.ok(posts.length<=6&&ids.every((id,j)=>active[id]?.length&&(!j||id>ids[j-1])));
+    assert.equal(+r.done,Number(posts.at(-1)==='DONE'));
+    if(+r.done)assert.deepEqual(active[ids.at(-1)],['finish']);
+    const mixed=active.flatMap((u,j)=>u.length>1&&u.includes('finish')?[j]:[]);
+    assert.equal(+r.mixed,mixed.length);
+    assert.equal(+r.explained,r.mode==='off'?0:mixed.length);
+    assert.equal(+r.empty_three,mixed.filter(j=>j+3<active.length&&
+      active.slice(j+1,j+4).every(u=>!u.length)).length);
+  }
+  assert.equal(seeds.size,20);
+});
+
 test('delayed option trials conserve actions, receipts and the independently checked selections',()=>{
   const {form}=require('./browser-options.cjs');
   const solo=browserLedger('loading'),owl=browserLedger('loading-owl4b'),pairs=new Map();
