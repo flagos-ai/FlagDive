@@ -11,7 +11,7 @@ const {ScreenReview,OutcomeReview}=require('../FlagDive/plugins/computer/guards.
 const {linuxChord}=require('../FlagDive/plugins/computer/key-name.cjs');
 const {tool,point,InputGuard,ShortcutGuard}=require('../FlagDive/plugins/computer/live-input.cjs');
 const target={point:'x,y normalized from 0,0 (top left) to 1000,1000 (bottom right).'};
-const roles=['file','content','search','address','value'];
+const {StepHistory,roles}=require('../FlagDive/plugins/computer/step-history.cjs');
 const fieldLabels=['file for a file dialog','search for a query','content for a document',
   'address for navigation','value for a form','none if unclear'];
 const mouse={click:'CLICK',double_click:'DOUBLE_CLICK',right_click:'RIGHT_CLICK',move:'MOVE_TO',drag_to:'DRAG_TO'};
@@ -109,6 +109,7 @@ function refusal(proposal,error,descriptive=false){
   const {name,args}=proposal;
   // Never include rejected text or arbitrary exception strings in feedback.
   if(['repeated_without_change','duplicate_input_check_focus','field_mismatch_refocus','verify_unchanged_pointer_effect',
+      'focus_unclear_refocus',
       'scene_changed','target_unconfirmed','locator_unavailable','previous_shortcut_already_sent',
       'terminal_review_only','visible_conflict','expired_input'].includes(error.message))return error.message;
   if(name==='pointer'||Object.hasOwn(mouse,name)){
@@ -131,10 +132,12 @@ const screenHash=jpeg=>require('node:crypto').createHash('sha256').update(jpeg).
 class WriteFence {
   recent=[];
   conflicts=new Map();
+  #unclear;
   // Only cache negative evidence from this episode. Equal pixels never
   // transfer permission to type, even when the intended role matches.
   digest(jpeg){return screenHash(jpeg)}
   remember(jpeg,role){
+    this.#unclear=role==='none'?this.digest(jpeg):undefined;
     if(!roles.includes(role))return;
     this.conflicts.set(this.digest(jpeg),role);
     if(this.conflicts.size>4)this.conflicts.delete(this.conflicts.keys().next().value);
@@ -143,6 +146,13 @@ class WriteFence {
     const prior=this.conflicts.get(this.digest(jpeg));
     return prior!==undefined&&prior!==purpose;
   }
+  // A deliberate abstention can spare one redundant handoff. No result
+  // (including matching pixels) ever grants a future write.
+  defer(jpeg){
+    const prior=this.#unclear;
+    this.#unclear=undefined;
+    return prior!==undefined&&this.digest(jpeg)===prior;
+  }
   check(input){
     if(input.action!=='TYPING')return;
     if(this.recent.some(write=>write.text===input.text&&(!this.point||!write.point||
@@ -150,6 +160,7 @@ class WriteFence {
       throw Error('duplicate_input_check_focus');
   }
   record(input,changed){
+    if(input.action!=='WAIT'||changed!==false)this.#unclear=undefined;
     if(input.action==='TYPING'){
       this.recent.push({text:input.text,point:this.point});
       if(this.recent.length>4)this.recent.shift();
@@ -378,8 +389,8 @@ async function inspectField(jpeg,transport,slices,signal,note=()=>{}){
   const p=await inspectScreen('inspect','Which field currently has keyboard focus? Report its role, no other information.',
     jpeg,transport,slices,signal,note);
   const label=p?.name==='field'?p.args.role:undefined;
-  if(roles.includes(label))return label;
-  return fieldLabels.includes(label)?label.split(' ')[0]:'none';
+  if(roles.includes(label)||label==='none')return label;
+  return fieldLabels.includes(label)?label.split(' ')[0]:'unavailable';
 }
 
 async function inspectOutcome(instruction,jpeg,transport,slices,signal,note=()=>{}){
@@ -407,7 +418,12 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
   let followup=options?.followup===true;
   let refresh=options?.refreshView;
   if((outcome||followup||refresh)&&typeof options.matchView!=='function')throw Error('review needs a live view check');
-  const open=()=>session(instruction,note,cancel,transport,slices,'bound',options);
+  const history=options?.stepHistory?new StepHistory():null;
+  const actorNote=history?(kind,data)=>{
+    if(kind==='tool_result')history.result(data.result);
+    note(kind,data);
+  }:note;
+  const open=()=>session(instruction,actorNote,cancel,transport,slices,'bound',options);
   let current=open();
   const recent=[];
   let reviewed;
@@ -415,6 +431,7 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
     locate:options?.locate,
     checkPointer:options?.checkPointer,
     outcome,
+    history,
     matchView:options?.matchView,
     // Only a provider with permission to read this same surface can opt in.
     // Take one new observation, never carry the old proposal to that screen.
@@ -481,9 +498,11 @@ function reviewedSession(instruction,note,cancel,transport,slices,options){
       const role=await inspectField(jpeg,transport,slices,cancel.signal,note);
       current=open();
       reviewed=recent.at(-1);
-      await current.connect('Continue the task. Already sent: '+(recent.join(', ')||'none')+
+      await current.connect('Continue the task. '+(history?history.describe()+'Recent steps were ':'Already sent: ')+
+        (recent.join(', ')||'none')+
         '. Do not repeat the last shortcut. Typing was withheld. Current focus estimate: '+role+
         '. Decide again from the image. Change focus first if it does not match the intended destination.');
+      if(history)note('focus.handoff',history.counts());
       return role;
     }
   };
@@ -562,8 +581,17 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         const input=await resolveInput(actor,proposal,args,observation.jpeg,signal,authorize);
         actor.check?.(input);
         writes?.check(input);
+        // Bind intent before any cached or fresh focus decision can reject it.
+        if(actor.history&&input.action==='TYPING'&&!actor.history.accepts(args.purpose)){
+          note('focus.intent_changed',{step:observation.step});
+          throw Error('field_mismatch_refocus');
+        }
         if(input.action==='DONE'&&actor.outcome?.needsCheck)throw Error('review_before_finish');
         if(bound&&input.action==='TYPING'){
+          if(!focus&&writes?.defer?.(observation.jpeg)){
+            note('focus.deferred',{step:observation.step});
+            throw Error('focus_unclear_refocus');
+          }
           if(!focus&&writes?.veto(observation.jpeg,args.purpose)){
             note('focus.veto',{step:observation.step});
             throw Error('field_mismatch_refocus');
@@ -587,9 +615,18 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         opening?.stop();
         posted=true;
         next=await step(input);
+        if(next.type==='withheld'){
+          if(input.action!=='TYPING'||next.step!==observation.step||!['scene_changed','view_limit'].includes(next.status))
+            throw Error('Unexpected withheld input');
+          return {posted:false,status:next.status};
+        }
         actor.record?.(input);
         const seen=next.type==='observation';
         const changed=seen&&next.jpeg!==before.stamp;
+        if(actor.history&&next.type!=='ended'){
+          if(!seen||!next.jpeg)throw Error('Missing observation');
+          actor.history.confirmed(input.action,{step:next.step,changed,purpose:args.purpose});
+        }
         if(changed&&actor.outcome?.needsView)actor.outcome.observed(screenHash(next.jpeg));
         writes?.record(input,changed);
         shortcuts?.record(input,before.stamp,changed);
@@ -657,15 +694,16 @@ function interfaceFor(layout='grouped',locate=false){
 }
 
 // No assignment, image, task text or expected result belongs in this identity.
-function fingerprint(policy,track='solo',checkPointer=false,layout='grouped',followup=false){
+function fingerprint(policy,track='solo',checkPointer=false,layout='grouped',followup=false,stepHistory=false){
   const digest=require('node:crypto').createHash('sha256').update(JSON.stringify({
-    tools:toolsFor(policy,interfaceFor(layout,track==='owl4b')),track,checkPointer,layout,followup}));
+    tools:toolsFor(policy,interfaceFor(layout,track==='owl4b')),track,checkPointer,layout,followup,stepHistory}));
   if(track==='owl4b')digest.update(fs.readFileSync(require.resolve('../scripts/x11/owl/locate.cjs')));
   if(layout==='adaptive')digest.update(fs.readFileSync(require.resolve('../FlagDive/plugins/computer/opening.cjs')));
   for(const source of [__filename,require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
       require.resolve('../FlagDive/plugins/computer/guards.cjs'),
       require.resolve('../third_party/desktop-feedback/history.cjs'),
       require.resolve('../third_party/desktop-feedback/guard.cjs'),
+      require.resolve('../FlagDive/plugins/computer/step-history.cjs'),
       require.resolve('../FlagDive/plugins/computer/key-name.cjs'),
       require.resolve('../FlagDive/solo/realtime.cjs'),require.resolve('../FlagDive/solo/omni.cjs'),
       require.resolve('../FlagDive/pi/runtime.mjs')])digest.update(fs.readFileSync(source));
@@ -676,6 +714,9 @@ function profileFor(slices='1'){
   if(!['1','4','9'].includes(slices))throw Error('Invalid screenshot slice count');
   const screenshotSlices=Number(slices);
   const screenshotPolicy=process.env.FD_OSWORLD_POLICY??'baseline';
+  const stepHistory=process.env.FD_OSWORLD_STEP_HISTORY==='1';
+  if(!['0','1'].includes(process.env.FD_OSWORLD_STEP_HISTORY??'0')||stepHistory&&screenshotPolicy!=='bound')
+    throw Error('Step history requires independent focus review');
   if(!['baseline','slots','focus','bound'].includes(screenshotPolicy))throw Error('Invalid screenshot policy');
   const track=process.env.FD_OSWORLD_TRACK??'solo';
   const layout=process.env.FD_OSWORLD_INTERFACE??'grouped';
@@ -693,7 +734,7 @@ function profileFor(slices='1'){
     .update(fs.readFileSync(path.join(__dirname,'verified.py'))).digest('hex');
   return {ram,model,service:'patched',track,layout,checkPointer,screenshotSlices,screenshotPolicy,writeFence:true,operatorHash,
     timeoutAudit:timeoutAudit==='1',
-    followup,actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout,followup)};
+    followup,stepHistory,actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout,followup,stepHistory)};
 }
 
 function assignment(key,full){
@@ -702,6 +743,15 @@ function assignment(key,full){
   // Full membership is checked against the pinned manifest on the VM
   // before creating the guest. The pilot has a second local check.
   return full||require('./pilot50.json')[domain]?.includes(id)===true;
+}
+
+// The operator consumes this request and ends the step on a negative
+// verdict. A missing or malformed response is an unknown outcome.
+function typingCheck(reply,step){
+  if(reply?.type!=='typing.checked'||reply.step!==step||![true,false,null].includes(reply.same))
+    throw Error('Unknown typing outcome');
+  if(reply.same===true)return;
+  return {type:'withheld',step,status:reply.same===null?'view_limit':'scene_changed'};
 }
 
 // In audit mode a local stop must wait for a clean actor drain.
@@ -749,6 +799,7 @@ async function main(){
   const profile=profileFor(slices);
   if(profile.timeoutAudit&&!isolated)throw Error('Timeout audit requires --isolated');
   const {ram,operatorHash,screenshotSlices,screenshotPolicy}=profile;
+  const checkTyping=screenshotPolicy==='bound';
   if(!dir||rest.length||!path.isAbsolute(guest||'')||!assignment(key,full))
     throw Error('Set FD_GUEST and supply an assigned domain/uuid and a fresh directory');
   const [domain,id]=key.split('/');
@@ -768,7 +819,7 @@ async function main(){
   const cmd='cd ~/goal1/osworld && op=verified-'+operatorHash+'.py && '+
     'if [ ! -f "$op" ]; then op=verified.py; fi && echo "'+operatorHash+'  $op" | sha256sum --check --status && '+
     'PYTHONPATH=upstream env/bin/python -Bu "$op" Ubuntu.qcow2 --ram '+ram+(full?' --full':'')+
-    (profile.checkPointer?' --check-pointer':'')+(assisted?' --locator':'')+
+    (profile.checkPointer?' --check-pointer':'')+(checkTyping?' --check-typing':'')+(assisted?' --locator':'')+
     (isolated?' --isolated':'')+(isolated&&profile.timeoutAudit?' --timeout-audit':'')+' --case '+key;
   const child=spawn(guest,[cmd],{stdio:['pipe','pipe',fs.openSync(path.join(dir,'operator.log'),'wx',0o600)]});
   const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
@@ -787,8 +838,9 @@ async function main(){
   let steps=0,actor,runtime,opening;
   let outcome={domain,id,reward:0,steps,status:'error',guest_network};
   try{
-    note('boot',{domain,id,...profile,guest_network});
+    note('boot',{domain,id,...profile,guest_network,checkTyping});
     let obs=await read();
+    let withheldWrite=false;
     signal.throwIfAborted();
     if(obs.type!=='observation'||obs.step!==0)throw Error('invalid initial state');
     note('desktop',{audit:process.env.FD_OSWORLD_AUDIT==='1'});
@@ -798,6 +850,7 @@ async function main(){
       {perMessageDeflate:false,followRedirects:false,handshakeTimeout:8000,maxPayload:2097152});
     const options=interfaceFor(profile.layout);
     let viewReads=0;
+    options.stepHistory=profile.stepHistory;
     if(profile.checkPointer){
       async function view(kind){
         signal.throwIfAborted();
@@ -868,10 +921,17 @@ async function main(){
       viewReads=0;
       const next=await decide({actor,runtime,signal,observation:obs,note,guard,writes,bound,shortcuts,opening,
         step:async input=>{
+        child.stdin.write(JSON.stringify({step:steps,input})+'\n');
+        if(checkTyping&&input.action==='TYPING'){
+          const start=performance.now();
+          const withheld=typingCheck(await read(256),steps);
+          withheldWrite=!!withheld;
+          note('typing.checked',{step:steps,status:withheld?.status??'matched',ms_check:Math.round(performance.now()-start)});
+          if(withheld)return withheld;
+        }
         note('post',{step:steps,action:input.action,x:input.x,y:input.y,
           navigation:process.env.FD_OSWORLD_AUDIT==='1'&&['enter','esc','tab','up','down','left','right'].includes(input.key)?input.key:undefined,
           shortcut:process.env.FD_OSWORLD_AUDIT==='1'?input.keys?.join('+'):undefined});
-        child.stdin.write(JSON.stringify({step:steps,input})+'\n');
         const reply=await read();
         if(reply.step!==steps+1||!['observation','ended'].includes(reply.type))throw Error('unknown action outcome');
         steps++;
@@ -880,16 +940,17 @@ async function main(){
         return reply;
       }});
       if(!next){exhausted=true;break}
-      if(next.type==='ended')break;
+      if(next.type==='ended'||next.type==='withheld')break;
       obs=next;
     }
     await closeEpisode(actor,obs.jpeg,child.stdin,signal,exhausted,steps,profile.timeoutAudit);
     const result=await terminalResult(read,signal);
     signal.throwIfAborted();
     if(result.domain!==domain||result.id!==id||result.steps!==steps||result.guest_network!==guest_network||
-        !['evaluated','timeout'].includes(result.status))
+        !['evaluated','timeout'].includes(result.status)||
+        (withheldWrite&&(result.status!=='timeout'||result.reward!==0)))
       throw Error('invalid operator outcome');
-    if(exhausted!==(result.status==='timeout')||('timeout_check' in result&&
+    if((exhausted||withheldWrite)!==(result.status==='timeout')||('timeout_check' in result&&
         (!exhausted||!isolated||!profile.timeoutAudit||result.reward!==0)))throw Error('unexpected timeout outcome');
     outcome=result;
   }finally{
@@ -904,4 +965,4 @@ async function main(){
   }
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,inspectOutcome,inspectFinish,inspectValues,reviewedSession,proposalInfo,closeEpisode,terminalResult};
+module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,inspectOutcome,inspectFinish,inspectValues,reviewedSession,proposalInfo,typingCheck,closeEpisode,terminalResult};
