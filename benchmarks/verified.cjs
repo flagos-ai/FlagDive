@@ -625,8 +625,9 @@ async function resolveInput(actor,proposal,args,jpeg,signal,authorize){
   return input;
 }
 
-async function decide({actor,runtime,signal,observation,step,note,guard,writes,shortcuts,bound=false}){
+async function decide({actor,runtime,signal,observation,step,note,guard,writes,shortcuts,bound=false,opening}){
   let focus,reviewed=false,extra,reserve=false;
+  if(!bound||observation.step!==0)opening=undefined;
   for(let attempt=1;;attempt++){
     if(actor.atLimit?.()){
       note('decision.limit',{step:observation.step,attempt});
@@ -635,21 +636,29 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
     const budget=3+Number(!!focus)+Number(reviewed)+Number(!!extra);
     if(attempt>budget){
       if(extra||!bound)return null;
-      extra=reserve?{reason:'finish.review'}:actor.opportunity?.();
-      if(!extra)return null;
-      signal.throwIfAborted();
-      const same=await actor.matchView(observation.jpeg);
-      signal.throwIfAborted();
-      note('decision.followup',{step:observation.step,attempt,reason:extra.reason,same});
-      if(same!==true)return null;
-      if(extra.renew){
-        const start=performance.now();
-        if(!await extra.renew(observation.jpeg))return null;
+      if(opening){
+        const next=await opening.renew(actor,observation);
+        if(!next)return null;
+        ({actor,runtime}=next);
         signal.throwIfAborted();
-        const matched=await actor.matchView(observation.jpeg);
+        extra={reason:'opening'};
+      }else{
+        extra=reserve?{reason:'finish.review'}:actor.opportunity?.();
+        if(!extra)return null;
         signal.throwIfAborted();
-        note('decision.restart',{step:observation.step,ms_reopen:Math.round(performance.now()-start),matched});
-        if(matched!==true)return null;
+        const same=await actor.matchView(observation.jpeg);
+        signal.throwIfAborted();
+        note('decision.followup',{step:observation.step,attempt,reason:extra.reason,same});
+        if(same!==true)return null;
+        if(extra.renew){
+          const start=performance.now();
+          if(!await extra.renew(observation.jpeg))return null;
+          signal.throwIfAborted();
+          const matched=await actor.matchView(observation.jpeg);
+          signal.throwIfAborted();
+          note('decision.restart',{step:observation.step,ms_reopen:Math.round(performance.now()-start),matched});
+          if(matched!==true)return null;
+        }
       }
     }
     // A focus or outcome review drains the old session and opens a new
@@ -694,6 +703,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
           if(extra&&!settled())throw Error('receipt_pending');
         }
         signal.throwIfAborted();
+        opening?.stop();
         posted=true;
         next=await step(input);
         // A trusted operator can explicitly veto a dispatch before OS
@@ -723,6 +733,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         return null;
       }
       if(err.message==='review_before_finish'&&actor.outcome?.needsCheck&&!reviewed){
+        opening?.stop();
         if(!actor.reply(proposal.id,{posted:false,status:'review_before_finish'}))throw Error('review receipt missing');
         const start=performance.now();
         note('outcome.defer',{step:observation.step,attempt});
@@ -734,6 +745,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
         continue;
       }
       if(err.message==='review_before_typing'){
+        opening?.stop();
         if(!actor.reply(proposal.id,{posted:false,status:'review_before_typing'}))throw Error('review receipt missing');
         const start=performance.now();
         note('focus.defer',{step:observation.step,attempt});
@@ -748,6 +760,7 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
       note('refused',{step:observation.step,status,attempt,action:proposal.name});
       const keyDenied=proposal.name==='key'&&status==='outside_input_grant'&&actor.keyDenial;
       const sent=actor.reply(proposal.id,keyDenied||{posted:false,status});
+      opening?.rejected(status,sent);
       if(status==='verify_after_rejected_input'){
         const same=sent&&await actor.matchView(observation.jpeg)===true;
         note('decision.challenge',{step:observation.step,attempt,remaining:Math.max(0,budget-attempt),sent,same});
@@ -763,10 +776,10 @@ async function decide({actor,runtime,signal,observation,step,note,guard,writes,s
   }
 }
 
-// A connection uses one immutable tool vocabulary. Apply it identically to
-// Pi, the model and the batch identity, independently of the current task.
+// Each connection has one immutable vocabulary. Adaptive starts grouped
+// and can replace it once before input, keeping the same bound instructions.
 function interfaceFor(layout='grouped',locate=false){
-  if(!['grouped','discrete'].includes(layout))throw Error('Invalid tool interface');
+  if(!['grouped','discrete','adaptive'].includes(layout))throw Error('Invalid tool interface');
   const discrete=layout==='discrete';
   return {splitPointer:discrete,slotGuidance:discrete,locate};
 }
@@ -776,6 +789,7 @@ function fingerprint(policy,track='solo',checkPointer=false,layout='grouped',fol
   const digest=require('node:crypto').createHash('sha256').update(JSON.stringify({
     tools:toolsFor(policy,interfaceFor(layout,track==='owl4b')),track,checkPointer,layout,followup}));
   if(track==='owl4b')digest.update(fs.readFileSync(require.resolve('../scripts/x11/owl/locate.cjs')));
+  if(layout==='adaptive')digest.update(fs.readFileSync(require.resolve('../FlagDive/plugins/computer/opening.cjs')));
   for(const source of [__filename,require.resolve('../FlagDive/plugins/computer/live-input.cjs'),
       require.resolve('../FlagDive/plugins/computer/guards.cjs'),
       require.resolve('../third_party/desktop-feedback/history.cjs'),
@@ -793,17 +807,21 @@ function profileFor(slices='1'){
   if(!['baseline','slots','focus','bound'].includes(screenshotPolicy))throw Error('Invalid screenshot policy');
   const track=process.env.FD_OSWORLD_TRACK??'solo';
   const layout=process.env.FD_OSWORLD_INTERFACE??'grouped';
-  const checkPointer=track==='owl4b'||layout==='discrete'||process.env.FD_OSWORLD_CHECK_POINTER==='1';
+  const checkPointer=track==='owl4b'||layout!=='grouped'||process.env.FD_OSWORLD_CHECK_POINTER==='1';
   if(!['solo','owl4b'].includes(track)||checkPointer&&screenshotPolicy!=='bound')throw Error('Invalid pointer profile');
   const mode=process.env.FD_OSWORLD_FOLLOWUP??'0';
   const followup=mode==='cold'?'cold':mode==='1';
+  if(layout==='adaptive'&&followup)throw Error('Choose a single recovery policy');
   if(!['0','1','cold'].includes(mode)||followup&&!checkPointer)
     throw Error('Follow-up requires the bound profile with live checks');
   const ram=process.env.FD_OSWORLD_RAM??'2560M';
+  const timeoutAudit=process.env.FD_OSWORLD_TIMEOUT_AUDIT??'0';
+  if(!['0','1'].includes(timeoutAudit))throw Error('Invalid timeout audit setting');
   if(!['2G','2560M','3G','4G'].includes(ram))throw Error('Invalid VM memory profile');
   const operatorHash=require('node:crypto').createHash('sha256')
     .update(fs.readFileSync(path.join(__dirname,'verified.py'))).digest('hex');
   return {ram,model,service:'patched',track,layout,checkPointer,screenshotSlices,screenshotPolicy,writeFence:true,operatorHash,
+    timeoutAudit:timeoutAudit==='1',
     followup,actorHash:fingerprint(screenshotPolicy,track,checkPointer,layout,followup)};
 }
 
@@ -813,6 +831,36 @@ function assignment(key,full){
   // Full membership is checked against the pinned manifest on the VM
   // before creating the guest. The pilot has a second local check.
   return full||require('./pilot50.json')[domain]?.includes(id)===true;
+}
+
+// In audit mode a local stop must wait for a clean actor drain.
+// Cancellation or drain failure closes the pipe without authorization.
+async function closeEpisode(actor,jpeg,pipe,signal,exhausted,steps,audit=false){
+  const stop=exhausted?JSON.stringify({step:steps,stop:true})+'\n':undefined;
+  const defer=exhausted&&audit;
+  if(!defer)pipe.end(stop);
+  const stats=await actor.finish(jpeg);
+  signal.throwIfAborted();
+  if(stats.errors)throw Error('incomplete drain');
+  if(defer)pipe.end(stop);
+}
+
+// The isolated guest may still need to unwind its evaluator and delete
+// disposable state. Retire the result without killing its cleanup process.
+async function terminalResult(read,signal){
+  signal.throwIfAborted();
+  let cancel;
+  const aborted=new Promise((_,reject)=>{
+    cancel=()=>reject(signal.reason);
+    signal.addEventListener('abort',cancel,{once:true});
+  });
+  try{
+    const result=await Promise.race([read(),aborted]);
+    signal.throwIfAborted();
+    return result;
+  }finally{
+    signal.removeEventListener('abort',cancel);
+  }
 }
 
 async function main(){
@@ -828,6 +876,7 @@ async function main(){
   const guest_network=isolated?'internal':'user';
   const [key,dir,slices,...rest]=argv;
   const profile=profileFor(slices);
+  if(profile.timeoutAudit&&!isolated)throw Error('Timeout audit requires --isolated');
   const {ram,operatorHash,screenshotSlices,screenshotPolicy}=profile;
   if(!dir||rest.length||!path.isAbsolute(guest||'')||!assignment(key,full))
     throw Error('Set FD_GUEST and supply an assigned domain/uuid and a fresh directory');
@@ -843,14 +892,13 @@ async function main(){
     fs.writeFileSync(path.join(dir,filename),Buffer.from(obs.jpeg,'base64'),{flag:'wx',mode:0o600});
   }
   const assisted=profile.track==='owl4b';
-  const vocabulary=interfaceFor(profile.layout,assisted);
-  const runtime=createRuntime({plugins:[{id:'computer',tools:()=>toolsFor(screenshotPolicy,vocabulary)}],note});
+  const makeRuntime=options=>createRuntime({plugins:[{id:'computer',tools:()=>toolsFor(screenshotPolicy,options)}],note});
   const cancel=new AbortController(),{signal}=cancel;
   const cmd='cd ~/goal1/osworld && op=verified-'+operatorHash+'.py && '+
     'if [ ! -f "$op" ]; then op=verified.py; fi && echo "'+operatorHash+'  $op" | sha256sum --check --status && '+
     'PYTHONPATH=upstream env/bin/python -Bu "$op" Ubuntu.qcow2 --ram '+ram+(full?' --full':'')+
     (profile.checkPointer?' --check-pointer':'')+(assisted?' --locator':'')+
-    (isolated?' --isolated':'')+' --case '+key;
+    (isolated?' --isolated':'')+(isolated&&profile.timeoutAudit?' --timeout-audit':'')+' --case '+key;
   const child=spawn(guest,[cmd],{stdio:['pipe','pipe',fs.openSync(path.join(dir,'operator.log'),'wx',0o600)]});
   const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
   const stop=()=>cancel.abort(Error('interrupted'));
@@ -865,7 +913,7 @@ async function main(){
     if(done||value.length>limit)throw Error('operator unavailable');
     return JSON.parse(value);
   }
-  let steps=0,actor;
+  let steps=0,actor,runtime,opening;
   let outcome={domain,id,reward:0,steps,status:'error',guest_network};
   try{
     note('boot',{domain,id,...profile,guest_network});
@@ -918,15 +966,36 @@ async function main(){
         read:async()=>await checkPointer(obs.jpeg)?obs.jpeg:null
       });
       else options.checkPointer=checkPointer;
+      if(profile.layout==='adaptive')options.matchView=jpeg=>
+        steps===0&&viewReads<8&&checkPointer(jpeg);
     }
-    actor=screenshotPolicy==='bound'?reviewedSession(obs.instruction,note,cancel,transport,screenshotSlices,options):
-      session(obs.instruction,note,cancel,transport,screenshotSlices,screenshotPolicy);
+    const instruction=obs.instruction;
+    function bind(grant){
+      signal.throwIfAborted();
+      runtime=makeRuntime(grant);
+      actor=screenshotPolicy==='bound'?reviewedSession(instruction,note,cancel,transport,screenshotSlices,grant):
+        session(instruction,note,cancel,transport,screenshotSlices,screenshotPolicy);
+    }
+    if(profile.layout==='adaptive'){
+      const {OpeningDecision}=require('../FlagDive/plugins/computer/opening.cjs');
+      // Reserve three handoff reads, up to two for a locator and a
+      // final match. Never enlarge the operator's eight-read allowance.
+      opening=new OpeningDecision({signal,note,
+        match:(jpeg,phase)=>(phase!=='before'||viewReads<=(assisted?2:3))&&options.matchView(jpeg),
+        async replace(){
+          bind({...options,splitPointer:true});
+          await actor.connect();
+          return {actor,runtime};
+        }});
+    }
+    bind(options);
     await actor.connect();
     const guard=new InputGuard(),writes=new WriteFence(),bound=screenshotPolicy==='bound';
     const shortcuts=bound?new ShortcutGuard():null;
+    let exhausted=false;
     while(true){
       viewReads=0;
-      const next=await decide({actor,runtime,signal,observation:obs,note,guard,writes,bound,shortcuts,
+      const next=await decide({actor,runtime,signal,observation:obs,note,guard,writes,bound,shortcuts,opening,
         step:async input=>{
         note('post',{step:steps,action:input.action,x:input.x,y:input.y,
           navigation:process.env.FD_OSWORLD_AUDIT==='1'&&['enter','esc','tab','up','down','left','right'].includes(input.key)?input.key:undefined,
@@ -939,17 +1008,18 @@ async function main(){
         note('stepped',{step:steps,changed:reply.jpeg?reply.jpeg!==obs.jpeg:undefined});
         return reply;
       }});
-      if(!next)child.stdin.write(JSON.stringify({step:steps,stop:true})+'\n');
-      if(!next||next.type==='ended')break;
+      if(!next){exhausted=true;break}
+      if(next.type==='ended')break;
       obs=next;
     }
-    child.stdin.end();
-    const stats=await actor.finish(obs.jpeg);
-    const result=await read();
+    await closeEpisode(actor,obs.jpeg,child.stdin,signal,exhausted,steps,profile.timeoutAudit);
+    const result=await terminalResult(read,signal);
+    signal.throwIfAborted();
     if(result.domain!==domain||result.id!==id||result.steps!==steps||result.guest_network!==guest_network||
         !['evaluated','timeout'].includes(result.status))
       throw Error('invalid operator outcome');
-    if(stats.errors)throw Error('incomplete drain');
+    if(exhausted!==(result.status==='timeout')||('timeout_check' in result&&
+        (!exhausted||!isolated||!profile.timeoutAudit||result.reward!==0)))throw Error('unexpected timeout outcome');
     outcome=result;
   }finally{
     clearTimeout(timer);
@@ -963,4 +1033,4 @@ async function main(){
   }
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1});
-module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,inspectOutcome,inspectFinish,inspectValues,reviewedSession,proposalInfo};
+module.exports={profileFor,assignment,fingerprint,interfaceFor,resolveInput,command,declarations,session,decide,WriteFence,toolsFor,inspectField,inspectOutcome,inspectFinish,inspectValues,reviewedSession,proposalInfo,closeEpisode,terminalResult};

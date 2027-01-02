@@ -1,6 +1,6 @@
 # MiniCPM-o 5.5 FC receipts for SGLang-Omni
 
-These optional server changes target [SGLang-Omni b709d3a](https://github.com/sgl-project/sglang-omni/tree/b709d3a1515abbab37357a09f1ccf9c1a66d4654) (0.3.0). Both patches modify Apache-2.0 source files from that project. FlagDive distributes these changes under the [Apache License 2.0](LICENSE). The patches contain no weights or recorded media.
+These optional server changes target [SGLang-Omni b709d3a](https://github.com/sgl-project/sglang-omni/tree/b709d3a1515abbab37357a09f1ccf9c1a66d4654) (0.3.0). The patches modify Apache-2.0 source files from that project. FlagDive distributes these changes under the [Apache License 2.0](LICENSE). The patches contain no weights or recorded media.
 
 ## Install in a separate checkout
 
@@ -24,6 +24,33 @@ python3 -m pytest -q "$PATCHES/test_receipts.py" \
 The first patch implements per-state sampling constraints, including nonempty tool payloads and continuation across unit boundaries. Skip that patch if the checkout already contains it. The second adds receipt events and renders the existing text injection queue as standalone events for FC. It leaves the sampler, session instructions, reference audio and post-audio tool schema intact.
 
 Keep the previous service tree and launch command for rollback. Start the existing Realtime deployment with the staged tree first on its Python path, outside any other source tree. Keep the existing FC config, checkpoint and GPU assignment. Configure the gateway's loopback port 51278 and deploy the matching [Omni receiver](../../scripts/x11/README.md#paired-x11-trials-on-two-realtime-profiles) before running the X11 trials. To roll back, drain sessions and restart with the previous tree and receiver. There is no additional inference process or client dependency.
+
+## Optional experiment with a closed tool wrapper
+
+Keep the regular worker unchanged. In an isolated copy after the two FC
+patches, the following checks run against the same upstream test utilities.
+
+```sh
+git apply --check "$PATCHES/fc-yield.patch"
+git apply "$PATCHES/fc-yield.patch"
+PYTHONPATH="$PWD/tests/unit_test/minicpm_o${PYTHONPATH:+:$PYTHONPATH}" \
+  python3 -B -m pytest -q "$PATCHES/test_yield.py" tests/unit_test/minicpm_o/test_fc_duplex.py
+```
+
+Set `FLAGDIVE_FC_YIELD_AFTER_TOOL=1` **only on the experimental worker**
+before launch. The server advertises `sglang.granted.fc_yield_after_tool`
+when this mode and the receipt extension are active. A missing grant
+means the ordinary mode. Clients need no new request fields. Unset the
+variable and restart that worker to restore the original sampling.
+
+With the switch enabled the next legal token after a closed tool wrapper
+is the non-spoken end marker. The checkpoint can still choose no action,
+continue an unfinished tool across units, or emit multiple functions
+inside one wrapper. No generated payload is truncated or executed by the
+server. This controls a decoder boundary. It cannot guarantee receipt
+consumption, fresh video or an accurate completion decision. Keep the Pi
+and operator checks. See the [paired results](../../benchmarks/wrapper-yield.md)
+before enabling this on a different workload.
 
 ## Contract
 

@@ -85,7 +85,23 @@ def locator(weights, prompt, sglang=False):
     return locate
 
 
-def serve(size, port, locate):
+def decode_image(request, source_jpeg=False):
+    """Keep the existing PNG path for frames that require resizing or conversion."""
+    from PIL import Image
+    jpeg = 'jpeg' in request
+    field = 'jpeg' if jpeg else 'png'
+    if set(request) != {'target', 'frame', field} or (jpeg and not source_jpeg):
+        raise ValueError('Unexpected image encoding')
+    raw = base64.b64decode(request[field], validate=True)
+    if jpeg and hashlib.sha256(raw).hexdigest() != request['frame']:
+        raise ValueError('Mismatched source frame')
+    with Image.open(BytesIO(raw), formats=[field.upper()]) as image:
+        if image.width * image.height > 2000000:
+            raise ValueError('Image too large')
+        return image.convert('RGB')
+
+
+def serve(size, port, locate, source_jpeg=False):
     from PIL import Image
 
     class Request(BaseHTTPRequestHandler):
@@ -103,10 +119,7 @@ def serve(size, port, locate):
                 if not (re.fullmatch('[a-f0-9]{64}', frame) and 1 <= len(target) <= 128
                         and isinstance(target, str) and target.isprintable() and '<|' not in target):
                     raise ValueError()
-                image = Image.open(BytesIO(base64.b64decode(request['png'], validate=True)), formats=['PNG'])
-                if image.width * image.height > 2000000:
-                    raise ValueError()
-                image = image.convert('RGB')
+                image = decode_image(request, source_jpeg)
             except (ValueError, KeyError, OSError, TypeError, Image.DecompressionBombError):
                 self.send_error(400)
                 return
@@ -115,6 +128,8 @@ def serve(size, port, locate):
             ms = round(1000 * (time.monotonic() - start))
             body = json.dumps(dict(size=size, frame=frame, point=xy, inference_ms=ms)).encode()
             self.send_response(200)
+            if source_jpeg:
+                self.send_header('X-FlagDive-Source-JPEG', 'sha256')
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(body)))
             self.end_headers()
@@ -131,6 +146,7 @@ if __name__ == '__main__':
     parser.add_argument('weights', type=Path)
     parser.add_argument('benchmark', type=Path)
     parser.add_argument('--sglang', action='store_true', help='Run the optional 4B worker on loopback 51282')
+    parser.add_argument('--source-jpeg', action='store_true', help='Accept original digest-bound JPEG snapshots')
     args = parser.parse_args()
     if args.sglang and args.size != '4b':
         parser.error('the SGLang comparison requires 4b')
@@ -140,4 +156,4 @@ if __name__ == '__main__':
         # click timeout and fresh image requirements remain unchanged.
         from PIL import Image
         locate(Image.new('RGB', (1024, 768), 'white'), 'center of the screen')
-    serve(args.size, 51282 if args.sglang else {'2b': 51279, '4b': 51280}[args.size], locate)
+    serve(args.size, 51282 if args.sglang else {'2b': 51279, '4b': 51280}[args.size], locate, args.source_jpeg)

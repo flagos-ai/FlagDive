@@ -1,0 +1,6 @@
+order,fault,outcome,block_ms,red_request_ms,blue_request_ms,red_first_view_age_ms,blue_first_view_age_ms,sort_calls,draft_stages,reopened,verified_bins,elapsed_ms
+R17,none,completed,41,441,436,1060,1070,1,1,true,C/A,27206
+R42,none,completed,41,435,437,1040,1080,1,1,true,C/B,27168
+R17,unconfirmed,withheld,50,467,,1090,,1,0,false,,13724
+R17,interrupted,recovered,41,436,433,1110,1120,1,1,true,C/A,28514
+R17,lost_ack,recovered,41,437,444,1100,1080,1,1,true,C/A,27323
